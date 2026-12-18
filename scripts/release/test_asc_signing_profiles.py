@@ -191,7 +191,7 @@ class SiriCallsSigningTests(unittest.TestCase):
     """app.siri_calls (#9290): SIRIKIT and the SiriKit extension's App ID and profile are asked for only with the switch
     on, so the release preflight (`--check`) of a build without it is what it was."""
     bid = 'com.example.persona'
-    BEFORE = ['PUSH_NOTIFICATIONS', 'USERNOTIFICATIONS_TIMESENSITIVE', 'HEALTHKIT', 'APP_GROUPS']
+    BEFORE = ['PUSH_NOTIFICATIONS', 'USERNOTIFICATIONS_TIMESENSITIVE', 'APP_GROUPS']
     signing = SigningProfileTests.signing
 
     def run_main(self, signing, argv, bundle_id=lambda identifier, *_: identifier):

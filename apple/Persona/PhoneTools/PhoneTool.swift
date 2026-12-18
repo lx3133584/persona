@@ -12,7 +12,7 @@ struct PhoneTool {
 
 /// Groups of tools the user can switch on or off in Settings › Connectors › This iPhone (was Phone Data).
 enum PhoneDataSource: String, CaseIterable, Identifiable, Codable {
-    case contacts, calendar, reminders, location, health, photos, device, clipboard, notifications
+    case contacts, calendar, reminders, location, photos, device, clipboard, notifications
     // iPhone system integrations (#2276–#2286): only on iOS, and off until the user turns them on.
     case alarms, messages, calls, shortcuts, media, home
 
@@ -37,7 +37,6 @@ enum PhoneDataSource: String, CaseIterable, Identifiable, Codable {
         case .calendar: String(localized: "Calendar")
         case .reminders: String(localized: "Reminders")
         case .location: String(localized: "Location")
-        case .health: String(localized: "Apple Health")
         case .photos: String(localized: "Photos")
         case .device: String(localized: "Device Info")
         case .clipboard: String(localized: "Clipboard")
@@ -57,7 +56,6 @@ enum PhoneDataSource: String, CaseIterable, Identifiable, Codable {
         case .calendar: "calendar"
         case .reminders: "checklist"
         case .location: "location"
-        case .health: "heart"
         case .photos: Theme.Icon.photos
         case .device: "iphone"
         case .clipboard: Theme.Icon.paste
@@ -78,7 +76,6 @@ enum PhoneDataSource: String, CaseIterable, Identifiable, Codable {
         case .calendar: Theme.Brand.iosCalendar
         case .reminders: Theme.Brand.iosReminders
         case .location: Theme.Brand.iosMaps
-        case .health: Theme.Brand.iosHealth
         case .photos: Theme.Brand.iosPhotos
         case .device, .clipboard, .notifications, .alarms, .messages, .calls, .shortcuts, .media, .home: nil
         }
@@ -90,7 +87,6 @@ enum PhoneDataSource: String, CaseIterable, Identifiable, Codable {
         case .calendar: String(localized: "View events, and create them once you confirm")
         case .reminders: String(localized: "View and create reminders")
         case .location: String(localized: "Current location and address")
-        case .health: String(localized: "Reads steps, heart rate, sleep, and more from Apple Health; saves to it once you confirm")
         case .photos: String(localized: "Recent photos and screenshots")
         case .device: String(localized: "Battery, storage, OS version, network")
         case .clipboard: String(localized: "Read and write the clipboard")
@@ -111,8 +107,7 @@ enum PhoneDataSource: String, CaseIterable, Identifiable, Codable {
     var isActive: Bool { isEnabled && offered(PhoneAuthorization.status(self)) }
 
     /// Sources whose permission iOS asks for the first time a tool uses one, while Persona is in front (#7659): their tools
-    /// are offered before iOS has asked, so "remind me…" works without a visit to Settings. Health asks only from Settings
-    /// (its sheet lists every type, and iOS never says what was allowed); the iPhone integrations stay off until turned on
+    /// are offered before iOS has asked, so "remind me…" works without a visit to Settings. The iPhone integrations stay off until turned on
     /// (#2276–#2286). The Mac app is frozen and keeps asking only from Settings.
     var asksWhenUsed: Bool {
         #if os(iOS)

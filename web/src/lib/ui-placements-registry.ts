@@ -433,11 +433,6 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
       "core/knowledge.move-project", "core/knowledge.rename-project", "core/knowledge.add-milestone", "core/knowledge.show-lessons"),
     surface("core/knowledge.document"),
   ],
-  "media.health-and-intake": [
-    items("core/media.health-intake-toolbar", "core/media.health-refresh", "core/media.health-edit-items",
-      "core/media.health-chat-history", "core/media.health-new-chat"),
-    surface("core/media.health-intake-surface"),
-  ],
   "media.recording-and-voice": [
     items("core/media.voice-and-recording-toolbar",
       managed("module/voice/voice-menu", "settings-assistantsettings.dictation_service",

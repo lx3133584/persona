@@ -50,7 +50,6 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
-	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/kb/kbrel"
@@ -233,9 +232,6 @@ func (s *Service) appTool(ctx context.Context, app string, call ToolCall, args j
 func (s *Service) runTool(ctx context.Context, machine, self, name string, args json.RawMessage) (res string, err error) {
 	defer func() { s.tasks.sendFailures.ObserveToolCall(self, name, args, res, err, time.Now()) }()
 	defer func() { res = s.directionIdleReceiptHint(ctx, self, name, args, res, err) }() // #33595 A
-	if slices.Contains(healthToolNames, name) && s.agentCallerSpace(ctx, machine, self) != SpaceHealth {
-		return "", errors.New(name + " is only available in a known Health conversation")
-	}
 	// What is said in a space stays there (docs/assistant/health.md "How directories and memory are isolated"): a space
 	// whose policy says so writes nothing to the knowledge base, nor changes or starts what is imported into it
 	// (kb_history_status only reads).
@@ -270,8 +266,6 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		return spacereview.New(secondOpinionHost{s: s}).Call(ctx, machine, self, args)
 	case spaceStateTool: // a space track's conversations only (track_space_md.go)
 		return s.toolSpaceStateUpdate(ctx, machine, self, args)
-	case "health_intake", "health_strength":
-		return s.healthTool(ctx, healthhost.ToolCall{Name: name, Machine: machine, Session: self, Args: args})
 	case "repository_add":
 		return s.toolRepositoryAdd(ctx, machine, self, args)
 	case "repositories_list", "repository_get":
@@ -2953,17 +2947,6 @@ func agentsListLabel(c proto.Session) string {
 		return "被停下了，没做完" // i18n-ignore: agents_list output for the model, as the lines around it
 	}
 	return "中断了，没做完" // i18n-ignore: agents_list output for the model, as the lines around it
-}
-
-var healthToolNames = []string{healthhost.Tool, healthhost.StrengthTool}
-
-// healthTools are advertised only to callers whose Health space is known from
-// the session snapshot or the node's attested caller directory.
-func (s *Service) healthTools(ctx context.Context, machine, session string) []proto.Tool {
-	if !s.healthOn() || s.agentCallerSpace(ctx, machine, session) != SpaceHealth {
-		return nil
-	}
-	return localizedMCPTools(toolsNamed(healthToolNames), s.toolLanguage(ctx))
 }
 
 // askUserCall is the parsed ask_user arguments; the aggregated validator lives in the askvalidation component so the

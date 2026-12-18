@@ -46,7 +46,6 @@ vi.mock("../../ui/atoms", async (original) => ({
 }));
 
 import { LegacyExtensionUI, openOwnExtensionSettings, pageHref } from "./ExtensionView";
-import { resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -135,27 +134,6 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.restoreAllMocks();
-});
-
-describe("reserved Health intake manager scope", () => {
-  it("does not adopt the roster default for its draw or action", async () => {
-    setRosterDefault("assistant");
-    try {
-      await act(async () => root.render(<LegacyExtensionUI extension="-health-intake" ui="pages" state='{"kind":"water"}' />));
-      await settle();
-      const draw = await resolveDraw({
-        title: "Water",
-        state: '{"kind":"water"}',
-        sections: [{ items: [{ type: "button", title: "Log water", action: { id: "log", submit: true } }] }],
-      });
-      expect(draw.manager).toBeUndefined();
-      await clickButton("Log water");
-      const press = await resolveAct({ title: "Water", sections: [] });
-      expect(press.manager).toBeUndefined();
-    } finally {
-      resetManagerChoice();
-    }
-  });
 });
 
 describe("LegacyExtensionUI tab and stack navigation", () => {

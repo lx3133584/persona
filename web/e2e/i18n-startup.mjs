@@ -52,7 +52,7 @@ if (!["127.0.0.1", "localhost", "[::1]"].includes(base.hostname) || base.pathnam
 }
 const LANGS = ["en", "zh-Hans", "ja"];
 // The first screen, then lazy pages opened cold (one path segment: the build's files are relative to the page).
-const PAGES = ["/", "/persona", "/agents", "/settings", "/machines", "/inbox", "/todos", "/health"];
+const PAGES = ["/", "/persona", "/agents", "/settings", "/machines", "/inbox", "/todos", "/meetings"];
 const transcriptMessage = "[data-chat-content] :is([data-user-bubble], [data-answer])[data-items]";
 const earlyAsset = /\/assets\/client-early-[^/]+\.js$/;
 const restAsset = /\/assets\/client-rest-[^/]+\.js$/;

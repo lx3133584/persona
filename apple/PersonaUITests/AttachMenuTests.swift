@@ -7,8 +7,6 @@ final class AttachMenuTests: XCTestCase {
     /// The main conversation, named: the Persona tab otherwise opens on whatever the last launch left (a new one).
     private static let persona = tab + ["-openAssistant", "server/b2e4d6f8-0000-4000-8000-000000000001"]
     private static let new = tab + ["-newAssistant", "YES"]
-    /// Health's new conversation page (#3825).
-    private static let health = tab + ["-openShellPage", "health"]
     private static let agent = ["-openSession", "macbook/a1f3c2d4-0000-4000-8000-000000000002"] // weather › tests: working, Claude in herdr
     private var isPad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
     private var shots: Bool { ProcessInfo.processInfo.environment["PERSONA_SHOTS"] != nil }
@@ -66,67 +64,6 @@ final class AttachMenuTests: XCTestCase {
         }
     }
 
-    /// Health's new conversation (#3825): Persona's new conversation's composer and menu, less Voice Chat.
-    @MainActor func testHealthMenu() {
-        for style in styles {
-            for scheme in schemes {
-                let app = launch(Self.health, scheme: scheme, style: style)
-                openMenu(app)
-                for id in ["composer-menu-camera", "composer-menu-scan", "composer-menu-mention"] {
-                    XCTAssertTrue(item(app, id).waitForExistence(timeout: 5), "no \(id) in Health's menu:\n\(app.debugDescription)")
-                }
-                XCTAssertFalse(item(app, "composer-menu-voice").exists, "Voice Chat before the health conversation exists")
-                XCTAssertFalse(item(app, "composer-menu-meeting").exists, "Meeting Recording outside the main conversation")
-                XCTAssertFalse(item(app, "快捷指令").exists)
-                photosAndFiles(app)
-                shot("attach-menu-health", scheme, style)
-                app.terminate()
-            }
-        }
-    }
-
-    /// Health's model button (#3825): Persona's new conversation's menu, the effort and, a level down, the permission mode.
-    /// As there, the button is in the box's open row: a short draft opens it, with the keyboard put away so the menu has room.
-    @MainActor func testHealthModelMenu() {
-        for style in styles {
-            for scheme in schemes {
-                let app = launch(Self.health, scheme: scheme, style: style)
-                let field = app.descendants(matching: .any)["shell-composer-field"].firstMatch
-                XCTAssertTrue(field.waitForExistence(timeout: 40), "no composer on Health's page:\n\(app.debugDescription)")
-                sleep(2) // the page settles
-                for _ in 0..<3 where !app.keyboards.firstMatch.exists {
-                    field.tap()
-                    _ = app.keyboards.firstMatch.waitForExistence(timeout: 4)
-                }
-                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12) + "ok")
-                let hide = app.buttons["shell-composer-dismiss-keyboard"].firstMatch
-                if hide.waitForExistence(timeout: 5) { hide.tap() }
-                _ = app.keyboards.firstMatch.waitForNonExistence(timeout: 5)
-                let modes = app.buttons["shell-composer-modes"].firstMatch
-                XCTAssertTrue(modes.waitForExistence(timeout: 10), "no model button on Health's page:\n\(app.debugDescription)")
-                modes.tap()
-                // The mock hub's launchers, an effort level (its detail may follow in the label, as in `MenuSectionTitleTests`),
-                // and the permission mode's submenu.
-                for (what, format, title) in [("the launchers", "label BEGINSWITH %@", "claude"),
-                                              ("the effort", "label MATCHES %@", "^中([,，\\n][\\s\\S]*)?$"),
-                                              ("the permission mode", "label BEGINSWITH %@", "权限模式")] {
-                    let row = app.descendants(matching: .any).matching(NSPredicate(format: format, title)).firstMatch
-                    XCTAssertTrue(row.waitForExistence(timeout: 5), "no \(what) in Health's model menu:\n\(app.debugDescription)")
-                }
-                shot("health-model-menu", scheme, style)
-                // The page keeps its draft: it goes again, or the next screenshots show it.
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15)).tap()
-                for _ in 0..<3 where !app.keyboards.firstMatch.exists {
-                    field.tap()
-                    _ = app.keyboards.firstMatch.waitForExistence(timeout: 4)
-                }
-                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 12))
-                sleep(2) // drafts are saved a moment later
-                app.terminate()
-            }
-        }
-    }
-
     @MainActor func testAgentMenu() {
         for scheme in schemes {
             let app = launch(Self.agent, scheme: scheme)
@@ -143,11 +80,11 @@ final class AttachMenuTests: XCTestCase {
         }
     }
 
-    /// All four composers open with media first and share one context group.
+    /// All three composers open with media first and share one context group.
     @MainActor func testATapOpensThePanel() throws {
         guard !isPad else { throw XCTSkip("the iPad's + is the menu") }
-        var pages = [("persona", Self.persona, "glass"), ("agent", Self.agent, "glass"), ("new", Self.new, "glass"), ("health", Self.health, "glass")]
-        if shots { pages += [("persona", Self.persona, "beautiful"), ("new", Self.new, "beautiful"), ("health", Self.health, "beautiful")] }
+        var pages = [("persona", Self.persona, "glass"), ("agent", Self.agent, "glass"), ("new", Self.new, "glass")]
+        if shots { pages += [("persona", Self.persona, "beautiful"), ("new", Self.new, "beautiful")] }
         for scheme in schemes {
             for (name, args, style) in pages {
                 let app = launch(args, scheme: scheme, style: style)

@@ -112,7 +112,8 @@ func (h viewsHost) GuestOf(ctx context.Context, machine string, session string) 
 }
 
 func (h viewsHost) HealthCardAction(w http.ResponseWriter, r *http.Request, st views.ViewActionStore, conversation string, key string, in wire.ViewActionInput) {
-	h.s.healthCardAction(w, r, st, conversation, key, in)
+	// Retired strength cards must never enter the generic action outbox.
+	http.NotFound(w, r)
 }
 
 func (h viewsHost) IsBackground(ctx context.Context, id string) bool {

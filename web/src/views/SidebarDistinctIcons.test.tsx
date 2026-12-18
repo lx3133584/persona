@@ -43,7 +43,7 @@ import { AgentsList, type NavPage, Sidebar, SidebarRail, useNavPages } from "./s
 import { HISTORY_ICON } from "./SidebarParts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-// the modules' pages (Health, Messages) when this run has them: the core-only lane (#13932) runs with none
+// the modules' pages (Meetings, Messages) when this run has them: the core-only lane (#13932) runs with none
 const MODULE_PAGES = MODULES.flatMap((m) => m.navItems?.map((n) => n.key) ?? []);
 /** Every glyph an extension's icon name can draw on the web: a row's (ROW_ICON, with the UI version 6 names) and a
  *  nav_page's (navIcon over every name the schema and each UI version know, and `map`). #16296 gives a nav_page the

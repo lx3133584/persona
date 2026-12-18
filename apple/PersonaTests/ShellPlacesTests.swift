@@ -69,8 +69,8 @@ import Testing
         #expect(places.enter(.todos, from: path([.inbox])) == path([.todos], detail: "y"))
     }
 
-    @Test func healthAndNewChatAreNotPlaces() {
-        #expect(!ShellPlaces.isPlace(.health) && !ShellPlaces.isPlace(.newConversation))
+    @Test func spacesAndNewChatAreNotPlaces() {
+        #expect(!ShellPlaces.isPlace(.space("sample")) && !ShellPlaces.isPlace(.newConversation))
         #expect(ShellPlaces.isPlace(.inbox) && ShellPlaces.isPlace(.knowledge) && ShellPlaces.isPlace(.recordings))
     }
 }

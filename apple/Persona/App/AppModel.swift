@@ -853,7 +853,6 @@ final class AppModel {
     /// Counts the current hub's hellos (its socket connecting again): a page that reads on reconnect follows it, so it
     /// reads on that alone and not on every push (#11516's page).
     private(set) var hubHellos = 0
-    private(set) var healthIntakeRevision = 0
     /// Reads the matching catalog again when the default assistant's Dashboards places change.
     @ObservationIgnored var reloadExtensionPlaces: @MainActor (ExtensionSlots.Source) async -> Void = {
         await ExtensionSlots.shared.reload(for: $0)
@@ -911,11 +910,11 @@ final class AppModel {
             #endif
         }
     }
-    /// Only the main assistant's new-conversation starter may take this exact request. Health leaves it for that page;
+    /// Only the main assistant's new-conversation starter may take this exact request. A space leaves it for that page;
     /// an existing conversation cancels it, and taking it before starting dictation makes failure one-shot too.
     func takeDictationRequest(_ request: DictationRequest, uploadDest: String?) -> Bool {
         #if DEBUG
-        ShellTrace.shared.note("dictation take match=\(dictationRequest == request) current=\(assistantCurrent != nil) health=\(uploadDest != nil)")
+        ShellTrace.shared.note("dictation take match=\(dictationRequest == request) current=\(assistantCurrent != nil) uploadDest=\(uploadDest != nil)")
         #endif
         guard dictationRequest == request, uploadDest == nil else { return false }
         guard assistantCurrent == nil else {
@@ -1183,7 +1182,7 @@ final class AppModel {
         #if os(iOS)
         HomeWidgetWriter.shared.source = { [weak self] in self?.homeSnapshotSource() }
         #endif
-        // A tool call or async HealthKit recovery answered a source's permission (#7659, #18548): a refused or
+        // A tool call answered a source's permission (#7659, #18548): a refused or
         // recovered source updates the hub's tool list on both iOS and visionOS.
         NotificationCenter.default.addObserver(forName: .phoneAccessAnswered, object: nil, queue: .main) { @Sendable [weak self] _ in
             MainActor.assumeIsolated { self?.registerPhone() }
@@ -1925,7 +1924,6 @@ final class AppModel {
         drafts = drafts.filter { !demo.contains($0.key) }
         heldAttachments = heldAttachments.filter { !demo.contains($0.key) }
         starterDrafts = [:] // the demo's group is the empty one, as a hub's may be
-        healthReports = [:]
         if let k = assistantCurrent, demo.contains(k) { assistantCurrent = nil }
         if let k = openChat, demo.contains(k) { openChat = nil }
         for key in demo {
@@ -2000,10 +1998,9 @@ final class AppModel {
         chats = [:]
         subscribers = [:]
         shown = []
-        // What was picked for a next message goes with the hubs it was for (#2626), Health's reports too (#2836).
+        // What was picked for a next message goes with the hubs it was for (#2626).
         heldAttachments = [:]
         starterDrafts = [:]
-        healthReports = [:]
         saveOutbox()
     }
 
@@ -2164,8 +2161,6 @@ final class AppModel {
     /// The archived ones (Archived), newest first.
     var archivedConversations: [Session] { assistantLists(for: hub?.group ?? "").archived }
 
-    /// The health space's open conversations the hub has pushed, newest first (Health; `HealthModel` adds the hub's list).
-    var healthConversations: [Session] { assistantLists(for: hub?.group ?? "").health }
 
     /// The domain spaces' open conversations the hub has pushed, newest first (`SpaceHomeModel` adds each space's list).
     var spaceConversations: [Session] { assistantLists(for: hub?.group ?? "").spaces }
@@ -4997,9 +4992,6 @@ final class AppModel {
             ModuleState.shared.heard(Set(hello.features), from: group, isHub: isHub)
             agentSwitch.updateHubFeatures(group, features: Set(hello.features))
             if isHub { RecordingModule.tellSurfaces() } // the watch, the widgets and the control follow the recording module too (#15214)
-            #if os(iOS)
-            if isHub { Task { await HealthIntakeSync.shared.refresh(model: self) } }
-            #endif
             refoldSides() // this hub may fold side sessions now, or no longer (#7944)
             if let link = link(group), !link.isDemo { hydrateSessionListAfterHello(link) }
             // Whether this hub lists one manager's sessions may have come with this hello (`sessions_manager`).
@@ -5020,12 +5012,10 @@ final class AppModel {
             // page open on the current hub reads again (`hubHellos`).
             DirectionFilings.shared.hello(group)
             if isHub { hubHellos += 1 }
-            ExtensionUIRegistry.shared.invalidate(extension: HealthIntakeUI.id, ui: nil, group: group)
             // `assistant_pages` sent while the socket was down is gone: a hub with Dashboards has its places read again.
             if isHub, hubHellos > 1, hello.features.contains(DashboardsUI.feature) { extensionPlacesChanged() }
             ConversationTopicsStore.shared.reconnect(group: group, features: Set(hello.features), api: api(group))
             #if os(iOS)
-            if isHub { HomeWidgetData.shared.intakeChanged() }
             // `meeting_live` events sent while the socket was down are gone: the meetings on screen are read again (#3862).
             if isHub {
                 MeetingConversation.shared.reconnected()
@@ -5231,16 +5221,8 @@ final class AppModel {
                 SavedPromptStore.shared.placements.invalidate(event)
             }
             #endif
-        case .healthStrength:
-            if isHub { healthIntakeRevision += 1 }
-            ExtensionUIRegistry.shared.invalidate(extension: HealthIntakeUI.id, ui: nil, group: group)
-        case .healthIntake, .healthItems:
-            if isHub { healthIntakeRevision += 1 }
-            #if os(iOS)
-            if isHub { HomeWidgetData.shared.intakeChanged() }
-            if isHub { Task { await HealthIntakeSync.shared.refresh(model: self) } }
-            #endif
-            ExtensionUIRegistry.shared.invalidate(extension: HealthIntakeUI.id, ui: nil, group: group)
+        case .healthStrength, .healthIntake, .healthItems:
+            break // Older hubs may still send these events.
         case .assistantFeed(let item):
             if isHub { TasksStore.shared.received(item, group: group) }
         case .assistantView(let view):
@@ -5813,16 +5795,6 @@ final class AppModel {
         return draft
     }
 
-    /// Health's checkup reports on their way up, per hub group (#2836): the page is built again with the whole tree when
-    /// iPhone Duo folds or opens, and the uploads under way lost their place in it.
-    @ObservationIgnored private var healthReports: [String: FileUploads] = [:]
-
-    func healthReportUploads() -> FileUploads {
-        if let held = healthReports[hubGroup] { return held }
-        let held = FileUploads()
-        healthReports[hubGroup] = held
-        return held
-    }
     @ObservationIgnored let draftWriter = Debouncer()
     /// A send the computer refused because its input box holds a draft (SendSafety.swift).
     var sendRefusal: SendRefusal?
@@ -7326,7 +7298,7 @@ final class AppModel {
     /// of the moment).
     @ObservationIgnored var assistantByGroup: [String: APIClient.AssistantState] = [:]
     /// The groups whose default manager's settings were read in this run while another assistant was current
-    /// (`refreshManagerRoster`): Health and the channels follow the default, whose own page didn't show.
+    /// (`refreshManagerRoster`): Spaces and the channels follow the default, whose own page didn't show.
     @ObservationIgnored var defaultAssistantReads: Set<String> = []
 
     /// Each group's snapshot: "dev" for the default group (what it always was), "dev.<group>" for the others.
@@ -7420,7 +7392,6 @@ final class AppModel {
         for group in gone { ChatCache.queueRemoval(group: group, in: stateFolder) }
         drafts = drafts.filter { !gone.contains($0.key.group) }
         heldAttachments = heldAttachments.filter { !gone.contains($0.key.group) }
-        healthReports = healthReports.filter { !gone.contains($0.key) }
         TodosV1.shared.forget(gone)
         TodoOutbox.forgetHubs(gone) // the To-dos list's writes on those hubs: never sent, and off the disk
         #if os(iOS)
@@ -7581,9 +7552,8 @@ final class AppModel {
         return assistantByManager[Self.managerKey(group, m)]
     }
 
-    /// The health space's machine whichever manager the page shows: the default's assistant machine, whose list
-    /// (`?space=health`) the space is (docs/assistant/managers.md "Clients").
-    var healthMachineID: String {
+    /// Spaces use the default manager's machine even while another manager is shown.
+    var spaceMachineID: String {
         defaultAssistant.map(\.machineID).flatMap { $0.isEmpty ? nil : $0 } ?? hubMachineID
     }
 

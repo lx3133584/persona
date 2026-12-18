@@ -89,7 +89,7 @@ import { openStartPage } from "./lib/start-page";
 import { conversationRoute, spacePage } from "./lib/conversation-page";
 import { useTrackTitle } from "./lib/tracks-store";
 import { homeSession } from "./lib/space-name";
-import { healthModuleOff, healthReadOnly } from "./lib/health-archive";
+import { healthReadOnly } from "./lib/health-archive";
 import { connectModuleHub, moduleExtensionAt, moduleTitle, useModuleStates } from "./core/module-host";
 import { ModuleExtensionPage, ModulePage } from "./core/ModulePage";
 
@@ -455,11 +455,11 @@ function pageTarget(s: State, route: Route): PageTarget | undefined {
   const sub = splitSubagentLink(route.sid);
   if (sub) {
     const parentRow = pageRows(s, route.mid).find((r) => r.session_id === sub.parent);
-    // A stored Health parent whose module is off opens its read-only archive even for a message or standalone link:
+    // A stored Health parent opens its read-only archive even for a message or standalone link:
     // the subagent panel has no writer to embed there.
     if (parentRow?.assistant && parentRow.space && healthReadOnly(parentRow.space)) return go(routePath(spacePage(parentRow.space, sub.parent, route.at)));
-    // Cold start with the module off: wait for the parent row rather than mount the writer chat on a full-UUID link.
-    if (!parentRow && !s.loaded && healthModuleOff(true)) return go("");
+    // Cold start: wait for the parent row rather than mount the writer chat on a full-UUID link.
+    if (!parentRow && !s.loaded) return go("");
     if (route.at || route.standalone) return exact();
     const dest = parentRow?.assistant
       ? conversationRoute(route.mid, sub.parent, s.sessions, s.assistant, parentRow)
@@ -468,9 +468,9 @@ function pageTarget(s: State, route: Route): PageTarget | undefined {
   }
   const rows = pageRows(s, route.mid);
   const row = rows.find((r) => r.session_id === route.sid);
-  // Cold start with the Health module off: a full-UUID link settles "exact" below and would mount the writer chat
+  // Cold start: a full-UUID link settles "exact" below and would mount the writer chat
   // before the row that proves it a stored Health conversation arrives. Wait for the rows first (#13403).
-  if (!row && !s.loaded && healthModuleOff(true)) return go("");
+  if (!row && !s.loaded) return go("");
   // a Persona conversation's side chat (lib/side-chat.ts): the conversation it was asked from, the side in its Side
   // sessions panel (landed at a message link's message), as an Agent's side session opens (sideTarget)
   const asideParent = row && isAside(row) && !route.standalone ? row.folded_under || row.origin_ref : undefined;
@@ -479,7 +479,7 @@ function pageTarget(s: State, route: Route): PageTarget | undefined {
     return { ...go(routePath(conversationRoute(route.mid, asideParent, s.sessions, s.assistant, parentRow))), sid: undefined, parent: asideParent, side: row.session_id };
   }
   // a Persona conversation's `/s/…` link (a push, a copied address): its own page, which draws its plan cards, questions
-  // and tasks; the agent chat here shows none of them. A stored Health conversation whose module is off keeps this
+  // and tasks; the agent chat here shows none of them. A stored Health conversation keeps this
   // move for a message link too: the read-only archive opens at that message, never the writer chat.
   if (row?.assistant && (!route.at || (row.space && healthReadOnly(row.space)))) return go(routePath(route.at && row.space ? spacePage(row.space, route.sid, route.at) : conversationRoute(route.mid, route.sid, s.sessions, s.assistant, row)));
   // a lead's worker's (#5180): the lead's page, the worker in its Team panel
@@ -493,9 +493,9 @@ function pageTarget(s: State, route: Route): PageTarget | undefined {
   const parentMid = row ? foldsUnderMachine(row) : route.mid;
   if (parent && !(parentMid === route.mid && parent === route.sid)) {
     const parentRow = pageRows(s, parentMid).find((r) => r.session_id === parent);
-    // A Health parent whose module is off keeps the read-only archive even through a folded child's message link.
+    // A Health parent keeps the read-only archive even through a folded child's message link.
     if (parentRow?.assistant && parentRow.space && healthReadOnly(parentRow.space)) return go(routePath(spacePage(parentRow.space, parent, route.at)), parentMid);
-    if (!parentRow && !s.loaded && healthModuleOff(true)) return go("");
+    if (!parentRow && !s.loaded) return go("");
     if (route.at || route.standalone) return exact();
     const dest = parentRow?.assistant
       ? conversationRoute(parentMid, parent, s.sessions, s.assistant, parentRow)
@@ -830,10 +830,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
       );
       break;
     case "track": {
-      // Health's existing data stays in the default panel without its module (including a core-only build), rather
-      // than depending on the optional Space Conversations extension or opening an editable new-conversation home.
-      const archive = healthReadOnly(route.slug);
-      main = route.sid || route.fresh || archive ? <Space key={`${route.slug}/${route.sid ?? "home"}`} slug={route.slug} sid={route.sid} fresh={route.fresh || archive} at={route.at} onToggleSidebar={toggle} /> : <SpaceExtensionEntry slug={route.slug} />;
+      main = route.sid || route.fresh ? <Space key={`${route.slug}/${route.sid ?? "home"}`} slug={route.slug} sid={route.sid} fresh={route.fresh} at={route.at} onToggleSidebar={toggle} /> : <SpaceExtensionEntry slug={route.slug} />;
       break;
     }
     case "track-new":
@@ -915,7 +912,7 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
       main = <AuthorizeBrowser requestId={route.request ?? ""} onToggleSidebar={toggle} />;
       break;
     case "extension":
-      // a reserved extension-page id a feature module draws (the health module's water and protein pages, #13176)
+      // a reserved extension-page id a feature module draws
       main = moduleExtensionAt(route.extension)
         ? <ModuleExtensionPage key={`${route.extension}/${route.ui}${location.search}`} extension={route.extension} ui={route.ui} onToggleSidebar={toggle} />
         : <ExtensionNavPage key={`${extensionPicked ?? ""}/${route.extension}/${route.ui}`} extension={route.extension} ui={route.ui} state={switchedExtension ? "" : (route.state ?? "")} onToggleSidebar={toggle} />;

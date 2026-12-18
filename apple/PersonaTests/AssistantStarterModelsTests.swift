@@ -138,7 +138,7 @@ struct AssistantStarterModelsTests {
         #expect(model.retained("high", source: source) == "")
     }
 
-    @Test func managerAndRevisionArePartOfCapabilityIdentityAndHealthUsesTheDefault() async {
+    @Test func managerAndRevisionArePartOfCapabilityIdentityAndSpacesUseTheDefault() async {
         let hub = FakeHub()
         hub.on("GET", launchersPath) { req in
             Data(launcherJSON(req.headers[APIClient.managerHeader] ?? "default").utf8)

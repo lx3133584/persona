@@ -46,9 +46,6 @@ TIME_SENSITIVE = "com.apple.developer.usernotifications.time-sensitive"
 # CarPlay voice and HomeKit are also opt-ins whose target entitlements must reach the exported signature (#9526).
 CARPLAY_VOICE = "com.apple.developer.carplay-voice-based-conversation"
 HOMEKIT = "com.apple.developer.homekit"
-# The same for HealthKit background delivery (config.json app.health_background_delivery): without it a workout report
-# waits for Persona to open, while Settings says it comes right after the workout (#2526).
-HEALTH_BACKGROUND = "com.apple.developer.healthkit.background-delivery"
 # The same for Siri (config.json app.siri_calls, docs/operations/release.md "Siri calls"): without it Siri never hands
 # "call Persona using Persona" to the app's extension. Asked only of a target whose entitlements have it, so a build
 # with the switch off is checked as before.
@@ -228,9 +225,6 @@ def check(path):
             if ents.get(HOMEKIT) and not have.get(HOMEKIT):
                 problems.append("%s: %s missing (Home tools are unavailable; enable HomeKit on the App ID's profile)"
                                 % (name, HOMEKIT))
-            if ents.get(HEALTH_BACKGROUND) and not have.get(HEALTH_BACKGROUND):
-                problems.append("%s: %s missing (workout reports wait for Persona to open; allow it on the App ID's profile)"
-                                % (name, HEALTH_BACKGROUND))
             if ents.get(SIRI) and not have.get(SIRI):
                 problems.append("%s: %s missing (Siri can't call Persona; enable SIRIKIT with asc_signing.py --only, "
                                 "docs/operations/release.md \"Siri calls\")" % (name, SIRI))

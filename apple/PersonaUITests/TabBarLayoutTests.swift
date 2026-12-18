@@ -94,27 +94,6 @@ final class TabBarLayoutTests: XCTestCase {
         shot("assistant")
     }
 
-    /// Health opens inside More and keeps the bar, as every other card does (#24916). It used to be the one card that
-    /// stepped out of More, because its home was only the Assistant page's `navigationDestination`.
-    @MainActor func testTheHealthCardOpensInsideMoreAndKeepsTheBar() throws {
-        launch(["-tab", "dev"])
-        XCTAssertTrue(app.waitSystemTabBar(true, timeout: 20), "no tab bar:\n\(app.debugDescription)")
-        app.systemTab(XCUIApplication.moreTabNames).tap()
-        settle()
-        XCTAssertTrue(element("more-page").waitForExistence(timeout: 10), "More did not open:\n\(app.debugDescription)")
-        let health = element("more-card-health")
-        try XCTSkipUnless(health.exists, "this build's navigation has no Health page")
-        // A touch at the card's own middle, as the Inbox card above: XCUI reads the cards as not hittable.
-        health.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        settle()
-        // Pushed as a place inside More's own stack: a place's root carries ☰ in Back's seat (`ShellPlaceRoot`), which
-        // the Assistant page's own pushed pages do not, so this says where the page landed and not only that one came.
-        XCTAssertTrue(element("shell-place-sidebar").waitForExistence(timeout: 10),
-                      "Health did not open as a place of More's stack:\n\(app.debugDescription)")
-        XCTAssertTrue(app.waitSystemTabBar(true), "the card that opened Health lost the bar")
-        shot("more-health")
-    }
-
     /// The conversation's bar keeps New Chat alone on its right: Share conversation is the title menu's first item, and
     /// it opens the sharing sheet the bar's own button did (#29040).
     @MainActor func testShareIsTheTitleMenusFirstItem() {

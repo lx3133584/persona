@@ -47,10 +47,10 @@ PLATFORM = "IOS"  # which platform's builds the commands look at (--platform)
 BETA_INFO = {
     "en-US": "Persona Side drives the Claude Code and Codex sessions on your own computers from the iPhone, the Apple Watch and the Mac: "
              "watch every step stream in, answer questions, approve plans and tool calls. Its assistant can also read your "
-             "mail and calendar and, when you ask, your contacts, reminders, photos and health data. It connects to a hub "
+             "mail and calendar and, when you ask, your contacts, reminders and photos. It connects to a hub "
              "you run yourself (see the README of the project).",
     "zh-Hans": "Persona Side 让你在 iPhone、Apple Watch 和 Mac 上驱动自己各台电脑里的 Claude Code 和 Codex：实时看每一步、回答提问、"
-               "审批计划和工具调用；助手还能读你的邮件和日历，在你需要时读写通讯录、提醒事项、照片和健康数据。"
+               "审批计划和工具调用；助手还能读你的邮件和日历，在你需要时读写通讯录、提醒事项和照片。"
                "需要连接你自己部署的 hub（见项目 README）。",
 }
 

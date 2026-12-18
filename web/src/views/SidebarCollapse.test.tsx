@@ -4,8 +4,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-// the feature modules (the health page is one: docs/web/web.md "Modules")
-import { MODULES } from "../modules";
+import "../modules";
 // jsdom has no matchMedia (the sidebar's modules read it when they load) and no ResizeObserver (its highlight)
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -177,16 +176,12 @@ describe("the focus across a fold (web usability audit item 23)", () => {
 });
 
 describe("localized page names in the drawer and desktop sidebar (#3579)", { timeout: 30_000 }, () => {
-// the health module, when this run has it (the core-only lane, #13932, runs with no module)
-  const HEALTH = MODULES.some((m) => m.id === "health");
-  // without it the same pages less Health
-  const withHealth = <T,>(xs: readonly T[]) => (HEALTH ? [...xs] : xs.filter((_, i) => i !== 2));
   const locales = [
-    { lang: "en", full: ["Overview", "Inbox", "Health", "Scheduled tasks", "Knowledge", "Resources"], short: ["Home", "Inbox", "Health", "Tasks", "KB", "Resources"] },
-    { lang: "ja", full: ["概要", "受信トレイ", "ヘルスケア", "定期タスク", "ナレッジ", "リソース"], short: ["概要", "受信", "健康", "定期", "ナレッジ", "リソース"] },
-    { lang: "zh-Hans", full: ["总览", "收件箱", "健康", "定时任务", "知识库", "资源"], short: ["总览", "收件箱", "健康", "定时任务", "知识库", "资源"] },
-  ].map((l) => ({ ...l, full: withHealth(l.full), short: withHealth(l.short) }));
-  const paths = withHealth(["/overview", "/inbox", "/health", "/routines", "/kb", "/machines"]);
+    { lang: "en", full: ["Overview", "Inbox", "Scheduled tasks", "Knowledge", "Resources"], short: ["Home", "Inbox", "Tasks", "KB", "Resources"] },
+    { lang: "ja", full: ["概要", "受信トレイ", "定期タスク", "ナレッジ", "リソース"], short: ["概要", "受信", "定期", "ナレッジ", "リソース"] },
+    { lang: "zh-Hans", full: ["总览", "收件箱", "定时任务", "知识库", "资源"], short: ["总览", "收件箱", "定时任务", "知识库", "资源"] },
+  ];
+  const paths = ["/overview", "/inbox", "/routines", "/kb", "/machines"];
   const pageLink = (path: string) => host.querySelector<HTMLAnchorElement>(`a[href="${path}"]`)!;
   function DrawerPages() {
     const { all } = useNavPages();
@@ -202,8 +197,7 @@ describe("localized page names in the drawer and desktop sidebar (#3579)", { tim
     setPageShown("routines", false);
     setNavPageHidden("home", true);
     const original = getSidebarPrefs();
-    const moduleRoute = startRoute("health");
-    if (HEALTH) expect(moduleRoute).not.toBeNull();
+    const moduleRoute = startRoute("meetings");
     history.replaceState(null, "", "/inbox");
     act(() => root.render(<Sidebar route={{ name: "inbox" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
@@ -214,13 +208,13 @@ describe("localized page names in the drawer and desktop sidebar (#3579)", { tim
     expect(pageLink("/kb").closest("[data-page-group]")?.getAttribute("data-page-group")).toBe(group);
     expect(pageLink("/routines").closest("[data-page-group]")?.getAttribute("data-page-group")).toBe("more");
     expect(pageLink("/overview")).not.toBeNull();
-    act(() => adoptSidebarOmitted(["home", "inbox", "knowledge", "schedules", "token_usage", "health", "settings"]));
+    act(() => adoptSidebarOmitted(["home", "inbox", "knowledge", "schedules", "token_usage", "settings"]));
     await flush();
     for (const path of paths) expect(pageLink(path)).toBeNull();
     expect(pageLink("/settings")).not.toBeNull();
     expect(location.pathname).toBe("/inbox");
     expect(startRoute("inbox")).toEqual({ name: "inbox" });
-    expect(startRoute("health")).toEqual(moduleRoute);
+    expect(startRoute("meetings")).toEqual(moduleRoute);
     expect(getSidebarPrefs()).toBe(original);
     expect([...getHiddenNavPages()]).toEqual(["home"]);
     act(() => root.render(<DrawerPages />));
@@ -252,7 +246,7 @@ describe("localized page names in the drawer and desktop sidebar (#3579)", { tim
   // rail named in full
   it.each(locales)("lists the pages by their full names on the desktop and on the icon rail in $lang", async ({ lang, full }) => {
     await initI18n(lang);
-    // More open, so the pages waiting under it (Health, Scheduled tasks, Knowledge, Resources) are drawn too, in the list
+    // More open, so the pages waiting under it (Scheduled tasks, Knowledge, Resources) are drawn too, in the list
     // and on the rail
     localStorage.setItem("fold:pages:more", "0");
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));

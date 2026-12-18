@@ -97,7 +97,7 @@ extension AppModel {
             assistantPicks[group] = nil
         }
         saveSnapshot()
-        // Another manager's page stays shown: Health, the channels and the health launcher follow the default all the same,
+        // Another manager's page stays shown: Spaces, the channels and the space launcher follow the default all the same,
         // so its settings are read once in this run (the default's own page, which reads them, doesn't show), and again
         // when another manager becomes the default.
         if assistantPick(in: group) != nil, defaultMoved || defaultAssistantReads.insert(group).inserted {

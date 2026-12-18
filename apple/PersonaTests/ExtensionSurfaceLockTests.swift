@@ -12,15 +12,6 @@ import WidgetKit
     return withUnsafeMutablePointer(to: &mark) { UInt(bitPattern: $0) }
 }
 
-private func watchIntakeLockIsFree(_ root: URL) -> Bool {
-    let descriptor = Darwin.open(root.appendingPathComponent("store.lock").path, O_RDWR)
-    guard descriptor >= 0 else { return errno == ENOENT }
-    defer { close(descriptor) }
-    guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { return false }
-    flock(descriptor, LOCK_UN)
-    return true
-}
-
 @MainActor
 struct ExtensionSurfaceLockTests {
     @Test func readingExtensionSurfaceLockLeaseProviderDoesNotGrowStack() throws {
@@ -70,33 +61,6 @@ struct ExtensionSurfaceLockTests {
         let after = try #require(used.withLock { $0 })
         let growth = after > baseline ? after - baseline : 0
         #expect(growth < 1024, "VNCPiPRestore grew call stack by \(growth) bytes after 2000 pending reads")
-    }
-
-    @Test func watchIntakeStoreHoldsLockOnlyInsideLeaseAndRefusesWhenDenied() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let events = OSAllocatedUnfairLock<[String]>(initialState: [])
-        let store = WatchIntakeStore(root: root, lease: {
-            events.withLock { $0.append(watchIntakeLockIsFree(root) ? "begin,unlocked" : "begin,LOCKED") }
-            return { events.withLock { $0.append(watchIntakeLockIsFree(root) ? "end,unlocked" : "end,LOCKED") } }
-        })
-
-        try store.withIntakeFile { _ in
-            events.withLock { $0.append(watchIntakeLockIsFree(root) ? "tx,UNLOCKED" : "tx,locked") }
-        }
-        #expect(events.withLock { $0 } == ["begin,unlocked", "tx,locked", "end,unlocked"])
-
-        let snapshotURL = root.appendingPathComponent("snapshot.json")
-        let before = try Data(contentsOf: snapshotURL)
-        let denied = WatchIntakeStore(root: root, lease: { nil })
-        #expect(throws: CancellationError.self) {
-            try denied.withIntakeFile { values in
-                values["unexpected"] = WatchIntakeRecord(generation: UUID(), requestedAt: .now)
-            }
-        }
-        #expect(try Data(contentsOf: snapshotURL) == before)
-        #expect(watchIntakeLockIsFree(root))
     }
 
     @Test func homeDayTimelineRendersInvertedEventTimesWithoutTrapping() throws {

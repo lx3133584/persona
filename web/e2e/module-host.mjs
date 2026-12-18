@@ -17,12 +17,12 @@ const watchdog = setTimeout(() => {
   process.exit(2);
 }, 240_000);
 const moduleKey = "persona.modules.off";
-const health = (page) => page.locator("a[href='/health']");
+const meetings = (page) => page.locator("a[href='/meetings']");
 const featureSwitch = (page, id) => page.locator(`[data-browser-display-preference="${id}"]`).getByRole("switch");
 const detailUrl = (id) => `${base}/settings?tab=integrations&integration=builtin_module%3A${id}`;
 const catalog = (lang, ns) => JSON.parse(readFileSync(new URL(`../src/i18n/locales/${lang}/${ns}.json`, import.meta.url), "utf8"));
 // the module's own files and strings, as the dev server serves them
-const ofModule = (url) => /\/src\/modules\/health\/(Health|HealthReports|reports)\.tsx?/.test(url) || /catalog=module-health|i18n-catalog:module-health/.test(url);
+const ofModule = (url) => /\/src\/modules\/recording\/(RecordingDetail|meetings\/MeetingsPage)\.tsx?/.test(url) || /catalog=module-recording|i18n-catalog:module-recording/.test(url);
 
 try {
   for (const scheme of ["light", "dark"]) {
@@ -31,8 +31,8 @@ try {
       await context.addInitScript(({ on }) => {
         localStorage.setItem("persona.token", "mock");
         localStorage.setItem("persona.language", "en");
-        localStorage.setItem("sidebar.pages", JSON.stringify({ order: [], shown: ["health"], hidden: [] }));
-        if (!on) localStorage.setItem("persona.modules.off", '["health"]');
+        localStorage.setItem("sidebar.pages", JSON.stringify({ order: [], shown: ["meetings"], hidden: [] }));
+        if (!on) localStorage.setItem("persona.modules.off", '["recording"]');
       }, { on });
       const page = await context.newPage();
       const requested = [];
@@ -44,29 +44,29 @@ try {
 
       await page.goto(`${base}/`);
       await page.getByRole("link", { name: "Inbox" }).first().waitFor();
-      assert.equal(await health(page).count() > 0, on, `${tag}: sidebar entry`);
+      assert.equal(await meetings(page).count() > 0, on, `${tag}: sidebar entry`);
       await page.screenshot({ path: join(shots, `${tag}-sidebar.png`) });
       // never fetched at idle (past the idle tier's 5 s); warmed by its entry's hover only; nothing ever for an off module
       await page.waitForTimeout(6500);
       const idled = requested.length;
       assert.equal(idled, 0, `${tag}: nothing of the module is fetched at idle`);
       if (on) {
-        await health(page).first().hover();
+        await meetings(page).first().hover();
         await page.waitForTimeout(3000);
       }
       const warmed = requested.length;
-      if (on) assert.ok(requested.some((u) => /catalog=module-health|i18n-catalog:module-health/.test(u)) && requested.some((u) => /\/Health\.tsx/.test(u)), `${tag}: hover warms the strings and the chunk: ${requested.join(" ")}`);
+      if (on) assert.ok(requested.some((u) => /catalog=module-recording|i18n-catalog:module-recording/.test(u)) && requested.some((u) => /\/MeetingsPage\.tsx/.test(u)), `${tag}: hover warms the strings and the chunk: ${requested.join(" ")}`);
       else assert.equal(warmed, 0, `${tag}: an off module is never warmed`);
 
-      await page.goto(`${base}/health/new`);
-      if (on) await page.getByText("Health").first().waitFor();
-      else await page.getByTestId("health-readonly-note").waitFor();
+      await page.goto(`${base}/meetings`);
+      if (on) await page.getByText("Meetings").first().waitFor();
+      else await page.getByText(catalog("en", "not-found").page_title).waitFor();
       await page.waitForTimeout(800);
-      await page.screenshot({ path: join(shots, `${tag}-health.png`) });
+      await page.screenshot({ path: join(shots, `${tag}-meetings.png`) });
 
-      await page.goto(detailUrl("health"));
-      await featureSwitch(page, "health").waitFor();
-      assert.equal(await featureSwitch(page, "health").getAttribute("aria-checked"), String(!on), `${tag}: saved browser visibility`);
+      await page.goto(detailUrl("recording"));
+      await featureSwitch(page, "recording").waitFor();
+      assert.equal(await featureSwitch(page, "recording").getAttribute("aria-checked"), String(!on), `${tag}: saved browser visibility`);
 
       if (on) assert.ok(requested.length > 0, `${tag}: the module's code and strings load when its page opens`);
       else assert.deepEqual(requested, [], `${tag}: nothing of the module is requested`);
@@ -80,7 +80,7 @@ try {
     const features = catalog(lang, "settings-features");
     const settings = catalog(lang, "settings");
     const integrationCopy = catalog(lang, "settings-integrations");
-    const labels = { health: sidebar.nav_health, voice: features.module_voice, recording: sidebar.module_recording };
+    const labels = { voice: features.module_voice, recording: sidebar.module_recording };
     for (const colorScheme of ["light", "dark"]) {
       for (const size of ["standard", "large"]) {
         const tag = `${lang}-${colorScheme}-${size}`;
@@ -139,7 +139,7 @@ try {
             await featureSwitch(other, id).and(other.locator('[aria-checked="false"]')).waitFor();
             assert.equal(await page.evaluate((key) => localStorage.getItem(key), moduleKey), null);
           }
-          console.log("all three switches persist and sync across two tabs");
+          console.log("both switches persist and sync across two tabs");
         }
         assert.deepEqual(errors, [], `${tag}: page errors`);
         await context.close();

@@ -223,8 +223,6 @@
   "module_execution_pools_desc": "将多台电脑与共享网关编组为可复用的能力池，按需调度任务。",
   "module_github_title": "GitHub",
   "module_github_desc": "同步代码仓库、拉取请求与检查动态，将重要进展汇总到收件箱。",
-  "module_health_title": "健康记录",
-  "module_health_desc": "记录饮水、饮食与运动数据，提供日常健康提醒与统计。",
   "module_imessage_title": "信息 (iMessage)",
   "module_imessage_desc": "通过已连接的 Mac 读取与同步信息，协助整理重要对话。",
   "module_knowledge_history_title": "知识库历史导入",

@@ -140,18 +140,15 @@ struct SettingsV2RegistryTests {
         // Restore the shared Modules.registry and UserDefaults hub-module cache even on early failure.
         defer { model.handle(.hello(HubHello(features: ["file_upload"])), group: "") }
         let meetings = try #require(SettingsCatalog.entries.first { $0.id == "meetings" })
-        let health = try #require(SettingsCatalog.entries.first { $0.id == "health" })
         for (features, showsModules) in [
             (["file_upload"], true),
             (["modules"], false),
-            (["modules", "module.recording", "module.health", "inbox_sources", "extension_manager"], true)
+            (["modules", "module.recording", "inbox_sources", "extension_manager"], true)
         ] {
             model.handle(.hello(HubHello(features: features)), group: "")
             #expect(Registry.entries(in: .integrations, for: model).map(\.page) == [.integrations])
-            for entry in [meetings, health] {
-                #expect(Registry.entries(in: .general, for: model).contains { $0.id == entry.id } == showsModules)
-                #expect(Registry.search(entry.title, for: model).entries.contains { $0.id == entry.id } == showsModules)
-            }
+            #expect(Registry.entries(in: .general, for: model).contains { $0.id == meetings.id } == showsModules)
+            #expect(Registry.search(meetings.title, for: model).entries.contains { $0.id == meetings.id } == showsModules)
         }
     }
 

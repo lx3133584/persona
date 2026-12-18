@@ -18,13 +18,10 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.environ.get("PERSONA_DEMO_OUTPUT", os.path.join(HERE, "..", "..", "apple", "Persona", "Resources", "Demo.json"))
 
-# The bundled demo has no strength pages, so its Health Items catalog omits strength.
-os.environ.update(MOCK_TASKS="1", MOCK_RICH="1", MOCK_HEALTH_STRENGTH="off")
+os.environ.update(MOCK_TASKS="1", MOCK_RICH="1", MOCK_HEALTH_EMPTY="1")
 sys.path.insert(0, HERE)
 import mock_hub as m  # noqa: E402
 import mail_mock  # noqa: E402  the mail domain mock_hub loaded (scripts/mock/mock_domains.py)
-import health_intake_ui  # noqa: E402
-import health_intake_mock  # noqa: E402
 
 ISO = re.compile(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z$")
 DAY = re.compile(r"^\d{4}-\d\d-\d\d$")
@@ -189,15 +186,11 @@ MINI["engines"] = [{"id": "herdr", "name": "herdr", "available": False},
                    {"id": "herdr-both", "name": "herdr + Herdr App", "available": False},
                    {"id": "orca", "name": "Orca", "available": True}]
 
-health_items = health_intake_mock.health_items_state()
-health_intake = health_intake_mock.health_intake_snapshot()
-health_intake["items"] = list(health_items["items"])
-
 data = {
     "machines": machines,
     "sessions": sessions + m.ASSISTANT,
-    "items": m.ITEMS,
-    "full": m.FULL,
+    "items": {k: v for k, v in m.ITEMS.items() if not k.startswith("hlth")},
+    "full": {k: v for k, v in m.FULL.items() if not k.startswith("hlth")},
     "interactions": m.INTERACTIONS,
     "assistant": {"machine_id": "server", "launcher": "claude", "cwd": "/home/me/.persona/assistant", "timezone": "Asia/Shanghai",
                   "notes_effective": "", "conversations": m.ASSISTANT, "main": m.ASK1},
@@ -205,14 +198,6 @@ data = {
     "todos": m.sorted_todos(),
     "runs": m.RUNS,
     "memory": m.MEMORY,
-    "health_items": health_items,
-    "health_intake": health_intake,
-    "health_intake_ui": {f"{locale}.{version}.{page}": health_intake_ui.answer({
-        "context": {"locale": locale, "ui_version": version},
-        "state": json.dumps({"kind": kind, "edit": edit})})
-        for locale in ("en", "zh-Hans") for version in (4, 10)
-        for page, kind, edit in (("water", "water", False), ("protein", "protein", False),
-                                 ("water-settings", "water", True), ("protein-settings", "protein", True))},
     "inbox": m.INBOX,
     "mail_accounts": mail_mock.MAIL_ACCOUNTS,
     "mail": MAIL,

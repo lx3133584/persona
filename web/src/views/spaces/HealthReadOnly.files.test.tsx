@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-// End-to-end read-only file boundary for Health archive views across browser-off, hub-off, and core-only modes,
+// End-to-end read-only file boundary for Health archive views when opening a stored conversation,
 // plus default non-readOnly Core editing compatibility and Markdown cache isolation.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -9,15 +9,12 @@ import { setToken } from "../../lib/api";
 import { healthReadOnly } from "../../lib/health-archive";
 import { clearPanelHistory, closePanel, getPanel, type Panel } from "../../lib/panel";
 import { getState, reset } from "../../lib/store";
-import { registerModule, resetModulesForTest } from "../../core/module-host";
-import { setModuleSwitchedOff } from "../../core/module-switch";
 import { Markdown } from "../../ui/Markdown";
 import { forgetMarkdown } from "../../ui/markdown-cache";
 import { SidePanel } from "../shell/overlays/SidePanel";
 import { ReadOnlyChatView } from "../chat/ReadOnlyChatView";
 import { resetStalePullsForTests } from "../chat/useTranscript";
 import { FileView } from "../session/files/FileView";
-import { HealthReadOnlyData } from "./HealthReadOnlyData";
 
 const typed = vi.hoisted(() => ({ value: null as string | null }));
 // CodeMirror requires layout APIs absent in jsdom; a plain textarea exposes the same edit/save callback path.
@@ -62,10 +59,9 @@ vi.hoisted(() => {
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// An ordinary writable document inside the user's home documents directory, referenced by a saved report.
+// An ordinary writable document inside the user's home documents directory, referenced by a stored conversation.
 const memoryPath = "/home/me/Documents/Health/sleep-diary.md";
 const followUpPath = "/home/me/Documents/Health/follow-up.md";
-const summaryPath = "/home/me/.persona/health/reports/annual.md";
 const reportLinkMarkdown = `See [Sleep memory](${memoryPath}) for details.`;
 
 type RecordedCall = { path: string; method: string; body?: Record<string, unknown> };
@@ -96,23 +92,6 @@ function installFetchStub() {
       const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : undefined;
       calls.push({ path: url.pathname, method, body });
 
-      if (url.pathname.endsWith("/health/reports")) {
-        return Response.json({
-          reports: [
-            {
-              name: "annual",
-              title: "Annual checkup",
-              path: "/home/me/.persona/health/reports/annual.pdf",
-              record_path: summaryPath,
-              size: 1200,
-              modified_at: "2026-11-20T08:00:00Z",
-            },
-          ],
-        });
-      }
-      if (url.pathname.endsWith("/assistant/memory")) {
-        return Response.json({ files: [] });
-      }
       if (url.pathname.endsWith("/items")) {
         return Response.json({
           items: [
@@ -136,7 +115,6 @@ function installFetchStub() {
       }
       if (url.pathname.endsWith("/file")) {
         const path = url.searchParams.get("path");
-        if (path === summaryPath) return Response.json({ text: reportLinkMarkdown });
         if (path === followUpPath) {
           return Response.json({
             path: followUpPath,
@@ -178,7 +156,6 @@ const copyPathButton = () => document.querySelector<HTMLButtonElement>(`button[a
 
 beforeEach(() => {
   reset();
-  resetModulesForTest();
   resetStalePullsForTests();
   forgetMarkdown();
   clearPanelHistory();
@@ -200,84 +177,11 @@ afterEach(() => {
   resetStalePullsForTests();
   setToken("");
   reset();
-  resetModulesForTest();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
 });
 
 describe("Health read-only file panel boundary", () => {
-  it.each(["browser-off", "hub-off", "core-only"] as const)(
-    "%s: report file links stay readable and downloadable without exposing Edit, Show in Files, or files/write",
-    async (mode) => {
-      Object.assign(getState(), {
-        features: ["modules", "file_write", ...(mode === "browser-off" ? ["module.health"] : [])],
-        loaded: true,
-        conn: "online",
-      });
-      if (mode !== "core-only") {
-        registerModule({
-          id: "health",
-          title: () => "Health",
-          description: () => "Health",
-          feature: "module.health",
-          load: async () => ({}),
-        });
-      }
-      if (mode === "browser-off") setModuleSwitchedOff("health", true);
-      expect(healthReadOnly("health")).toBe(true);
-
-      await act(async () =>
-        root.render(
-          <>
-            <HealthReadOnlyData mid="mac" />
-            <SidePanel />
-          </>,
-        ),
-      );
-
-      // Open the saved report and confirm both summary prose and inline report link remain readable.
-      await settle(() => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Annual checkup")));
-      await act(async () => [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("Annual checkup"))!.click());
-      await settle(() => [...document.querySelectorAll("a")].find((a) => a.textContent === "Sleep memory"));
-      expect([...document.querySelectorAll("a")].some((a) => a.textContent?.includes(t("spaces.report_open")))).toBe(true);
-
-      // Click the machine-file link inside the report, then close the report modal as a real user must.
-      await act(async () => [...document.querySelectorAll("a")].find((a) => a.textContent === "Sleep memory")!.click());
-      await act(async () => [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("spaces.close"))!.click());
-
-      expect(getPanel()).toMatchObject({ kind: "file", mid: "mac", path: memoryPath, readOnly: true });
-      await settle(() => document.querySelector('[data-testid="file-markdown"]')?.textContent?.includes("Old memory."));
-
-      // Linked file is readable and downloadable, with no Edit button and no indirect Show-in-Files write escape.
-      expect(editButton()).toBeNull();
-      expect(showInFilesButton()).toBeNull();
-      expect(downloadButton()).not.toBeNull();
-      expect(downloadButton()!.disabled).toBe(false);
-      expect(copyPathButton()).not.toBeNull();
-
-      // Switching to Source view still exposes no Edit or Show in Files controls.
-      const sourceBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("session-files-fileview.mode_source"));
-      expect(sourceBtn).toBeTruthy();
-      await act(async () => sourceBtn!.click());
-      await settle(() => document.querySelector('[data-testid="file-code"]'));
-      expect(editButton()).toBeNull();
-      expect(showInFilesButton()).toBeNull();
-
-      // Following a nested relative link inside the read-only file viewer stays read-only too.
-      const previewBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("session-files-fileview.mode_preview"));
-      await act(async () => previewBtn!.click());
-      await settle(() => [...document.querySelectorAll<HTMLAnchorElement>('[data-testid="file-markdown"] a')].find((a) => a.textContent === "Follow-up"));
-      await act(async () => [...document.querySelectorAll<HTMLAnchorElement>('[data-testid="file-markdown"] a')].find((a) => a.textContent === "Follow-up")!.click());
-      await settle(() => document.querySelector('[data-testid="file-markdown"]')?.textContent?.includes("Follow-up notes."));
-      expect(editButton()).toBeNull();
-      expect(showInFilesButton()).toBeNull();
-      expect(downloadButton()).not.toBeNull();
-
-      expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
-      expect(calls.some((c) => c.path.endsWith("/files/write"))).toBe(false);
-    },
-  );
-
   it("opens read-only file panels from stored Health transcript links and attached file cards", async () => {
     Object.assign(getState(), { features: ["modules", "file_write"], loaded: true, conn: "online" });
     expect(healthReadOnly("health")).toBe(true);
@@ -300,6 +204,27 @@ describe("Health read-only file panel boundary", () => {
     expect(showInFilesButton()).toBeNull();
     expect(downloadButton()).not.toBeNull();
 
+    expect(downloadButton()!.disabled).toBe(false);
+    expect(copyPathButton()).not.toBeNull();
+
+    // Switching to Source view still exposes no Edit or Show in Files controls.
+    const sourceBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("session-files-fileview.mode_source"));
+    expect(sourceBtn).toBeTruthy();
+    await act(async () => sourceBtn!.click());
+    await settle(() => document.querySelector('[data-testid="file-code"]'));
+    expect(editButton()).toBeNull();
+    expect(showInFilesButton()).toBeNull();
+
+    // Following a nested relative link inside the read-only file viewer stays read-only too.
+    const previewBtn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("session-files-fileview.mode_preview"));
+    await act(async () => previewBtn!.click());
+    await settle(() => [...document.querySelectorAll<HTMLAnchorElement>('[data-testid="file-markdown"] a')].find((a) => a.textContent === "Follow-up"));
+    await act(async () => [...document.querySelectorAll<HTMLAnchorElement>('[data-testid="file-markdown"] a')].find((a) => a.textContent === "Follow-up")!.click());
+    await settle(() => document.querySelector('[data-testid="file-markdown"]')?.textContent?.includes("Follow-up notes."));
+    expect(editButton()).toBeNull();
+    expect(showInFilesButton()).toBeNull();
+    expect(downloadButton()).not.toBeNull();
+
     // User attached file card also opens a read-only file panel.
     const fileCard = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("follow-up.md"));
     expect(fileCard).toBeTruthy();
@@ -313,7 +238,7 @@ describe("Health read-only file panel boundary", () => {
   });
 
   it("preserves default non-readOnly Core editing and isolates Markdown cache entries between writable and read-only views", async () => {
-    Object.assign(getState(), { features: ["modules", "file_write", "module.health"], loaded: true, conn: "online" });
+    Object.assign(getState(), { features: ["modules", "file_write"], loaded: true, conn: "online" });
 
     // 1. Default Markdown (writable) renders first and populates markdown-cache.
     await act(async () =>

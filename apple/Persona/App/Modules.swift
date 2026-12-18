@@ -89,20 +89,6 @@ struct ModuleViews: View {
     }
 }
 
-#if DEBUG
-/// The DEBUG sample sheets of the modules compiled into this build, for screenshots (`-showHealthTrends`). The one place
-/// the core names a module's DEBUG modifier; a build without the module has none.
-struct ModuleDebugSamples: ViewModifier {
-    func body(content: Content) -> some View {
-        #if PERSONA_MODULE_HEALTH && os(iOS)
-        content.healthTrendsSample()
-        #else
-        content
-        #endif
-    }
-}
-#endif
-
 /// A composer action of an active module (`ModuleSlot.composerActions`).
 typealias ModuleComposerAction = ComposerAction<PersonaHostApp>
 
@@ -115,9 +101,6 @@ enum Modules {
         // condition; apple/modules-core-only.yml (PERSONA_CORE_ONLY=YES) leaves every one of them out.
         #if PERSONA_MODULE_SCREEN_SHARE
         list.append(ScreenShareModule())
-        #endif
-        #if PERSONA_MODULE_HEALTH
-        list.append(HealthModule())
         #endif
         #if PERSONA_MODULE_VOICE
         list.append(VoiceModule())

@@ -35,7 +35,7 @@ BASELINE = Path(__file__).resolve().with_name("apple_module_refs_baseline.json")
 # (#13843), the one list of what is core and what is a module. A module joins here once its references from the core
 # are worth counting; the other classified modules (about 700 references today) would only make every move churn the
 # baseline.
-GUARDED = ("screen-share", "health", "voice")
+GUARDED = ("screen-share", "voice")
 _DIRS = module_classification.apple_module_dirs()
 _, _RULES = module_classification.parse((ROOT / "schema/module-classification.txt").read_text(encoding="utf-8"))
 _APPLE_OWNERS = {r.pattern.removesuffix("/..."): r.target for r in _RULES if r.kind == "apple" and "*" not in r.pattern}

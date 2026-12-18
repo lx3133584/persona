@@ -669,7 +669,6 @@ func dropReplacedPhoneToolsLocked(registrations map[string]db.PhoneToolRegistrat
 // phoneToolList is the phones' tools, one of each name (the longest description wins): what the manager lists
 // first for every conversation and agent (app.call phone, fleet_link.go).
 func (h *Hub) phoneToolList() []proto.Tool {
-	hints := h.phoneDeviceHints()
 	h.mu.Lock()
 	ids := make([]string, 0, len(h.phoneTools))
 	for id := range h.phoneTools {
@@ -680,9 +679,8 @@ func (h *Hub) phoneToolList() []proto.Tool {
 	byName := map[string]int{}
 	for _, id := range ids {
 		reg := h.phoneTools[id]
-		isIPad := h.isRegIPadLocked(reg, hints)
 		for _, tool := range reg.Tools {
-			if isIPad && isPhoneHealthTool(tool.Name) {
+			if isPhoneHealthTool(tool.Name) {
 				continue
 			}
 			if i, ok := byName[tool.Name]; ok {
@@ -747,6 +745,9 @@ func phoneToolAutonomousEligible(name string, args json.RawMessage) bool {
 }
 
 func (h *Hub) callPhoneWithWaitAutonomous(ctx context.Context, name string, args json.RawMessage, report func(proto.MCPWaitKind), autonomous bool) proto.ToolResult {
+	if isPhoneHealthTool(name) {
+		return proto.TextResult("unknown tool "+name, true)
+	}
 	if result, handled := h.phoneWriteTool(ctx, name, args); handled {
 		return result
 	}
@@ -768,15 +769,13 @@ func (h *Hub) callPhoneWithWaitAutonomous(ctx context.Context, name string, args
 		}
 	}
 	// Which device takes it (docs/apple/phone-tools.md "Which device takes a call"): the primary device the owner chose
-	// while it offers the tool, else the automatic order (phone_primary.go). Health and workout tools skip iPadOS and
-	// prefer iOS (phone_health_route.go).
-	hints := h.phoneDeviceHints()
-	primary, primaryName, offers := h.primaryPhoneForWithHints(name, hints)
+	// while it offers the tool, else the automatic order (phone_primary.go).
+	primary, primaryName, offers := h.primaryPhoneFor(name)
 	wakeFor := ""
 	if offers {
 		wakeFor = primary
 	}
-	c := h.phoneClientPreferringWithHints(name, wakeFor, hints)
+	c := h.phoneClientPreferring(name, wakeFor)
 	attemptedWake := false
 	if c == nil || (offers && c.device != primary) { // nobody connected takes it, or the primary device is not connected
 		switch {
@@ -784,11 +783,6 @@ func (h *Hub) callPhoneWithWaitAutonomous(ctx context.Context, name string, args
 			return h.enqueuePhoneWrite(ctx, name, args)
 		case phoneOnScreenTools[name]: // never woken for (#4192); a connected device stands in
 			if c == nil {
-				if isPhoneHealthTool(name) {
-					if ipadName, onlyIPad := h.onlyIPadConnectedForHealth(); onlyIPad {
-						return proto.TextResult(prompts.RenderPhoneHealthNoIOSDevice(prompts.PhoneHealthNoIOSDevice{Device: ipadName, Tool: name}), true)
-					}
-				}
 				return proto.TextResult(phoneNotOnScreen, true)
 			}
 		default:
@@ -813,11 +807,6 @@ func (h *Hub) callPhoneWithWaitAutonomous(ctx context.Context, name string, args
 				// A phone is connected and answers its other tools, but its app does not offer this one: the data source
 				// is off or not allowed there. "Not connected" sent the user to open an app that was already open.
 				return proto.TextResult(prompts.RenderPhoneToolNotOffered(prompts.PhoneToolNotOffered{Device: device, Tool: name}), true)
-			}
-			if isPhoneHealthTool(name) {
-				if ipadName, onlyIPad := h.onlyIPadConnectedForHealth(); onlyIPad {
-					return proto.TextResult(prompts.RenderPhoneHealthNoIOSDevice(prompts.PhoneHealthNoIOSDevice{Device: ipadName, Tool: name}), true)
-				}
 			}
 		}
 		return proto.TextResult(phoneNotConnected, true)
@@ -851,7 +840,6 @@ func (h *Hub) callPhoneWithWaitAutonomous(ctx context.Context, name string, args
 	}
 	select {
 	case r := <-ch:
-		r = annotateHealthSnapshot(name, r)
 		if !r.IsError && (name == "phone_calendar_create_event" || name == "phone_reminders_create") {
 			// A completed quick-result write came from this selected connection. Queued receipts returned above have
 			// no executing device, and older clients leave whichever identity fields they do not supply absent.
@@ -896,7 +884,6 @@ var phoneConfirmedTools = map[string]bool{
 	"phone_reminders_complete":    true,
 	"phone_reminders_update":      true,
 	"phone_reminders_delete":      true,
-	"phone_health_write_sample":   true,
 	"phone_alarm_create":          true, // #2278
 	"phone_timer_start":           true,
 	"phone_alarm_cancel":          true,
@@ -917,26 +904,22 @@ var phoneConfirmedTools = map[string]bool{
 var phoneOnScreenTools = map[string]bool{
 	"phone_clipboard_get": true,
 	"phone_clipboard_set": true,
-	// The system's Health permission screen shows only over the app on screen (#13740).
-	"phone_health_request_access": true,
 }
 
 // phoneNotOnScreen is the answer to a phoneOnScreenTools call no connected phone can take.
 const phoneNotOnScreen = "Persona is not open on the user's phone, and the phone lets only the app on screen use the " +
-	"clipboard or ask for Health access: ask the user to open Persona, then retry."
+	"clipboard: ask the user to open Persona, then retry."
 
 // phoneNotConnected is a phone call's answer when no phone is connected and none woke up in the background.
 const phoneNotConnected = "The user's iPhone is not connected and did not wake up in the background: ask them to open the Persona app, then retry."
 
 // connectedPhoneWithout is the connected phone a call would pick were it not for the tool (real devices before
-// simulators, skipping iPadOS and preferring iOS for Health/workout tools, then the one active last): its name ("" when
+// simulators, then the one active last): its name ("" when
 // it gave none), and whether it is connected without tool.
 func (h *Hub) connectedPhoneWithout(tool string) (string, bool) {
-	hints := h.phoneDeviceHints()
-	health := isPhoneHealthTool(tool)
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	c := h.phoneClientMatchingLocked("", "", hints, health, health)
+	c := h.phoneClientLocked("", "")
 	if c == nil || c.phoneToolNames[tool] {
 		return "", false
 	}
@@ -971,18 +954,13 @@ func (h *Hub) requestPhoneWake(name string) bool {
 	if !h.push.ready() {
 		return false
 	}
-	hints := h.phoneDeviceHints()
-	health := isPhoneHealthTool(name)
 	h.mu.Lock()
-	primary, offers := h.primaryPhoneLocked(name, hints)
+	primary, offers := h.primaryPhoneLocked(name)
 	connected := h.connectedPhoneIDsLocked()
 	var candidates []db.PhoneToolRegistration
 	for _, r := range h.phoneTools {
 		if r.Platform != "" && r.Platform != "ios" {
 			continue
-		}
-		if health && h.isRegIPadLocked(r, hints) {
-			continue // never wake an iPadOS device for Health/workout tools
 		}
 		if connected[r.DeviceID] || (r.CredentialID != "" && connected[r.CredentialID]) {
 			continue // already connected without the tool: a wake changes nothing, and the call would wait 20 s for it
@@ -998,12 +976,6 @@ func (h *Hub) requestPhoneWake(name string) bool {
 		}
 	}
 	sort.Slice(candidates, func(i, j int) bool {
-		if health {
-			iosI, iosJ := h.isRegIOSPhoneLocked(candidates[i], hints), h.isRegIOSPhoneLocked(candidates[j], hints)
-			if iosI != iosJ {
-				return iosI
-			}
-		}
 		if candidates[i].UpdatedAt.Equal(candidates[j].UpdatedAt) {
 			return candidates[i].DeviceID < candidates[j].DeviceID
 		}

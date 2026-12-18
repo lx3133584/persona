@@ -288,6 +288,6 @@ func (s *Service) userTZ() string { return s.settings(context.Background()).Time
 
 // toolsNow are the assistant's tools (a connector's may not shadow one).
 func (s *Service) toolsNow() []proto.Tool {
-	tools := append(s.Tools(context.Background()), toolsNamed(healthToolNames)...)
+	tools := s.Tools(context.Background())
 	return append(tools, toolsNamed([]string{exttools.DiscoverTool})...)
 }

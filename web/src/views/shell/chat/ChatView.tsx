@@ -499,13 +499,12 @@ function remember(set: Set<string>, value: string) {
 }
 
 /** "Start a new session" (#2137, #5314): the node copies the conversation up to this reply's turn into a new one, which opens here. */
-async function forkAt(mid: string, sid: string, itemId: string, assistant: boolean, space?: string, manager?: string) {
+async function forkAt(mid: string, sid: string, itemId: string, assistant: boolean, manager?: string) {
   try {
     const r = await api<{ session_id: string }>(`${sessionPath(mid, sid)}/fork`, { method: "POST", json: { at_item_id: itemId } });
     await refresh();
-    // a health conversation's branch runs in the health space too (docs/assistant/health.md)
     // a Persona conversation's branch is on its computer and its manager's (lib/conversation-page.ts)
-    navigate(!assistant ? { name: "session", mid, sid: r.session_id } : space === "health" ? `/health/${encodeURIComponent(r.session_id)}` : conversationPage(r.session_id, mid, manager));
+    navigate(!assistant ? { name: "session", mid, sid: r.session_id } : conversationPage(r.session_id, mid, manager));
     toast(t("chat-chatview.forked"), "ok");
   } catch (e) {
     toast(t("chat-chatview.fork_failed", { error: errorText(e) }), "error");
@@ -637,13 +636,13 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   onFirstItemsRead?: () => void;
   refreshError?: string;
   onRefresh?: () => void;
-  /** The page's own buttons at the header's end, before the permission mode and ⋯ (Health's New and its past conversations, #4329). */
+  /** The page's own buttons at the header's end, before the permission mode and ⋯. */
   headerActions?: HeaderContribution;
   /** A message to open the chat at (`?at=`, a search hit's, #6283): landed on once it is in, paging back for it. */
   landAt?: string;
   /** Locates a drill-down's source as more of this transcript is read. */
   findSource?: (items: readonly Item[]) => string | undefined;
-  /** What an idle Persona chat's box asks, in place of the main chat's: a space's own (Health's, docs/assistant/health.md).
+  /** What an idle Persona chat's box asks, in place of the main chat's: a space's own.
    *  The box's other states (offline, queued, unavailable…) say theirs as before. */
   placeholder?: string;
 }) {
@@ -1175,7 +1174,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // a leader conversation is its direction, as its sidebar row says, not the hub's "MMDD | kind | prompt" title
   const directionName = useDirectionName(sid);
   const title = isMain ? mainTitle : notFound ? t("chat-chatview.not_found_title") : named ? (directionName ?? (assistant ? conversationTitle(named) : sessionTitle(named))) : assistant ? t("chat-chatview.new_chat") : t("chat-chatview.session");
-  const canFork = Boolean(session?.can_fork);
+  const canFork = Boolean(session?.can_fork && session.space !== "health");
   const composerBox = useRef<HTMLDivElement>(null);
   // "Rewind to here" and in-place bubble editing (#2436, #18238, #22457): capability-driven across Agent and Assistant chats.
   // Live block code changes on every turn without re-rendering every message's actions; localized lazily off the first screen.
@@ -1335,7 +1334,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       pick: picker,
       speaker: assistant ? persona.name : "Agent",
       images: () => items.current.filter((i) => i.kind === "image"),
-      fork: canFork ? (itemId: string) => void forkAt(mid, sid, itemId, Boolean(assistant), session?.space, session?.manager) : undefined,
+      fork: canFork ? (itemId: string) => void forkAt(mid, sid, itemId, Boolean(assistant), session?.manager) : undefined,
       assistant: Boolean(assistant),
       // Rewind identifies a prompt by target_item_id (or counting from the live end). A detached window cannot supply that.
       rewind: canRewind && !detached && !viewingHistory ? {
@@ -5652,7 +5651,6 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               placeholder={composerPlaceholder}
               machineId={mid}
               agent={session?.agent}
-              uploadDest={session?.space === "health" ? "health" : undefined}
               working={foregroundWorking}
               needsYou={state === "needs_you" && deliveryMode === "queue"}
               deliveryMode={deliveryMode}

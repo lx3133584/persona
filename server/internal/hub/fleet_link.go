@@ -1356,8 +1356,6 @@ func (h *Hub) deliverPushFrom(from string, n assistantwire.Notification) (out *p
 		if held := h.notifyDecideFor(from, n.ID, n.DeviceID, n.Subtitle, n.SessionID, n.Title, n.Body, *n.Todo, n.RelatedKey); held != "" {
 			out = &pushOutcome{held: held}
 		}
-	case assistantwire.NotifyHealthWater:
-		return h.notifyHealthWater(from, n)
 	default:
 		return nil, fmt.Errorf("unknown notification kind %q", n.Kind)
 	}

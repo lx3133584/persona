@@ -46,7 +46,6 @@ import { holdArrangeDown, preloadHoldArrange } from "./hold-arrange-trigger";
 import { ConversationTagFilterBar } from "./ConversationTagFilterBar";
 import { tagFilterEntries } from "../../lib/conversation-tag-filters";
 import { saveConversationTagFilters } from "../../lib/conversation-tag-filters-save";
-import { HealthArchiveLink } from "../spaces/HealthArchiveLink";
 
 const NONE: Session[] = [];
 // A row's line under its title: the matching words of a search, or else its last message.
@@ -322,8 +321,6 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
             />
             {query && <IconButton icon="x" label={t("assistant-history.clear_search")} size={22} iconSize={12} onClick={() => setQuery("")} />}
           </label>
-
-          <HealthArchiveLink />
 
           {(sources.length > 0 || filter !== "all" || showTopicsFilter || archivedCount > 0 || archivedView) && (
             <div className="-mt-2 mb-5 flex flex-wrap items-center gap-1.5">

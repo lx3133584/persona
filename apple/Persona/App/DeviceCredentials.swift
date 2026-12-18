@@ -364,7 +364,7 @@ struct DevicesView: View {
                     .disabled(savingPhone)
                     .accessibilityIdentifier("devices.phonePrimary")
                 } footer: {
-                    Text("When Persona needs your phone (your location, Health, reminders), it asks this device first. If it can't be reached, another of your devices answers and Persona says which. Automatic uses the device you used most recently.")
+                    Text("When Persona needs your phone (your location, reminders), it asks this device first. If it can't be reached, another of your devices answers and Persona says which. Automatic uses the device you used most recently.")
                 }
             }
             if !revoked.isEmpty {

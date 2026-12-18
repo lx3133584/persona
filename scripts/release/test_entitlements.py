@@ -176,11 +176,10 @@ class SiriCalls(MacApp):
 
 
 class OptInsInAReleaseIPA(unittest.TestCase):
-    """The exported-IPA path checks every entitlement its Release target asks for, not only HealthKit and Siri (#9526)."""
+    """The exported-IPA path checks every entitlement its Release target asks for, including Siri (#9526)."""
     CASES = {
         'CarPlay voice': 'com.apple.developer.carplay-voice-based-conversation',
         'HomeKit': 'com.apple.developer.homekit',
-        'HealthKit background delivery': ents.HEALTH_BACKGROUND,
     }
 
     def check(self, key, with_opt_in):

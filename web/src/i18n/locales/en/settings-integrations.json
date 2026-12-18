@@ -242,8 +242,6 @@
   "module_execution_pools_desc": "Group computers and shared gateways into reusable pools for flexible task placement.",
   "module_github_title": "GitHub",
   "module_github_desc": "Sync repositories, pull requests, and check updates into your Inbox.",
-  "module_health_title": "Health Tracking",
-  "module_health_desc": "Track water intake, nutrition, and workouts with gentle daily reminders.",
   "module_imessage_title": "Messages (iMessage)",
   "module_imessage_desc": "Read and sync Messages through a connected Mac to organize important conversations.",
   "module_knowledge_history_title": "Knowledge History Import",

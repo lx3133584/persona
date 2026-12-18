@@ -55,7 +55,7 @@ describe("ids starting with '-' are HTTP only (#15017)", () => {
   it("knows a manager's id by its leading '-'", () => {
     expect(httpOnlyUI("-pages")).toBe(true);
     expect(httpOnlyUI("-subscriptions")).toBe(true);
-    expect(httpOnlyUI("-health-intake")).toBe(true);
+    expect(httpOnlyUI("-example")).toBe(true);
     expect(httpOnlyUI("example-pages")).toBe(false);
     expect(httpOnlyUI("pages")).toBe(false);
   });

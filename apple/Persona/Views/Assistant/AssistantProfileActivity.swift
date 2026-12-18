@@ -176,7 +176,7 @@ struct AssistantProfileTrust: View {
                 VStack(alignment: .leading, spacing: Theme.Space.s) {
                     Text("Agents on your computers: see status, read chats, send messages, start new ones")
                     Text("Lark: messages, calendar, docs, meeting notes, tasks, mail")
-                    Text("iPhone: contacts, calendar, reminders, location, health, photos")
+                    Text("iPhone: contacts, calendar, reminders, location, photos")
                     Text("All the mail accounts you've added")
                     Text("Anything that acts on your behalf, like sending Lark messages, sending email, or creating events, asks you on your phone first.")
                 }

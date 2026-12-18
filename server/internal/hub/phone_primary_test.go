@@ -222,11 +222,11 @@ func TestPhoneCallsGoToAConnectedPrimaryDevice(t *testing.T) {
 
 func TestPhoneCallsWakeAnOfflinePrimaryDevice(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h, _, sink := primaryPhoneHub(t, "phone_health_summary")
-		ipad := connectPhone(t, h, "ipad", "Test iPad", "ios", "phone_health_summary")
+		h, _, sink := primaryPhoneHub(t, "phone_calendar_events")
+		ipad := connectPhone(t, h, "ipad", "Test iPad", "ios", "phone_calendar_events")
 		choosePrimary(h, "dev_iphone", "Test iPhone")
 		start := time.Now()
-		done := callPhoneAsync(h, "phone_health_summary", `{}`)
+		done := callPhoneAsync(h, "phone_calendar_events", `{}`)
 		synctest.Wait() // the wake push is out, and the call waits for the iPhone's app
 		if got := sink.count("iphone", "background", ""); got != 1 {
 			t.Fatalf("pushes to the iPhone = %d, want 1 wake", got)
@@ -235,8 +235,8 @@ func TestPhoneCallsWakeAnOfflinePrimaryDevice(t *testing.T) {
 			t.Fatalf("the connected iPad was pushed %d times", got)
 		}
 		noCallTo(t, ipad) // a connected iPad does not end the wait for the primary device
-		iphone := connectPhone(t, h, "iphone", "Test iPhone", "ios", "phone_health_summary")
-		answerPhoneCall(t, h, iphone, "phone_health_summary", `{"days":[]}`)
+		iphone := connectPhone(t, h, "iphone", "Test iPhone", "ios", "phone_calendar_events")
+		answerPhoneCall(t, h, iphone, "phone_calendar_events", `{"days":[]}`)
 		got := <-done
 		if got.IsError || textOf(got) != `{"days":[]}` {
 			t.Fatalf("result = %+v, want the woken iPhone's answer untouched", got)
@@ -432,17 +432,17 @@ func TestOnScreenToolsWithNothingConnectedAnswerAtOnce(t *testing.T) {
 func TestPrimaryDeviceOffersWhatItOffersNow(t *testing.T) {
 	t.Run("connected", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			h, _, sink := primaryPhoneHub(t, "phone_health_summary")
+			h, _, sink := primaryPhoneHub(t, "phone_calendar_events")
 			connectPhone(t, h, "iphone", "Test iPhone", "ios") // Health turned off: the app offers nothing now
-			ipad := connectPhone(t, h, "ipad", "Test iPad", "ios", "phone_health_summary")
+			ipad := connectPhone(t, h, "ipad", "Test iPad", "ios", "phone_calendar_events")
 			h.mu.Lock() // the registration still lists the tool, as when its write is late or failed
 			h.phoneTools["iphone"] = db.PhoneToolRegistration{DeviceID: "iphone", Platform: "ios", CredentialID: "dev_iphone",
-				Tools: phoneToolsNamed("phone_health_summary"), UpdatedAt: time.Now()}
+				Tools: phoneToolsNamed("phone_calendar_events"), UpdatedAt: time.Now()}
 			h.mu.Unlock()
 			choosePrimary(h, "dev_iphone", "Test iPhone")
 			start := time.Now()
-			done := callPhoneAsync(h, "phone_health_summary", `{}`)
-			answerPhoneCall(t, h, ipad, "phone_health_summary", `{"days":[]}`)
+			done := callPhoneAsync(h, "phone_calendar_events", `{}`)
+			answerPhoneCall(t, h, ipad, "phone_calendar_events", `{"days":[]}`)
 			got := <-done
 			if time.Since(start) != 0 {
 				t.Fatalf("waited %v for a connected primary device that does not offer the tool", time.Since(start))
@@ -459,18 +459,18 @@ func TestPrimaryDeviceOffersWhatItOffersNow(t *testing.T) {
 	})
 	t.Run("away", func(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
-			h, _, sink := primaryPhoneHub(t, "phone_health_summary")
-			ipad := connectPhone(t, h, "ipad", "Test iPad", "ios", "phone_health_summary")
+			h, _, sink := primaryPhoneHub(t, "phone_calendar_events")
+			ipad := connectPhone(t, h, "ipad", "Test iPad", "ios", "phone_calendar_events")
 			h.mu.Lock() // an older app's registration under the credential, and the newer one without the tool
 			h.phoneTools["dev_iphone"] = db.PhoneToolRegistration{DeviceID: "dev_iphone", CredentialID: "dev_iphone",
-				Tools: phoneToolsNamed("phone_health_summary"), UpdatedAt: time.Now().Add(-time.Hour)}
+				Tools: phoneToolsNamed("phone_calendar_events"), UpdatedAt: time.Now().Add(-time.Hour)}
 			h.phoneTools["iphone"] = db.PhoneToolRegistration{DeviceID: "iphone", Platform: "ios", CredentialID: "dev_iphone",
 				Tools: phoneToolsNamed("phone_location_current"), UpdatedAt: time.Now()}
 			h.mu.Unlock()
 			choosePrimary(h, "dev_iphone", "Test iPhone")
 			start := time.Now()
-			done := callPhoneAsync(h, "phone_health_summary", `{}`)
-			answerPhoneCall(t, h, ipad, "phone_health_summary", `{"days":[]}`)
+			done := callPhoneAsync(h, "phone_calendar_events", `{}`)
+			answerPhoneCall(t, h, ipad, "phone_calendar_events", `{"days":[]}`)
 			<-done
 			if time.Since(start) != 0 {
 				t.Fatalf("waited %v on a stale registration", time.Since(start))

@@ -92,47 +92,6 @@ import PersonaWire
         _ = try await api.mailAccounts()
     }
 
-    @Test func healthIntakeLoadsRecordsAndUndoesWithoutResurrectingARetry() async throws {
-        let before = try await api.healthIntake()
-        #expect(before.water.today == 750)
-        #expect(before.protein.today == 36)
-        let draft = HealthIntake.Draft(kind: .water)
-        let logged = try await api.recordHealthIntake(draft)
-        #expect(logged.today.water == 1000)
-        #expect(logged.entry?.amount == 250)
-        let repeated = try await api.recordHealthIntake(draft)
-        #expect(repeated.today.water == 1000)
-        #expect(repeated.entry?.id == draft.id)
-        let undone = try await api.undoHealthIntake(draft.id)
-        #expect(undone.today.water == 750)
-        #expect(try await api.undoHealthIntake(draft.id).today.water == 750)
-        let tombstone = try await api.recordHealthIntake(draft)
-        #expect(tombstone.entry?.deletedAt != nil)
-        #expect(tombstone.today.water == 750)
-        let final = try await api.healthIntake()
-        #expect(final.water.entries.count == before.water.entries.count)
-        #expect(final.days.last?.water == final.water.today)
-    }
-
-    @Test func intakeDetailsOpenBothKindsAndSettingsFromTheBundledPages() async throws {
-        for kind in [HealthIntake.Kind.water, .protein] {
-            let first = try await api.pluginUI(HealthIntakeUI.id, HealthIntakeUI.page, context: .here().forPage(),
-                                               state: HealthIntakeUI.state(kind))
-            let view = try #require(first.view)
-            #expect(view.title?.isEmpty == false)
-            #expect(!view.sections.isEmpty)
-            let settings = try await api.pluginUI(HealthIntakeUI.id, HealthIntakeUI.page, context: .here().forPage(),
-                                                  state: view.state, action: "settings")
-            let state = try JSON.decoder.decode(JSONValue.self, from: Data(#require(settings.view?.state).utf8))
-            #expect(state["kind"]?.string == kind.rawValue)
-            #expect(state["edit"]?.bool == true)
-            let action = try await api.pluginUI(HealthIntakeUI.id, HealthIntakeUI.page, context: .here().forPage(),
-                                                state: view.state, action: "log", values: ["amount": "10"])
-            #expect(action.view == view)
-            #expect(action.toast?.isEmpty == false)
-        }
-    }
-
     /// Times are moved to now: the demo never looks days old.
     /// Today's tokens are one sum wherever the demo says them (#23628), as a hub's are: the calendar's today, today's hours
     /// added up and the pace's today; the hour under way counts only as far as it has got, so the Resources curve's last

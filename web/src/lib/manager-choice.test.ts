@@ -292,7 +292,6 @@ describe("api", () => {
       await api("/machines");
       // picking it also reads its page again (lib/store.ts)
       expect(seen).toEqual(["GET /assistant null", "GET /assistant m-1", "POST /assistant/conversations m-1", "GET /machines null"]);
-      // the health space's own requests: modules/health/reports.manager.test.ts
     } finally {
       globalThis.fetch = real;
     }

@@ -8,8 +8,6 @@ struct AssistantDeps {
     var toast: (Toast) -> Void
     /// Show a conversation in the Persona tab (a task that was run now).
     var open: (SessionKey) -> Void
-    /// A successful local intake change; tests keep this side effect isolated.
-    var intakeChanged: () -> Void = {}
     var conversationIsDeleted: (SessionKey) -> Bool = { _ in false }
 
     static var live: AssistantDeps {
@@ -17,9 +15,6 @@ struct AssistantDeps {
         var deps = AssistantDeps(api: { model.api }, report: { model.show($0) }, toast: { model.toast = $0 },
                              open: { model.openAssistantConversation($0) })
         deps.conversationIsDeleted = { model.isDeletedConversation($0) }
-        #if os(iOS)
-        deps.intakeChanged = { Task { await HealthIntakeSync.shared.refresh(model: model) } }
-        #endif
         return deps
     }
 }
@@ -167,8 +162,7 @@ struct AssistantDeps {
     }
 }
 
-/// Memory: the assistant's cards, newest first, with editing and deletion. `space` "health" is the health space's own
-/// memory (Health › Health Memory, docs/assistant/health.md); nil the assistant's.
+/// Memory: the assistant's cards, newest first, with editing and deletion.
 @Observable final class AssistantMemoryModel {
     private(set) var files: [APIClient.MemoryFile] = []
     private(set) var entries: [AssistantMemoryEntry] = []

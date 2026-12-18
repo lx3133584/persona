@@ -1439,10 +1439,8 @@ export function TypeSelect({ types, value, onChange }) {
             function OpenAgentPage() { return <IconButton icon="chat" />; }'''}
         self.check(before, {path: before[path].replace('icon="chat"', 'icon="edit"')})
 
-    def test_existing_health_and_space_control_bodies_are_reachable(self):
-        for path, name in [('web/src/modules/health/Health.tsx', 'HealthChatActions'),
-                           ('web/src/modules/health/HealthWorkspace.tsx', 'HealthChatActions'),
-                           ('web/src/views/spaces/Space.tsx', 'SpaceChatActions')]:
+    def test_existing_space_control_bodies_are_reachable(self):
+        for path, name in [('web/src/views/spaces/Space.tsx', 'SpaceChatActions')]:
             with self.subTest(path=path):
                 source = (ROOT / path).read_text(encoding='utf-8')
                 at = source.index('\n', source.index(f'function {name}('))

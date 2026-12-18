@@ -678,7 +678,7 @@ final class AssistantModelPickerUITests: XCTestCase {
     }
 
     /// The composer's model button, in the box's open row: a short draft opens it, with the keyboard put away so the menu
-    /// and the sheet have room (as `AttachMenuTests.testHealthModelMenu`). The launch uses `-openDraftsFresh`, so the box
+    /// and the sheet have room. The launch uses `-openDraftsFresh`, so the box
     /// starts empty, and `dropDraftsAfterwards` takes the draft away again once the test ends.
     @MainActor private func modelButton(_ app: XCUIApplication, _ scheme: String) -> XCUIElement {
         let field = app.descendants(matching: .any)["shell-composer-field"].firstMatch

@@ -42,7 +42,7 @@ class Repository(unittest.TestCase):
         self.assertEqual([], found, "\n" + "\n".join(found))
 
     def test_the_apple_ratchet_reads_the_file(self):
-        self.assertIn("apple/Modules/Health", mc.apple_module_dirs()["health"])
+        self.assertIn("apple/Modules/Voice", mc.apple_module_dirs()["voice"])
 
 
 class Fixture(unittest.TestCase):

@@ -17,7 +17,6 @@ struct TodosSplitTests {
             hasTodos: hasTodos,
             todosSplit: todosSplit,
             hasPersonalTodos: hasPersonalTodos,
-            hasHealth: false,
             extensionPages: []
         )
     }

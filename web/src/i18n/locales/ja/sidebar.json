@@ -159,8 +159,6 @@
   "collapse": "サイドバーを折りたたむ",
   "expand": "サイドバーを展開",
   "nav_health": "ヘルスケア",
-  "nav_health_short": "健康",
-  "nav_health_hint": "健康相談、健診レポート、アシスタントが覚えている健康情報。",
   "fold_all": "すべて折りたたむ",
   "open_all": "すべて展開",
   "launching_count": "起動中{count}件",

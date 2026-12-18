@@ -621,8 +621,6 @@ struct WatchRootView: View {
                     case "complication": PetComplicationPreview()
                     case "allday-complication": AllDayComplicationPreview()
                     case "record-complication": MeetingRecordingComplicationPreview()
-                    case "intake-complication": WatchIntakePreview()
-                    case "tell-health": TellHealthPreview(api: model.api)
                     default: WatchPetView()
                     }
                 }
@@ -632,8 +630,6 @@ struct WatchRootView: View {
                     case "allday": allDay.pageRequested = true
                     case "allday-complication": openedPetPage = "allday-complication"
                     case "record-complication": openedPetPage = "record-complication"
-                    case "intake-complication": openedPetPage = "intake-complication"
-                    case "tell-health": openedPetPage = "tell-health"
                     default: break
                     }
                 }

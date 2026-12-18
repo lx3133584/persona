@@ -223,8 +223,6 @@
   "module_execution_pools_desc": "複数のコンピューターと共有ゲートウェイをプールにまとめ、作業を柔軟に振り分けます。",
   "module_github_title": "GitHub",
   "module_github_desc": "リポジトリやプルリクエスト、チェック状況を同期し、重要な更新を受信箱にまとめます。",
-  "module_health_title": "健康記録",
-  "module_health_desc": "水分補給・食事・運動を記録し、毎日のリマインダーと集計を表示します。",
   "module_imessage_title": "メッセージ（iMessage）",
   "module_imessage_desc": "接続済みの Mac 経由でメッセージを読み取り同期し、大切な会話を整理します。",
   "module_knowledge_history_title": "ナレッジ履歴インポート",

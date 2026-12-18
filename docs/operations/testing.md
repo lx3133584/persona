@@ -1228,7 +1228,7 @@ python3 scripts/ci/net-e2e.py [--checkout <dir>] [--work <dir>] [--keep] [--time
 - Machines, mail (empty/list/detail/compose/add account), Settings, phone-data permissions.
 - Watch: list, interaction details, Inbox details (AI reply), session details.
 
-Simulator limits: computer-use can't click simulators while the screen is locked; use DEBUG launch arguments to open pages directly. Push, real HealthKit data and WatchConnectivity sync need devices.
+Simulator limits: computer-use can't click simulators while the screen is locked; use DEBUG launch arguments to open pages directly. Push and WatchConnectivity sync need devices.
 
 ## iOS real core-only and full hubs
 
@@ -1782,7 +1782,7 @@ Profiles (`apple/simslim/<name>.json`, reasons in each `description`):
 | profile | Purpose | Kept beyond disabling everything |
 | --- | --- | --- |
 | `default` | UI tests, screenshots, ordinary App use | widgets (Live Activities, Dynamic Island, widgets), photos (picker/save), `com.apple.apsd` (push), `com.apple.linkd` (App Intents: Live Activity buttons, Shortcuts) |
-| `watch` | Paired iPhone + Apple Watch (both use it) | All default + connectivity (pairing/WatchConnectivity), messaging (identityservicesd), health (HealthKit/phone health tools) |
+| `watch` | Paired iPhone + Apple Watch (both use it) | All default + connectivity (pairing/WatchConnectivity), messaging (identityservicesd) |
 | `live-activity` | Real APNs Live Activities (push-to-start, `TestManualLiveActivityPush`; not yet run against real APNs) | All default + store (App Store/push/media) |
 | `stock` | No slimming: "no system prompt" assertions, keyboard-height screenshots, Siri / Spotlight / dictation, or ruling out slimming effects | Everything |
 

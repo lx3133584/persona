@@ -602,8 +602,6 @@ var Routes = []string{
 	// "Start new Agents as Orca chats" (#17650, internal/devices orca_chat_starts.go).
 	"GET /api/v1/machines/{mid}/orca-chat-starts",
 	"PUT /api/v1/machines/{mid}/orca-chat-starts",
-	"GET /api/v1/machines/{mid}/health/reports",
-	"DELETE /api/v1/machines/{mid}/health/reports/{name}",
 	"POST /api/v1/machines/{mid}/deploy",
 	// Switching an ssh computer to Persona Link (#10662, internal/devices link_switch.go); the admin page's twin is
 	// the hub's POST /api/v1/admin/machines/{mid}/link-switch, relayed to the same handler.

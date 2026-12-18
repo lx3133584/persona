@@ -7903,8 +7903,6 @@ struct Composer: View, Equatable {
         // Not listed yet: the manager the Persona page opened it for (an inbox item's).
         return model.assistantItemManagers[key].flatMap { model.managerRosters[key.group]?.offlineManager(of: $0) }
     }
-    /// A health conversation's files go to the health space's reports/ (docs/assistant/health.md「Checkup reports」), not the temp directory.
-    private var uploadDest: String? { model.session(key)?.isHealth == true ? Session.healthSpace : nil }
 
     /// /loop for Claude agents (`LoopCommand.offered`, as on the web): in the quick commands, with a line saying what
     /// a /loop draft will do.
@@ -8202,7 +8200,7 @@ struct Composer: View, Equatable {
 
     private var offersWorkspaceMentions: Bool {
         #if os(iOS)
-        return uploadDest == nil && model.session(key)?.assistant == true
+        return model.session(key)?.isHealth != true && model.session(key)?.assistant == true
         #else
         return false
         #endif
@@ -8893,7 +8891,7 @@ struct Composer: View, Equatable {
         }
         #endif
         .fileUploadPicker(isPresented: $showFiles) { urls in
-            files.start(urls, machine: key.machineRef, model: model, dest: uploadDest)
+            files.start(urls, machine: key.machineRef, model: model, dest: nil)
         }
         #if DEBUG
         .task { // `-openUploadDemo <name>[,<name>…]`: made-up files uploading (24 MB, then other sizes), for screenshots
@@ -8908,7 +8906,7 @@ struct Composer: View, Equatable {
                           (try? Data(count: megabytes[i % megabytes.count] << 20).write(to: url)) != nil else { return nil }
                     return url
                 }
-                files.start(urls, machine: key.machineRef, model: model, dest: uploadDest, owned: true)
+                files.start(urls, machine: key.machineRef, model: model, dest: nil, owned: true)
             }
         }
         #endif
@@ -9007,7 +9005,7 @@ struct Composer: View, Equatable {
     }
 
     private func addPicked(_ picks: AttachPicks) async {
-        await held.addPicked(picks, machine: key.machineRef, model: model, limits: limits, dest: uploadDest)
+        await held.addPicked(picks, machine: key.machineRef, model: model, limits: limits, dest: nil)
     }
     #endif
 
@@ -9115,7 +9113,7 @@ struct Composer: View, Equatable {
 
     private func add(_ img: UIImage) {
         MessagePhotos.add(img, to: &images, model: model, limits: limits,
-                          spill: MessagePhotos.spill(into: files, machine: key.machineRef, model: model, dest: uploadDest))
+                          spill: MessagePhotos.spill(into: files, machine: key.machineRef, model: model, dest: nil))
     }
 
     /// A scan's pages: the next message's photos while they fit, else one PDF uploaded as a picked file is (#3720).
@@ -9123,7 +9121,7 @@ struct Composer: View, Equatable {
         #if os(iOS)
         // A PDF goes as the panel's Files do: a card above the box (the app's own copy, deleted once it is there).
         DocumentScanner.deliver(pages, room: limits.roomLeft(holding: images.count), model: model, add: { add($0) }) { urls in
-            files.start(urls, machine: key.machineRef, model: model, dest: uploadDest, owned: true)
+            files.start(urls, machine: key.machineRef, model: model, dest: nil, owned: true)
         }
         #endif
     }

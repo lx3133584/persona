@@ -24,7 +24,6 @@ const modules = import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { q
 // each module's own catalog, by its id (a module added to src/modules/index.ts gets a line here: the test below fails
 // until it does)
 const moduleCatalogs: Record<string, Record<string, () => Promise<Catalog>>> = {
-  health: import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=module-health" }),
   voice: import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=module-voice" }),
   mail: import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=module-mail" }),
   office: import.meta.glob<Catalog>("./src/i18n/locales/*/_meta.json", { query: "?catalog=module-office" }),

@@ -645,7 +645,6 @@ struct ShellDestinations: ViewModifier {
             TodosView(openDetail: { (route: TodoDetailRoute) in path.wrappedValue.append(route) })
             #endif
         case .machines: MachinesView()
-        case .health: HealthPlacePage()
         case .terminal: HomeTerminalView()
         case .extensionPage(let r): ExtensionNavPage(route: r)
         case .profile: AssistantProfileView()

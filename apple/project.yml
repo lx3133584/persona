@@ -17,8 +17,6 @@ include:
     enable: ${PERSONA_CORE_ONLY}
   - path: carplay-voice-entitlements.yml
     enable: ${PERSONA_CARPLAY_VOICE}
-  - path: health-background-delivery-entitlements.yml
-    enable: ${PERSONA_HEALTH_BACKGROUND_DELIVERY}
   - path: homekit-entitlements.yml
     enable: ${PERSONA_HOMEKIT}
   # "Call Persona using Persona" through SiriKit (docs/apple/siri.md「Calling Persona」): the Intents extension,
@@ -163,8 +161,6 @@ targets:
         # is on); without it iOS shows them as active (#1572). Needs USERNOTIFICATIONS_TIMESENSITIVE on the App ID
         # (asc_signing.py).
         com.apple.developer.usernotifications.time-sensitive: true
-        com.apple.developer.healthkit: true
-        com.apple.developer.healthkit.access: []
         # The app's own group first (stays the default, where the existing items are), then the one the notification
         # service extension shares for the push key (docs/operations/push-relay.md).
         # Last, the one builds 92–103 left the Live Activity's persona in, only so the app can delete what is still
@@ -283,18 +279,12 @@ targets:
         # Home's tools are offered only in a build signed with the HomeKit capability: YES there, with the
         # com.apple.developer.homekit entitlement (docs/apple/phone-tools.md "Home"). Empty: no Home tools.
         PersonaHomeKit: $(PERSONA_HOMEKIT)
-        # Workout reports right after a workout, Persona closed or not: YES in a build signed with the HealthKit background
-        # delivery entitlement (config.json app.health_background_delivery, docs/assistant/health.md). Else when Persona opens.
-        PersonaHealthBackgroundDelivery: $(PERSONA_HEALTH_BACKGROUND_DELIVERY)
         NSCalendarsFullAccessUsageDescription: "Persona can read and add calendar events when you ask, for example to check whether you are free on Friday afternoon or to book a meeting. It also names a meeting recording after the event happening now."
         NSCalendarsWriteOnlyAccessUsageDescription: "Persona adds events to your calendar when you ask it to, for example to save a meeting it scheduled for you."
         NSRemindersFullAccessUsageDescription: "Persona can read and create reminders when you ask, for example to add “review the PR” to your Today list."
         NSLocationWhenInUseUsageDescription: "Persona shares your current location only when you ask, for example to find what time it is where you are or which office you are in."
         # Always, asked only after the owner taps Allow (#13200, docs/apple/phone-tools.md "Location when Persona isn't open").
         NSLocationAlwaysAndWhenInUseUsageDescription: "Persona reads your location only when the assistant needs it to answer you, for example when you ask “How far am I from home?” while Persona isn't open. When you move a long way, iOS may wake Persona in the background, but it doesn't record where you go."
-        NSHealthShareUsageDescription: "Persona can read health summaries when you ask, for example how many steps you walked this week or how long you slept last night. With rolling recording on, Persona also checks heart rate, HRV, steps, workouts and the moods you log, on your iPhone only, to keep the minutes around them. The Health home and widgets show Activity rings, steps and sleep."
-        # Confirmed AI samples and opt-in water/protein sync; required with the HealthKit entitlement.
-        NSHealthUpdateUsageDescription: "Persona saves individual health samples after you confirm them on your iPhone. When you turn on sync, Persona also automatically writes your water and protein records to Apple Health on this iPhone."
         NSPhotoLibraryUsageDescription: "Persona shows your recent photos under the + button so you can attach them to a message, and can look at recent photos when you ask, for example to read a screenshot you took."
         NSPhotoLibraryAddUsageDescription: "Persona saves images it produces to your library when you ask, for example a chart it generated."
         NSMicrophoneUsageDescription: "Persona records audio when you start a recording or dictate a message, for example a meeting or a spoken note. Recordings are transcribed on your iPhone and only the text is saved to the knowledge base on your hub; the audio stays on your iPhone, except while Talk is on in a meeting: what is said then goes to the voice service. A meeting you choose to transcribe on the hub sends its audio, Talk included, through your hub to the speech service it is set up with, and the hub deletes it once the meeting's minutes are written. In a voice conversation or a call to Persona you start — on the phone, in CarPlay or with Siri — your voice is streamed through your hub to the realtime speech service it is set up with, only while it lasts. On an urgent call you answer, Persona listens on your iPhone and only the text of what you say goes to your hub."
@@ -340,7 +330,6 @@ targets:
       # The hub's recording allowance in the widgets' snapshot and the recording activity's state (#15214).
       - path: Shared/Recording/PhoneRecordingAllowance.swift
       - path: Shared/Design/HomeWidgetTokens.swift
-      - path: Shared/Design/HealthIntakePalette.swift
       # The app's String Catalog and interface language (docs/apple/ios.md「Interface language」).
       - path: Shared/Localization
     entitlements:
@@ -469,8 +458,6 @@ targets:
         # Also PersonaWatch/InfoPlist.xcstrings (en identical, zh-Hans, ja).
         NSMicrophoneUsageDescription: "Persona records audio you start on Apple Watch, for example a meeting, a spoken note, or your whole day with All-Day Recording. The audio goes to your iPhone and is transcribed there; only the text is saved to the knowledge base on your hub, which can write a recap of your day from it."
         # Keep these here too: xcodegen writes the Watch Info.plist from this map, replacing the standalone file.
-        NSHealthShareUsageDescription: "Persona lets you read health summaries on Apple Watch, for example steps, workouts and sleep. With rolling recording on, Persona checks heart rate, HRV, steps, workouts and moods to keep the minutes around them; the records stay in Apple Health on your paired iPhone."
-        NSHealthUpdateUsageDescription: "Persona saves health samples you confirm on Apple Watch to Apple Health on your paired iPhone. When you turn on sync, water and protein records are written there too."
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
     settings:
@@ -509,12 +496,8 @@ targets:
       # The Record complication: the phone's word on its hub's recording module, kept in the watch App Group (#15214).
       - path: Shared/Recording/PhoneRecordingAllowance.swift
       - path: Shared/Design/WatchFaceTokens.swift
-      - path: Shared/WatchIntake.swift
-      - path: Shared/WatchIntakeConfiguration.swift
-      - path: Shared/WatchIntakeComplicationView.swift
       - path: Shared/StatusPalette.swift
       - path: Shared/Design/Palette.swift
-      - path: Shared/Design/HealthIntakePalette.swift
       - path: Shared/Localization
     entitlements:
       path: PersonaWatchWidgets/PersonaWatchWidgets.entitlements

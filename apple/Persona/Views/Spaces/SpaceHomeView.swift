@@ -1,10 +1,9 @@
 import SwiftUI
 
 // A domain space's home (#13500, docs/apple/ios.md "Domain spaces", the web's views/spaces/Space.tsx): a place of its own
-// for one part of the user's life, like Health. It says what the space is, asks something to start a conversation in it,
+// for one part of the user's life. It says what the space is, asks something to start a conversation in it,
 // lists its past conversations, what its SPACE.md says (About this space) and where things stand, and the personal
 // information it holds. Its conversations are the default manager's, in a directory of their own (`?space=<slug>`).
-// Health keeps its own page (`HealthView`).
 
 extension EnvironmentValues {
     /// What the Persona page draws under its top bar besides the bar (a space conversation's category chips, #13500):
@@ -114,7 +113,6 @@ struct SpaceHomeView: View {
 
     private func home(_ track: AssistantTrack?) -> some View {
         let name = track?.name ?? ""
-        // The field under the list, not over it, as Health's.
         return VStack(spacing: 0) {
             sections(track, list: SpaceHomeModel.merge(page.fetched, live: model.spaceConversations, slug: slug))
                 .themedPage()
@@ -137,9 +135,8 @@ struct SpaceHomeView: View {
             // The space's own first message that did not start a conversation (#19500), over the composer it holds.
             if let failed { FailedFirstMessage(message: failed, resend: resend, delete: delete) }
             if ChatComposerKind.padCard {
-                // The default manager's launcher, as Health's new conversation (`ShellModes.health`).
                 StarterComposer(disabled: disabled,
-                                shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort, health: true),
+                                shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort, usesDefaultManager: true),
                                 placeholder: placeholder, space: slug, send: send)
             } else if AppStyle.current.usesBeautifulUI {
                 BeautifulStarterComposer(disabled: disabled, launcher: $launcher, placeholder: placeholder, space: slug, send: send)

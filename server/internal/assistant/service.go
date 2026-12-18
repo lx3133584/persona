@@ -92,7 +92,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/execpoolhost"
-	"github.com/nwverse/persona/server/internal/healthhost"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/kb"
 	"github.com/nwverse/persona/server/internal/meetingsession/meetingsessionapp"
@@ -144,7 +143,6 @@ type Options struct {
 	// RemoteImageCache is where the remote image route keeps the pictures it fetched (remoteimagehttp; a cache the
 	// directory of which may be deleted at any time); "" keeps them in no file (tests).
 	RemoteImageCache string
-	HealthCatalogDir string // Manager-owned directory for the optional public exercise library.
 	// DecisionScratchRoot is the manager-host directory whose images a decision may read when the request targets
 	// this manager. Production sets it under HostDataDir; "" disables the scratch allowance.
 	DecisionScratchRoot string
@@ -460,10 +458,9 @@ type Service struct {
 	infoTags             infotagcap.Cache       // info_tag.go
 	infoTagWaiting       infotagwait.Book       // info_use.go
 	captures             captureWork            // capture_sort.go: wakes the loop that sorts quick captures
-	healthTells          healthTellRef
-	spaceFill            spaceBackfill  // conversation_space_backfill.go
-	outcomeLines         outcomeLines   // todo_outcome.go
-	workerOutcomes       workerOutcomes // worker_memory.go
+	spaceFill            spaceBackfill          // conversation_space_backfill.go
+	outcomeLines         outcomeLines           // todo_outcome.go
+	workerOutcomes       workerOutcomes         // worker_memory.go
 	conversationWrites   sync.RWMutex
 	interactiveTurnWake  chan struct{}
 	conversationsOut     conversationInflight // conversation_inflight.go
@@ -615,7 +612,6 @@ type Service struct {
 	// rec is the recording module (recording.go, internal/recordinghost); nil without it. meetingModel stands in for
 	// the meeting.answer model in tests (nil: the configured one).
 	rec          recordingLayer
-	healthMod    healthhost.Layer     // the Health module, nil without it (health_layer.go)
 	execPools    execpoolhost.Layer   // the execution pools module, nil without it (execpool_layer.go)
 	recOpts      *recordingwire.Knobs // Options' recording knobs, injected into the module
 	meetingModel kb.Model
@@ -712,7 +708,6 @@ func New(o Options) *Service {
 	s.trackRoutes()
 	s.captureRoutes()      // captures/captures.go: quick capture
 	s.notifyLog().Routes() // notifylog/notifications_log.go: unified notification log
-	s.healthTell().Routes()
 	s.keptMessages().Routes()
 	s.standingAuthorizationRoutes()
 	s.outboundMessageRoutes()
@@ -758,8 +753,6 @@ func New(o Options) *Service {
 	s.interactiveTurnWake = make(chan struct{}, 2)
 	s.startRoutes()
 	s.capabilityInventory().InventoryRoutes(s.handle)
-	s.workouts().Routes()
-	s.healthRoutes(o.HealthCatalogDir) // the Health module (health_layer.go)
 	s.schedule().ScheduleRoutes()
 	s.schedule().ScheduleGrantRoutes()
 	s.overviewDigestRoutes() // PR-D2: server-owned overview digest (overviewdigest component)

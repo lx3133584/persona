@@ -5,8 +5,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-// the feature modules (the health page is one: docs/web/web.md "Modules")
-import { MODULES } from "../modules";
+import "../modules";
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
   window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
@@ -15,8 +14,6 @@ import { setSidebarCollapsed } from "../lib/layout";
 import { addPageGroup, resetSidebarPrefs, setPageGroup } from "../lib/sidebar-pages";
 import { reset } from "../lib/store";
 import { Sidebar } from "./shell/navigation/Sidebar";
-// the health module, when this run has it (the core-only lane, #13932, runs with no module)
-const HEALTH = MODULES.some((m) => m.id === "health");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -63,9 +60,9 @@ describe("sidebar groups", () => {
     expect(groupIds().filter((id) => id !== "more")).toEqual([]);
   });
 
-  it.skipIf(!HEALTH)("draws the user's group after Pages, with the pages moved to it", async () => {
+  it("draws the user's group after Pages, with the pages moved to it", async () => {
     const life = addPageGroup([""], "生活");
-    setPageGroup("health", life);
+    setPageGroup("todos", life);
     setPageGroup("routines", life);
     act(() => root.render(<Sidebar route={{ name: "home" }} onSearch={() => {}} onNewAgent={() => {}} />));
     await flush();
@@ -73,9 +70,9 @@ describe("sidebar groups", () => {
     // the user's group, then More (when any page is left to wait under it)
     expect(groupIds().filter((id) => id !== "more")).toEqual([life]);
     expect(groupIds()[0]).toBe(life);
-    expect(linksUnder("生活")).toEqual(["健康", "定时任务"]);
+    expect(linksUnder("生活")).toEqual(["待办", "定时任务"]);
     expect(topPages().length).toBeGreaterThan(0);
-    expect(topPages()).not.toContain("健康");
+    expect(topPages()).not.toContain("待办");
     // after the top pages
     const lastTop = [...list()!.querySelectorAll("a")].filter((a) => !a.closest("[data-page-group]")).at(-1)!;
     expect(lastTop.compareDocumentPosition(groupHeading("生活")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

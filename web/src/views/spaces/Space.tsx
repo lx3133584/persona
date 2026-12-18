@@ -1,8 +1,5 @@
-// A domain space (#13500, docs/web/web.md "Domain spaces", docs/assistant/health.md "Tracks and kinds"): a place of its
-// own for one part of the user's life, like the health space. `/tracks/<slug>` opens its latest conversation, or its
-// home when it has none; `/tracks/<slug>/new` is its home (what it is, a box to start a conversation, its past
-// conversations, its SPACE.md, its default categories); `/tracks/<slug>/<id>` one of its conversations. The health space
-// keeps its own page (modules/health/Health.tsx).
+// Domain spaces (#13500) open their latest conversation or a home page.
+// Stored Health conversations only support read-only transcript links.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { errorText } from "../../lib/api";
 import { NEW_CONVERSATION, pickedExecutionRoute, pickedEffort, pickedLauncher, pickedModel, pickedServiceTier, pickEffort, pickLauncher, pickServiceTier } from "../../lib/assistant-chat";
@@ -30,8 +27,6 @@ import { Empty, SectionTitle, Tag } from "../assistant/parts";
 import { spaceEntry } from "./entry";
 import { useSpaceConversations } from "./conversations";
 import { HEALTH_TRACK, healthReadOnly } from "../../lib/health-archive";
-import { healthReadOnlyTrack } from "../../lib/health-archive-track";
-import { HealthReadOnlyData } from "./HealthReadOnlyData";
 import { ConversationCategories } from "./ConversationCategories";
 import { categoryLabel } from "./labels";
 import { SpaceMdEditor } from "./SpaceMdEditor";
@@ -52,13 +47,12 @@ const trackIcon = (track?: Track): IconName => track?.slug === HEALTH_TRACK ? "h
 export function Space({ slug, sid, fresh, at, onToggleSidebar }: { slug: string; sid?: string; fresh?: boolean; at?: string; onToggleSidebar: () => void }) {
   const readOnly = healthReadOnly(slug);
   const { tracks, supported } = useTracks();
-  const track = readOnly ? healthReadOnlyTrack(tracks?.find((x) => x.slug === slug)) : tracks?.find((x) => x.slug === slug);
-  // known once the tracks are read: an unknown or archived space says so, with the way back. Health predates that
-  // optional API and keeps its built-in archive metadata instead.
+  const track = tracks?.find((x) => x.slug === slug);
+  if (readOnly && !sid) return <SpaceGone slug={slug} archived onToggleSidebar={onToggleSidebar} />;
   if (!readOnly && tracks && (!track || track.archived) && !sid) return <SpaceGone slug={slug} archived={track?.archived === true} onToggleSidebar={onToggleSidebar} />;
   if (!readOnly && supported === false) return <SpaceGone slug={slug} archived={false} onToggleSidebar={onToggleSidebar} />;
   if (sid) return <SpaceConversation slug={slug} sid={sid} track={track} readOnly={readOnly} at={at} onToggleSidebar={onToggleSidebar} />;
-  if (fresh) return track ? <SpaceHome track={track} readOnly={readOnly} onToggleSidebar={onToggleSidebar} /> : <Centered />;
+  if (fresh) return track ? <SpaceHome track={track} onToggleSidebar={onToggleSidebar} /> : <Centered />;
   return <SpaceResume slug={slug} />;
 }
 
@@ -193,7 +187,7 @@ function SpaceConversation({ slug, sid, track, readOnly, at, onToggleSidebar }: 
     };
     return (
       <div className="flex h-full flex-col">
-        <Header title={track?.title || slug} icon={trackIcon(track)} onToggleSidebar={onToggleSidebar} />
+        <Header title={readOnly ? t("sidebar.nav_health") : track?.title || slug} icon={readOnly ? "heart" : trackIcon(track)} onToggleSidebar={onToggleSidebar} />
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 px-5 text-center" role="alert">
           <p className="max-w-[420px] break-words text-meta text-ink-2">{t("spaces.conversation_load_failed", { error })}</p>
           {/* retries failed space conversation load */}
@@ -216,7 +210,7 @@ function SpaceConversation({ slug, sid, track, readOnly, at, onToggleSidebar }: 
   return <ChatView key={sid} mid={mid} sid={sid} assistant placeholder={t("spaces.ask_placeholder", { name: track?.title || slug })} landAt={at} onToggleSidebar={onToggleSidebar} headerActions={<ChatHeaderContribution source="space-actions">{history}</ChatHeaderContribution>} />;
 }
 
-function SpaceHome({ track, readOnly, onToggleSidebar }: { track: Track; readOnly: boolean; onToggleSidebar: () => void }) {
+function SpaceHome({ track, onToggleSidebar }: { track: Track; onToggleSidebar: () => void }) {
   const { Composer } = useChatSurface();
   const slug = track.slug;
   const assistant = useStore((s) => s.assistant);
@@ -265,7 +259,7 @@ function SpaceHome({ track, readOnly, onToggleSidebar }: { track: Track; readOnl
     }
   };
 
-  const canManage = !track.builtin && !readOnly;
+  const canManage = !track.builtin;
   const homePinned = spacesPlacement.pinned.filter(
     (id) =>
       id === PROJECTS_SPACE_REFRESH
@@ -337,36 +331,26 @@ function SpaceHome({ track, readOnly, onToggleSidebar }: { track: Track; readOnl
             {track.description && <p className="mt-1.5 max-w-[520px] text-meta leading-relaxed text-ink-2">{track.description}</p>}
           </div>
 
-          {!readOnly && !track.builtin && <SpaceSupervisor key={slug} track={track} conversations={list} loadError={error} onReload={reload} />}
+          {!track.builtin && <SpaceSupervisor key={slug} track={track} conversations={list} loadError={error} onReload={reload} />}
 
-          {readOnly ? (
-            <p role="status" data-testid="health-readonly-note" className="mb-5 flex items-start gap-2 rounded-card bg-inset px-4 py-3 text-meta leading-relaxed text-ink-2">
-              <Icon name="lock" size={14} className="mt-0.5 shrink-0" />
-              <span>{t("spaces.health_read_only")}</span>
-            </p>
-          ) : (
-            <>
-              <Composer
-                draftKey={`track-new:${slug}`}
-                placeholder={t("spaces.ask_placeholder", { name: track.title || slug })}
-                machineId={mid}
-                onSend={start}
-                disabled={starting}
-                autoFocus
-                commands={[]}
-                trailing={assistant && !starting ? <AssistantModelPill /> : undefined}
-              />
-              <p className="mt-2 flex items-start gap-1.5 px-1 text-label leading-relaxed text-ink-3" data-testid="space-privacy">
-                <Icon name="lock" size={12} className="mt-0.5 shrink-0" />
-                <span>{t("spaces.privacy_line")}</span>
-              </p>
-            </>
-          )}
+          <Composer
+            draftKey={`track-new:${slug}`}
+            placeholder={t("spaces.ask_placeholder", { name: track.title || slug })}
+            machineId={mid}
+            onSend={start}
+            disabled={starting}
+            autoFocus
+            commands={[]}
+            trailing={assistant && !starting ? <AssistantModelPill /> : undefined}
+          />
+          <p className="mt-2 flex items-start gap-1.5 px-1 text-label leading-relaxed text-ink-3" data-testid="space-privacy">
+            <Icon name="lock" size={12} className="mt-0.5 shrink-0" />
+            <span>{t("spaces.privacy_line")}</span>
+          </p>
 
           <SpaceEntriesSection
             slug={slug}
             spaceTitle={track.title || slug}
-            readOnly={readOnly}
             // Mirrors the server's captureTarget (captures.go): never the health space or an archived track, and only
             // a kind/config that takes captures; otherwise the panel omits space_hint to avoid a 400.
             captureTarget={!track.archived && slug !== HEALTH_TRACK && track.config.capture_target}
@@ -376,7 +360,7 @@ function SpaceHome({ track, readOnly, onToggleSidebar }: { track: Track; readOnl
             <SectionTitle>{t("spaces.recent")}</SectionTitle>
             {list === null && !error && <div className="flex justify-center py-8"><Loading /></div>}
             {error && list === null && <Empty icon="info" title={t("spaces.load_failed")}>{error}</Empty>}
-            {list && list.length === 0 && <Empty icon={icon} title={t("spaces.empty_title")}>{t(readOnly ? "spaces.empty_readonly_body" : "spaces.empty_body")}</Empty>}
+            {list && list.length === 0 && <Empty icon={icon} title={t("spaces.empty_title")}>{t("spaces.empty_body")}</Empty>}
             {list && list.length > 0 && (
               <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card">
                 {list.map((s) => <SpaceRow key={s.session_id} slug={slug} s={s} icon={icon} />)}
@@ -384,10 +368,6 @@ function SpaceHome({ track, readOnly, onToggleSidebar }: { track: Track; readOnl
             )}
           </section>
 
-          {readOnly && <HealthReadOnlyData mid={mid} unavailable={error} />}
-
-          {/* A built-in space (the Health archive) has no SPACE.md of its own: spaceTrack excludes it, so asking for one
-              is always a 404 (server/internal/assistant/track_space.go). Draw the card only for a track that can have one. */}
           {!track.builtin && <SpaceMdCard slug={slug} title={track.title || slug} latest={saved} editable={showCardEdit} onEdit={() => setEditing(true)} />}
 
           <section className="mt-7 mb-4">
@@ -403,8 +383,8 @@ function SpaceHome({ track, readOnly, onToggleSidebar }: { track: Track; readOnl
           </section>
         </div>
       </div>
-      {!readOnly && <SpaceMdEditor open={editing} slug={slug} onClose={() => setEditing(false)} onSaved={setSaved} />}
-      {!readOnly && <ArchiveDialog open={archiving} track={track} onClose={() => setArchiving(false)} />}
+      <SpaceMdEditor open={editing} slug={slug} onClose={() => setEditing(false)} onSaved={setSaved} />
+      <ArchiveDialog open={archiving} track={track} onClose={() => setArchiving(false)} />
     </div>
   );
 }

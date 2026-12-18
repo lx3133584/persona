@@ -31,8 +31,6 @@ import { timelineHighlightsLabsSource } from "../../lib/labs-timeline-highlights
 import { mainContextMenuLabsSource } from "../../lib/labs-main-context-menu";
 import { hideLeaderViewBarLabsSource } from "../../lib/labs-hide-leader-view-bar";
 import { normalizeVisualAnswersDensity, visualAnswersLabsSource } from "../../lib/labs-visual-answers";
-import { healthMainChatLabsSource } from "../../lib/labs-health-main-chat";
-import { healthStrengthAtlasLabsSource } from "../../lib/labs-health-strength-atlas";
 import { useChosenManager, useKnownDefault, useShownManager, sameManager } from "../../lib/manager-choice";
 import { MODEL_ROLES_FEATURE } from "../../lib/model-profiles";
 import { useStore } from "../../lib/store";
@@ -49,9 +47,6 @@ import { Button, cx, Dialog, Loading } from "../../ui/atoms";
 import { ConfigurationForm, ConfigurationFormView } from "./configuration/ConfigurationForm";
 import { CollaborationWorkspacePreview, type CollaborationWorkspacePreviewField } from "./CollaborationWorkspacePreviews";
 import { VisualCardStylePreview, VisualDensityPreview } from "./VisualAnswerPreviews";
-import { HEALTH_DASHBOARD_ID, healthDashboardLabsSource } from "../../lib/labs-health-dashboard";
-import { HealthDashboardPreview } from "./HealthDashboardPreview";
-import { HealthWorkspaceLab } from "./HealthWorkspaceLab";
 import { GraphNarrowPreview } from "./GraphNarrowPreview";
 import { categoryLabel, V2_CATEGORIES, type V2CategoryId } from "../settings-v2/registry";
 import { Group, Pill, SettingsHint } from "./SettingsParts";
@@ -426,7 +421,6 @@ function LabCategory({ category, title, children }: { category: V2CategoryId; ti
 }
 
 function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?: readonly LabId[]; labCard: boolean }) {
-  const healthManager = useKnownDefault();
   const badge = (id: LabId, field: string = id) => newIds.includes(id)
     ? { id: field, content: <Pill tone="accent">{t("settings-labs.new_badge")}</Pill> }
     : undefined;
@@ -461,20 +455,7 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     online_meetings: anchored("online-meetings-lab", form(onlineMeetings)),
     hide_leader_view_bar: manager && anchored("hide-leader-view-bar-lab", form(hideLeaderViewBarLabsSource(manager), { fieldBadge: badge("hide_leader_view_bar") })),
     readable_work_rows: manager && anchored("readable-work-rows-lab", form(readableWorkRowsLabsSource(manager))),
-    health_strength_atlas: healthManager && form(healthStrengthAtlasLabsSource(healthManager)),
     todo_detail_layout: anchored("todo-detail-layout-lab", form(todoDetailLayoutLabsSource(manager), { fieldBadge: badge("todo_detail_layout", "layout") })),
-    health_main_chat: healthManager && anchored("health-main-chat-lab",
-      form(healthMainChatLabsSource(healthManager))),
-    health_workspace: anchored("health-workspace-lab", <HealthWorkspaceLab labCard={labCard} />),
-    health_dashboard: (
-      <div data-settings-group="health-dashboard-lab" className={labCard ? "ml-2 border-l border-line pl-2" : "mb-6 ml-3"}>
-        {form(healthDashboardLabsSource, {
-          fieldExtra: (field, _ctl, state) => field.id === HEALTH_DASHBOARD_ID && (
-            <HealthDashboardPreview on={(state.fields[field.id]?.pending ?? state.doc?.values[field.id]) === true} />
-          ),
-        })}
-      </div>
-    ),
     terminal: form(terminal, { fieldBadge: badge(TERMINAL_LABS_ID, TERMINAL_LABS_FIELD) }),
     terminal_local_output: form(terminalLocalOutput, { fieldBadge: badge(TERMINAL_LOCAL_OUTPUT_LABS_ID, TERMINAL_LOCAL_OUTPUT_FIELD) }),
     sidebar_keep_place: form(sidebarKeepPlaceLabsSource(manager), { fieldBadge: badge("sidebar_keep_place", "keep_place") }),
@@ -510,7 +491,7 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     knowledge: ["kb_topic_tree"],
     automation: ["collaboration_workspace", "covered_by_task", "review_report"],
     agents: ["agents_highlights", "terminal", "terminal_local_output"],
-    integrations: ["meeting_auto_join", "online_meetings", "health_main_chat", "health_workspace", "health_dashboard", "health_strength_atlas"],
+    integrations: ["meeting_auto_join", "online_meetings"],
   };
   return (
     <>

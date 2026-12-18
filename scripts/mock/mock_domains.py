@@ -54,8 +54,6 @@ from urllib.parse import parse_qs, urlparse
 DOMAINS = [
     "url_sign_mock",  # short-lived signed file URLs (url_sign, #29512), MOCK_URL_SIGN; first, so an expired ?sig= is refused on every GET
     "voice_extension_mock",  # voice settings, keys and needs_url refusal (#29133), MOCK_VOICE_EXTENSION
-    "health_tell_mock",  # Tell Health acceptance and duplicate receipts (#14715)
-    "health_intake_mock",  # Health intake records, pages and water migration (#13176, #13636)
     "desktops_mock",  # desktop client registration (hub/desktops.go), GET /mock/desktops, MOCK_DESKTOPS
     "bg_stalled_mock",  # an Agent whose background work stalled, still Working (#13744), MOCK_BG_STALLED
     "side_unread_mock",  # side sessions with unseen replies for the sidebar's Unread row (#13496), MOCK_SIDE_UNREAD

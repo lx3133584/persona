@@ -819,51 +819,7 @@ manifest declares `feature: module.recording`, which the kernel announces while 
 
 ### Health
 
-`health` (`server/internal/modules/health`, #14406) is the manager's Health intake (docs/assistant/health.md "Water
-and protein"): the `/api/v1/assistant/health/intake…`, `…/items` and `…/water/reminder` routes, the water reminders, the intake
-page, the legacy water extension's import and the `health_intake` tool. Its manifest declares `feature: module.health`,
-which the kernel announces while it is loaded (it left `modapi.ClientModules` with this move).
-
-- **The seam**: `server/internal/healthhost`, in recording's shape: `Layer` (core -> module: `Routes`, `Tool`,
-  `ReminderLoop`, `Items`, `CardAction`, `WorkoutReceived`, `WorkoutReport`) and `Host` (module -> core: the settings rows, the intake store, the water extension's migration, the
-  apps' events, the language and time zone, standby and quiet push, the push with its card, and the extension page's
-  fitting). The module declares its own `Host` with the same methods and types (`server/internal/modules/health/host.go`),
-  so it imports no core service; `server/internal/modules/all/health.go` provides its layer under
-  `!persona_without_health && !persona_core_only`; its port is a `moduleswitch.Port`, so the `modules` row switches it
-  off as the other seams. The assistant makes the layer where it registered the routes before
-  (`server/internal/assistant/health_layer.go`), so routes, the tool's place in the list and the hello stay as they were.
-- **Shared with the core**: the entry's type is a contract (`assistantwire.HealthIntakeRow`, which `db.HealthIntakeRow`
-  aliases); the `health_intake` table and its SQL stay in `internal/db`; the tool's description stays in
-  `server/internal/prompts/mcp/health`. The Health *space* (its conversations' directory, policies and outbound
-  confirmation, `server/internal/assistant/health.go`) is core: every core tool's space check reads it.
-  Tell Health (#14714, `server/internal/assistant/healthtell`) also belongs to the core, alongside workout uploads:
-  it stores receipts and controls Health conversations, their delivery and their training-chat pointer. Its route
-  and `health_tell` capability remain available when the Health data module is absent or switched off.
-- **Tests**: the module's tests run on a fake core (`fakecore_test.go`). The composition root in
-  `server/internal/modules/all` tests the registered Health layer against PostgreSQL for archive uploads, strength
-  training, item settings and water imports. Both suites run the same water import and unknown item checks from
-  `server/internal/modules/health/intaketest`. The core's tests of how the module meets the rest of
-  the manager (the tool's space guard, the intake page fitted for older apps, the push outbox, the module's absence)
-  stay in `server/internal/assistant/health_module_test.go` and skip without the module (`needsHealthModule`).
-- **With the module absent** (`persona_without_health`, `persona_core_only`, or switched off in the `modules` row) the
-  nine routes (including health items GET/PUT) answer 404, the hello names neither `health_items` nor `health_intake`
-  (so the hub announces neither feature), the `health_intake` tool is not listed and refuses, and no
-  water reminder runs (`TestHealthFollowsItsModule`). The entries already stored stay in the database. The Web keeps
-  the core Health space's stored conversations, reports and memory on its existing `/health…` and
-  `/tracks/health…` addresses through a read-only default-panel archive; it does not call the absent intake routes.
-  Health chat retains phone-data guidance but omits intake-item instructions. The `Items` seam reads the ordered
-  `health.items` setting (or computed defaults); item saves, tool logging and reminder planning share the module lock.
-  Strength training (#14713) adds `StrengthStore`, `CardShown`, `CardChanged` and `PageLink` to Host. Its contract types
-  live in `assistantwire`; the four strength tables and atomic draft/card changes remain in `internal/db`. The module
-  owns `health_strength`, its managed `health-strength-` cards and `strength.*` states under `-health-intake`.
-  The core dispatches reserved card actions before its generic outbox, persists strength workout windows through
-  `WorkoutReceived` before upload acknowledgment, and asks `WorkoutReport` for current inputs inside `runTask`.
-  `WorkoutReport` returns `assistantwire.StrengthReportPrompt` (the prompt and workout start time) so a successful
-  strength report can continue the training chat for the workout's local start day. Without the module, Tell Health
-  still opens Health conversations, but reports do not select training chats and instructions omit strength guidance.
-  No module, no added strength item, an unknown window or assembly errors keep the stored task prompt; other workouts
-  remain byte-identical. Module absence also removes `health_strength` from hello and refuses its card buttons, while
-  retaining all stored strength data. No additional page route or hub business logic is introduced.
+The fork no longer ships the Health data module. Existing conversations keep their isolated directory, notification privacy and stored data. HealthKit sync, workout uploads, intake controls and the exercise catalog are unavailable.
 
 ### Knowledge history import
 

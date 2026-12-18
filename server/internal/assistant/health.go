@@ -4,12 +4,13 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
-	"github.com/nwverse/persona/server/internal/compat"
 	"path"
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/outboundonce"
+	"github.com/nwverse/persona/server/internal/compat"
 
 	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -54,14 +55,6 @@ func (s *Service) spaceCwd(ctx context.Context, d Device, space string) string {
 func (s *Service) healthPrompt(ctx context.Context, here string) prompts.AssistantHealthClaudeMD {
 	hello := s.hello(ctx)
 	d := prompts.AssistantHealthClaudeMD{AutoCompact: s.automaticCompactPolicy(ctx, answerLanguage(hello.Locale)), Owner: strings.TrimSpace(hello.Owner), Assistant: hello.AssistantName, Notes: s.notes(ctx), Language: answerLanguage(hello.Locale)}
-	if items, present, err := s.healthItems(ctx); err != nil {
-		s.logf("health prompt: items unavailable: %v", err)
-	} else if present {
-		d.ItemsAvailable = true
-		d.Water = slices.Contains(items, "water")
-		d.Protein = slices.Contains(items, "protein")
-		d.Strength = slices.Contains(items, "strength")
-	}
 	if name := identity.HealthDirName(s.id); name != identity.SpaceHealth {
 		d.HealthDir = name // another manager's own space (the built-in's is the template's default)
 	}

@@ -1,7 +1,7 @@
 import XCTest
 
 /// A new conversation's first message whose start failed (#1368) stays on the page as the chat's failed bubble, with the
-/// reason, Resend and Delete, and the composer stays empty; Health and a domain space draw their own over their composer
+/// reason, Resend and Delete, and the composer stays empty; Domain spaces draw their own over their composer
 /// (#19500). Against scripts/mock/mock_hub.py (TEST_RUNNER_PERSONA_MOCK_HUB; the domain space needs MOCK_SPACES=1), whose
 /// `GET /mock/start-fail` cuts the next start off; screenshots in PERSONA_SHOTS, PERSONA_SHOTS_SUFFIX appended.
 final class FirstMessageFailedTests: XCTestCase {
@@ -84,7 +84,7 @@ final class FirstMessageFailedTests: XCTestCase {
         try mock("n=0&delay=0")
     }
 
-    /// The app launched on Persona's page (`page` empty) or on a space's page (Health's `-openShellPage health`, a domain
+    /// The app launched on Persona's page (`page` empty) or on a space's page (a domain
     /// space's `-openAssistantPage space:<slug>`); the scheme for its screenshots from PERSONA_SHOTS_APPEARANCE.
     @MainActor private func launchPage(_ hub: String, _ page: [String]) -> XCUIApplication {
         let app = XCUIApplication()
@@ -96,66 +96,12 @@ final class FirstMessageFailedTests: XCTestCase {
         return app
     }
 
-    /// Health's own first message whose start failed (#19500). Sent from Health it is shown coming on Persona's page,
-    /// which keeps it when the start fails; it is kept across launches, and back on Health it is drawn over Health's
-    /// composer with the reason and the failed mark's Resend and Delete, and holds Send (the draft typed meanwhile stays).
-    /// Delete frees the composer. Before #19500 Health drew nothing and Send never came back.
-    @MainActor func testHealthShowsItsOwnFailedFirstMessage() throws {
-        try pageShowsItsOwnFailedFirstMessage(row: "sidebar-health", launch: ["-openShellPage", "health"], ready: "health-today",
-                                              shots: "health")
-    }
-
     /// A domain space's home does the same with its own (#19500). Needs the mock's spaces (MOCK_SPACES=1); the first one
     /// listed, whose rows stay clear of the sidebar's foot (New Chat and Settings float over the list's last rows).
     @MainActor func testDomainSpaceShowsItsOwnFailedFirstMessage() throws {
         try pageShowsItsOwnFailedFirstMessage(row: "sidebar-space-home-qa-finance", section: "sidebar-space-qa-finance",
                                               launch: ["-openAssistantPage", "space:qa-finance"], ready: "space-privacy", shots: "space",
                                               skipWithout: "needs the mock hub's domain spaces (MOCK_SPACES=1)")
-    }
-
-    /// A refusal (a coded failure, here `launcher_missing`): Persona's page says it and what to do on its readiness card
-    /// alone (#19633), which a space's page does not have, so Health's own failed first message says it there (#19500).
-    @MainActor func testHealthShowsTheReasonOfARefusal() throws {
-        try pageShowsItsOwnFailedFirstMessage(row: "sidebar-health", launch: ["-openShellPage", "health"], ready: "health-today",
-                                              shots: "health-refusal", refusal: "launcher_missing")
-    }
-
-    /// Resend from Health's own failed first message in the Sidebar layout, where Health is the page's root (#8359): the
-    /// page goes back to the conversation and shows the message going there, though no conversation was current after
-    /// the failed start (#19500; it stayed on Health with nothing going until the start ended).
-    @MainActor func testHealthResendGoesBackToTheConversationInTheSidebarLayout() throws {
-        guard let hub else { throw XCTSkip("needs scripts/mock/mock_hub.py (PERSONA_MOCK_HUB)") }
-        try mock("n=0&delay=0")
-        app = launchPage(hub, ["-app.navigation", "sidebar"])
-        try openFromSidebar("sidebar-health", section: nil, skipWithout: nil)
-        XCTAssertTrue(app.descendants(matching: .any)["health-today"].firstMatch.waitForExistence(timeout: 30), app.debugDescription)
-        XCTAssertTrue(composerField.waitForExistence(timeout: 40), "no composer on Health:\n\(app.debugDescription)")
-        if pageFailed.waitForExistence(timeout: 3) { // what an earlier run left
-            pageFailedMark.tap()
-            XCTAssertTrue(deleteItem.waitForExistence(timeout: 5))
-            deleteItem.tap()
-            XCTAssertTrue(pageFailed.waitForNonExistence(timeout: 5))
-        }
-        try mock("n=1&delay=0")
-        type(words, into: composerField)
-        app.buttons["shell-composer-send"].tap()
-        XCTAssertTrue(failedMark.waitForExistence(timeout: 15), "the conversation keeps it:\n\(app.debugDescription)")
-        XCTAssertFalse(pageFailed.exists, "the page left Health for the conversation")
-
-        try openFromSidebar("sidebar-health", section: nil, skipWithout: nil)
-        XCTAssertTrue(pageFailed.waitForExistence(timeout: 15), "Health draws its own failed first message:\n\(app.debugDescription)")
-        shot("health-sidebar-failed")
-        try mock("n=0&delay=4") // long enough to see it going
-        pageFailedMark.tap()
-        let resend = app.buttons["重发"].firstMatch // i18n-ignore
-        XCTAssertTrue(resend.waitForExistence(timeout: 5))
-        resend.tap()
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "正在发送…")).firstMatch.waitForExistence(timeout: 5), // i18n-ignore
-                      "the conversation shows it going:\n\(app.debugDescription)")
-        XCTAssertFalse(pageFailed.exists, "the page left Health")
-        shot("health-sidebar-resending")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label ENDSWITH %@", "正在发送…")).firstMatch.waitForNonExistence(timeout: 15)) // i18n-ignore
-        try mock("n=0&delay=0")
     }
 
     /// The first message is sent from the page opened from the sidebar (`row`), as a person does; the second launch opens
@@ -233,7 +179,7 @@ final class FirstMessageFailedTests: XCTestCase {
             button.tap()
         }
         // By one of the list's rows: the foot's buttons carry the sidebar's identifier too (`drawerSettingsButton`).
-        let anchor = app.buttons["sidebar-health"].firstMatch
+        let anchor = app.buttons["sidebar-machines"].firstMatch
         let scroll = { if anchor.exists && anchor.isHittable { anchor.swipeUp() } else { self.app.swipeUp() } }
         if let section {
             let header = app.buttons[section].firstMatch

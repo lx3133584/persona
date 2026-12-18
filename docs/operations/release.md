@@ -13,7 +13,7 @@ outside the repo, e.g. `~/.appstoreconnect/`), `app_store.app_id` (the app recor
 | Item | Notes |
 | --- | --- |
 | Bundle ID | iOS `<bundle_id>`, watch `<bundle_id>.watchkitapp`, Live Activity `<bundle_id>.liveactivity`, notification service extension `<bundle_id>.notify` (push relay, `docs/operations/push-relay.md`), share extension `<bundle_id>.share` (#4586); new watch widget `app.watch_widget_bundle_id` (default `<bundle_id>.watchkitapp.widgets`, #1147); with `app.siri_calls` only, the SiriKit extension `<bundle_id>.callintents` ("Siri calls" below). `scripts/release/asc_signing.py` covers these targets; #1147 did not register the new resources |
-| App ID capabilities | iOS: `PUSH_NOTIFICATIONS`, `USERNOTIFICATIONS_TIMESENSITIVE` (time-sensitive notifications, #1572), `HEALTHKIT`, `APP_GROUPS`, and `SIRIKIT` with `app.siri_calls` only; Live Activity: `APP_GROUPS`; watch app and watch widget: `APP_GROUPS` using the separate configured watch group. The App Group itself can only be created on the website and attached to App IDs ("App Group" below) |
+| App ID capabilities | iOS: `PUSH_NOTIFICATIONS`, `USERNOTIFICATIONS_TIMESENSITIVE` (time-sensitive notifications, #1572), `APP_GROUPS`, and `SIRIKIT` with `app.siri_calls` only; Live Activity: `APP_GROUPS`; watch app and watch widget: `APP_GROUPS` using the separate configured watch group. The App Group itself can only be created on the website and attached to App IDs ("App Group" below) |
 | Provisioning profiles | "Persona App Store", "Persona Watch App Store", "Persona Share App Store", etc. (`IOS_APP_STORE`; the share extension's was added 2026-11-06, so run `asc_signing.py` once before its first release to register its Bundle ID and profile); `asc_signing.py` deletes and recreates them and installs them into `~/Library/MobileDevice/Provisioning Profiles/` |
 | Signing identity | `Apple Distribution: … (team_id)` in the login keychain |
 | App Store Connect App ID | After creating the app record on the website, put it in the config's `app_store.app_id` |
@@ -32,7 +32,7 @@ This configuration only selects existing resources; it does not modify Bundle ID
 ## First-time setup (in order)
 
 1. Fill in `~/.config/persona/config.json` (`app`, and the key part of `app_store`).
-2. `python3 scripts/release/asc_signing.py`: registers the two Bundle IDs, turns on push, time-sensitive notifications and HealthKit for iOS, creates the two App Store profiles and installs them locally. Idempotent; rerun whenever capabilities change.
+2. `python3 scripts/release/asc_signing.py`: registers the two Bundle IDs, turns on push and time-sensitive notifications for iOS, creates the two App Store profiles and installs them locally. Idempotent; rerun whenever capabilities change.
 3. **Create the app record on the website** (the API can't): App Store Connect › Apps › New App: iOS, name, primary language, Bundle ID, SKU, full access.
    Put the App ID in the config's `app_store.app_id`.
 4. `python3 scripts/release/asc_testflight.py setup`: creates the internal group `Internal` (`hasAccessToAllBuilds`) and adds the configured testers.
@@ -222,12 +222,6 @@ The App Group ID itself has no team prefix, so the Info.plist writes `$(PERSONA_
 - **Check after export**: `python3 scripts/release/entitlements.py check <ipa>` lists every problem and exits non-zero; it reports 9 issues on build 92's ipa.
   App Groups are checked the same way: every bundle's signature has its target's group, and the Info.plist's `PersonaAppGroup` is one of them.
   In the exported ipa / pkg, the push entitlement (`aps-environment`; on Mac `com.apple.developer.aps-environment`) must be `production`. A Mac .pkg can be checked too.
-- **HealthKit background delivery** (`com.apple.developer.healthkit.background-delivery`, #2526): signed in only with config.json
-  `app.health_background_delivery: true`, so that workout reports come right after a workout (`docs/assistant/health.md`,
-  "Automatic workout reports (iOS)"). The App ID's HealthKit capability covers it. If the profiles predate it, rerun
-  `asc_signing.py` before turning the switch on. `entitlements.py check` errors if an exported App built with the switch lacks
-  it, because the Settings page would promise reports that wait for Persona to open. Check the first such build on a device:
-  finish a workout on the Watch with Persona closed, and the report should arrive.
 - **Time-sensitive notifications** (`com.apple.developer.usernotifications.time-sensitive`, #1572): the hub's "Needs you" pushes and plugins' urgent alerts carry `interruption-level: time-sensitive`.
   If the App's signature lacks this entitlement, the system shows them all as `active`: they don't break through Focus, so with Focus on the phone doesn't ring and the watch doesn't get them either, and nothing reports an error. The App ID must first enable `USERNOTIFICATIONS_TIMESENSITIVE`
   (`asc_signing.py` enables it; afterwards the old profiles are invalid and need one rerun to rebuild); `entitlements.py check` errors if the exported App lacks it.
@@ -315,7 +309,7 @@ Renaming doesn't replace the app record: Bundle IDs, test groups, public links, 
 
 - **`bundleIdCapabilities` cannot take invented settings**: passing
   `settings: [{"key": "PUSH_NOTIFICATIONS", ...}]` for `PUSH_NOTIFICATIONS` is rejected with 409 (`settings/0/key` only accepts `ICLOUD_VERSION`,
-  `DATA_PROTECTION_PERMISSION_LEVEL`, `APPLE_ID_AUTH_APP_CONSENT`). For push and HealthKit, pass an empty `settings: []`.
+  `DATA_PROTECTION_PERMISSION_LEVEL`, `APPLE_ID_AUTH_APP_CONSENT`). For push, pass an empty `settings: []`.
 - **A profile with the same name blocks rebuilding**: after a capability change, the old profile becomes `INVALID`, and creating a new one with the same name returns 409. `asc_signing.py` deletes the same-named profile first, then creates it.
 - **The test-group list is sometimes incomplete** (#945): `GET /v1/apps/{id}/betaGroups` sometimes returns an empty list, omits groups, or times out. The script used to treat that as a missing group and create one;
   on 2026-11-03 it created 4 extra Friends groups in one day, attached builds to an empty group, while all testers were in the earliest group. Now groups are matched by name and internal/external type, and the earliest-created group wins among duplicates.

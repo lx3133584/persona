@@ -160,7 +160,6 @@ struct ShellView: View {
                          onMachines: { go(.machines) },
                          openTerminal: { go(.terminal) },
                          onOpenExtension: { go(.extensionPage($0)) },
-                         openHealth: { go(.health) },
                          openSpace: { go(.space($0)) },
                          openNewSpace: { go(.newSpace) },
                          openRecordingsPage: openRecordingsPage,

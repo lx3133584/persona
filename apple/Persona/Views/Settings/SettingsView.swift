@@ -386,9 +386,6 @@ struct SettingsView: View {
             p.append(ModelLaunchersRoute())
             if let n = d.string(forKey: "openModelLauncher") { p.append(ModelLauncherRoute(name: n)) }
         }
-        #if os(iOS)
-        if d.bool(forKey: "openWorkoutReports") { p = NavigationPath(); p.append(SettingsPage.health) }
-        #endif
         guard !p.isEmpty else { return }
         Self.debugOpened = true
         model.settingsPath = p
@@ -401,7 +398,6 @@ struct SettingsView: View {
 /// The pages of Settings that are not routes of their own elsewhere.
 enum SettingsPage: Hashable {
     #if os(iOS)
-    case health
     /// Settings › Meetings (#2981): Persona's default role in a recorded meeting.
     case meetings
     /// Settings › Alarms and Timers (#12805): the alarms and timers Persona set through AlarmKit.
@@ -608,7 +604,6 @@ private struct SettingsDestinations: ViewModifier {
             if id == "imessage" { MessagesConnectorView(manager: manager ?? model.assistantManagerID) } else { HubConnectorView(id: id, manager: manager) }
         case .feishuBot: LarkBotGate { FeishuBotView() }
         #if os(iOS)
-        case .health: WorkoutReportSettingsView()
         case .meetings: MeetingSettingsView()
         case .alarms: AlarmsPage()
         case .v2Category(let category): SettingsV2CategoryView(category: category)
@@ -716,7 +711,7 @@ struct PhoneDataView: View {
                 }
             } footer: {
                 #if os(iOS)
-                Text("Persona can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. iOS asks for permission the first time Persona uses one, or when you turn it on here; Apple Health asks only here. If you denied it before, you'll go to Settings. The hub can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data.")
+                Text("Persona can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. iOS asks for permission the first time Persona uses one, or when you turn it on here. If you denied it before, you'll go to Settings. The hub can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data.")
                 #else
                 Text("Persona can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. Turning one on requests system permission; if you denied it before, you'll go to Settings. The hub can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data.")
                 #endif
@@ -745,7 +740,6 @@ struct PhoneDataView: View {
         .task { refresh() }
         // Back from the system's Settings, where a permission may have been given or taken away.
         .onChange(of: phase) { _, p in if p == .active { refresh() } }
-        // Re-read if background HealthKit lost-flag recovery restores access while this page is open.
         .onReceive(NotificationCenter.default.publisher(for: .phoneAccessAnswered)) { _ in refresh() }
     }
 

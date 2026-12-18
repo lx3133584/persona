@@ -3189,26 +3189,6 @@ nonisolated struct APIClient: Sendable {
         var body: String?
     }
     struct MemoryBody: Decodable { var files: [MemoryFile] }
-    /// One report in the health space's reports/ (docs/assistant/health.md「Checkup reports」): an original, its record, or both.
-    struct HealthReport: Decodable, Identifiable, Hashable, Sendable {
-        var name: String
-        var title: String
-        var path: String?
-        var recordPath: String?
-        var size: Int64
-        var modifiedAt: Date?
-        var id: String { name }
-        enum CodingKeys: String, CodingKey { case name, title, path, size; case recordPath = "record_path", modifiedAt = "modified_at" }
-    }
-    struct HealthReportsBody: Decodable { var reports: [HealthReport] }
-    func healthReports(machine: String) async throws -> [HealthReport] {
-        try await get("/api/v1/machines/\(machine)/health/reports", as: HealthReportsBody.self).reports
-    }
-    /// `name` is a file name: anything may be in it, so it is escaped here (`encodedPath` leaves a path with escapes alone).
-    func deleteHealthReport(name: String, machine: String) async throws {
-        let escaped = name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? name
-        try await delete("/api/v1/machines/\(machine)/health/reports/\(escaped)")
-    }
     /// One "always allow" remembered for an assistant conversation (docs/assistant/assistant.md「Always allow in this session」). The
     /// hub keeps a hash of what was allowed and the tool's name, so the exact command or folder can't be shown.
     struct AlwaysGrant: Decodable, Identifiable, Hashable, Sendable {

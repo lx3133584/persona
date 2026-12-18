@@ -91,7 +91,7 @@ enum SettingsV2Registry {
         /// Use the route to classify search results. Registered modules share General & Features.
         fileprivate init?(page: SettingsPage) {
             switch page {
-            case .language, .messages, .translation, .storage, .meetings, .health, .alarms, .module,
+            case .language, .messages, .translation, .storage, .meetings, .alarms, .module,
                  .assistantProfile(.replySpeech): self = .general
             case .appearance, .themeColor, .style, .colorScheme, .layout, .conversationLayout, .sidebarPages: self = .appearance
             case .notifications: self = .notifications

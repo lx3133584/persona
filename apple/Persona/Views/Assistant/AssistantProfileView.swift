@@ -32,7 +32,7 @@ enum AssistantProfileRoute: String, Hashable, CaseIterable, Sendable {
     /// Maps a `-openAssistantPage <name>` DEBUG launch argument to its subpage route, or `nil` for top-level
     /// destinations handled outside `AssistantProfileView`.
     init?(debugPage: String) {
-        if ["profile", "assistant", "avatars", "promptsEntry", "knowledge", "todos", "health", "space-new"].contains(debugPage)
+        if ["profile", "assistant", "avatars", "promptsEntry", "knowledge", "todos", "space-new"].contains(debugPage)
             || debugPage.hasPrefix("space:") {
             return nil
         }
@@ -339,7 +339,7 @@ struct AssistantProfileView: View {
                 Label(machinesLine, systemImage: Theme.Icon.machines)
                 Label("Agents on your computers: see status, read chats, send messages, start new ones", systemImage: "rectangle.stack.badge.person.crop")
                 Label("Lark: messages, calendar, docs, meeting notes, tasks, mail", systemImage: "building.2")
-                Label("iPhone: contacts, calendar, reminders, location, health, photos", systemImage: Theme.Icon.phone)
+                Label("iPhone: contacts, calendar, reminders, location, photos", systemImage: Theme.Icon.phone)
                 Label("All the mail accounts you've added", systemImage: Theme.Icon.mail)
                 Label(Self.reachApprovalLine, systemImage: Theme.Icon.notifications)
             } header: {
@@ -471,7 +471,7 @@ struct AssistantProfileView: View {
                     buiReach(machinesLine, Theme.Icon.machines)
                     buiReach(String(localized: "Agents on your computers: see status, read chats, send messages, start new ones"), "rectangle.stack.badge.person.crop")
                     buiReach(String(localized: "Lark: messages, calendar, docs, meeting notes, tasks, mail"), "building.2")
-                    buiReach(String(localized: "iPhone: contacts, calendar, reminders, location, health, photos"), Theme.Icon.phone)
+                    buiReach(String(localized: "iPhone: contacts, calendar, reminders, location, photos"), Theme.Icon.phone)
                     buiReach(String(localized: "All the mail accounts you've added"), Theme.Icon.mail)
                     buiReach(Self.reachApprovalLine, Theme.Icon.notifications)
                 }

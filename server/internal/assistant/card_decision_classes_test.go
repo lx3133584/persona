@@ -116,10 +116,7 @@ func isNotifyDoneExpr(expr ast.Expr) bool {
 	return false
 }
 
-// TestUntaggedFixesSideHandoverAndHealthTell proves the two previously untagged push sites
-// produce zero category-0 ledger entries: sideHandoverNotice no longer pushes to the owner
-// (feed notice + internal relay only), and Tell Health's round tags its failure as category 6 (healthtell_wire.go).
-func TestUntaggedFixesSideHandoverAndHealthTell(t *testing.T) {
+func TestUntaggedFixesSideHandover(t *testing.T) {
 	t.Run("side_handover_no_owner_push", func(t *testing.T) {
 		s, f := newQuietService(t)
 		ctx := context.Background()
@@ -140,22 +137,6 @@ func TestUntaggedFixesSideHandoverAndHealthTell(t *testing.T) {
 		}
 	})
 
-	t.Run("health_tell_failure_counts_as_in_person", func(t *testing.T) {
-		s, f, st := healthTellService(t)
-		_ = tellHealth(t, s, "failure-ledger", "private note")
-		st.Rows[0].CreatedAt = time.Now().Add(-25 * time.Hour)
-		s.healthTell().TellRound(t.Context(), st)
-		if len(f.pushed()) != 1 {
-			t.Fatalf("expected 1 health failure push, got %d", len(f.pushed()))
-		}
-		tally := todayLedgerTally(t, s)
-		if tally.ByKind[cardCatNone] != 0 {
-			t.Fatalf("TellRound recorded category-0 bugs: %+v", tally.Bugs)
-		}
-		if tally.ByKind[cardCatInPerson] != 1 || tally.BySource[cardCatInPerson][cardHealthTellFailed] != 1 {
-			t.Fatalf("TellRound ledger = %+v, want 1 health_tell_failed in category 6", tally)
-		}
-	})
 }
 
 // TestPersonaSettingsDecisionClassesAndZeroBugs verifies persona_settings confirmation cards

@@ -636,29 +636,6 @@
         }
       }
     },
-    "%@ %@ left [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ %2$@ left"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还差 %1$@ %2$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "残り %1$@ %2$@"
-          }
-        }
-      }
-    },
     "%@ %@ per core": {
       "localizations": {
         "en": {
@@ -1346,75 +1323,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ / %2$@"
-          }
-        }
-      }
-    },
-    "%@ / %@ hr": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ / %@ hr"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ / %@ 時間"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ / %@ 小时"
-          }
-        }
-      }
-    },
-    "%@ / %@ kcal": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ / %@ kcal"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ / %@ kcal"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ / %@ 千卡"
-          }
-        }
-      }
-    },
-    "%@ / %@ min": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ / %@ min"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ / %@ 分"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ / %@ 分钟"
           }
         }
       }
@@ -3762,52 +3670,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "%@ of %@ %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ of %@ %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ / %@ %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ / %@ %@"
-          }
-        }
-      }
-    },
-    "%@ of %@ %@ [Watch Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ of %2$@ %3$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ / %2$@ %3$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ / %2$@ %3$@"
-          }
-        }
-      }
     },
     "%@ of %@ [Machine Limits]": {
       "extractionState": "manual",
@@ -6226,29 +6088,6 @@
       },
       "extractionState": "manual"
     },
-    "%@, 7-day average %@ [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@, 7-day average %2$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@，7 天平均 %2$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@、7日間の平均 %2$@"
-          }
-        }
-      }
-    },
     "%@, answer in the chat [To-dos Answers]": {
       "extractionState": "manual",
       "localizations": {
@@ -8421,29 +8260,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$lld 个"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "%lld [Health View cb8680]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld 件"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld 份"
           }
         }
       },
@@ -14620,41 +14436,6 @@
       },
       "extractionState": "manual"
     },
-    "%lld steps [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld step"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld steps"
-                }
-              }
-            }
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 步"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld歩"
-          }
-        }
-      }
-    },
     "%lld steps [Subagent Card]": {
       "extractionState": "manual",
       "localizations": {
@@ -18562,29 +18343,6 @@
         }
       }
     },
-    "7-day average %@ [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "7-day average %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "7 天平均 %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "7日間の平均 %@"
-          }
-        }
-      }
-    },
     "7d window resets": {
       "localizations": {
         "en": {
@@ -20871,29 +20629,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "A space keeps one part of your life together, like health keeps yours: its own conversations, its own notes, and its own memory.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A space keeps one part of your life together, like health keeps yours: its own conversations, its own notes, and its own memory."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "空间把你生活里的一块放在一起，就像健康空间那样：有自己的对话、自己的笔记和自己的记忆。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スペースは生活の一部分をまとめておく場所です。健康スペースのように、専用の会話、メモ、記憶を持ちます。"
-          }
-        }
-      }
     },
     "A start with it that works clears this; otherwise it clears by itself after 6 hours.": {
       "extractionState": "manual",
@@ -23556,29 +23291,6 @@
         }
       }
     },
-    "Active energy": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Active energy"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アクティブエネルギー"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "活动能量"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Active routing override: each group, direct chat, and topic uses its own conversation instead of the saved default destination. [Integrations Channel]": {
       "extractionState": "manual",
       "localizations": {
@@ -23762,52 +23474,6 @@
         }
       }
     },
-    "Activity Rings": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Activity Rings"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アクティビティリング"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健身圆环"
-          }
-        }
-      }
-    },
-    "Activity Rings Paused": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Activity Rings Paused"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アクティビティリングは休止中"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健身圆环已暂停"
-          }
-        }
-      }
-    },
     "Activity [Assistant Profile]": {
       "extractionState": "manual",
       "localizations": {
@@ -23827,52 +23493,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "活动"
-          }
-        }
-      }
-    },
-    "Activity [Health Home]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Activity"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アクティビティ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健身"
-          }
-        }
-      }
-    },
-    "Activity [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Activity"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健身"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "アクティビティ"
           }
         }
       }
@@ -24380,28 +24000,6 @@
         }
       }
     },
-    "Add Protein in Health": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add Protein in Health"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在健康里添加蛋白质"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアでたんぱく質を追加"
-          }
-        }
-      }
-    },
     "Add Provider": {
       "localizations": {
         "en": {
@@ -24584,28 +24182,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Add Water in Health": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Add Water in Health"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在健康里添加喝水"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアで水分を追加"
-          }
-        }
-      }
     },
     "Add [Beautiful U I Bridge 7a8a11]": {
       "localizations": {
@@ -30029,29 +29605,6 @@
       },
       "extractionState": "manual"
     },
-    "Allow Health in Persona to see today [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow Health in Persona to see today"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Persona 里允许访问健康后显示"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Personaでヘルスケアを許可すると表示されます"
-          }
-        }
-      }
-    },
     "Allow Network Access": {
       "localizations": {
         "en": {
@@ -30143,29 +29696,6 @@
           }
         }
       }
-    },
-    "Allow Persona to read steps, sleep and weight, and trends will be charted here.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow Persona to read steps, sleep and weight, and trends will be charted here."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Personaに歩数、睡眠、体重の読み取りを許可すると、ここに傾向が表示されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "允许 Persona 读取步数、睡眠和体重后，这里会画出趋势。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Allow Persona to use alarms, and the alarms and timers it sets for you show up here. They ring even in silent mode or Focus.": {
       "localizations": {
@@ -30280,29 +29810,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Allow Reading": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow Reading"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "読み取りを許可"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "允许读取"
-          }
-        }
-      }
     },
     "Allow Scripts": {
       "localizations": {
@@ -30505,52 +30012,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "到系统设置里允许 Persona 发通知。"
-          }
-        }
-      }
-    },
-    "Allow on Health home [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow on Health home"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "去健康主页允许"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアのホームで許可"
-          }
-        }
-      }
-    },
-    "Allow reading your daily Activity summary to show your rings here.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Allow reading your daily Activity summary to show your rings here."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "毎日のアクティビティの概要を読み取ると、ここにリングが表示されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "允许读取每日活动摘要，就能在这里看到健身圆环。"
           }
         }
       }
@@ -32357,29 +31818,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Codex App のプロジェクトなしのチャットに入ります"
-          }
-        }
-      }
-    },
-    "Amount (ml)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Amount (ml)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "毫升"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "量（ml）"
           }
         }
       }
@@ -34426,121 +33864,6 @@
         }
       }
     },
-    "Apple Health": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple Health"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple ヘルスケア"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple 健康"
-          }
-        }
-      }
-    },
-    "Apple Health hasn't allowed writing protein.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple Health hasn't allowed writing protein."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appleヘルスケアでたんぱく質の書き込みが許可されていません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple 健康没有允许写入蛋白质。"
-          }
-        }
-      }
-    },
-    "Apple Health hasn't allowed writing this intake type.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple Health hasn't allowed writing this intake type."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appleヘルスケアでこの種類の記録の書き込みが許可されていません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple 健康没有允许写入这类记录。"
-          }
-        }
-      }
-    },
-    "Apple Health hasn't allowed writing water or protein.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple Health hasn't allowed writing water or protein."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appleヘルスケアで水分とたんぱく質の書き込みが許可されていません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple 健康没有允许写入饮水或蛋白质。"
-          }
-        }
-      }
-    },
-    "Apple Health hasn't allowed writing water.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple Health hasn't allowed writing water."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appleヘルスケアで水分の書き込みが許可されていません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple 健康没有允许写入饮水。"
-          }
-        }
-      }
-    },
     "Apple Watch [Meeting Device]": {
       "localizations": {
         "en": {
@@ -36560,29 +35883,6 @@
       },
       "extractionState": "manual"
     },
-    "Ask About Your Health": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask About Your Health"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "あなたの健康について聞く"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "问问你的健康"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Ask First": {
       "localizations": {
         "en": {
@@ -36970,29 +36270,6 @@
           }
         }
       }
-    },
-    "Ask about your health…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Ask about your health…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康について質問…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "问健康相关的问题…"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Ask an Agent [Ask Agent Intent 946979]": {
       "localizations": {
@@ -37479,29 +36756,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Asleep [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Asleep"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "睡眠"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "睡眠"
-          }
-        }
-      }
     },
     "Asleep [Watch Pet]": {
       "extractionState": "manual",
@@ -39577,29 +38831,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "此助手的全局自动升级已暂停。"
-          }
-        }
-      }
-    },
-    "Automatic workout reports": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatic workout reports"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ワークアウトレポートを自動生成"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运动后自动生成报告"
           }
         }
       }
@@ -42695,29 +41926,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Bookmarks and health spikes keep a few minutes around them for 7 days.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Bookmarks and health spikes keep a few minutes around them for 7 days."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "书签和健康数据异常的前后几分钟会留 7 天。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ブックマークと健康データの異常の前後数分は7日間残ります。"
-          }
-        }
-      }
     },
     "Booted": {
       "localizations": {
@@ -46300,29 +45508,6 @@
         }
       }
     },
-    "Cached [Watch Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cached"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上次的数据"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前回のデータ"
-          }
-        }
-      }
-    },
     "Cached content — open Persona to refresh": {
       "localizations": {
         "en": {
@@ -46504,29 +45689,6 @@
           }
         }
       }
-    },
-    "Calendar, reminders, contacts, health, photos, Gmail": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Calendar, reminders, contacts, health, photos, Gmail"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "カレンダー、リマインダー、連絡先、ヘルスケア、写真、Gmail"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "日历、提醒、通讯录、健康、照片、Gmail"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Calendar: %@": {
       "extractionState": "manual",
@@ -47904,29 +47066,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Can't load intake [Watch Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Can't load intake"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂时无法读取"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "摂取量を読み込めません"
-          }
-        }
-      }
     },
     "Can't load it right now: open it again once connected to the hub": {
       "extractionState": "manual",
@@ -50927,29 +50066,6 @@
       },
       "extractionState": "manual"
     },
-    "Change over the period %@%@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "期间变化 %1$@%2$@"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Change over the period %1$@%2$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "期間中の変化%1$@%2$@"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Change reminder “%@”": {
       "extractionState": "manual",
       "localizations": {
@@ -51128,28 +50244,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已更改 1 个文件"
-          }
-        }
-      }
-    },
-    "Changed elsewhere. Updated to the latest health items.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Changed elsewhere. Updated to the latest health items."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "别处刚改过，已更新"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ほかの端末で変更されました。最新の項目に更新しました。"
           }
         }
       }
@@ -52162,29 +51256,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "聊天和邮件"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Chats and memory stay on the hub machine and never go into Knowledge.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chats and memory stay on the computer running the Persona server and never go into Knowledge."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "チャットとメモリは Persona サーバーを動かしているコンピューターに残り、ナレッジには入りません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "对话和记忆都留在运行 Persona 服务器的电脑上，不进知识库。"
           }
         }
       },
@@ -53841,52 +52912,6 @@
         }
       }
     },
-    "Checkup Reports and Lab Results": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checkup Reports and Lab Results"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康診断と検査の結果"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "体检报告和化验单"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Checkup reports": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Checkup reports"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康診断レポート"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "体检报告"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Children %@ [Agent Menu]": {
       "localizations": {
         "en": {
@@ -54408,29 +53433,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择要导入的网站"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Choose Upload a checkup report and pick a PDF or a photo: each item is read out and the ones outside the reference range are marked. The original and its record stay in Health, so years can be compared.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose Upload a checkup report and pick a PDF or a photo: each item is read out and the ones outside the reference range are marked. The original and its record stay in Health, so years can be compared."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「健康診断の結果をアップロード」から PDF か画像を選ぶと、項目ごとに読み取り、基準範囲外のものに印を付けます。原本と整理した記録はヘルスに残り、年ごとに比べられます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "点「上传体检报告」选 PDF 或图片：逐项读出来、标出超出参考范围的，原件和整理好的记录留在健康里，能按年份对比。"
           }
         }
       },
@@ -55212,28 +54214,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Choose what appears in Health. Removing an item keeps its records.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Choose what appears in Health. Removing an item keeps its records."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "选择健康主页显示的项目。移除项目会保留记录。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアに表示する項目を選びます。項目を外しても記録は残ります。"
-          }
-        }
-      }
     },
     "Choose which models handle planning and execution for this Orchestrator model. Selecting a model with multiple reasoning variants lets you pick its thinking depth.": {
       "extractionState": "manual",
@@ -69045,50 +68025,6 @@
       },
       "extractionState": "manual"
     },
-    "Couldn't confirm delivery to Health. Open Health to check this message.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't confirm delivery to Health. Open Health to check this message."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このメッセージがヘルスケアに届いたか確認できませんでした。ヘルスケアで確認してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未能确认这句话是否送达健康，请打开健康查看。"
-          }
-        }
-      }
-    },
-    "Couldn't confirm sending to Health. Check Health before trying again. %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't confirm sending to Health. Check Health before trying again. %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアへの送信を確認できませんでした。再試行する前にヘルスケアを確認してください。%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未能确认是否交给健康，请先打开健康看看，再决定是否重试。%@"
-          }
-        }
-      }
-    },
     "Couldn't confirm that the switch started. If nothing changes here, try again.": {
       "localizations": {
         "en": {
@@ -70689,52 +69625,6 @@
         }
       }
     },
-    "Couldn't load health chats: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't load health chats: %1$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアのチャットを読み込めませんでした：%1$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没读到健康对话：%1$@"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Couldn't load intake: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't load intake: %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日の記録を読み込めませんでした：%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取今天的记录：%@"
-          }
-        }
-      }
-    },
     "Couldn't load launchers: %@": {
       "localizations": {
         "en": {
@@ -71196,29 +70086,6 @@
       },
       "extractionState": "manual"
     },
-    "Couldn't log intake": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't log intake"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "記録できませんでした"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法记录"
-          }
-        }
-      }
-    },
     "Couldn't make the image": {
       "localizations": {
         "en": {
@@ -71376,28 +70243,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "移动失败：%1$@"
-          }
-        }
-      }
-    },
-    "Couldn't move the water extension into Health": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't move the water extension into Health"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法把喝水扩展搬进健康"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "水分補給拡張機能をヘルスケアに移せませんでした"
           }
         }
       }
@@ -72045,29 +70890,6 @@
       },
       "extractionState": "manual"
     },
-    "Couldn't read checkup reports": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't read checkup reports"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康診断レポートを読み取れませんでした"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没读到体检报告"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Couldn't read drafts on this device. Try again.": {
       "localizations": {
         "en": {
@@ -72410,29 +71232,6 @@
         }
       }
     },
-    "Couldn't read the intake changes. Try again later.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't read the intake changes. Try again later."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "記録の変更を読み込めませんでした。後でもう一度お試しください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取记录的变化，请稍后再试。"
-          }
-        }
-      }
-    },
     "Couldn't read the model list: %@. You can add models below.": {
       "localizations": {
         "en": {
@@ -72732,29 +71531,6 @@
         }
       }
     },
-    "Couldn't read today's Activity summary.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't read today's Activity summary."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日のアクティビティの概要を読み取れませんでした。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取今天的活动摘要。"
-          }
-        }
-      }
-    },
     "Couldn't read what was added here. [Direction Page]": {
       "extractionState": "manual",
       "localizations": {
@@ -72774,29 +71550,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "没能读取放进来的会话。"
-          }
-        }
-      }
-    },
-    "Couldn't read workout report settings. Turn the feature on again to start fresh.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't read workout report settings. Turn the feature on again to start fresh."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ワークアウトレポートの設定を読み込めませんでした。機能を再度オンにしてやり直してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法读取运动报告设置。请重新开启此功能以重新开始。"
           }
         }
       }
@@ -74928,29 +73681,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Couldn't undo intake": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't undo intake"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "記録を取り消せませんでした"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法撤销记录"
-          }
-        }
-      }
     },
     "Couldn't undo: %@": {
       "localizations": {
@@ -78070,29 +76800,6 @@
       },
       "extractionState": "manual"
     },
-    "Data is read and charted only on this device and never sent to the hub.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Data is read and charted only on this device and never sent to the Persona server."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "データはこのデバイスでのみ読み取り、グラフ表示されます。Persona サーバーには送信されません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "数据只在这台设备上读取和绘制，不会发给 Persona 服务器。"
-          }
-        }
-      }
-    },
     "Data outdated": {
       "localizations": {
         "en": {
@@ -80805,29 +79512,6 @@
       },
       "extractionState": "manual"
     },
-    "Delete for good": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete for good"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完全に削除"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "确定删除"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Delete market “%@”?": {
       "localizations": {
         "en": {
@@ -80986,29 +79670,6 @@
           }
         }
       }
-    },
-    "Delete this report?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Delete this report?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このレポートを削除しますか？"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "删除这份报告？"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Delete this task? Linked agent conversations won't be removed. [Tasks Kernel]": {
       "extractionState": "manual",
@@ -88296,29 +86957,6 @@
       },
       "extractionState": "manual"
     },
-    "Drank a Glass": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drank a Glass"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "コップ1杯"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "喝了一杯"
-          }
-        }
-      }
-    },
     "Draw Card": {
       "localizations": {
         "en": {
@@ -92371,52 +91009,6 @@
         }
       }
     },
-    "Enter 0.1–200 g, with at most one decimal place.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter 0.1–200 g, with at most one decimal place."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "0.1〜200 gを小数第1位までで入力してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请输入 0.1–200 克，最多一位小数。"
-          }
-        }
-      }
-    },
-    "Enter 1–3,000 ml, with at most one decimal place.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter 1–3,000 ml, with at most one decimal place."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1〜3,000 mlを小数第1位までで入力してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请输入 1–3,000 毫升，最多一位小数。"
-          }
-        }
-      }
-    },
     "Enter Manually": {
       "localizations": {
         "en": {
@@ -92806,29 +91398,6 @@
         }
       }
     },
-    "Enter a valid intake amount": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter a valid intake amount"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "有効な量を入力してください"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请输入有效的记录量"
-          }
-        }
-      }
-    },
     "Enter a valid model ID without spaces.": {
       "extractionState": "manual",
       "localizations": {
@@ -92967,29 +91536,6 @@
       },
       "extractionState": "manual"
     },
-    "Enter an amount from 1 to 3000 ml.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter an amount from 1 to 3000 ml."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请输入 1 到 3000 毫升。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1〜3000 ml の量を入力してください。"
-          }
-        }
-      }
-    },
     "Enter one phrase per line. Your whole reply must match a phrase. Leave the list empty to use the approval buttons only.": {
       "extractionState": "manual",
       "localizations": {
@@ -93035,28 +91581,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Enter something to tell Health.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Enter something to tell Health."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアに伝えたい内容を入力してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请输入要告诉健康的话。"
-          }
-        }
-      }
     },
     "Enter the connection password set by your administrator in the system sign-in window. Use QR pairing for self-signed certificates.": {
       "extractionState": "manual",
@@ -93262,29 +91786,6 @@
           }
         }
       }
-    },
-    "Entry from %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Entry from %1$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@の記録"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@的记录"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Environment [Session Overview]": {
       "extractionState": "manual",
@@ -95131,52 +93632,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Executor"
-          }
-        }
-      }
-    },
-    "Exercise": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exercise"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "エクササイズ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "锻炼"
-          }
-        }
-      }
-    },
-    "Exercise [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Exercise"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "锻炼"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "エクササイズ"
           }
         }
       }
@@ -99914,29 +98369,6 @@
         }
       }
     },
-    "First Item [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "First Item"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "第一格"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1つ目"
-          }
-        }
-      }
-    },
     "First Message": {
       "localizations": {
         "en": {
@@ -99959,28 +98391,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "First add Water in Health": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "First add Water in Health"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "先在健康里添加喝水"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "先にヘルスケアで水分を追加してください"
-          }
-        }
-      }
     },
     "First dictate or record once in Persona on the phone and allow the microphone": {
       "localizations": {
@@ -102227,52 +100637,6 @@
         }
       }
     },
-    "Four health items you choose, at a glance. [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Four health items you choose, at a glance."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自选四项健康数据，一眼看到。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "選んだ4つの健康データをひと目で。"
-          }
-        }
-      }
-    },
-    "Fourth Item [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fourth Item"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "第四格"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "4つ目"
-          }
-        }
-      }
-    },
     "Free Space": {
       "extractionState": "manual",
       "localizations": {
@@ -102580,29 +100944,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "五"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Fri [Health Trends e9d3b0]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fri"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "金"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "周四"
           }
         }
       },
@@ -105155,29 +103496,6 @@
       },
       "extractionState": "manual"
     },
-    "Goal: %@ %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Goal: %@ %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "目標：%@ %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "目标：%@ %@"
-          }
-        }
-      }
-    },
     "Goal: 2,000 ml": {
       "extractionState": "manual",
       "localizations": {
@@ -105223,52 +103541,6 @@
           }
         }
       }
-    },
-    "Goals, allergies, medications and more noted in health chats appear here.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Goals, allergies, medications and more noted in health chats appear here."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアのチャットで記録した目標、アレルギー、服薬などがここに表示されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康对话里记下的目标、过敏、用药等会出现在这里。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Goals, allergies, medications and other things noted in health chats are kept separately and never flow into other chats. You can view and delete them anytime.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Goals, allergies, medications and other things noted in health chats are kept separately and never flow into other chats. You can view and delete them anytime."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアのチャットで記録した目標、アレルギー、服薬などは別に保存され、他のチャットには渡りません。いつでも確認・削除できます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康对话里记下的目标、过敏、用药等，单独存放，不会流到其他对话；可以随时查看和删除。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Goes to": {
       "extractionState": "manual",
@@ -106342,30 +104614,6 @@
           }
         }
       }
-    },
-    "Health is switched off.": {
-      "comment": "Shown on the Health place when the Health module is off",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health is switched off."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアはオフになっています。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康功能已关闭。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Hide it here for now; nothing is sent [Decision Menu]": {
       "extractionState": "manual",
@@ -107627,189 +105875,6 @@
       },
       "extractionState": "manual"
     },
-    "Health": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケア"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Health Chats": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health Chats"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアのチャット"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康对话"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Health Intake [Watch Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health Intake"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日摄入"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日の摂取量"
-          }
-        }
-      }
-    },
-    "Health Item [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health Item"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康项目"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康項目"
-          }
-        }
-      }
-    },
-    "Health Items": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health Items"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康项"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケア項目"
-          }
-        }
-      }
-    },
-    "Health Memory": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health Memory"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアのメモリ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康记忆"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Health Trends": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health Trends"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアの傾向"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康趋势"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Health [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケア"
-          }
-        }
-      }
-    },
     "Health [Info Category]": {
       "extractionState": "manual",
       "localizations": {
@@ -107832,29 +105897,6 @@
           }
         }
       }
-    },
-    "Health chats stay here: Persona's other chats can't see or read them.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health chats stay here: Persona's other chats can't see or read them."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアのチャットはここだけのものです。Personaの他のチャットからは見えず、読み取れません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康对话只在这里：Persona 的其他对话看不到、读不到。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Hearing you": {
       "localizations": {
@@ -109531,29 +107573,6 @@
         }
       }
     },
-    "Hours [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Hours"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "小时"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "時間"
-          }
-        }
-      }
-    },
     "How": {
       "extractionState": "manual",
       "localizations": {
@@ -109645,52 +107664,6 @@
           }
         }
       }
-    },
-    "How did I sleep this week?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "How did I sleep this week?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今週の睡眠はどうでしたか？"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这周我睡得怎么样？"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "How do my steps over the last 7 days compare with last week?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "How do my steps over the last 7 days compare with last week?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "直近7日間の歩数は先週と比べてどうですか？"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近 7 天步数和上周比怎么样"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "How far a computer's screen scrolls when you drag two fingers on it.": {
       "extractionState": "manual",
@@ -112660,28 +110633,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "In Shortcuts, create an automation for Apple Watch Workout · Strength Training Starts, then add Tell Health with “Strength training has started”. Health plans today from your last workout. You can also say it in a Health chat. The system decides whether confirmation is needed.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In Shortcuts, create an automation for Apple Watch Workout · Strength Training Starts, then add Tell Health with “Strength training has started”. Health plans today from your last workout. You can also say it in a Health chat. The system decides whether confirmation is needed."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ショートカットで「Apple Watchワークアウト・筋力トレーニングの開始」のオートメーションを作り、「ヘルスケアに伝える」に「筋力トレーニングを始めました」と入力します。前回のワークアウトをもとに今日の計画を立てます。ヘルスケアのチャットで伝えることもできます。確認が必要かどうかはシステムが決めます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在快捷指令里创建自动化：“Apple Watch 体能训练 · 力量训练开始”，接着添加“告诉健康：力量训练开始了”。健康会按上次训练排好今天的计划。没配自动化，也能在健康对话里说；能否免确认由系统决定。"
-          }
-        }
-      }
     },
     "In Use [Hubs View 564c83]": {
       "localizations": {
@@ -115772,52 +113723,6 @@
       },
       "extractionState": "manual"
     },
-    "Intake logged": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Intake logged"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "記録しました"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已记录"
-          }
-        }
-      }
-    },
-    "Intake undone": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Intake undone"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "記録を取り消しました"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已撤销记录"
-          }
-        }
-      }
-    },
     "Integrations": {
       "extractionState": "manual",
       "localizations": {
@@ -116343,29 +114248,6 @@
           }
         }
       }
-    },
-    "Invalid arguments; nothing will be saved to Health: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Invalid arguments; nothing will be saved to Health: %1$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "引数が正しくないため、ヘルスケアには書き込みません：%1$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "参数有误，不会写入健康：%1$@"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Invalid browser setting: %@": {
       "extractionState": "manual",
@@ -122870,29 +120752,6 @@
       },
       "extractionState": "manual"
     },
-    "Last write failed: %@": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last write failed: %@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前回の書き込みに失敗：%@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上次写入失败：%@"
-          }
-        }
-      }
-    },
     "Last: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -128299,213 +126158,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "记录"
-          }
-        }
-      }
-    },
-    "Log Another Amount": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Log Another Amount"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "记别的量"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "別の量を記録"
-          }
-        }
-      }
-    },
-    "Log Data": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Log Data"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "データを記録"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "记一条数据"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Log Grams": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Log Grams"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "グラムで記録"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "记克数"
-          }
-        }
-      }
-    },
-    "Log Water": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Log Water"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "记一杯水"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "水分を記録"
-          }
-        }
-      }
-    },
-    "Log my weight today: 62.5 kg [Health View 1a24cb]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Log my weight today: 62.5 kg"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日の体重62.5kgを記録して"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我的静息心率最近有变化吗"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Log my weight today: 62.5 kg [Health View c5fdcd]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Log my weight today: 62.5 kg"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日の体重62.5kgを記録して"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "帮我记一下今天体重 62.5 kg"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Log water": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Log water"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "记一杯水"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "水分を記録"
-          }
-        }
-      }
-    },
-    "Log water in Persona. Leave the amount empty to record one glass.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Log water in Persona. Leave the amount empty to record one glass."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Persona 里记水量。不填毫升就记一杯。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona に水分量を記録します。量を空欄にすると1杯分を記録します。"
-          }
-        }
-      }
-    },
-    "Logged %lld ml, today %lld / %lld ml": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Logged %1$lld ml, today %2$lld / %3$lld ml"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已记 %1$lld 毫升，今天 %2$lld / %3$lld 毫升"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld ml を記録しました。今日は %2$lld / %3$lld ml"
           }
         }
       }
@@ -135199,29 +132851,6 @@
       },
       "extractionState": "manual"
     },
-    "Millilitres, for example 300": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Millilitres, for example 300"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "毫升，比如 300"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ミリリットル、例：300"
-          }
-        }
-      }
-    },
     "Mindnote": {
       "localizations": {
         "en": {
@@ -136809,29 +134438,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "一"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Mon [Health Trends c430f4]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mon"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "月"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "周一"
           }
         }
       },
@@ -140941,96 +138547,6 @@
       },
       "extractionState": "manual"
     },
-    "Move [Activity Rings]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Move"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ムーブ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "活动"
-          }
-        }
-      }
-    },
-    "Move [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Move"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "活动"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ムーブ"
-          }
-        }
-      }
-    },
-    "Move into Health": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Move into Health"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "搬进健康"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアに移す"
-          }
-        }
-      }
-    },
-    "Move the water extension's records and settings into Health and turn off the extension. Its water page on Android will disappear.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Move the water extension's records and settings into Health and turn off the extension. Its water page on Android will disappear."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "把喝水扩展的记录和设置搬进健康，并停用扩展；安卓上扩展的喝水页会消失。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "水分補給拡張機能の記録と設定をヘルスケアに移し、拡張機能を停止します。Androidの拡張機能の水分補給ページは表示されなくなります。"
-          }
-        }
-      }
-    },
     "Move to Active [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {
@@ -141379,28 +138895,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已把 %lld 项移到废纸篓"
-          }
-        }
-      }
-    },
-    "Moved %lld records; water extension disabled. Replace widgets, watch faces and shortcuts.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Moved %lld records; water extension disabled. Replace widgets, watch faces and shortcuts."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已搬进 %lld 条，喝水扩展已停用。请更换小组件、表盘和快捷指令。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld件を移し、水分補給拡張機能を停止しました。ウィジェット、文字盤、ショートカットを置き換えてください。"
           }
         }
       }
@@ -141802,28 +139296,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "「%1$@」から別のタスクに付け替えます。"
-          }
-        }
-      }
-    },
-    "Moving into Health…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Moving into Health…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在搬进健康…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアに移動中…"
           }
         }
       }
@@ -147351,29 +144823,6 @@
         }
       }
     },
-    "No Activity summary could be read today. There may be no data, or reading may not be allowed.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Activity summary could be read today. There may be no data, or reading may not be allowed."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日のアクティビティの概要を読み取れません。データがないか、読み取りが許可されていない可能性があります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "读不到今天的活动摘要。可能还没有数据，或尚未允许读取。"
-          }
-        }
-      }
-    },
     "No Agent presets defined in this profile.": {
       "localizations": {
         "en": {
@@ -147693,29 +145142,6 @@
         }
       }
     },
-    "No Data Yet": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Data Yet"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "データはまだありません"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂时没有数据"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "No Dev Servers Yet": {
       "localizations": {
         "en": {
@@ -147917,29 +145343,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有完全磁盘访问权限"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "No Health Data on This Device": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Health Data on This Device"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このデバイスにはヘルスケアデータがありません"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台设备没有健康数据"
           }
         }
       },
@@ -149665,29 +147068,6 @@
       },
       "extractionState": "manual"
     },
-    "No checkup reports yet": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No checkup reports yet"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康診断レポートはまだありません"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没有体检报告"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "No commit yet: every file is new": {
       "localizations": {
         "en": {
@@ -150741,29 +148121,6 @@
           }
         }
       }
-    },
-    "No health chats yet. Ask a question below to start the first one.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No health chats yet. Ask a question below to start the first one."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアのチャットはまだありません。下で質問すると最初のチャットが始まります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没有健康对话。在下面问一个问题，就会开始第一段。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "No highlighted Agents right now [Agent Highlights]": {
       "localizations": {
@@ -153258,29 +150615,6 @@
         }
       }
     },
-    "No steps, sleep or weight data in this period. If you haven't allowed access, turn it on in iOS Settings › Health › Data Access & Devices › Persona.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No steps, sleep or weight data in this period. If you haven't allowed access, turn it on in iOS Settings › Health › Data Access & Devices › Persona."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この期間には歩数、睡眠、体重の記録がありません。読み取りを許可していない場合は、iOSの設定 › ヘルスケア › データアクセスとデバイス › Personaでオンにしてください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这段时间里没有步数、睡眠或体重记录。若没有允许读取，可在 iOS 设置 › 健康 › 数据访问与设备 › Persona 里打开。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "No subscription windows yet [Home Widgets]": {
       "extractionState": "manual",
       "localizations": {
@@ -154836,28 +152170,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "以后再说"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今はしない"
-          }
-        }
-      }
-    },
-    "Not Now [Health Items]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not Now"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂不"
           }
         },
         "ja": {
@@ -157714,29 +155026,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "没开 · %1$lld 个任务"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Not summarized yet": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not summarized yet"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未整理"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没整理"
           }
         }
       },
@@ -161695,52 +158984,6 @@
         }
       }
     },
-    "Off by default. After you enable this, a workout of at least 10 minutes is reported right after it is saved to Health, even while Persona is closed: its measurements go to your hub to create a report. Older workouts are not imported. Reports already submitted may finish after you turn this off.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off by default. After you enable this, a workout of at least 10 minutes is reported right after it is saved to Health, even while Persona is closed: its measurements go to your Persona server to create a report. Older workouts are not imported. Reports already submitted may finish after you turn this off."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "初期設定はオフです。有効にすると、10分以上のワークアウトがヘルスケアに保存された直後に、Persona を開いていなくてもレポートを作成します。測定データは Persona サーバーに送信されます。有効にする前の運動は取り込みません。オフにしても、送信済みのレポートは完了する場合があります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "默认关闭。开启后，至少持续 10 分钟的运动一存进「健康」就会生成报告，Persona 没打开也一样：运动数据会发送到你的 Persona 服务器生成报告。不导入开启前的运动。关闭后，已提交的报告仍可能完成。"
-          }
-        }
-      }
-    },
-    "Off by default. After you enable this, opening Persona checks for new workouts of at least 10 minutes and sends their measurements to your hub to create a report. Older workouts are not imported. Reports already submitted may finish after you turn this off.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off by default. After you enable this, opening Persona checks for new workouts of at least 10 minutes and sends their measurements to your Persona server to create a report. Older workouts are not imported. Reports already submitted may finish after you turn this off."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "初期設定はオフです。有効にすると、Persona を開いた際に新しい10分以上のワークアウトを確認し、測定データを Persona サーバーに送信してレポートを作成します。有効にする前の運動は取り込みません。オフにしても、送信済みのレポートは完了する場合があります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "默认关闭。开启后，打开 Persona 会检查新完成且至少持续 10 分钟的运动，并将运动数据发送到你的 Persona 服务器生成报告。不导入开启前的运动。关闭后，已提交的报告仍可能完成。"
-          }
-        }
-      }
-    },
     "Off by default. An exact reply approves only the displayed original text, recipients and actions, once. Edits need fresh approval; this never creates an Always rule.": {
       "extractionState": "manual",
       "localizations": {
@@ -161850,29 +159093,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "默认关闭。Persona 启动的 Agent 做完、被取消或自己退出后，顺手关掉它的终端标签页。正在忙的 Agent 和你自己开的终端不会被关；对话会保留，之后还能继续。"
-          }
-        }
-      }
-    },
-    "Off by default. When enabled, all your water and protein records, including earlier records, are written to Apple Health on this iPhone. Undoing a record removes its sample. Turning this off keeps samples already written.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off by default. When enabled, all your water and protein records, including earlier records, are written to Apple Health on this iPhone. Undoing a record removes its sample. Turning this off keeps samples already written."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "初期設定はオフです。オンにすると、過去の記録を含む水分とたんぱく質の全記録が、このiPhoneのAppleヘルスケアに書き込まれます。記録を取り消すと対応するデータも削除されます。オフにしても書き込み済みのデータは残ります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "默认关闭。打开后，全部饮水和蛋白质记录（包括历史记录）会写入这台 iPhone 的 Apple 健康。撤销记录时会删除对应的数据。关闭后保留已写入的数据。"
           }
         }
       }
@@ -167686,29 +164906,6 @@
         }
       }
     },
-    "Open Persona on iPhone to connect [Watch Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Persona on iPhone to connect"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 iPhone 上打开 Persona 配对"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneでPersonaを開いて接続"
-          }
-        }
-      }
-    },
     "Open Persona on iPhone to sync extension capabilities.": {
       "localizations": {
         "en": {
@@ -167959,29 +165156,6 @@
         }
       }
     },
-    "Open Persona to refresh [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Persona to refresh"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开 Persona 刷新"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Personaを開いて更新"
-          }
-        }
-      }
-    },
     "Open Persona to review and allow.": {
       "extractionState": "manual",
       "localizations": {
@@ -168024,51 +165198,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Personaを開くとこの日の予定が表示されます"
-          }
-        }
-      }
-    },
-    "Open Persona to select and sync a hub before logging water.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Persona to select and sync a Persona server before logging water."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "先打开 Persona，选择并同步 Persona 服务器，再记水量。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona を開いて Persona サーバーを選び、同期してから水分を記録してください。"
-          }
-        }
-      }
-    },
-    "Open Persona to select and sync a hub before telling Health.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Persona to select and sync a Persona server before telling Health."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "先にPersonaを開き、Persona サーバーを選んで同期してからヘルスケアに伝えてください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "请先打开 Persona，选择并同步 Persona 服务器，再告诉健康。"
           }
         }
       }
@@ -171784,29 +168913,6 @@
         }
       }
     },
-    "Other Amount": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Other Amount"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "量を指定"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "其他量"
-          }
-        }
-      }
-    },
     "Other Caches": {
       "localizations": {
         "en": {
@@ -175068,29 +172174,6 @@
       },
       "extractionState": "manual"
     },
-    "Paused [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Paused"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已暂停"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "一時停止中"
-          }
-        }
-      }
-    },
     "Paused [Knowledge Map]": {
       "extractionState": "manual",
       "localizations": {
@@ -176920,29 +174003,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Persona can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. iOS asks for permission the first time Persona uses one, or when you turn it on here; Apple Health asks only here. If you denied it before, you'll go to Settings. The hub can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona can read the data you turn on through phone_* tools; writes such as new events or reminders ask you on the phone first. iOS asks for permission the first time Persona uses one, or when you turn it on here; Apple Health asks only here. If you denied it before, you'll go to Settings. The Persona server can reach the phone only while Persona is in the foreground (or just moved to the background). iOS doesn't expose Messages, Notes, or third-party app data."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "オンにしたデータは、Personaがphone_*ツールで読み取れます。予定やリマインダーの作成などの書き込みは、先にiPhoneで確認します。Personaが初めて使うとき、またはここでオンにしたときに、システムの許可を求めます（Apple ヘルスケアはここでのみ）。以前に拒否した場合は設定に移動します。Persona サーバーがiPhoneにアクセスできるのは、Personaがフォアグラウンドにある（またはバックグラウンドに移った直後の）ときだけです。iOSではメッセージ、メモ、他社製Appのデータは利用できません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开的数据，Persona 可以通过 phone_* 工具读取；新建日程、提醒等写操作会先在手机上问你。Persona 第一次用到某项数据时，或你在这里打开它时，系统会请求权限；Apple 健康只在这里请求。以前拒绝过的会跳到系统设置。Persona 在前台（或刚切到后台）时，Persona 服务器才能调到手机。iOS 不开放短信、备忘录、第三方 App 的数据。"
-          }
-        }
-      }
     },
     "Persona can search messages and read docs; sending messages and other changes ask you in the app first": {
       "localizations": {
@@ -178873,29 +175933,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "你不回答的话，Persona 会选 %@"
-          }
-        }
-      }
-    },
-    "Persona reads Apple Health only after you allow it, and saves an entry only after you confirm it. You can change this anytime.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona reads Apple Health only after you allow it, and saves an entry only after you confirm it. You can change this anytime."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona は許可した後にだけ Apple ヘルスケアを読み取り、記録は確認した後にだけ保存します。いつでも変更できます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona 只在你允许后读取 Apple 健康，每条记录也要你确认后才写入。随时可以更改。"
           }
         }
       }
@@ -185148,75 +182185,6 @@
       },
       "extractionState": "manual"
     },
-    "Protein": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Protein"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "たんぱく質"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "蛋白质"
-          }
-        }
-      }
-    },
-    "Protein [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Protein"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "蛋白质"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "たんぱく質"
-          }
-        }
-      }
-    },
-    "Protein amount (g)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Protein amount (g)"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "たんぱく質量（g）"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "蛋白质量（克）"
-          }
-        }
-      }
-    },
     "Provided by the extension “%@”": {
       "localizations": {
         "zh-Hans": {
@@ -188903,29 +185871,6 @@
       },
       "extractionState": "manual"
     },
-    "Read Health Data": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Read Health Data"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアデータを読み取る"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "读取健康数据"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Read MCP Resource": {
       "localizations": {
         "en": {
@@ -189771,75 +186716,6 @@
           }
         }
       }
-    },
-    "Reads steps, heart rate, sleep, and more from Apple Health; saves to it once you confirm": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reads steps, heart rate, sleep, and more from Apple Health; saves to it once you confirm"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple ヘルスケアから歩数、心拍数、睡眠などを読み取り、確認後に書き込み"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "从 Apple 健康读取步数、心率、睡眠等，经你确认后写入"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Reads steps, sleep, heart rate, weight and more from Apple Health, and saves the entries you confirm to it.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reads steps, sleep, heart rate, weight and more from Apple Health, and saves the entries you confirm to it."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple ヘルスケアから歩数、睡眠、心拍数、体重などを読み取り、確認した記録をヘルスケアに保存します。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "从 Apple 健康读取步数、睡眠、心率、体重等，你确认过的记录会写回 Apple 健康。"
-          }
-        }
-      }
-    },
-    "Reads summaries of steps, sleep, heart rate, weight and more through your iPhone. Persona needs to be open on the phone with access granted.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reads summaries of steps, sleep, heart rate, weight and more through your iPhone. Persona needs to be open on the phone with access granted."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneを通じて歩数、睡眠、心拍数、体重などの概要を読み取ります。iPhoneでPersonaを開き、アクセスを許可する必要があります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "经你的 iPhone 读取步数、睡眠、心率、体重等汇总，需要 Persona 在手机上打开并授权。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Reads the agent's last reply with the triage model, once per turn.": {
       "extractionState": "manual",
@@ -197674,29 +194550,6 @@
         }
       }
     },
-    "Reports contain measurement cards, heart-rate and pace charts when data is available, a comparison with your recent workouts of the same kind, and a brief summary. Health read permissions are managed in iOS Settings; an empty result can also mean access was not granted.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reports contain measurement cards, heart-rate and pace charts when data is available, a comparison with your recent workouts of the same kind, and a brief summary. Health read permissions are managed in iOS Settings; an empty result can also mean access was not granted."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "レポートには測定値カード、データがある場合は心拍数とペースのグラフ、最近の同じ種類のワークアウトとの比較、簡潔なまとめが含まれます。ヘルスケアの読み取り権限は iOS の設定で管理できます。結果が空の場合、権限が許可されていない可能性もあります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "报告包含数据卡片、有数据时的心率图和配速图、与最近同类运动的对比，以及简短总结。健康数据读取权限可在 iOS 设置中管理；没有读取到运动也可能是未授予权限。"
-          }
-        }
-      }
-    },
     "Repositories": {
       "extractionState": "manual",
       "localizations": {
@@ -198868,29 +195721,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "这一轮结束后将重启会话以生效，对话接着进行"
-          }
-        }
-      }
-    },
-    "Resting bpm [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Resting bpm"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "静息心率"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "安静時心拍数"
           }
         }
       }
@@ -205520,52 +202350,6 @@
       },
       "extractionState": "manual"
     },
-    "Sat [Health Trends 572388]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sat"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "土"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "周五"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Sat [Health Trends f9aa11]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sat"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "土"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "周六"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Save": {
       "localizations": {
         "en": {
@@ -206000,29 +202784,6 @@
           }
         }
       }
-    },
-    "Save to Health: %@\\n%@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "写入健康：%1$@\n%2$@"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Save to Health: %1$@\\n%2$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアに書き込み：%1$@\\n%2$@"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Save to Knowledge": {
       "localizations": {
@@ -207009,52 +203770,6 @@
       },
       "extractionState": "manual"
     },
-    "Say “I drank 300 ml of water”, or take a photo of a meal in the field below, to log it in Health.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Say “I drank 300 ml of water”, or take a photo of a meal in the field below, to log it in Health."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「水を300 ml飲んだ」と伝えるか、下の入力欄で食事を撮影すると、健康に記録できます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "说「喝了 300 毫升水」，或在下面的输入框拍一张饭，就记进健康。"
-          }
-        }
-      }
-    },
-    "Say “I drank 300 ml of water”, or take a photo of a meal in the field below, to log it in Health. When sync is on, it is also written to Apple Health.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Say “I drank 300 ml of water”, or take a photo of a meal in the field below, to log it in Health. When sync is on, it is also written to Apple Health."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「水を300 ml飲んだ」と伝えるか、下の入力欄で食事を撮影すると健康に記録できます。同期をオンにするとAppleヘルスケアにも書き込まれます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "说「喝了 300 毫升水」，或在下面的输入框拍一张饭，就记进健康；打开同步后也会写进 Apple 健康。"
-          }
-        }
-      }
-    },
     "Say “Talk to Persona” to talk again": {
       "localizations": {
         "en": {
@@ -207099,29 +203814,6 @@
           }
         }
       }
-    },
-    "Say “log my weight” or “I drank 300 ml of water”; after you confirm on the phone it's saved to Health.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Say “log my weight” or “I drank 300 ml of water”; after you confirm on the phone it's saved to Health."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「体重を記録して」「水を300ml飲んだ」と伝えると、iPhoneで確認後にヘルスケアに書き込みます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "说「记一下体重」「喝了 300 毫升水」，手机上确认后写进健康。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Says it is done: %@": {
       "localizations": {
@@ -209403,29 +206095,6 @@
       },
       "extractionState": "manual"
     },
-    "Second Item [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Second Item"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "第二格"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "2つ目"
-          }
-        }
-      }
-    },
     "Second opinion": {
       "extractionState": "manual",
       "localizations": {
@@ -211556,28 +208225,6 @@
       },
       "extractionState": "manual"
     },
-    "Send a sentence to Health, such as “Strength training has started”.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Send a sentence to Health, such as “Strength training has started”."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「筋力トレーニングを始めました」などのひと言をヘルスケアに送ります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "把一句话交给健康，例如“力量训练开始了”。"
-          }
-        }
-      }
-    },
     "Send an email for you [Permission Title]": {
       "comment": "A permission card's title in the owner's words, from the table the clients share (#23884, spec/fixtures/permission-title)",
       "localizations": {
@@ -212546,28 +209193,6 @@
       },
       "extractionState": "manual"
     },
-    "Sending to Health…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sending to Health…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアに送信中…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在交给健康…"
-          }
-        }
-      }
-    },
     "Sending to “%@”": {
       "localizations": {
         "en": {
@@ -213300,28 +209925,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Sent to Health": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sent to Health"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアに送りました"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已交给健康"
-          }
-        }
-      }
     },
     "Sent to Lark [BotMux]": {
       "extractionState": "manual",
@@ -220861,75 +217464,6 @@
         }
       }
     },
-    "Sleep [Health Tool 01324e]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sleep"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "睡眠"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "睡眠"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Sleep [Health Tool 38f7c7]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sleep"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "睡眠"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "体重"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Sleep, steps, heart rate, weight and diet, answered from your Apple Health data. Chats and memory here are kept apart from Persona's other chats.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sleep, steps, heart rate, weight and diet, answered from your Apple Health data. Chats and memory here are kept apart from Persona's other chats."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "睡眠、歩数、心拍数、体重、食事について、Apple ヘルスケアのデータに基づいて回答します。ここでのチャットとメモリはPersonaの他のチャットとは分けられています。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "睡眠、步数、心率、体重、饮食，基于你的 Apple 健康数据回答。这里的对话和记忆与 Persona 的其他对话分开。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Slide %lld": {
       "comment": "A document's part or an xlsx error, shown in Compare and the table viewer (PersonaKit, #5575)",
       "localizations": {
@@ -221456,29 +217990,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Some workouts were skipped because the hub couldn't accept their data. Later workouts are still reported.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Some workouts were skipped because the Persona server couldn't accept their data. Later workouts are still reported."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona サーバーがデータを受け付けなかったため、一部のワークアウトをスキップしました。以降のワークアウトは引き続きレポートされます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "部分运动的数据未被 Persona 服务器接受，已跳过；之后的运动仍会生成报告。"
-          }
-        }
-      }
     },
     "Someday [State Names]": {
       "extractionState": "manual",
@@ -223116,52 +219627,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Stand": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stand"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スタンド"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "站立"
-          }
-        }
-      }
-    },
-    "Stand [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Stand"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "站立"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "スタンド"
-          }
-        }
-      }
     },
     "Standalone": {
       "localizations": {
@@ -226363,29 +222828,6 @@
         }
       }
     },
-    "Steps": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Steps"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "歩数"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "步数"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Steps %lld/%lld [To-dos List]": {
       "extractionState": "manual",
       "localizations": {
@@ -226405,29 +222847,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "步骤 %1$lld/%2$lld"
-          }
-        }
-      }
-    },
-    "Steps [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Steps"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "步"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "歩"
           }
         }
       }
@@ -228096,28 +224515,6 @@
         }
       }
     },
-    "Strength Training": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Strength Training"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "筋力トレーニング"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "力量训练"
-          }
-        }
-      }
-    },
     "Structured entries and their secrets are preserved as saved. Manage individual entries in the extension's own settings. [Integrations Editor]": {
       "localizations": {
         "en": {
@@ -229538,29 +225935,6 @@
       },
       "extractionState": "manual"
     },
-    "Summarized": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Summarized"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "整理済み"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已整理"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Summary": {
       "extractionState": "manual",
       "localizations": {
@@ -229695,29 +226069,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "日"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Sun [Health Trends ee239f]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sun"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "日"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "周日"
           }
         }
       },
@@ -231155,29 +227506,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Sync to Apple Health": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sync to Apple Health"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Appleヘルスケアに同期"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同步到 Apple 健康"
-          }
-        }
-      }
     },
     "Sync to Apple Watch": {
       "localizations": {
@@ -232621,29 +228949,6 @@
           }
         }
       }
-    },
-    "Tap \"Upload checkup report\" on the Health page. Reports you upload stay here, and you can view or delete them anytime.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap \"Upload checkup report\" on the Health page. Reports you upload stay here, and you can view or delete them anytime."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康ページの「健康診断レポートをアップロード」をタップしてください。アップロードしたレポートはここに残り、いつでも確認・削除できます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在健康页点「上传体检报告」，传过的报告会留在这里，可以随时查看和删除。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Tap %@": {
       "comment": "An iPhone step: tap an element or a spot",
@@ -234455,72 +230760,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Tell Health": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tell Health"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアに伝える"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "告诉健康"
-          }
-        }
-      }
-    },
-    "Tell Health ${text}": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tell Health ${text}"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "告诉健康 ${text}"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアに ${text} と伝える"
-          }
-        }
-      }
-    },
-    "Tell Health · Preview": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tell Health · Preview"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアに伝える · プレビュー"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "告诉健康 · 预览"
-          }
-        }
-      }
     },
     "Tell Me the Background First": {
       "extractionState": "manual",
@@ -242468,29 +238707,6 @@
         }
       }
     },
-    "The hub returned no water record.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The Persona server returned no water record."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona 服务器没有返回喝水记录。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona サーバーから水分の記録が返されませんでした。"
-          }
-        }
-      }
-    },
     "The hub runs this assistant itself. It can't be deleted or installed elsewhere": {
       "localizations": {
         "en": {
@@ -243117,29 +239333,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "安装码已过期"
-          }
-        }
-      }
-    },
-    "The intake record has an invalid amount or time.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The intake record has an invalid amount or time."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "記録の量または時刻が無効です。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这条记录的数量或时间无效。"
           }
         }
       }
@@ -245002,29 +241195,6 @@
           }
         }
       }
-    },
-    "The original and its summary will be deleted for good. Anything your health conversations and health memory already mention stays; remove that separately.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The original and its summary will be deleted for good. Anything your health conversations and health memory already mention stays; remove that separately."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "原本と整理した記録は完全に削除され、元に戻せません。健康の会話と健康メモリに書かれた内容は一緒には削除されないため、別途削除してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "原件和整理好的记录会永久删除，不能恢复。健康对话和健康记忆里已经提到的内容不会一起删，要清掉需要单独处理。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "The original message is further back. Scroll up a few pages to find it.": {
       "localizations": {
@@ -249767,29 +245937,6 @@
       },
       "extractionState": "manual"
     },
-    "Third Item [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Third Item"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "第三格"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "3つ目"
-          }
-        }
-      }
-    },
     "Third-party widget. View it in Lark.": {
       "localizations": {
         "en": {
@@ -250728,29 +246875,6 @@
           }
         }
       }
-    },
-    "This Week's Health": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Week's Health"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今週の健康"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这周的健康"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "This agent can't be stopped and closed from the phone": {
       "localizations": {
@@ -255036,28 +251160,6 @@
       },
       "extractionState": "manual"
     },
-    "This hub doesn't support Tell Health yet. Update the hub first.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Persona server doesn't support Tell Health yet. Update the Persona server first."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この Persona サーバーはまだ「ヘルスケアに伝える」に対応していません。先に Persona サーバーを更新してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这台 Persona 服务器还不支持“告诉健康”，请先更新 Persona 服务器。"
-          }
-        }
-      }
-    },
     "This hub doesn't support it yet. Update the hub to use it.": {
       "localizations": {
         "en": {
@@ -255076,29 +251178,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "这台 Persona 服务器还不支持此设置，更新 Persona 服务器后可用。"
-          }
-        }
-      }
-    },
-    "This hub doesn't support logging water yet. Update the hub first.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This Persona server doesn't support logging water yet. Update the Persona server first."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "先更新 Persona 服务器，再记水量。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "先に Persona サーバーをアップデートしてから水分を記録してください。"
           }
         }
       }
@@ -256829,29 +252908,6 @@
       },
       "extractionState": "manual"
     },
-    "This is my checkup report. Please go through it item by item: %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This is my checkup report. Please go through it item by item: %1$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "これは私の健康診断の結果です。項目ごとに見てください：%1$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这是我的体检报告，帮我逐项看看：%1$@"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "This is my own extension": {
       "extractionState": "manual",
       "localizations": {
@@ -257876,29 +253932,6 @@
           }
         }
       }
-    },
-    "This offers explanations and suggestions, not a substitute for a doctor's diagnosis or treatment.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This offers explanations and suggestions, not a substitute for a doctor's diagnosis or treatment."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ここで得られるのは説明と提案であり、医師の診断や治療の代わりにはなりません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这里给的是解释和建议，不能替代医生的诊断和治疗。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "This one-time watch has already triggered.": {
       "localizations": {
@@ -259611,28 +255644,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "不支持此模板版本。"
-          }
-        }
-      }
-    },
-    "This text is too long. Send a shorter message to Health.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This text is too long. Send a shorter message to Health."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "文章が長すぎます。短くしてヘルスケアに送ってください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这段话太长了，请缩短后再告诉健康。"
           }
         }
       }
@@ -261539,29 +257550,6 @@
         }
       }
     },
-    "To allow reading, open iOS Settings › Health › Data Access & Devices › Persona.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To allow reading, open iOS Settings › Health › Data Access & Devices › Persona."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "読み取りを許可するには、iOSの設定 › ヘルスケア › データアクセスとデバイス › Personaを開いてください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要允许读取，请前往 iOS 设置 › 健康 › 数据访问与设备 › Persona。"
-          }
-        }
-      }
-    },
     "To continue on that machine: cd %@ && claude --resume %@": {
       "localizations": {
         "zh-Hans": {
@@ -262711,29 +258699,6 @@
       },
       "extractionState": "manual"
     },
-    "Today's Health [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Today's Health"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日健康"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日のヘルスケア"
-          }
-        }
-      }
-    },
     "Today's Schedule": {
       "localizations": {
         "en": {
@@ -262826,75 +258791,6 @@
         }
       }
     },
-    "Today's intake recorded in Persona [Watch Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Today's intake recorded in Persona"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今天在 Persona 记录的摄入量"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Personaに記録した今日の摂取量"
-          }
-        }
-      }
-    },
-    "Today's protein, what is left and the last seven days. [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Today's protein, what is left and the last seven days."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今天吃了多少蛋白质、还差多少，以及最近 7 天。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日のたんぱく質、残りの量、過去7日間。"
-          }
-        }
-      }
-    },
-    "Today's steps, last night's sleep and your resting heart rate. [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Today's steps, last night's sleep and your resting heart rate."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今天的步数、昨晚的睡眠和静息心率。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日の歩数、昨夜の睡眠、安静時心拍数。"
-          }
-        }
-      }
-    },
     "Today's to-dos. Tick them off right on the widget. [Home Widgets]": {
       "extractionState": "manual",
       "localizations": {
@@ -262914,29 +258810,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "今日のToDo。ウィジェットでそのまま完了できます。"
-          }
-        }
-      }
-    },
-    "Today's water, what is left and the last seven days. [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Today's water, what is left and the last seven days."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今天喝了多少、还差多少，以及最近 7 天。"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日の水分、残りの量、過去7日間。"
           }
         }
       }
@@ -265226,29 +261099,6 @@
         }
       }
     },
-    "Trends for steps, sleep and weight appear on an iPhone with the Health app.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Trends for steps, sleep and weight appear on an iPhone with the Health app."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "歩数、睡眠、体重の傾向は「ヘルスケア」があるiPhoneで表示されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "步数、睡眠和体重的趋势在装有「健康」的 iPhone 上显示。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Triage Model": {
       "localizations": {
         "en": {
@@ -266194,29 +262044,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "二"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Tue [Health Trends d1378a]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tue"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "火"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "周二"
           }
         }
       },
@@ -272684,29 +268511,6 @@
       },
       "extractionState": "manual"
     },
-    "Update the hub [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Update the Persona server"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "需要更新 Persona 服务器"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona サーバーを更新してください"
-          }
-        }
-      }
-    },
     "Update the hub and the Lark gateway first to use the message display settings.": {
       "localizations": {
         "en": {
@@ -273829,29 +269633,6 @@
           }
         }
       }
-    },
-    "Upload a Checkup Report": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Upload a Checkup Report"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康診断の結果をアップロード"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上传体检报告"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Upload from Files": {
       "extractionState": "manual",
@@ -275788,29 +271569,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "下一条消息起使用默认的 %1$@"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Using the health data on my iPhone, summarize my steps, sleep, and workouts this week.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Using the health data on my iPhone, summarize my steps, sleep, and workouts this week."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneのヘルスケアデータをもとに、今週の歩数、睡眠、運動をまとめてください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "根据我 iPhone 上的健康数据，总结一下这周的步数、睡眠和运动情况。"
           }
         }
       },
@@ -277914,29 +273672,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "全屏查看计划"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "View summary": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "View summary"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "整理した記録を見る"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "查看整理记录"
           }
         }
       },
@@ -280940,29 +276675,6 @@
         }
       }
     },
-    "Walking + running distance": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Walking + running distance"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "歩行＋走行距離"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "步行和跑步距离"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Walking [Place Map]": {
       "extractionState": "manual",
       "localizations": {
@@ -281209,75 +276921,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "見守っていること"
-          }
-        }
-      }
-    },
-    "Water": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Water"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "水分"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "喝水"
-          }
-        }
-      }
-    },
-    "Water [Home Widgets]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Water"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "喝水"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "水分"
-          }
-        }
-      }
-    },
-    "Water amount (ml)": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Water amount (ml)"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "水分量（ml）"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "喝水量（毫升）"
           }
         }
       }
@@ -281628,29 +277271,6 @@
       },
       "extractionState": "manual"
     },
-    "Wed [Health Trends 296116]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Wed"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "水"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "周三"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Week": {
       "extractionState": "manual",
       "localizations": {
@@ -281879,29 +277499,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "每周"
-          }
-        }
-      }
-    },
-    "Weight [Health Home]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Weight"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "体重"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "体重"
           }
         }
       }
@@ -283122,28 +278719,6 @@
         }
       }
     },
-    "What would you like to track?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What would you like to track?"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "想记录什么？"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "何を記録しますか？"
-          }
-        }
-      }
-    },
     "What you added to it stays. [Move To]": {
       "extractionState": "manual",
       "localizations": {
@@ -283306,29 +278881,6 @@
         }
       }
     },
-    "What's noted in health chats is read only by health chats; Persona's other chats can't see it. Fix anything wrong right here, or tell it in a health chat.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What's noted in health chats is read only by health chats; Persona's other chats can't see it. Fix anything wrong right here, or tell it in a health chat."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケアのチャットで記録した内容はヘルスケアのチャットだけが読み、Personaの他のチャットからは見えません。誤りはここで直接修正するか、ヘルスケアのチャットで伝えてください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康对话里记下的事，只有健康对话会读，Persona 的其他对话看不到。说错的地方可以直接改，或者在健康对话里告诉它。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "What's the to-do?": {
       "localizations": {
         "en": {
@@ -283417,29 +278969,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "跑完放进收件箱"
-          }
-        }
-      }
-    },
-    "When Persona needs your phone (your location, Health, reminders), it asks this device first. If it can't be reached, another of your devices answers and Persona says which. Automatic uses the device you used most recently.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When Persona needs your phone (your location, Health, reminders), it asks this device first. If it can't be reached, another of your devices answers and Persona says which. Automatic uses the device you used most recently."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona がスマートフォンの情報（現在地、ヘルスケア、リマインダーなど）を使うときは、まずこのデバイスに問い合わせます。つながらないときはほかのデバイスが応答し、Persona がどのデバイスかを伝えます。「自動」では、最近使ったデバイスを使います。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona 需要用到手机（位置、健康、提醒事项等）时，先找这台设备；联系不上时，由你的其他设备回答，Persona 会说明是哪台。选「自动」时，用你最近用过的那台。"
           }
         }
       }
@@ -284128,29 +279657,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "等不了的事，Persona 会像来电一样打这台 iPhone，和你在电话里说清楚。"
-          }
-        }
-      }
-    },
-    "When sync is on, water and protein records are written to Apple Health on this iPhone.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When sync is on, water and protein records are written to Apple Health on this iPhone."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同期をオンにすると、水分とたんぱく質の記録がこのiPhoneのAppleヘルスケアに書き込まれます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开同步后，喝水和蛋白质会写进这台 iPhone 的 Apple 健康。"
           }
         }
       }
@@ -286867,29 +282373,6 @@
         }
       }
     },
-    "Workout report": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Workout report"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ワークアウトレポート"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "运动报告"
-          }
-        }
-      }
-    },
     "Works In": {
       "localizations": {
         "en": {
@@ -286932,29 +282415,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "在你的各个 Persona App 中自动生效。"
-          }
-        }
-      }
-    },
-    "Works with Apple Health": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Works with Apple Health"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Apple ヘルスケアと連携"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "支持 Apple 健康"
           }
         }
       }
@@ -295296,29 +290756,6 @@
         }
       }
     },
-    "iPhone: contacts, calendar, reminders, location, health, photos": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone: contacts, calendar, reminders, location, health, photos"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone：連絡先、カレンダー、リマインダー、位置情報、ヘルスケア、写真"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhone：通讯录、日历、提醒、位置、健康、照片"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "image [Inline Paste]": {
       "extractionState": "manual",
       "localizations": {
@@ -295699,29 +291136,6 @@
         }
       }
     },
-    "kcal": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "kcal"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "kcal"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "千卡"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "kept for %lld days": {
       "extractionState": "manual",
       "localizations": {
@@ -295779,29 +291193,6 @@
           }
         }
       }
-    },
-    "kg": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "kg"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "kg"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "千克"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "lark-cli isn't available on the computer running the Persona server.": {
       "comment": "Feishu document read error when lark-cli is missing or unsupported on the server.",
@@ -296831,29 +292222,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "分钟"
-          }
-        }
-      }
-    },
-    "ml": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ml"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ml"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "毫升"
           }
         }
       }
@@ -299744,29 +295112,6 @@
         }
       }
     },
-    "settings.search.health": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "health workout report Apple Health"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康 运动 报告 Apple 健康"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ヘルスケア ワークアウト レポート Apple ヘルスケア"
-          }
-        }
-      }
-    },
     "settings.search.hubs": {
       "extractionState": "manual",
       "localizations": {
@@ -300048,19 +295393,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone data permissions photos contacts calendar reminders location health clipboard"
+            "value": "iPhone data permissions photos contacts calendar reminders location clipboard"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone 数据 权限 授权 照片 联系人 日历 提醒事项 位置 健康 剪贴板"
+            "value": "iPhone 数据 权限 授权 照片 联系人 日历 提醒事项 位置 剪贴板"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "iPhone データ 権限 写真 連絡先 カレンダー リマインダー 位置 ヘルスケア クリップボード"
+            "value": "iPhone データ 権限 写真 連絡先 カレンダー リマインダー 位置 クリップボード"
           }
         }
       }
@@ -315009,28 +310354,6 @@
         }
       }
     },
-    "Health Tracking [Integrations Module]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Health Tracking"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康記録"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "健康记录"
-          }
-        }
-      }
-    },
     "Import past documents and conversations into your knowledge base for richer context. [Integrations Module]": {
       "localizations": {
         "en": {
@@ -316303,28 +311626,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "工具"
-          }
-        }
-      }
-    },
-    "Track water intake, nutrition, and workouts with gentle daily reminders. [Integrations Module]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Track water intake, nutrition, and workouts with gentle daily reminders."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "水分補給・食事・運動を記録し、毎日のリマインダーと集計を表示します。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "记录饮水、饮食与运动数据，提供日常健康提醒与统计。"
           }
         }
       }

@@ -262,11 +262,6 @@ nonisolated enum IntegrationsPresentation {
                 title: String(localized: "GitHub [Integrations Module]"),
                 description: String(localized: "Sync repositories, pull requests, and check updates into your Inbox. [Integrations Module]")
             )
-        case "health":
-            return .init(
-                title: String(localized: "Health Tracking [Integrations Module]"),
-                description: String(localized: "Track water intake, nutrition, and workouts with gentle daily reminders. [Integrations Module]")
-            )
         case "imessage":
             return .init(
                 title: String(localized: "Messages (iMessage) [Integrations Module]"),
@@ -541,7 +536,6 @@ nonisolated enum IntegrationsPresentation {
         case "cache-monitor": return Theme.Icon.pluginGauge
         case "engines-extra": return Theme.Icon.terminal
         case "execution-pools": return Theme.Icon.hubGroup
-        case "health": return Theme.Icon.health
         case "imessage": return Theme.Icon.messagesApp
         case "knowledge-history": return Theme.Icon.knowledge
         case "lark", "feishu-bot": return Theme.Icon.chatBot
@@ -636,7 +630,6 @@ nonisolated enum IntegrationsPresentation {
             return .subscriptions(state: nil, manager: manager)
         case .builtinModule:
             switch ref.id.rawValue {
-            case "health": return .health
             case "recording": return .meetings
             case "web-publishing": return .publishedPages
             default: return nil

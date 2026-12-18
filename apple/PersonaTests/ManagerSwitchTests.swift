@@ -362,7 +362,7 @@ struct ManagerSwitchTests {
         #expect(model.assistantConfig == nil, "nothing read of it yet in this run")
         await model.refreshAssistant()
         #expect(model.assistantConfig?.launcher == "codex" && model.assistantConfig?.main == nil)
-        #expect(model.healthMachineID == "a", "the health space stays on the default's machine")
+        #expect(model.spaceMachineID == "a", "a space stays on the default's machine")
         model.selectAssistantManager(nil)
         #expect(model.assistantConfig?.main == "main-a", "the default's, held")
         model.selectAssistantManager("m-1")
@@ -412,7 +412,7 @@ struct ManagerSwitchTests {
         #expect(Set(every.open.map(\.sessionID)) == ["a1", "w1", "n1", "x1"] && every.health.count == 2, "one manager: every conversation")
         let work = AssistantLists(sessions, group: "", shown: .init(roster: roster, manager: "m-1"))
         #expect(work.open.map(\.sessionID) == ["w1"] && work.archived.map(\.sessionID) == ["w2"])
-        #expect(work.health.map(\.sessionID) == ["h1"], "the health space stays the default's")
+        #expect(work.health.map(\.sessionID) == ["h1"], "a space stays the default's")
         let mine = AssistantLists(sessions, group: "", shown: .init(roster: roster, manager: "assistant"))
         #expect(Set(mine.open.map(\.sessionID)) == ["a1", "n1", "x1"], "no stamp, or one the roster doesn't have: the default's")
     }
@@ -522,7 +522,7 @@ struct ManagerSwitchTests {
         await model.refreshManagerRoster("")
         #expect(model.assistantManagerID == "m-1")
         await waitUntil { model.assistantByGroup[""] != nil }
-        #expect(model.assistantByGroup[""]?.machineID == "h" && model.healthMachineID == "h", "Health follows the default's machine")
+        #expect(model.assistantByGroup[""]?.machineID == "h" && model.spaceMachineID == "h", "A space follows the default's machine")
         let after = defaults()
         hub.on("GET", "/api/v1/managers", json: #"""
         {"default":"assistant","managers":[{"id":"assistant","name":"助手","online":true,"default":true,"builtin":true},

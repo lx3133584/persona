@@ -160,7 +160,6 @@ function ComposerBody({
   placeholder,
   machineId,
   agent,
-  uploadDest,
   working,
   needsYou,
   deliveryMode = "send",
@@ -198,8 +197,6 @@ function ComposerBody({
   /** The session's agent (Session.agent): which of the hub's image limits its messages are held to (lib/image-limits.ts);
    *  none for a conversation not started yet. */
   agent?: string;
-  /** Where a file sent to machineId lands: "health" keeps it in the health space's reports/ (docs/assistant/health.md "Checkup reports"). */
-  uploadDest?: "health";
   working?: boolean;
   /** Waits on a question, plan or approval card: no suggestion pill then (iOS status.isActive). */
   needsYou?: boolean;
@@ -419,7 +416,7 @@ function ComposerBody({
   };
   const imageRoomError = (why: "count" | "bytes") =>
     void loadComposerOverlays().then((m) => m.showImageRoomError(why, limits()));
-  const imageTarget = { draftKey, machineId, uploadDest, limits };
+  const imageTarget = { draftKey, machineId, limits };
   const appendImage = (a: Attachment) => {
     setComposerImages(draftKey, [...getComposerImages(draftKey), a]);
     if (!mounted.current || keyNow.current !== draftKey) return;

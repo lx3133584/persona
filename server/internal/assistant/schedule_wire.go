@@ -147,10 +147,6 @@ func (h scheduleHost) KeepNoticeLater(to string, src string, title string, text 
 	return h.s.keepNoticeLater(to, src, title, text)
 }
 
-func (h scheduleHost) KeepWorkoutReceipt(ctx context.Context, t schedule.Task) error {
-	return h.s.workouts().KeepReceipt(ctx, t)
-}
-
 func (h scheduleHost) KnownMain(ctx context.Context) (string, bool) { return h.s.knownMain(ctx) }
 
 func (h scheduleHost) LastTurnItems(ctx context.Context, machine string, sid string) ([]proto.Item, bool) {
@@ -219,11 +215,6 @@ func (h scheduleHost) OwnerHold(now time.Time) func(schedule.Task, time.Time) ti
 
 func (h scheduleHost) PrepareSpace(ctx context.Context, machine string, space string) (string, error) {
 	return h.s.prepareSpace(ctx, machine, space)
-}
-
-func (h scheduleHost) PrepareWorkoutRun(ctx context.Context, t schedule.Task) (schedule.Task, schedule.WorkoutRouting, error) {
-	t, day := h.s.workouts().PromptNow(ctx, t)
-	return h.s.healthTell().RouteWorkout(ctx, t, day)
 }
 
 func (h scheduleHost) PublishSessions(machine string) { h.s.publishSessions(machine) }

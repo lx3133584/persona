@@ -46,14 +46,13 @@ import { lazyPage } from "../../lib/lazy-page";
 import { PageBoundary } from "../PageBoundary";
 import { sendDraft } from "../../lib/drafts";
 import { feedCacheScope } from "../../lib/feed-cache";
-import { confirmedDefaultManager, defaultKnown, defaultManager, messageManager, otherManager, useKnownDefault, useLinkManager } from "../../lib/manager-choice";
+import { defaultKnown, defaultManager, messageManager, otherManager, useKnownDefault, useLinkManager } from "../../lib/manager-choice";
 import { clearKeptState, keepView, NATIVE_UI_VERSION, readKeptState, readKeptView } from "../../lib/extension-view-cache";
 import type { UIRowControl } from "../../lib/extension-ui-v6";
 import { ExtensionSetupNotice } from "./ExtensionSetupNotice";
 import { useExtensionConversation } from "./use-extension-conversation";
 import { integrationHref } from "../../lib/settings-href";
 import { currentLanguage, t } from "../../i18n";
-import { HEALTH_INTAKE_UI, STRENGTH_EVENT } from "../../lib/health-intake-ui";
 import { SUBSCRIPTIONS_UI } from "../../lib/subscriptions-ui";
 import { ExtensionOwnerScope } from "../../lib/extension-owner";
 
@@ -124,10 +123,6 @@ export function useInvalidate(manager: string | undefined, extension: string, ui
     });
     // the subscription pages (#2041): a subscription saved, run or deleted anywhere draws them again
     const offSubscription = extension === SUBSCRIPTIONS_UI ? onHubEvent("subscription", () => now()) : () => {};
-    // the health pages (#13176): a record logged or undone anywhere, or a goal saved, draws them again; so does any
-    // change to strength training (#14713: its message carries nothing, the pages and the home card read again)
-    const offIntake = extension === HEALTH_INTAKE_UI ? onHubEvent("health_intake", () => now()) : () => {};
-    const offStrength = extension === HEALTH_INTAKE_UI ? onHubEvent(STRENGTH_EVENT, () => now()) : () => {};
     // a reconnect the hub could not resume: an invalidate missed meanwhile is not replayed (#4954)
     const offHello = onHubEvent("hello", (msg) => !isResumed(msg) && !skipHelloRef.current?.() && now());
     const shown = () => {
@@ -137,8 +132,6 @@ export function useInvalidate(manager: string | undefined, extension: string, ui
     return () => {
       off();
       offSubscription();
-      offIntake();
-      offStrength();
       offHello();
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", shown);
@@ -663,15 +656,12 @@ export function LegacyExtensionUI({
     const expectedId = top.id;
     const expectedVisit = visitRef.current;
     const expectedTarget = targetKey;
-    // Health requests go to the default manager without a header. Its confirmed owner is only for the view cache.
-    const health = extension === HEALTH_INTAKE_UI;
-    const cacheOwner = health ? confirmedDefaultManager() : undefined;
-    const drawManager = health ? undefined : manager ?? (defaultKnown() ? defaultManager() : undefined);
+    const drawManager = manager ?? (defaultKnown() ? defaultManager() : undefined);
     inFlightRef.current = true;
     setLoading(true);
     renderUI(extension, top.ui, context, stateRef.current, drawManager, client)
       .then((v) => mine === asked.current && isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)
-        && show(v, drawManager, keep === true, expectedKey, expectedId, expectedVisit, expectedTarget, cacheOwner))
+        && show(v, drawManager, keep === true, expectedKey, expectedId, expectedVisit, expectedTarget))
       .catch((e) => {
         if (mine !== asked.current || !isCurrentPage(expectedKey, expectedId, expectedVisit, expectedTarget)) return;
         if (

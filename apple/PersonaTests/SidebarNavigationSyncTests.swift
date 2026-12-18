@@ -39,7 +39,6 @@ import Testing
             hasTodos: true,
             todosSplit: false,
             hasPersonalTodos: false,
-            hasHealth: false,
             extensionPages: []
         )
         #expect(!catalog.contains { $0.id.rawValue == "settings" }, "Settings stays outside the editable catalog")
@@ -224,7 +223,7 @@ import Testing
         #expect(arrangement.visibility(of: SidebarNavigationCatalog.inbox) == .shown)
         let pages = SidebarNavigationCatalog.availablePages(
             hasMessages: true, hasStarred: false, hasTodos: true, todosSplit: false,
-            hasPersonalTodos: false, hasHealth: false, extensionPages: []
+            hasPersonalTodos: false, extensionPages: []
         )
         let visible = SidebarNavigationCatalog.visiblePages(pages, using: arrangement, sidebarOmitted: omitted)
         #expect(visible.map(\.id) == [SidebarNavigationCatalog.todos])
@@ -303,7 +302,7 @@ import Testing
 
     @Test func sidebarEditorSeparatesHiddenShortcutsFromPageAccessAndOrder() {
         let pages = SidebarNavigationCatalog.availablePages(hasMessages: false, hasStarred: false, hasTodos: true,
-                                                           todosSplit: false, hasPersonalTodos: false, hasHealth: false, extensionPages: [])
+                                                           todosSplit: false, hasPersonalTodos: false, extensionPages: [])
         let inbox = SidebarNavigationCatalog.inbox
         let todos = SidebarNavigationCatalog.todos
         let home = NavigationPageID(rawValue: "home")
@@ -327,7 +326,6 @@ import Testing
             hasTodos: true,
             todosSplit: false,
             hasPersonalTodos: false,
-            hasHealth: false,
             extensionPages: []
         )
         let visible = SidebarNavigationCatalog.visiblePages(catalog, using: arrangement)
@@ -345,7 +343,6 @@ import Testing
             hasTodos: true,
             todosSplit: true,
             hasPersonalTodos: false,
-            hasHealth: false,
             extensionPages: []
         )
         let visible = SidebarNavigationCatalog.visiblePages(catalog, using: arrangement).map(\.id)

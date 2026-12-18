@@ -30,7 +30,6 @@
   "joining": "Personaに接続中…",
   "session_choices_one": "IDが{sid}で始まるセッションが{count}件あります。開くものを選んでください",
   "session_choices_other": "IDが{sid}で始まるセッションが{count}件あります。開くものを選んでください",
-  "title_health": "ヘルスケア",
   "title_agent_archives": "アーカイブ済みセッション",
   "title_subscriptions": "購読",
   "new_version": "新しいバージョンがあります",

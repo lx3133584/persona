@@ -37,15 +37,6 @@ func TestRoutesAreTheWireOnes(t *testing.T) {
 				r != "GET /api/v1/recordings/{id}/artifacts" && r != "GET /api/v1/recordings/{id}/artifacts/{n}"
 		})
 	}
-	if !s.healthOn() { // the Health module's routes likewise (health_layer.go); Tell Health and workouts stay in the core
-		want = slices.DeleteFunc(want, func(r string) bool {
-			// Every /health route is the module's except the core's own Tell Health (assistant/healthtell) and workout
-			// upload (assistant/workouts); the archive routes (assistantwire/health_intake.go) go with the module too.
-			_, path, _ := strings.Cut(r, " ")
-			return strings.HasPrefix(path, "/api/v1/assistant/health/") &&
-				path != "/api/v1/assistant/health/tell" && path != "/api/v1/assistant/health/workouts"
-		})
-	}
 	if _, bundled := builtinext.LookupProgram("weekly-review"); !bundled {
 		want = slices.DeleteFunc(want, func(r string) bool {
 			return strings.Contains(r, " /api/v1/weekly-review") && r != assistantwire.WeeklyReviewsRoute && r != assistantwire.WeeklyReviewRoute

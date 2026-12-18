@@ -76,11 +76,11 @@ import PersonaWire
         #expect(unfoldRestore == .init(place: .inbox, agent: nil))
         #expect(secondUnfold == nil)
 
-        // Switch to Health in SidebarRoot, then fold back to ShellView.
-        carryover.recordPlace(.health, tree: sidebarTree, shown: sidebarTree)
+        // Switch to Knowledge in SidebarRoot, then fold back to ShellView.
+        carryover.recordPlace(.knowledge, tree: sidebarTree, shown: sidebarTree)
         carryover.recordPlace(nil, tree: sidebarTree, shown: foldedTree) // departing SidebarRoot ignored
         let foldRestore = carryover.consumeAssistantRestore(for: foldedTree, shown: foldedTree)
-        #expect(foldRestore == .init(place: .health, agent: nil))
+        #expect(foldRestore == .init(place: .knowledge, agent: nil))
     }
 
     @Test func assistantPushedAgentSurvivesUnfoldAndFoldWithAndWithoutUnderlyingPlace() {

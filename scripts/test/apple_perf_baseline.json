@@ -20,9 +20,6 @@
  "apple/Persona/DesignSystem/Toasts.swift": {
   "window-frame": 1
  },
- "apple/Persona/PhoneTools/HealthIntakeSync.swift": {
-  "formatter-instance": 1
- },
  "apple/Persona/PhoneTools/MediaTool.swift": {
   "formatter-instance": 2
  },

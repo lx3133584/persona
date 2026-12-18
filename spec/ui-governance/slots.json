@@ -67,8 +67,6 @@
             }
           },
           "callers": [
-            "web/src/modules/health/Health.tsx",
-            "web/src/modules/health/HealthWorkspace.tsx",
             "web/src/views/shell/overlays/PersonaAssistant.tsx",
             "web/src/views/assistant/TaskPanel.tsx",
             "web/src/views/spaces/Space.tsx",

@@ -7,10 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/nwverse/persona/server/internal/assistant/convtags"
-	"github.com/nwverse/persona/server/internal/assistant/idleclose"
-	"github.com/nwverse/persona/server/internal/compat"
-	"github.com/nwverse/persona/server/internal/recordingwire"
 	"net/http"
 	"path"
 	"slices"
@@ -18,6 +14,11 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/convtags"
+	"github.com/nwverse/persona/server/internal/assistant/idleclose"
+	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/recordingwire"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/admissionapi"
@@ -1651,7 +1652,6 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		IntelligentUIV1:                 v.on(featurechannel.FeatureIntelligentUIV1()),
 		VisualAnswersLane2B:             v.on(featurechannel.FeatureVisualAnswersLane2B()),
 		WorktreeBuildCache:              v.on(featurechannel.FeatureWorktreeBuildCache()),
-		HealthStrengthAtlas:             s.healthStrengthAtlasView(v),
 		SidebarDerivedNav:               v.on(featurechannel.FeatureSidebarDerivedNav()),
 		MemoryExtensionStandingBytes:    v.memoryExtensionStandingBytes(),
 		MemoryEntityNonMain:             s.memoryEntityNonMainOn(ctx),
@@ -1864,9 +1864,6 @@ func (s *Service) profileRoutes() {
 		}
 		out, topicsAvailable, topicsErr := s.viewWithSettingsAndTopics(ctx, s.effective(ctx, cfg), archived == "1" || archived == "true", !isExt, space)
 		out.ConversationPinCapabilities = caps
-		if !isExt && fullRole(r) && space == SpaceHealth && out.HealthMainChat == assistantwire.LabOn {
-			out.Conversations, out.MainSessionID = s.healthTell().ProjectMainChat(ctx, out.Conversations, s.Session)
-		}
 		membership.Apply(out.Conversations, out.Manager, s.sameMachine)
 		if topicsFilter != "" {
 			if !topicsAvailable || topicsErr != nil {

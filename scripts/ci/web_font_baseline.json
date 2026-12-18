@@ -30,8 +30,6 @@
  "web/src/features/todos/list/TodoListToolbar.tsx": 2,
  "web/src/features/todos/list/TodoTriageSection.tsx": 3,
  "web/src/lib/text-scale.ts": 1,
- "web/src/modules/health/Health.tsx": 18,
- "web/src/modules/health/HealthReports.tsx": 8,
  "web/src/modules/screen-share/DisplayMenu.tsx": 1,
  "web/src/modules/screen-share/ScreenView.tsx": 13,
  "web/src/showcase/main.tsx": 1,

@@ -77,20 +77,6 @@ func TestSpaceFirstToolsBeforeSessionPublication(t *testing.T) {
 				if toolListed(s.ToolsFor(attested, "server", sid), spaceStateTool) != (space == "qa-plain") {
 					t.Fatal("targeted ToolsFor disagrees with node list")
 				}
-				if s.healthOn() {
-					call := privacyRequest(t, s, "server", "mcp.call", map[string]any{"session_id": sid, "assistant": true, "caller_cwd": cwd, "name": "health_intake", "args": map[string]any{}}).(proto.ToolResult)
-					denied := len(call.Content) > 0 && strings.Contains(call.Content[0].Text, "known Health conversation")
-					if denied != (space != SpaceHealth) {
-						t.Fatalf("Health call boundary for %q: %+v", space, call)
-					}
-					if space == SpaceHealth && (!call.IsError || len(call.Content) == 0 || call.Content[0].Text != "action must be log, list, delete or add_item") {
-						t.Fatalf("Health call did not reach intake argument validation: %+v", call)
-					}
-					legacy := privacyRequest(t, s, "server", "mcp.call", map[string]any{"session_id": sid, "assistant": true, "name": "health_intake", "args": map[string]any{}}).(proto.ToolResult)
-					if !legacy.IsError || len(legacy.Content) == 0 || !strings.Contains(legacy.Content[0].Text, "known Health conversation") {
-						t.Fatalf("old node bypassed the unknown-space boundary: %+v", legacy)
-					}
-				}
 				return json.Marshal(map[string]any{"session_id": sid})
 			}}
 			c, err := s.Start(ctx, StartParams{Text: "Synthetic request", Space: space})
@@ -160,17 +146,6 @@ func TestSpaceCallerCwdIsBoundToNodeCaller(t *testing.T) {
 	}
 	if toolListed(out.(assistantwire.ToolsResult).Tools, spaceStateTool) {
 		t.Fatal("hub payload attested a node directory")
-	}
-	if s.healthOn() {
-		raw = json.RawMessage(`{"machine_id":"server","session_id":"new","caller_cwd":"/home/u/.persona/health","name":"health_intake","arguments":{}}`)
-		out, err = b.request(ctx, assistantwire.MethodTool, raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		result := out.(proto.ToolResult)
-		if !result.IsError || len(result.Content) == 0 || !strings.Contains(result.Content[0].Text, "known Health conversation") {
-			t.Fatalf("hub payload bypassed Health boundary: %+v", result)
-		}
 	}
 }
 

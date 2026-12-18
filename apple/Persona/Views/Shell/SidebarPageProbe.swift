@@ -70,7 +70,7 @@ struct SidebarPageProbe: View {
 }
 
 extension SidebarPageRoot {
-    /// The root by name: `conversation`, a place's (`inbox`, `recordings`…), `health`, `messages`, `agent`, or the type
+    /// The root by name: `conversation`, a place's (`inbox`, `recordings`…), `messages`, `agent`, or the type
     /// of what the Agents list opened.
     var probeName: String {
         guard let value else { return "conversation" }

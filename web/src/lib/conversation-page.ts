@@ -38,8 +38,7 @@ export function conversationRoute(mid: string, sid: string, sessions: Record<str
     : conversationPage(sid, mid, owner, undefined, Boolean(mid && assistant?.machine_id && mid !== assistant.machine_id));
 }
 
-/** A space's conversation's page: its track's `/tracks/<slug>/<sid>` (the health space's too, which the health module's
- *  track page opens), where its plan cards, questions and tasks show (the bare `/s/…` chat is an agent's and shows none
+/** A space's conversation's page: its track's `/tracks/<slug>/<sid>`, where its plan cards, questions and tasks show (the bare `/s/…` chat is an agent's and shows none
  *  of them). `at` lands on one message. */
 export function spacePage(space: string, sid: string, at?: string): Route {
   return { name: "track", slug: space, sid, ...(at ? { at } : {}) };

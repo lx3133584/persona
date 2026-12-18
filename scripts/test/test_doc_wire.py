@@ -651,7 +651,8 @@ class DocWireTests(unittest.TestCase):
     def test_feature_flags_are_documented(self):
         have = features()
         self.assertTrue({"tls", "client_hello", "persona_contracts_v1", "sessions_list", "assistant_views",
-                         "agent_session_archives", "agent_session_archive_close", "health_intake"} <= have, sorted(have))
+                         "agent_session_archives", "agent_session_archive_close"} <= have, sorted(have))
+        self.assertFalse({"health_intake", "health_items", "health_strength", "health_tell"} & have)
         self.assertEqual([], missing(have, documented_features()),
                          f"features in the hub's hello and /health not named in {PROTOCOL_DOC} "
                          "\"Health check and feature flags\" or in a \"... feature flags\" section of a doc split "

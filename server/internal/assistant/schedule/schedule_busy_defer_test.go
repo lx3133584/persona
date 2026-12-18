@@ -185,9 +185,6 @@ func (h *busyScheduleHost) LastTurnItems(context.Context, string, string) ([]pro
 // RunDue -> runTaskTracked -> source-send path reaches the scripted Call without a nil embedded Host dispatch.
 func (h *busyScheduleHost) GateRun(context.Context, Task) error                         { return nil }
 func (h *busyScheduleHost) RetargetFormerMainTask(context.Context, *Task, *ScheduleRun) {}
-func (h *busyScheduleHost) PrepareWorkoutRun(_ context.Context, t Task) (Task, WorkoutRouting, error) {
-	return t, WorkoutRouting{}, nil
-}
 func (h *busyScheduleHost) SettingsMachineID(context.Context) string { return "mac" }
 
 // Watcher-tail seams: safe empty defaults so a delivered run's watcher goroutine settles without a real Service.

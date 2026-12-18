@@ -78,7 +78,6 @@ def env(cfg: dict) -> dict:
         # Existing opt-in entitlements: each feature's include selects the generated file and contributes its property.
         # Siri's later include then replaces that path with its own generated file when its overlay is on.
         "PERSONA_CARPLAY_VOICE": "YES" if opted_in(cfg, "app.carplay_voice") else "NO",
-        "PERSONA_HEALTH_BACKGROUND_DELIVERY": "YES" if opted_in(cfg, "app.health_background_delivery") else "NO",
         "PERSONA_HOMEKIT": "YES" if opted_in(cfg, "app.homekit") else "NO",
         # Siri calls (docs/apple/siri.md "Calling Persona"): the project.yml include that adds the SiriKit extension is on
         # only for YES (app.siri_calls; its entitlement is in OPT_IN, its App IDs in asc_signing.py).
@@ -161,7 +160,7 @@ def provisioning_profiles(cfg: dict) -> dict[str, str]:
 
 
 # The app's entitlements. The opt-in ones need the capability on the App ID first (CarPlay voice: Apple's approval,
-# docs/apple/carplay.md; HealthKit background delivery, docs/assistant/health.md; HomeKit, docs/apple/phone-tools.md "Home";
+# docs/apple/carplay.md; HomeKit, docs/apple/phone-tools.md "Home";
 # Siri calls, SIRIKIT, docs/operations/release.md "Siri calls"); the generated copy sits in apple/,
 # outside the Persona/ source folder, so XcodeGen does not pick it up as a resource.
 APP_ENTITLEMENTS = os.path.join("Persona", "Resources", "Persona.entitlements")
@@ -169,7 +168,6 @@ OPT_IN_ENTITLEMENTS = "PersonaOptIn.entitlements"
 # config.json switch → the entitlement it adds.
 OPT_IN = {
     "app.carplay_voice": "com.apple.developer.carplay-voice-based-conversation",
-    "app.health_background_delivery": "com.apple.developer.healthkit.background-delivery",
     "app.homekit": "com.apple.developer.homekit",
     # With the SiriKit extension (env PERSONA_SIRI_CALLS): the app holds Siri's entitlement. apple/siri-calls.yml signs
     # with its own generated copy (PersonaSiriCalls.entitlements): XcodeGen sets CODE_SIGN_ENTITLEMENTS from the target's
@@ -231,7 +229,6 @@ def xcconfig(cfg: dict):
         # Which entitlements the app signs with (app_entitlements; docs/apple/carplay.md).
         f.write("PERSONA_APP_ENTITLEMENTS = %s\n" % app_entitlements(cfg))
         # Workout reports right after a workout (Info.plist PersonaHealthBackgroundDelivery, with its entitlement above).
-        f.write("PERSONA_HEALTH_BACKGROUND_DELIVERY = %s\n" % ("YES" if opted_in(cfg, "app.health_background_delivery") else "NO"))
         # Home's tools are offered only when the app signs with HomeKit (Info.plist PersonaHomeKit; docs/apple/phone-tools.md "Home").
         f.write("PERSONA_HOMEKIT = %s\n" % ("YES" if opted_in(cfg, "app.homekit") else "NO"))
         # "No hub yet?" on the first screen opens this page (docs/operations/getting-started.md published; empty: the row is hidden).

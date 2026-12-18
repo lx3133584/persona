@@ -14,13 +14,12 @@ import { builtinModuleCopy, resolveCategoryIcon } from "./projectedCatalog";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const ALL_21_BUILTIN_MODULE_IDS = [
+const BUILTIN_MODULE_IDS = [
   "briefing",
   "cache-monitor",
   "engines-extra",
   "execution-pools",
   "github",
-  "health",
   "imessage",
   "knowledge-history",
   "lark",
@@ -192,9 +191,9 @@ afterEach(() => {
 });
 
 describe("trilingual copy and icon resolution for capabilities catalog", () => {
-  it.each(["en", "zh-Hans", "ja"] as const)("provides localized human-readable title and description for all 21 built-in modules in %s", async (lang) => {
+  it.each(["en", "zh-Hans", "ja"] as const)("provides localized human-readable title and description for all built-in modules in %s", async (lang) => {
     await initI18n(lang);
-    for (const id of ALL_21_BUILTIN_MODULE_IDS) {
+    for (const id of BUILTIN_MODULE_IDS) {
       const copy = builtinModuleCopy(id);
       expect(copy, `${lang}:${id}`).not.toBeNull();
       expect(copy!.title.trim().length, `${lang}:${id}:title`).toBeGreaterThan(0);

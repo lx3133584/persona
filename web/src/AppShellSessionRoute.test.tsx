@@ -49,7 +49,6 @@ import { doneTeamAsk, useTeamAsk } from "./lib/team";
 import { doneSideAsk, useSideAsk } from "./lib/side-panel";
 import { setSideFold } from "./lib/side-fold";
 import { setToken } from "./lib/api";
-import { setModuleSwitchedOff } from "./core/module-switch";
 import { inboxReturnTo } from "./lib/inbox-nav";
 import { clearSidebarLocate, getPendingSidebarLocate } from "./lib/sidebar-api";
 import { currentPlatform, runShortcut } from "./lib/shortcuts";
@@ -57,9 +56,7 @@ import type { DesktopBridge } from "./lib/desktop-types";
 import type { Machine, Session } from "./lib/types";
 import { App } from "./App";
 import { t } from "./i18n";
-import { MODULES } from "./modules";
 // the core-only lane (#13932) has no Health descriptor at all: there the module can only be off
-const HEALTH = MODULES.some((m) => m.id === "health");
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -139,7 +136,6 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   reset();
-  setModuleSwitchedOff("health", false);
   clearSidebarLocate();
   vi.unstubAllGlobals();
 });
@@ -233,9 +229,8 @@ describe("first-screen gate route effects", () => {
   });
 });
 
-describe("a Health conversation opened at a message with the module off", () => {
+describe("a Health conversation opened at a message", () => {
   it("moves /s/… to the read-only archive, keeping ?at= and never drawing the writer chat", async () => {
-    setModuleSwitchedOff("health", true);
     await open("/s/mac/health-c1?at=item-1");
     await flush();
     expect(location.pathname).toBe("/tracks/health/health-c1");
@@ -246,7 +241,6 @@ describe("a Health conversation opened at a message with the module off", () => 
   });
 
   it("moves a cold /persona/… deep link to the same archive", async () => {
-    setModuleSwitchedOff("health", true);
     await open("/persona/health-c1?at=item-1");
     await flush();
     expect(location.pathname).toBe("/tracks/health/health-c1");
@@ -256,21 +250,12 @@ describe("a Health conversation opened at a message with the module off", () => 
     expect(drawn.chat).toBe(0);
   });
 
-  it.skipIf(!HEALTH)("leaves the same /s/… address on the ordinary chat while Health is on", async () => {
-    await open("/s/mac/health-c1?at=item-1");
-    await flush();
-    expect(location.pathname).toBe("/s/mac/health-c1");
-    expect(drawn.chatSid).toBe("health-c1");
-    expect(drawn.at).toBe("item-1");
-    expect(drawn.space).toBe(0);
-  });
 });
 
-describe("a cold-start Health deep link with the module off", () => {
+describe("a cold-start Health deep link", () => {
   const COLD_UUID = "11111111-1111-4111-8111-111111111111";
 
-  it.skipIf(!HEALTH)("holds a full-UUID /s link on a loading page until the first list proves it a Health conversation", async () => {
-    setModuleSwitchedOff("health", true);
+  it("holds a full-UUID /s link on a loading page until the first list proves it a Health conversation", async () => {
     await openCold(`/s/mac/${COLD_UUID}?at=item-1`);
     expect(getState().loaded).toBe(false);
     // no writer chat while the rows that prove the space have not arrived
@@ -286,8 +271,7 @@ describe("a cold-start Health deep link with the module off", () => {
     expect(drawn.chat).toBe(0);
   });
 
-  it.skipIf(!HEALTH)("holds an <parent>@<agent> message link cold, then opens the Health parent's read-only archive", async () => {
-    setModuleSwitchedOff("health", true);
+  it("holds an <parent>@<agent> message link cold, then opens the Health parent's read-only archive", async () => {
     await openCold("/s/mac/health-c1@agent42?at=u1%230");
     expect(drawn.chat).toBe(0);
     act(() => upsertSession(row("health-c1", { assistant: true, space: "health" })));
@@ -299,8 +283,7 @@ describe("a cold-start Health deep link with the module off", () => {
     expect(drawn.chat).toBe(0);
   });
 
-  it.skipIf(!HEALTH)("holds a folded child's message link cold, then opens the Health parent's archive at the message", async () => {
-    setModuleSwitchedOff("health", true);
+  it("holds a folded child's message link cold, then opens the Health parent's archive at the message", async () => {
     await openCold("/s/box/health-kid?at=u1%230");
     expect(drawn.chat).toBe(0);
     act(() => upsertSession(row("health-c1", { assistant: true, space: "health" })));
@@ -318,7 +301,6 @@ describe("a cold-start Health deep link with the module off", () => {
   });
 
   it("a paged hub's summary-only Health row still moves a /s link to the archive after the first list", async () => {
-    setModuleSwitchedOff("health", true);
     act(() => Object.assign(getState(), {
       loaded: true,
       sessionSummaries: [row("health-c1", { assistant: true, space: "health" })],

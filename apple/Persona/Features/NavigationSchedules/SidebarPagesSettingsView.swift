@@ -29,7 +29,6 @@ struct SidebarPagesSettingsView: View {
             hasTodos: TodoStore.shared.isSupported,
             todosSplit: TodosSplit.isOn(in: model),
             hasPersonalTodos: TodosSplit.hasPersonalTodos(in: model),
-            hasHealth: Modules.registry.shellPage(id: SidebarRoute.healthPage) != nil,
             extensionPages: ExtensionSlots.shared.pages
         )
     }

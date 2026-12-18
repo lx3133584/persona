@@ -41,7 +41,7 @@ SAMPLES = {
     ],
     "module": [
         "server/internal/modules/voice/voice.go", "server/internal/modules/voice/module.json",
-        "web/src/modules/lark/module.ts", "apple/Modules/Health/H.swift",
+        "web/src/modules/lark/module.ts", "apple/Modules/Voice/V.swift",
         "apple/Persona/Views/Mail/MailView.swift", "apple/Persona/Voice/V.swift",
     ],
     "other": ["docs/architecture/core-and-modules.md", "README.md", "apple/project.yml", "web/package.json"],

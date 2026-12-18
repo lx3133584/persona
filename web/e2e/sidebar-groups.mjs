@@ -82,13 +82,13 @@ try {
     check("the hub has no navigation route", (await navigation(p, "GET")).status === 404);
     const group = await editor(p, 1440);
     await newGroup(p, group, "生活");
-    await moveTo(group, "health", "生活");
-    check("the arrangement stays in this browser", JSON.parse(await p.evaluate(() => localStorage.getItem("sidebar.pages"))).assign?.health?.startsWith("u:"));
+    await moveTo(group, "routines", "生活");
+    check("the arrangement stays in this browser", JSON.parse(await p.evaluate(() => localStorage.getItem("sidebar.pages"))).assign?.routines?.startsWith("u:"));
     check("the setting says so", (await group.textContent()).includes("只存在这个浏览器里"));
     await p.goto(`${root}/`);
     await p.waitForLoadState("networkidle");
     const drawn = await sidebarGroups(p);
-    check("the sidebar draws it after a reload", drawn.some(([t, pages]) => t === "生活" && pages.includes("健康")), drawn);
+    check("the sidebar draws it after a reload", drawn.some(([t, pages]) => t === "生活" && pages.includes("定时任务")), drawn);
     await context.close();
   } else {
     const laptop = await device({ width: 1440, height: 900 });
@@ -111,7 +111,7 @@ try {
     await group.getByRole("button", { name: "重命名Life" }).click();
     await group.getByLabel("分组名称").fill("生活");
     await group.getByRole("button", { name: "保存" }).click();
-    for (const [page, to] of [["home", "工作台"], ["inbox", "工作台"], ["todos", "工作台"], ["health", "生活"], ["routines", "生活"], ["p:example-console/calendar", "生活"], ["kb", "资产"], ["machines", "家里"]]) {
+    for (const [page, to] of [["home", "工作台"], ["inbox", "工作台"], ["todos", "工作台"], ["routines", "生活"], ["p:example-console/calendar", "生活"], ["kb", "资产"], ["machines", "家里"]]) {
       await moveTo(group, page, to);
     }
     // Today first in 工作台
@@ -138,9 +138,9 @@ try {
     drawn = await sidebarGroups(p);
     check("the groups in the user's order: 工作台, 生活, 资产, 家里, then Pages", JSON.stringify(drawn.map(([t]) => t)) === JSON.stringify(["工作台", "生活", "资产", "家里", "页面"]), drawn);
     const under = Object.fromEntries(drawn);
-    check("built-in and extension pages mixed in the groups, Today first", under["工作台"]?.[0] === "Today" && under["工作台"]?.includes("总览") && under["工作台"]?.includes("Today") && under["生活"]?.includes("健康"), under);
+    check("built-in and extension pages mixed in the groups, Today first", under["工作台"]?.[0] === "Today" && under["工作台"]?.includes("总览") && under["工作台"]?.includes("Today") && under["生活"]?.includes("定时任务"), under);
     check("the user's choice over the manifest's: Calendar in 生活", under["生活"]?.includes("Calendar") && !under["工作台"]?.includes("Calendar"), under);
-    check("no page lost", ["总览", "收件箱", "健康", "Today", "Lark", "Calendar", "Assets", "Home devices", "设置"].every((n) => drawn.some(([, pages]) => pages.includes(n))), drawn);
+    check("no page lost", ["总览", "收件箱", "定时任务", "Today", "Lark", "Calendar", "Assets", "Home devices", "设置"].every((n) => drawn.some(([, pages]) => pages.includes(n))), drawn);
     const hub = await navigation(p, "GET");
     check("the hub keeps the arrangement", hub.pages?.groups?.some((g) => g.title === "生活"), hub.pages);
 

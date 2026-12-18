@@ -302,17 +302,13 @@ struct DestructiveManagementTests {
         var deps = AssistantDeps(api: { f.first.client }, report: { _ in }, toast: { _ in }, open: { _ in })
         deps.conversationIsDeleted = { f.model.isDeletedConversation($0) }
         let space = SpaceHomeModel(slug: "project", deps: deps)
-        let health = HealthModel(deps: deps)
         await space.loadConversations()
-        await health.load(machine: "box")
         let chat = try row()
         #expect(space.fetched.map(\.key) == [chat.key])
-        #expect(health.fetched.map(\.key) == [chat.key])
 
         f.model.handle(.conversationDeleted(chat.key), group: "")
 
         #expect(space.fetched.isEmpty)
-        #expect(health.fetched.isEmpty)
     }
 
     @Test(arguments: [

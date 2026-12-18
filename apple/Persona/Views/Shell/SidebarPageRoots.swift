@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What the page beside the Sidebar layout's column shows at its root (#8359, docs/design/sidebar-navigation.md option 3):
-/// the main conversation, or one thing the sidebar opened (a place, `ShellRoute`; Health or Messages, `SidebarRoute`; an
+/// the main conversation, or one thing the sidebar opened (a place, `ShellRoute`; Messages, `SidebarRoute`; an
 /// Agent's chat, `SessionKey`; or another page the Agents list opens: a space, Personal Agents, a machine…). Each is a
 /// root of its own, as a system sidebar's items are: choosing one replaces the page, it is not pushed over the conversation.
 enum SidebarPageRoot: Hashable {
@@ -33,13 +33,11 @@ enum SidebarPageRoot: Hashable {
             case .starred: .starred
             #endif
             case .recordings: .recordings
-            case .health: .health // the shell's route (#24916); this layout opens Health as `SidebarRoute.health`
             case .publishedPages: .publishedPages
             case .extensionPage(let r): .extensionPage(r)
             }
         case let route as SidebarRoute:
             switch route {
-            case .health: .health
             case .messages: .messages
             case .space(let slug): .space(slug)
             case .newSpace: .newSpace
@@ -131,7 +129,7 @@ struct SidebarPageRoots {
 }
 
 extension SidebarPageRoot {
-    /// The root a sidebar page opens as (#8359); nil for New Chat and Health, which open the conversation or a page of their
+    /// The root a sidebar page opens as (#8359); nil for New Chat and spaces, which open the conversation or a page of their
     /// own (`AssistantView.showRoot`).
     static func of(_ page: ShellPage) -> SidebarPageRoot? {
         switch page {
@@ -152,7 +150,7 @@ extension SidebarPageRoot {
         case .extensionPage(let r): .page(ShellRoute.extensionPage(r))
         case .messages: .page(SidebarRoute.messages)
         case .newSpace: .page(SidebarRoute.newSpace)
-        case .newConversation, .health, .space: nil
+        case .newConversation, .space: nil
         }
     }
 }

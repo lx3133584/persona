@@ -159,22 +159,20 @@ struct SidebarWaitingBadge: View {
 }
 
 /// The pages the Sidebar layout opens beside its sidebar by value that are not the shell's places (`ShellRoute`), which
-/// the Persona page registers (Health needs its state): pushed onto the one path the page beside the sidebar has, a pick
-/// replacing what was there (as the web's routes). In the other layouts Health is presented by flag, as before.
+/// the Persona page registers: pushed onto the one path the page beside the sidebar has, a pick
+/// replacing what was there (as the web's routes).
 nonisolated enum SidebarRoute: Hashable, Sendable {
-    case health, messages
-    /// A domain space's home and the new space form (#13500), drawn as Health's page is.
+    case messages
+    /// A domain space's home and the new space form (#13500).
     case space(String), newSpace
 
-    /// The id of the module shell page that draws `.health` (the `health` module's, `ModuleSlot.shellPlaces`).
-    static let healthPage = "health"
 }
 
 nonisolated extension ShellPage {
     /// A place the sidebar lists, its row shaded while it is beside the sidebar.
     var isSidebarPlace: Bool {
         switch self {
-        case .overview, .inbox, .todos, .routines, .knowledge, .machines, .terminal, .health, .recordings, .publishedPages, .extensionPage, .messages, .space, .newSpace: true
+        case .overview, .inbox, .todos, .routines, .knowledge, .machines, .terminal, .recordings, .publishedPages, .extensionPage, .messages, .space, .newSpace: true
         #if os(iOS)
         case .starred: true
         #endif
@@ -271,7 +269,6 @@ struct UnifiedSidebarColumn<Agents: View>: View {
                          onMachines: { show(.machines) },
                          openTerminal: { show(.terminal) },
                          onOpenExtension: { show(.extensionPage($0)) },
-                         openHealth: { show(.health) },
                          openSpace: { show(.space($0)) },
                          openNewSpace: { show(.newSpace) },
                          openRecordingsPage: { show(.recordings) },

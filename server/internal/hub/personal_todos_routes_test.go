@@ -12,7 +12,7 @@ import (
 )
 
 func TestPersonalTodosRelayFollowsTheSelectedManager(t *testing.T) {
-	h, srv := healthIntakeHub(t)
+	h, srv := managerRoutesHub(t)
 	const handoffBody = `{"text":"Make a plan","client_id":"send-1"}`
 	answer := func(status int) func(string, json.RawMessage) (any, error) {
 		return func(method string, params json.RawMessage) (any, error) {

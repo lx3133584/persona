@@ -1,7 +1,4 @@
 {
- "apple/Modules/Health/HealthView.swift": {
-  "app-style-read": 1
- },
  "apple/Modules/ScreenShare/VNCPage.swift": {
   "secure-field": 1
  },

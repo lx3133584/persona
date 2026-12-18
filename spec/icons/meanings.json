@@ -293,14 +293,6 @@
       "sf": "heart",
       "phosphor": "heart"
     },
-    "healthFilled": {
-      "sf": "heart.fill",
-      "phosphor": "heart"
-    },
-    "healthTrends": {
-      "sf": "chart.line.uptrend.xyaxis",
-      "phosphor": "chart-line"
-    },
     "help": {
       "sf": "questionmark.circle",
       "phosphor": "question"

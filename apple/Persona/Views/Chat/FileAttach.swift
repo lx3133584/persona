@@ -4,9 +4,9 @@ import UniformTypeIdentifiers
 // Sending files to an agent (docs/protocol/protocol.md「Sending files」): a chat's composer holds picked files as cards
 // above the box (`FileAttachments`, #8361), uploaded to the machine the conversation runs on, and the message carries
 // each as a `<persona-file kind="file">` tag after what was typed; nothing goes into the text. `FileUploads` and
-// `PathInsert` remain for what still wants paths as words: Health's reports, New Agent's first message, the share sheet.
+// `PathInsert` remain for what still wants paths as words: New Agent's first message, the share sheet.
 
-/// Paths as words (Health's reports, New Agent's first message, the share sheet) and the composer's cursor as offsets.
+/// Paths as words (New Agent's first message, the share sheet) and the composer's cursor as offsets.
 /// Offsets are UTF-16 (what TextSelection converts to and from cleanly).
 nonisolated enum PathInsert {
     /// A path with spaces or quotes is single-quoted, so the agent reads it as one path.
@@ -49,7 +49,6 @@ final class FileUploads {
     @ObservationIgnored private var last: Task<Void, Never>?
 
     /// Queues picked files for machine; done gets each one's path on the machine, in the order picked.
-    /// dest "health": a report for the health space, kept in its reports/ (docs/assistant/health.md「Checkup reports」); nil the temp directory.
     func start(_ urls: [URL], machine: MachineRef, model: AppModel, dest: String? = nil, done: @escaping (String) -> Void) {
         let features = model.features(machine.group)
         if !features.isEmpty, !features.contains("file_upload") {
@@ -282,7 +281,7 @@ final class FileAttachments {
     /// One still on its way: the message waits for it.
     var busy: Bool { items.contains { $0.step == .waiting || $0.step == .uploading } }
 
-    /// Files picked for machine. `dest`: the composer's own destination (a health conversation's reports), else kept
+    /// Files picked for machine. `dest`: the composer's own destination, else kept
     /// with the chat's pictures where the hub knows how (`upload_attachment`), else the temp directory as before.
     /// `owned`: the app's own copies, each in a directory of its own (a scan's PDF, DEBUG files), deleted with it once
     /// on the machine or removed.
@@ -308,7 +307,7 @@ final class FileAttachments {
         pump()
     }
 
-    /// Where a file goes: the composer's own destination (a health conversation's reports), else kept with the chat's
+    /// Where a file goes: the composer's own destination, else kept with the chat's
     /// pictures where the hub knows how (`upload_attachment`) or may (its features not in yet: an older hub refuses it
     /// and the file goes again without, `refusedDest`), else the temp directory (nil) as before.
     nonisolated static func destination(_ own: String?, features: Set<String>) -> String? {

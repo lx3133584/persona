@@ -300,7 +300,6 @@ struct RootView: View {
         .voiceOrbSample()
         .closeoutSample()
         .botmuxSample()
-        .modifier(ModuleDebugSamples())
         #endif
         .alert("Claude Wants to Act on Your iPhone", isPresented: Binding(
             get: { model.pendingConfirmation != nil },

@@ -62,7 +62,6 @@ APPLE_PLACES = (
     "To-dos",  # To-dos: a drawer place
     "Scheduled Tasks",  # Scheduled tasks: a drawer place
     "Knowledge",  # Knowledge: a drawer place
-    "Health",  # Health: a drawer place
     "Machines",  # Machines: a drawer place
     "Messages [Quote Views 4da199]",  # Messages: the Lark chats, a drawer place, a tab and a switch side
     "Settings",  # Settings: the sidebar foot's button and a tab

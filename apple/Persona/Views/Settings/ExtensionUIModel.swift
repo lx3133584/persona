@@ -186,7 +186,7 @@ nonisolated enum ExtensionOpenTarget: Equatable, Hashable, Sendable {
 
 /// Manager-owned pages use HTTP rather than negotiating an extension stream.
 nonisolated enum ReservedExtensionUI {
-    static let paths = [SubscriptionsUI.id: SubscriptionsUI.path, HealthIntakeUI.id: HealthIntakeUI.path]
+    static let paths = [SubscriptionsUI.id: SubscriptionsUI.path]
 
     /// Whether `ext`'s pages are drawn over HTTP only, never the native page stream: the reserved pages above, and every
     /// id that starts with "-", which no installed extension can have and a manager answers for (Dashboards' `-pages`,
@@ -225,12 +225,9 @@ extension APIClient {
         let body = ExtensionUIRequest(context: context, state: state, action: action, values: values)
         let query = manager.map { ["manager": $0] } ?? [:]
         if let path = ReservedExtensionUI.paths[ext] {
-            // Health belongs to the default manager even when the client explicitly names another one.
-            let client = ext == HealthIntakeUI.id ? pageClient.manager(nil) : pageClient
-            let scope = ext == HealthIntakeUI.id ? ["space": Session.healthSpace] : query
             // Only subscriptions receive the assistant's name and their app-owned link capabilities.
             let sent: any Encodable = ext == SubscriptionsUI.id ? SubscriptionsUI.Request(request: body, assistant: assistant) : body
-            return try JSON.decoder.decode(ExtensionPageActionResult.self, from: try await client.request("POST", path, query: scope, body: sent)).result
+            return try JSON.decoder.decode(ExtensionPageActionResult.self, from: try await pageClient.request("POST", path, query: query, body: sent)).result
         }
         let path = extensionPath("/\(ext)/-/ui/\(ui)")
         return try JSON.decoder.decode(ExtensionPageActionResult.self, from: try await pageClient.request("POST", path, query: query, body: body)).result

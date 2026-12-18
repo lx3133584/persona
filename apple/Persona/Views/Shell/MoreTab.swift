@@ -22,11 +22,6 @@ struct MoreTab: View {
         .onChange(of: path.count, initial: true) { _, depth in shell?.moreDepth = depth }
         // Choosing More again, while a page it opened is in front, goes back to the cards (`ShellState.showMore`).
         .onChange(of: shell?.moreBackToRoot ?? 0) { _, _ in path = NavigationPath() }
-        // A page routed here from outside the cards (Health, #24916), on the cards it was just put back to. On appear
-        // too: it was asked for as this tab came up, before it existed.
-        .onChange(of: shell?.moreRoute, initial: true) { _, _ in
-            if let route = shell?.takeMoreRoute() { path.append(route) }
-        }
     }
 }
 
@@ -182,8 +177,7 @@ struct MorePage: View {
     /// "Sidebar icon colors"), and a count (`needs`: something waits on the user, drawn as needs-you).
     struct Card: Identifiable, Equatable {
         enum Target: Equatable {
-            /// A place of the shell, pushed inside More's own stack. Health is one since #24916, so there is no
-            /// target of its own for it any more.
+            /// A place of the shell, pushed inside More's own stack.
             case route(ShellRoute)
             case messages
             #if os(iOS) && canImport(PersonaNavigationSchedules)
@@ -233,7 +227,6 @@ struct MorePage: View {
             hasTodos: TodoStore.shared.isSupported,
             todosSplit: TodosSplit.isOn(in: model),
             hasPersonalTodos: TodosSplit.hasPersonalTodos(in: model),
-            hasHealth: Modules.registry.shellPage(id: SidebarRoute.healthPage) != nil,
             extensionPages: places
         )
         for page in SidebarNavigationCatalog.orderedCatalog(available, using: nav.confirmedArrangement) {
@@ -278,8 +271,6 @@ struct MorePage: View {
             return Card(id: id, title: page.title, symbol: page.symbol, color: Theme.Hue.purple, target: .route(.routines))
         case SidebarNavigationCatalog.knowledge:
             return Card(id: id, title: page.title, symbol: page.symbol, color: Theme.Hue.indigo, target: .route(.knowledge))
-        case SidebarNavigationCatalog.health:
-            return Card(id: id, title: page.title, symbol: page.symbol, color: Theme.Hue.pink, target: .route(.health))
         case SidebarNavigationCatalog.machines:
             return Card(id: id, title: page.title, symbol: page.symbol, color: Theme.Hue.teal, target: .route(.machines))
         default:

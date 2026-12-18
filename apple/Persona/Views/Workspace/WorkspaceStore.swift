@@ -160,7 +160,7 @@ nonisolated struct WorkspaceEndpoint: Sendable {
     @ObservationIgnored private var manifestTask: Task<Void, Never>?
     @ObservationIgnored private var loads: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var dirtySources: Set<String> = []
-    @ObservationIgnored private var deferredPush: (WorkspaceRoute, WaterReminderOrigin)?
+    @ObservationIgnored private var deferredPush: (WorkspaceRoute, WorkspaceNotificationOrigin)?
     @ObservationIgnored private var allowedPrefixes: [String] = [WorkspaceEndpoint.defaultPrefix]
     @ObservationIgnored private var primaryPrefix: String = WorkspaceEndpoint.defaultPrefix
     @ObservationIgnored private var primaryManifest: WorkspaceManifest?
@@ -183,7 +183,7 @@ nonisolated struct WorkspaceEndpoint: Sendable {
         if manifest != nil { applyRoute() }
     }
 
-    func openNotification(_ route: WorkspaceRoute, origin: WaterReminderOrigin, model: AppModel) {
+    func openNotification(_ route: WorkspaceRoute, origin: WorkspaceNotificationOrigin, model: AppModel) {
         if let group = origin.group(model) {
             openRoute(route, group: group)
         } else if model.groupIDs.isEmpty {

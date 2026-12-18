@@ -14,7 +14,7 @@ struct ModulesTests {
     @Test func theListRegistersWithoutProblems() {
         let all = ModuleRegistry<PersonaHostApp>(modules: Modules.builtIn, isEnabled: { _ in true })
         #expect(all.problems.isEmpty)
-        #expect(all.active.map(\.id) == ["screen-share", "health", "voice", "weekly-review"])
+        #expect(all.active.map(\.id) == ["screen-share", "voice", "weekly-review"])
         #expect(Modules.registry.problems.isEmpty)
     }
 
@@ -38,7 +38,7 @@ struct ModulesTests {
     }
 
     private func state(_ group: String, _ d: UserDefaults) -> ModuleState {
-        ModuleState(group: group, defaults: d, isEnabled: { $0.descriptor.id == "health" })
+        ModuleState(group: group, defaults: d, isEnabled: { $0.descriptor.id == "screen-share" })
     }
 
     // Screen share (#14017): the core reaches it only through the registry's places, its settings entry and the
@@ -75,35 +75,6 @@ struct ModulesTests {
             #expect(!s.registry.isActive("screen-share"))
             #expect(s.registry.offByHub == ["screen-share"])
             #expect(s.registry.views(at: .chatMenu).isEmpty && s.registry.capability((any LiveScreen).self) == nil)
-        }
-    }
-
-    // Health (#14278): the core reaches its home only through the shell page `health`, so with it off the sidebar has
-    // no row and no route opens a page.
-    @Test func healthOffLeavesNoPage() {
-        let off = disabledRegistry()
-        #expect(!off.isActive("health"))
-        #expect(off.shellPage(id: SidebarRoute.healthPage) == nil)
-    }
-
-    @Test func healthOnServesItsPage() {
-        let on = ModuleRegistry<PersonaHostApp>(modules: Modules.builtIn, isEnabled: { $0.descriptor.id == "health" })
-        #expect(on.problems.isEmpty)
-        #expect(on.shellPages.map(\.id) == [SidebarRoute.healthPage])
-        #expect(on.shellPage(id: SidebarRoute.healthPage)?.module == "health")
-    }
-
-    @Test func healthFollowsItsHubFlag() {
-        #expect(HealthModule().descriptor.feature == "module.health")
-        withDefaults { d in
-            let s = ModuleState(group: "home", defaults: d, isEnabled: { $0.descriptor.id == "health" })
-            s.heard(["file_upload"], from: "home", isHub: true, defaults: d)
-            #expect(s.registry.isActive("health"), "an older hub leaves it on")
-            s.heard(["modules", "module.health"], from: "home", isHub: true, defaults: d)
-            #expect(s.registry.shellPage(id: SidebarRoute.healthPage) != nil)
-            s.heard(["modules", "module.screen-share"], from: "home", isHub: true, defaults: d)
-            #expect(s.registry.offByHub == ["health"])
-            #expect(s.registry.shellPage(id: SidebarRoute.healthPage) == nil)
         }
     }
 
@@ -147,7 +118,7 @@ struct ModulesTests {
             #expect(s.registry.isActive("voice"), "an older hub leaves it on")
             s.heard(["modules", "module.voice"], from: "home", isHub: true, defaults: d)
             #expect(s.registry.capability((any ConversationVoice).self) != nil)
-            s.heard(["modules", "module.health"], from: "home", isHub: true, defaults: d)
+            s.heard(["modules", "module.screen-share"], from: "home", isHub: true, defaults: d)
             #expect(s.registry.offByHub == ["voice"])
             #expect(s.registry.capability((any ConversationVoice).self) == nil)
             s.heard(["modules", "module.voice"], from: "home", isHub: true, defaults: d)
@@ -246,12 +217,12 @@ struct ModulesTests {
             #expect(d.stringArray(forKey: "hubModules.home") == [])
             // The next launch, before any hello: off, as the hub said last time.
             let next = state("home", d)
-            #expect(!next.registry.isActive("health"))
+            #expect(!next.registry.isActive("screen-share"))
             // A hub never heard from: on.
-            #expect(state("other", d).registry.isActive("health"))
+            #expect(state("other", d).registry.isActive("screen-share"))
             // A hello with no features says nothing: the remembered answer stays.
             next.heard([], from: "home", isHub: true, defaults: d)
-            #expect(!next.registry.isActive("health"))
+            #expect(!next.registry.isActive("screen-share"))
             #expect(d.stringArray(forKey: "hubModules.home") == [])
         }
     }
@@ -260,19 +231,19 @@ struct ModulesTests {
         withDefaults { d in
             let s = state("home", d)
             s.heard(["modules"], from: "work", isHub: false, defaults: d)
-            #expect(s.registry.isActive("health"))
+            #expect(s.registry.isActive("screen-share"))
             // Picking that hub applies what it said.
             s.follow("work", features: [], defaults: d)
-            #expect(!s.registry.isActive("health"))
+            #expect(!s.registry.isActive("screen-share"))
             s.follow("home", features: [], defaults: d)
-            #expect(s.registry.isActive("health"))
+            #expect(s.registry.isActive("screen-share"))
         }
     }
 
     @Test func theAnswerIsWrittenOnlyWhenItChanges() {
         withDefaults { d in
-            #expect(HubModuleMemory.remember(hello: ["modules", "module.health"], group: "home", in: d))
-            #expect(!HubModuleMemory.remember(hello: ["module.health", "modules", "file_upload"], group: "home", in: d))
+            #expect(HubModuleMemory.remember(hello: ["modules", "module.screen-share"], group: "home", in: d))
+            #expect(!HubModuleMemory.remember(hello: ["module.screen-share", "modules", "file_upload"], group: "home", in: d))
             #expect(HubModuleMemory.remember(hello: ["file_upload"], group: "home", in: d)) // the hub went back to an older one
             #expect(d.object(forKey: "hubModules.home") == nil)
             #expect(!HubModuleMemory.remember(hello: ["file_upload"], group: "home", in: d))

@@ -3,7 +3,6 @@ import Contacts
 import CoreLocation
 import EventKit
 import Foundation
-import HealthKit
 import Photos
 import UserNotifications
 import PersonaWire
@@ -37,7 +36,6 @@ enum PhoneAuthorization {
         case .calendar: CalendarAccess.status()
         case .reminders: CalendarAccess.reminderStatus()
         case .location: LocationAccess.status()
-        case .health: HealthAccess.cachedStatus()
         case .photos: PhotosAccess.status()
         case .notifications: NotificationsAccess.cachedStatus()
         case .device, .clipboard: .notNeeded
@@ -51,7 +49,6 @@ enum PhoneAuthorization {
         case .calendar: await CalendarAccess.requestEvents()
         case .reminders: await CalendarAccess.requestReminders()
         case .location: await LocationAccess.request()
-        case .health: await HealthAccess.request()
         case .photos: await PhotosAccess.request()
         case .notifications: await NotificationsAccess.request()
         case .device, .clipboard: .notNeeded
@@ -71,7 +68,6 @@ enum PhoneToolRegistry {
             + CalendarTool.tools
             + RemindersTool.tools
             + LocationTool.tools
-            + healthTools
             + PhotosTool.tools
             + DeviceTool.tools
             + ClipboardTool.tools
@@ -83,18 +79,6 @@ enum PhoneToolRegistry {
             + ShortcutsTool.tools
             + MediaTool.tools
             + HomeTool.tools
-    }
-
-    /// A Mac has HealthKit's API but no health data: no health tools there.
-    private static var healthTools: [PhoneTool] {
-        #if os(iOS)
-        // The generic type, sample, source, access and watch tools (#13740) are iPhone only.
-        HealthTool.tools + WorkoutTool.tools + HealthRecords.tools
-        #elseif os(visionOS)
-        HealthTool.tools + WorkoutTool.tools
-        #else
-        []
-        #endif
     }
 
     /// The tool definitions announced to the hub in `register_phone`; `eventKit`: calendar's and reminders'
@@ -132,7 +116,7 @@ enum PhoneToolRegistry {
     nonisolated static let hubConfirmedTools: Set<String> = [
         "phone_calendar_create_event", "phone_calendar_update_event", "phone_calendar_delete_event",
         "phone_reminders_create", "phone_reminders_complete", "phone_reminders_update", "phone_reminders_delete",
-        "phone_health_write_sample", "phone_alarm_create", "phone_timer_start", "phone_alarm_cancel",
+        "phone_alarm_create", "phone_timer_start", "phone_alarm_cancel",
         "phone_messages_compose", "phone_call_start", "phone_shortcuts_register",
         "phone_home_control", "phone_home_run_scene", "phone_contacts_create", "phone_contacts_update",
     ]
@@ -141,12 +125,11 @@ enum PhoneToolRegistry {
     nonisolated static let homeSecurityControls: Set<String> = ["lock", "door", "garage_door", "security_system"]
 
     /// The phone's own check before a call the hub marked `autonomous` skips the confirmation card (#26391; #26270 on Android):
-    /// it mirrors the hub's `phoneToolAutonomousEligible` and never trusts the flag alone. Health access requests (an
-    /// iOS permission sheet), clipboard writes of a file, and lock, door, garage door or security system controls
+    /// it mirrors the hub's `phoneToolAutonomousEligible` and never trusts the flag alone.
+    /// Clipboard writes of a file, and lock, door, garage door or security system controls
     /// always ask, as does an argument of the wrong type. Only the card is skipped: the source switch, iOS's permission
     /// dialog and the tool's own argument checks still apply.
     nonisolated static func autonomousEligible(name: String, args: JSONValue) -> Bool {
-        if name == "phone_health_request_access" { return false }
         if name == "phone_clipboard_set" {
             guard case .object(let fields) = args else { return false }
             switch fields["file"] {

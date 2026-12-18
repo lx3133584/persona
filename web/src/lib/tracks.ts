@@ -2,6 +2,7 @@
 // "Domain spaces"): a typed client for the track API, SPACE.md, a conversation's information categories and what each
 // extension may read, and the list the sidebar's Spaces section shows. Every route here is the default manager's
 // (`?space=` and the track routes name no manager, docs/assistant/managers.md "Clients"), as the health space's are.
+import { HEALTH_TRACK } from "./health-archive";
 import { api, ApiError, enc } from "./api";
 import type { Session } from "./types";
 import type { SupervisorProjectionTrackSupervisor } from "./supervisor-projection-wire";
@@ -14,8 +15,7 @@ export { listTracks, loadTracks, noteTrack, resetTracksForTest, TracksUnsupporte
 /** IDs stay plain strings in the existing presentation store. */
 export type TrackSupervisor = Omit<SupervisorProjectionTrackSupervisor, "conversation_id"> & { conversation_id: string };
 
-/** The built-in health space's slug: it keeps its own page and sidebar entry (/health), never a row under Spaces. */
-export const HEALTH_TRACK = "health";
+export { HEALTH_TRACK } from "./health-archive";
 /** The sidebar group a kind lists its tracks under to appear in the Spaces section (TrackSidebar.group). */
 export const SPACES_GROUP = "spaces";
 /** The kind a new space defaults to. */
@@ -206,7 +206,7 @@ export function listSpaceConversations(slug: string): Promise<{ machine_id?: str
   return api<{ machine_id?: string; conversations?: Session[] }>(`/assistant?space=${enc(slug)}`);
 }
 
-/** Starts a conversation in the space, as the health page starts one in its space. */
+/** Starts a conversation in the space. */
 export function startSpaceConversation(slug: string, body: Record<string, unknown>) {
   return api<{ session: Session }>(`/assistant/conversations?space=${enc(slug)}`, { method: "POST", json: { ...body, space: slug } });
 }
@@ -238,26 +238,7 @@ export function trustOf(items: readonly ExtensionTrust[], id: string): Extension
 
 // ---- pure helpers ----
 
-/** Mirrors proto.IsExternalLauncher / ExternalLauncherSource: external adapters are disallowed in Health dispatch. */
-export function isExternalLauncher(name?: string, source?: string): boolean {
-  if (source === "external") return true;
-  return Boolean(name && /^persona_ext_[0-9a-f]{32}$/.test(name.trim()));
-}
-
-/** Whether a track's dispatch defaults carry any conversation execution field. */
-export function hasTrackDispatch(dispatch?: TrackDispatchDefaults | null): boolean {
-  if (!dispatch) return false;
-  return Boolean(
-    dispatch.launcher?.trim() ||
-    dispatch.runtime?.trim() ||
-    dispatch.channel?.trim() ||
-    dispatch.model?.trim() ||
-    dispatch.effort?.trim(),
-  );
-}
-
-/** The tracks the sidebar's Spaces section lists: not archived, in the spaces group, the health space left out (it keeps
- *  its own entry). Ordered by the kind's sidebar order, then by title. */
+/** Keep stored Health conversations private and out of the sidebar. */
 export function sidebarSpaces(tracks: readonly Track[]): Track[] {
   return tracks
     .filter((x) => !x.archived && x.slug !== HEALTH_TRACK && x.config?.sidebar?.group === SPACES_GROUP)

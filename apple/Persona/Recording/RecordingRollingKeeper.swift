@@ -1,17 +1,12 @@
 import Foundation
 import Observation
 
-/// Decides which rolling-recording segments stay past the window (health signals, bookmarks, moods) and deletes the rest.
+/// Decides which rolling-recording segments stay past the window (bookmarks and moods) and deletes the rest.
 @Observable
 final class RecordingRollingKeeper {
     static let shared = RecordingRollingKeeper()
-    /// Without health data (no HealthKit, or protected data while locked) only the timeout rules apply.
-    static let defaultFetch: @Sendable (Date, Date) async throws -> RecordingSignals = {
-        #if os(iOS)
-        return try await RecordingHealthSignals.fetch(from: $0, to: $1)
-        #else
-        return RecordingSignals()
-        #endif
+    static let defaultFetch: @Sendable (Date, Date) async throws -> RecordingSignals = { _, _ in
+        RecordingSignals()
     }
     private static let debounce: Duration = .seconds(2)
 
@@ -47,7 +42,7 @@ final class RecordingRollingKeeper {
                 do {
                     signals = try await fetch(from.addingTimeInterval(-pad), to.addingTimeInterval(pad))
                 } catch {
-                    // Bookmarks don't need health data: they still keep their segments; the rest waits for unevaluatedHours.
+                    // Bookmarks keep their segments; the rest waits for unevaluatedHours.
                     evaluated = false
                 }
                 if let current = library.entry(id) {

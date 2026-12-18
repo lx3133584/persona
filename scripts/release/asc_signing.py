@@ -2,7 +2,7 @@
 """Prepares App Store signing through the App Store Connect API (idempotent).
 
 - registers the iPhone, Apple Watch, Live Activity and notification service extension bundle ids,
-- enables PUSH_NOTIFICATIONS, USERNOTIFICATIONS_TIMESENSITIVE and HEALTHKIT on the iPhone App ID, APP_GROUPS on it and
+- enables PUSH_NOTIFICATIONS and USERNOTIFICATIONS_TIMESENSITIVE on the iPhone App ID, APP_GROUPS on it and
   the Live Activity's,
 - creates (or rebuilds) the "Persona App Store" / "Persona Watch App Store" / "Persona Live Activity App Store" /
   "Persona Notify App Store" profiles
@@ -53,7 +53,7 @@ CALL_INTENTS = persona_config.call_intents_bundle_id(CONFIG)
 # bundle identifier -> (App ID name, profile name, capabilities)
 PROFILES = persona_config.provisioning_profiles(CONFIG)
 TARGETS = {
-    APP: ("Persona", PROFILES[APP], ["PUSH_NOTIFICATIONS", "USERNOTIFICATIONS_TIMESENSITIVE", "HEALTHKIT", "APP_GROUPS"]
+    APP: ("Persona", PROFILES[APP], ["PUSH_NOTIFICATIONS", "USERNOTIFICATIONS_TIMESENSITIVE", "APP_GROUPS"]
           + (["SIRIKIT"] if SIRI_CALLS else [])),
     WATCH: ("Persona Watch", PROFILES[WATCH], ["APP_GROUPS"]),
     WATCH_WIDGETS: ("Persona Watch Widgets", PROFILES[WATCH_WIDGETS], ["APP_GROUPS"]),
@@ -93,7 +93,7 @@ def ensure_capability(bid: str, capability: str, check_only: bool):
         NOT_READY.append(f"{bid}: capability {capability}")
         return
     print("  enable", capability)
-    # PUSH_NOTIFICATIONS, USERNOTIFICATIONS_TIMESENSITIVE and HEALTHKIT take no settings; the API rejects any key we invent
+    # PUSH_NOTIFICATIONS and USERNOTIFICATIONS_TIMESENSITIVE take no settings; the API rejects any key we invent
     # ("'PUSH_NOTIFICATIONS' is not a valid value for settings/0/key").
     try:
         create("bundleIdCapabilities", {"capabilityType": capability, "settings": []},

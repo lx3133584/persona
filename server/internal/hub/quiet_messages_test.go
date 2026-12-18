@@ -88,7 +88,7 @@ func TestQuietMessagesRouteScopeAndNamedOnly(t *testing.T) {
 }
 
 func TestQuietMessagesRouteRelaysAndChecksScopedToken(t *testing.T) {
-	h, srv := healthIntakeHub(t)
+	h, srv := managerRoutesHub(t)
 	got := make(chan assistantwire.HTTPRequest, 2)
 	helloAssistant(t, h, srv, func(_ context.Context, method string, params json.RawMessage) (any, error) {
 		if method == assistantwire.MethodTools {

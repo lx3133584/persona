@@ -55,7 +55,7 @@ struct SettingsNavigationTests {
         for page in [SettingsPage.models, .agents, .labs, .claude, .codex, .agy, .integrations, .connectors, .plugins, .channels, .triage, .computers] {
             #expect(page.belongsToCurrentAssistant(in: model))
         }
-        for page in [SettingsPage.appearance, .language, .notifications, .health, .phoneData, .about, .persona, .pairing, .managers, .hub] {
+        for page in [SettingsPage.appearance, .language, .notifications, .phoneData, .about, .persona, .pairing, .managers, .hub] {
             #expect(!page.belongsToCurrentAssistant(in: model))
         }
         #expect(SettingsPage.plugin("example").belongsToCurrentAssistant(in: model))
@@ -138,7 +138,7 @@ struct SettingsNavigationTests {
         ] {
             #expect(AssistantProfileRoute(debugPage: debugPage) == expected)
         }
-        for topLevel in ["profile", "assistant", "avatars", "promptsEntry", "knowledge", "todos", "health", "space:work", "space-new"] {
+        for topLevel in ["profile", "assistant", "avatars", "promptsEntry", "knowledge", "todos", "space:work", "space-new"] {
             #expect(AssistantProfileRoute(debugPage: topLevel) == nil)
         }
         var path = NavigationPath()

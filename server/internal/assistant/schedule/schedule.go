@@ -1748,10 +1748,6 @@ func (c *Component) DeleteTaskFrom(ctx context.Context, id, sessionID string) (b
 	deletedPageID := ""
 	if i >= 0 {
 		deletedPageID = sc.Tasks[i].PageID
-		if err := c.host.KeepWorkoutReceipt(ctx, sc.Tasks[i]); err != nil {
-			sc.Mu.Unlock()
-			return false, err
-		}
 		tasks := slices.Delete(slices.Clone(sc.Tasks), i, i+1)
 		if err := c.SaveLocked(sc, tasks); err != nil {
 			sc.Mu.Unlock()
@@ -2703,12 +2699,12 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 	batch := sc.planDue(now, loc, dueChecks{
 		lang: func() i18n.Lang { return c.lang(ctx) },
 		blocked: func(task Task) bool {
-			return task.ContinuesSource() && c.host.DirectionClearInProgress(ctx, task.MachineID, task.SessionID)
+			return task.WorkoutID != "" || task.ContinuesSource() && c.host.DirectionClearInProgress(ctx, task.MachineID, task.SessionID)
 		},
 		backoff:   func(task Task) (bool, bool) { return c.emptyHoldOf(ctx, task, now) },
 		busy:      func(task *Task, held map[string]time.Time) bool { return c.runDueBusyHold(ctx, task, now, held) },
 		ownerHold: ownerHold,
-		retire:    func(task Task) bool { return c.host.KeepWorkoutReceipt(ctx, task) == nil },
+		retire:    func(task Task) bool { return task.WorkoutID == "" },
 	})
 	c.pruneBusyHolds(batch.busy)
 	if !batch.changed {
@@ -2926,6 +2922,9 @@ func (c *Component) runTaskTracked(t Task, due, now time.Time, manual, retried b
 }
 
 func (c *Component) runTaskAttempt(t Task, due, now time.Time, manual, retried bool, initialAttempt int, dispatch *scheduledDispatchTracker) (proto.Session, error) {
+	if t.WorkoutID != "" {
+		return proto.Session{}, errors.New("workout reports are unavailable")
+	}
 	if dispatch == nil {
 		dispatch = &scheduledDispatchTracker{ctx: c.host.RunCtx()}
 	}

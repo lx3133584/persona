@@ -14,7 +14,7 @@
 # and verify readiness. Its subprocesses stay in the caller's process group so that shared deadline can stop them.
 # Profiles (apple/simslim/<P>.json, or a path to a simslim profile JSON):
 #   default        UI tests, screenshots, everyday runs (widgets / Live Activities, photos, push, App Intents kept)
-#   watch          a paired iPhone + Apple Watch: also Watch connectivity, messaging, HealthKit
+#   watch          a paired iPhone + Apple Watch: also Watch connectivity, messaging
 #   live-activity  Live Activity / widget / push-to-start work: default plus App Store & push (store)
 #   stock          no slimming (system prompts, keyboard, Siri, Spotlight; or to rule slimming out)
 #

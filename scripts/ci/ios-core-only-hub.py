@@ -522,7 +522,7 @@ def exercise_app(ctl, base, code, edition, shots, master):
     check(state.get("paired") is True, "the app did not stay paired")
     off = set(state.get("modulesOffByHub") or [])
     active = set(state.get("modules") or [])
-    expected_registry = {"health", "screen-share", "voice"}
+    expected_registry = {"screen-share", "voice"}
     check(off == set() if full else off == expected_registry,
           f"{edition}: wrong hub-off registry: {sorted(off)}")
     check(expected_registry <= active if full else not (active & expected_registry),
@@ -577,9 +577,8 @@ def exercise_app(ctl, base, code, edition, shots, master):
     require(ctl, element_id="assistant-sidebar-button")
     ctl.tap(id="assistant-sidebar-button")
     require(ctl, element_id="sidebar-inbox")
-    for entry in ("sidebar-health", "sidebar-meeting-recording"):
+    for entry in ("sidebar-meeting-recording",):
         proof["entries"][entry] = bool(matches(elements(ctl), element_id=entry))
-    check(proof["entries"]["sidebar-health"] == full, f"{edition}: wrong Health drawer visibility")
     check(proof["entries"]["sidebar-meeting-recording"], f"{edition}: the core recording archive entry is missing")
     no_errors(ctl, "drawer")
     capture_both(ctl, shots, edition, "drawer", proof)
@@ -594,10 +593,10 @@ def exercise_app(ctl, base, code, edition, shots, master):
     settings(ctl, "openAdvancedSettings")
     require(ctl, element_id="settings.connectors")
     require(ctl, element_id="settings-live-screen") if full else None
-    for entry in ("settings-live-screen", "settings-meetings", "settings-health"):
+    for entry in ("settings-live-screen", "settings-meetings"):
         proof["entries"][entry] = find_on_page(ctl, element_id=entry)
     capture_both(ctl, shots, edition, "advanced-settings", proof)
-    for entry in ("settings-live-screen", "settings-meetings", "settings-health"):
+    for entry in ("settings-live-screen", "settings-meetings"):
         check(proof["entries"][entry] == full, f"{edition}: wrong {entry} visibility")
     size = run(["xcrun", "simctl", "ui", ctl.udid, "content_size", "accessibility-extra-extra-extra-large"], 30)
     check(size.returncode == 0, "could not set the largest accessibility text size")
@@ -700,7 +699,7 @@ def validate_proof(proof, edition, run_id, shots):
     check(proof.get("core_reads") == {"sessions": 0, "inbox_items": 0, "tasks": 0},
           f"{edition}: core API reads are missing or not empty")
     check(proof.get("paired_devices", 0) >= 1, f"{edition}: the hub lists no paired device")
-    expected_registry = {"health", "screen-share", "voice"}
+    expected_registry = {"screen-share", "voice"}
     registry = proof.get("registry") or {}
     check(set(registry.get("off_by_hub") or []) == (set() if full else expected_registry) and
           (expected_registry <= set(registry.get("active") or [])) == full,
@@ -722,7 +721,7 @@ def validate_proof(proof, edition, run_id, shots):
     captures = proof.get("screenshots") or []
     check(len(captures) >= 20 and all((shots / name).is_file() for name in captures),
           f"{edition}: expected light/dark captures are missing")
-    for name in ("sidebar-health", "settings-live-screen", "settings-meetings", "settings-health",
+    for name in ("settings-live-screen", "settings-meetings",
                  "settings-mail", "connector-lark-bot", "channel-feishu", "voice-extension", "composer-menu-meeting",
                  "inbox-lark-filter", "inbox-mail-filter", "inbox-empty-lark-mail"):
         check(proof.get("entries", {}).get(name) is full, f"{edition}: {name} has the wrong proof value")

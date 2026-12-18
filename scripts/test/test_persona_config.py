@@ -101,16 +101,15 @@ class PersonaConfigTests(unittest.TestCase):
     def test_opt_in_entitlements_keep_the_app_keys(self):
         cases = {
             'carplay_voice': ['com.apple.developer.carplay-voice-based-conversation'],
-            'health_background_delivery': ['com.apple.developer.healthkit.background-delivery'],
             'homekit': ['com.apple.developer.homekit'],
             'siri_calls': ['com.apple.developer.siri'],
         }
-        cases['all'] = (cases['carplay_voice'] + cases['health_background_delivery'] + cases['homekit']
+        cases['all'] = (cases['carplay_voice'] + cases['homekit']
                         + cases['siri_calls'])
         for name, keys in cases.items():
             with self.subTest(name), tempfile.TemporaryDirectory() as directory:
                 root = self._fake_root(directory)
-                app = ({'carplay_voice': True, 'health_background_delivery': True, 'homekit': True, 'siri_calls': True}
+                app = ({'carplay_voice': True, 'homekit': True, 'siri_calls': True}
                        if name == 'all' else {name: True})
                 with patch.object(config, 'ROOT', str(root)):
                     self.assertEqual(config.app_entitlements({'app': app}), config.OPT_IN_ENTITLEMENTS)
@@ -122,16 +121,6 @@ class PersonaConfigTests(unittest.TestCase):
                 for key in keys:
                     self.assertIs(generated.pop(key), True)
                 self.assertEqual(generated, original)
-
-    def test_health_background_delivery_flag_follows_the_switch(self):
-        for value, flag in ((True, 'YES'), (None, 'NO'), (False, 'NO'), ('true', 'NO')):
-            with self.subTest(value=value), tempfile.TemporaryDirectory() as directory:
-                root = self._fake_root(directory)
-                cfg = {} if value is None else {'app': {'health_background_delivery': value}}
-                with patch.object(config, 'ROOT', str(root)):
-                    config.xcconfig(cfg)
-                text = (root / 'apple' / 'Config.xcconfig').read_text()
-                self.assertIn('PERSONA_HEALTH_BACKGROUND_DELIVERY = %s\n' % flag, text)
 
     def test_homekit_flag_follows_the_switch(self):
         for value, flag in ((True, 'YES'), (None, 'NO'), (False, 'NO'), ('true', 'NO')):
@@ -376,7 +365,6 @@ class ReleaseProjectGenerationTests(unittest.TestCase):
         cases = {
             'carplay_voice': 'com.apple.developer.carplay-voice-based-conversation',
             'homekit': 'com.apple.developer.homekit',
-            'health_background_delivery': 'com.apple.developer.healthkit.background-delivery',
         }
         with open(self.APPLE / config.APP_ENTITLEMENTS, 'rb') as f:
             base = plistlib.load(f)

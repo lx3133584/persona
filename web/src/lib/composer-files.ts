@@ -105,7 +105,7 @@ export function filesBusy(key: string): boolean {
   return getComposerFiles(key).some((f) => f.state === "waiting" || f.state === "uploading");
 }
 
-/** Where a file goes: the composer's own destination (a health conversation's reports), else kept with the chat's
+/** Where a file goes: the composer's own destination, else kept with the chat's
  *  pictures where the hub knows how or may (its features not in yet: an older hub refuses it and the file goes again
  *  without), else the temp directory as before. */
 export function fileDestination(own: string | undefined, features: readonly string[]): string | undefined {

@@ -1133,9 +1133,6 @@ struct RecordingDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task {
             if library.entries.contains(where: \.isRolling) {
-                #if os(iOS)
-                await RecordingHealthSignals.requestAccess() // HealthKit bookmarks are iOS only
-                #endif
                 await keeper.run()
             }
         }
@@ -1547,7 +1544,7 @@ struct RecordingDetailView: View {
             } header: {
                 Text("Kept segments")
             } footer: {
-                Text("Bookmarks and health spikes keep a few minutes around them for 7 days.")
+                Text("Bookmarks keep a few minutes around them for 7 days.")
             }
         }
     }

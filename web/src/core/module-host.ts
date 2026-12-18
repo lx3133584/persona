@@ -180,9 +180,9 @@ export interface ChatSlotComponents {
 
 /** A page of the module (#13430 `shell_places`): every address under `/<base>` and under each alias opens it. */
 export interface ModuleRoute {
-  /** The address' first segment (`health` for `/health/…`). Must not be one of the core's. */
+  /** The address' first segment (`meetings` for `/meetings/…`). Must not be one of the core's. */
   base: string;
-  /** Older addresses that open the same page, as their leading segments (`["tracks", "health"]` for `/tracks/health/…`). */
+  /** Older addresses that open the same page, as their leading segments. */
   aliases?: readonly (readonly string[])[];
   /** Accepts an explicit owning assistant in `?manager=`. */
   managerScoped?: boolean;
@@ -196,7 +196,7 @@ export interface ModuleRoute {
 export interface ModuleNavItem {
   /** The entry's key (Settings › General › Sidebar pages keeps the order and the hidden ones by it). */
   key: string;
-  /** The address it opens, in the app (`/health`), and the route base it lights up for. */
+  /** The address it opens, in the app (`/meetings`), and the route base it lights up for. */
   path: string;
   icon: IconName;
   label: () => string;

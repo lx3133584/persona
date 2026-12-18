@@ -1,11 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
-// the feature modules (the health page is one: docs/web/web.md "Modules")
-import { MODULES } from "../modules";
+import "../modules";
 import { clearAtQuery } from "./chat-scroll-fsm";
 import { cardState, focusedCard, focusedCardKey } from "./card-focus";
 import { navigate, parse, routePath, showsSession, subscribeRoute, syncRouteAfterReplace } from "./router";
-// the health module, when this run has it (the core-only lane, #13932, runs with no module)
-const HEALTH = MODULES.some((m) => m.id === "health");
 
 describe("showsSession", () => {
   it("knows an agent's chat by its own address and by its tab's (#3405)", () => {
@@ -146,7 +143,7 @@ describe("an address that is no page (web usability audit item 42)", () => {
       ["/file", "file-open"], ["/space/m/work", "space"], ["/shell", "shell"], ["/compare/pair", "compare"],
       ["/split", "split"], ["/extension/example/page", "extension"], ["/tasks", "tasks"],
     ]) expect(parse(path).name, path).toBe(name);
-    for (const path of ["/inbox", "/inbox/nope", "/messages", "/messages/oc_1", "/kb", "/kb/x/y", "/todos", "/settings", "/machines", "/machines/nope", "/a", "/a/nope", "/agents", "/agents/archived", "/history", ...(HEALTH ? ["/health"] : []), "/routines", "/assistant", "/terminal", "/subscriptions", "/workspace-board", "/plugin/x/y", "/persona/new", "/authorize-browser"]) {
+    for (const path of ["/inbox", "/inbox/nope", "/messages", "/messages/oc_1", "/kb", "/kb/x/y", "/todos", "/settings", "/machines", "/machines/nope", "/a", "/a/nope", "/agents", "/agents/archived", "/history", "/routines", "/assistant", "/terminal", "/subscriptions", "/workspace-board", "/plugin/x/y", "/persona/new", "/authorize-browser"]) {
       expect(parse(path).name, path).not.toBe("not-found");
     }
   });

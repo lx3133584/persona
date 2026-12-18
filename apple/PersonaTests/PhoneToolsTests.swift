@@ -1,5 +1,4 @@
 import Foundation
-import HealthKit
 import Testing
 import UIKit
 import UserNotifications
@@ -81,16 +80,6 @@ struct PhoneToolsTests {
             "phone_reminders_delete",
             "phone_location_current",
             "phone_location_search",
-            "phone_health_summary",
-            "phone_health_write_sample",
-            "phone_workouts_recent",
-            "phone_workout_detail",
-            // Every Apple Health type sample by sample (#13740)
-            "phone_health_types",
-            "phone_health_samples",
-            "phone_health_sources",
-            "phone_health_request_access",
-            "phone_health_watch",
             "phone_photos_recent",
             "phone_photo_get",
             "phone_device_info",
@@ -173,7 +162,7 @@ struct PhoneToolsTests {
 
     // MARK: - Not asked yet (#7659)
 
-    /// A source iOS hasn't asked about is offered while it is on, when its first use asks; Health and the iPhone
+    /// A source iOS hasn't asked about is offered while it is on, when its first use asks; the iPhone
     /// integrations only once allowed; a refused one never; one turned off in Settings never.
     @Test func aSourceNotAskedYetIsOfferedWhenItsFirstUseAsks() {
         for source in [PhoneDataSource.contacts, .calendar, .reminders, .location, .photos, .notifications] {
@@ -181,7 +170,7 @@ struct PhoneToolsTests {
             #expect(source.offered(.notDetermined) && source.offered(.granted))
             #expect(!source.offered(.denied) && !source.offered(.unavailable))
         }
-        for source in [PhoneDataSource.health, .alarms, .media, .home] {
+        for source in [PhoneDataSource.alarms, .media, .home] {
             #expect(!source.asksWhenUsed, "\(source) asks only from Settings")
             #expect(!source.offered(.notDetermined) && !source.offered(.unavailable) && source.offered(.granted))
         }
@@ -317,8 +306,8 @@ struct PhoneToolsTests {
         for name in PhoneToolRegistry.hubConfirmedTools where name != "phone_home_control" {
             #expect(eligible(name, .object([:])), "\(name)")
         }
-        #expect(PhoneToolRegistry.hubConfirmedTools.count == 18)
-        for name in ["phone_health_request_access", "phone_music_create_playlist", "phone_shortcuts_run", "phone_notify",
+        #expect(PhoneToolRegistry.hubConfirmedTools.count == 17)
+        for name in ["phone_music_create_playlist", "phone_shortcuts_run", "phone_notify",
                      "phone_calendar_events", "phone_does_not_exist"] {
             #expect(!eligible(name, .object([:])), "\(name)")
         }
@@ -483,7 +472,6 @@ struct PhoneToolsTests {
             "phone_reminders_complete",
             "phone_reminders_update",
             "phone_reminders_delete",
-            "phone_health_write_sample",
             "phone_calendar_update_event",
             "phone_calendar_delete_event",
             "phone_contacts_create",
@@ -503,42 +491,6 @@ struct PhoneToolsTests {
         for name in writes where Self.offered(name) {
             let tool = PhoneToolRegistry.all.first { $0.spec.name == name }
             #expect(tool?.confirmation != nil, "\(name) changes data and must ask first")
-        }
-    }
-
-    @Test func everyHealthSummaryQueryAsksWhatItsTypeCanAnswer() {
-        // Summing a discrete type (weight, resting heart rate) raises inside HealthKit and took the app down (#914).
-        for (metric, identifier) in HealthTool.quantityIdentifiers {
-            let type = HKQuantityType(identifier)
-            let options = HealthTool.statisticsOptions(for: type, metric: metric)
-            if type.aggregationStyle == .cumulative {
-                #expect(options == .cumulativeSum, "\(metric)")
-            } else {
-                #expect(!options.contains(.cumulativeSum), "\(metric) is discrete: summing it raises in HealthKit")
-            }
-        }
-    }
-
-    @Test func nutritionAndRestingEnergyUseDailyTotalsAndTheirPublicUnits() throws {
-        let energy = HKQuantity(unit: .joule(), doubleValue: 418_400)
-        let nutrients = HKQuantity(unit: .gramUnit(with: .milli), doubleValue: 12_500)
-        let metrics: [(String, HKQuantityTypeIdentifier, HKQuantity, Double)] = [
-            ("dietary_energy", .dietaryEnergyConsumed, energy, 100),
-            ("protein", .dietaryProtein, nutrients, 12.5),
-            ("carbs", .dietaryCarbohydrates, nutrients, 12.5),
-            ("fat", .dietaryFatTotal, nutrients, 12.5),
-            ("resting_energy", .basalEnergyBurned, energy, 100),
-        ]
-        let summary = try #require(HealthTool.tools.first { $0.spec.name == "phone_health_summary" })
-        let advertised = try #require(summary.spec.inputSchema["properties"]?["metrics"]?["items"]?["enum"]?.array)
-        for (metric, identifier, sample, expected) in metrics {
-            let actualIdentifier = try #require(HealthTool.quantityIdentifiers[metric])
-            #expect(actualIdentifier == identifier)
-            let type = HKQuantityType(actualIdentifier)
-            #expect(advertised.contains(.string(metric)), "\(metric) must be callable through the hub")
-            #expect(HealthTool.readTypes.contains(type), "\(metric) needs read permission")
-            #expect(HealthTool.statisticsOptions(for: type, metric: metric) == .cumulativeSum)
-            #expect(abs(sample.doubleValue(for: HealthTool.quantityUnit(for: metric)) - expected) < 0.001)
         }
     }
 

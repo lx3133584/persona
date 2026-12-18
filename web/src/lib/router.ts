@@ -6,7 +6,7 @@ import { navigateOverlay } from "./back-close";
 import { BASE, stripBase } from "./base";
 import { decodeURIComponentSafe } from "./uri";
 import { moduleExtensionAt, moduleKBKindAt, modulePath, moduleRouteAt } from "../core/module-host";
-import { healthReadOnlyRoute } from "./health-archive";
+import { healthReadOnly } from "./health-archive";
 import { resetSeenVisitOnNavigation } from "./seen-rows";
 import { preserveSafeUi } from "./settings/safe-ui";
 
@@ -40,8 +40,7 @@ export type Route =
   // A feature module's page or its unavailable notice (core/module-host.ts). The enabled module reads `path` itself.
   | { name: "module"; module: string; base: string; path: string[]; manager?: string }
   // a domain space (docs/web/web.md "Domain spaces", #13500): `/tracks/<slug>` opens its latest conversation, `/tracks/<slug>/new`
-  // its home (its conversations, SPACE.md, a box to start one), `/tracks/<slug>/<id>` one of them. A space a module
-  // has its own page for (the health module's `/tracks/health…`) opens that page. `at` lands on one message.
+  // its home (its conversations, SPACE.md, a box to start one), `/tracks/<slug>/<id>` one of them. `at` lands on one message.
   | { name: "track"; slug: string; sid?: string; fresh?: boolean; at?: string }
   // the new space form (`/tracks/new`)
   | { name: "track-new" }
@@ -196,14 +195,14 @@ export function parse(path: string, search = "", hash = ""): Route {
   const moduleQuery = new URLSearchParams(search);
   const trackAt = moduleQuery.get("at") ?? undefined;
   const module = moduleRouteAt(p, moduleQuery.get("manager") ?? undefined);
-  // Existing Health data has a default-panel read-only route both when its module is switched off and when a
-  // core-only build has no descriptor for it. Other absent modules keep their not-found behavior.
-  const healthArchive = healthReadOnlyRoute(p, trackAt);
-  if (healthArchive) return healthArchive;
   if (module === "absent") return notFound(path, search);
   if (module) return module;
   if (p[0] === "tracks" && p[1] === "new" && !p[2]) return { name: "track-new" };
   if (p[0] === "tracks" && p[1]) {
+    if (healthReadOnly(p[1])) {
+      if (!p[2] || p[2] === "new" || p[3]) return notFound(path, search);
+      return { name: "track", slug: p[1], sid: p[2], ...(trackAt && { at: trackAt }) };
+    }
     const fresh = p[2] === "new" && !p[3];
     return fresh ? { name: "track", slug: p[1], fresh: true } : { name: "track", slug: p[1], sid: p[2] || undefined };
   }
@@ -274,7 +273,7 @@ export function parse(path: string, search = "", hash = ""): Route {
       return { name: "ext-terminal", extension: p[1], target: p[3] };
     }
     // a reserved id a feature module draws is unknown while the module is off (core/module-host.ts)
-    if (moduleExtensionAt(p[1]) === "absent") return notFound(path, search);
+    if (p[1] === "-health-intake" || moduleExtensionAt(p[1]) === "absent") return notFound(path, search);
     const state = new URLSearchParams(search).get("state");
     return state ? { name: "extension", extension: p[1], ui: p[2], state } : { name: "extension", extension: p[1], ui: p[2] };
   }

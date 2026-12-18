@@ -17,7 +17,6 @@ import (
 func TestGoldenMCPDiscoveryLanguages(t *testing.T) {
 	needsLarkLayer(t)
 	needsKnowledgeUIModule(t)                                // the golden lists the kb_history_* tools
-	needsHealthModule(t)                                     // the goldens list health_intake, the Health module's tool
 	ft := newFleetTest(t, personalModuleID, taskWorkspaceID) // the shared catalog captures discovery with the optional task modules off
 	ft.f.hello.Assistant.MachineID = "mac"
 	setSettings(t, ft.s, func(v *Settings) { v.ToolFolding = ptr(false) }) // legacy catalog golden fixture (#23568)

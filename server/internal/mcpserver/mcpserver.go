@@ -439,7 +439,7 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 			instructions = "Persona Desktop tools let this Antigravity Desktop conversation publish web pages (web_publish) " +
 				"through the user's Persona hub. First publishes create a draft that waits for the owner's confirmation before going live."
 		} else {
-			instructions = "Persona tools reach the user's iPhone (phone_* tools: contacts, calendar, reminders, location, health, photos, " +
+			instructions = "Persona tools reach the user's iPhone (phone_* tools: contacts, calendar, reminders, location, photos, " +
 				"clipboard, notifications) and email accounts (mail_* tools). phone_* tools need the Persona app to be open on the iPhone. " +
 				"mail_send asks the user to approve on the phone before sending."
 			instructions = initializeInstructions(ctx, instructions, p.ClientInfo.Name)

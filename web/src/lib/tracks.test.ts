@@ -17,7 +17,7 @@ vi.mock("./api", async (orig) => ({
 import { api, ApiError } from "./api";
 import type { ScopedAssistantClient } from "./scoped-assistant-api";
 import { readScopedExtensionTrust, setScopedExtensionTrust } from "./scoped-extension-trust";
-import { MODULES } from "../modules";
+import "../modules";
 import { sidebarActiveKey } from "./persona-nav";
 import { href, parse } from "./router";
 import {
@@ -27,8 +27,6 @@ import {
   refreshSpaceTrack,
   createTrack,
   formSlug,
-  hasTrackDispatch,
-  isExternalLauncher,
   listExtensionTrust,
   listTracks,
   sidebarSpaces,
@@ -42,8 +40,6 @@ import {
   writeSpaceMd,
   type Track,
 } from "./tracks";
-// the health module, when this run has it (the core-only lane, #13932, runs with no module)
-const HEALTH = MODULES.some((m) => m.id === "health");
 
 const track = (slug: string, over: Partial<Track> = {}): Track => ({
   slug,
@@ -131,16 +127,11 @@ describe("SPACE.md errors", () => {
 });
 
 describe("addresses", () => {
-  it("routes a space's pages and keeps /health for the health space", () => {
+  it("routes a space's pages", () => {
     expect(parse("/tracks/family")).toEqual({ name: "track", slug: "family", sid: undefined });
     expect(parse("/tracks/family/new")).toEqual({ name: "track", slug: "family", fresh: true });
     expect(parse("/tracks/family/c1")).toEqual({ name: "track", slug: "family", sid: "c1" });
     expect(parse("/tracks/new")).toEqual({ name: "track-new" });
-    // the health module's page (src/modules/health), registered by the module list; a space's page without it
-    if (HEALTH) {
-      expect(parse("/tracks/health")).toEqual({ name: "module", module: "health", base: "health", path: [] });
-      expect(parse("/tracks/health/new")).toEqual({ name: "module", module: "health", base: "health", path: ["new"] });
-    }
     expect(href({ name: "track", slug: "family" })).toBe("/tracks/family");
     expect(href({ name: "track", slug: "family", fresh: true })).toBe("/tracks/family/new");
     expect(href({ name: "track", slug: "family", sid: "c 1" })).toBe("/tracks/family/c%201");
@@ -150,7 +141,6 @@ describe("addresses", () => {
   it("lights the space's own row", () => {
     expect(sidebarActiveKey({ name: "track", slug: "family", sid: "c1" })).toBe("track:family");
     expect(sidebarActiveKey({ name: "track-new" })).toBe("track-new");
-    if (HEALTH) expect(sidebarActiveKey({ name: "module", module: "health", base: "health", path: [] })).toBe("health");
   });
 });
 
@@ -213,20 +203,12 @@ describe("the client", () => {
     ]);
   });
 
-  it("supports config_override on changeTrack and detects external launchers and dispatch presence", async () => {
-    await changeTrack("health", { revision: 4, config_override: { dispatch: { launcher: "codex", model: "gpt-5.4", effort: "high" } } });
-    await changeTrack("health", { revision: 5, config_override: { dispatch: null } });
+  it("supports config_override on changeTrack", async () => {
+    await changeTrack("family", { revision: 4, config_override: { dispatch: { launcher: "codex", model: "gpt-5.4", effort: "high" } } });
+    await changeTrack("family", { revision: 5, config_override: { dispatch: null } });
     expect(calls.map((c) => [c.init?.method ?? "GET", c.path, c.init?.json])).toEqual([
-      ["PUT", "/assistant/tracks/health", { revision: 4, config_override: { dispatch: { launcher: "codex", model: "gpt-5.4", effort: "high" } } }],
-      ["PUT", "/assistant/tracks/health", { revision: 5, config_override: { dispatch: null } }],
+      ["PUT", "/assistant/tracks/family", { revision: 4, config_override: { dispatch: { launcher: "codex", model: "gpt-5.4", effort: "high" } } }],
+      ["PUT", "/assistant/tracks/family", { revision: 5, config_override: { dispatch: null } }],
     ]);
-    expect(isExternalLauncher("persona_ext_0123456789abcdef0123456789abcdef")).toBe(true);
-    expect(isExternalLauncher("custom", "external")).toBe(true);
-    expect(isExternalLauncher("persona_ext_short")).toBe(false);
-    expect(isExternalLauncher("claude", "builtin")).toBe(false);
-    expect(hasTrackDispatch(null)).toBe(false);
-    expect(hasTrackDispatch({})).toBe(false);
-    expect(hasTrackDispatch({ launcher: "codex" })).toBe(true);
-    expect(hasTrackDispatch({ model: "opus" })).toBe(true);
   });
 });

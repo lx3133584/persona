@@ -6,7 +6,7 @@ import PersonaWire
 
 /// Persona's widgets: one widget, one job (docs/apple/home-widgets.md).
 enum HomeKind: String, CaseIterable, Codable, Sendable {
-    case attention, agents, today, todos, usage, computers, record, health, inbox, water, protein, healthToday
+    case attention, agents, today, todos, usage, computers, record, inbox
 
     /// The kind's name in WidgetKit (its configurations and reloads); never change one.
     var widgetKind: String { "persona.home.\(rawValue)" }
@@ -20,11 +20,7 @@ enum HomeKind: String, CaseIterable, Codable, Sendable {
         case .usage: "Usage [Home Widgets]"
         case .computers: "Computers [Home Widgets]"
         case .record: "Record [Home Widgets]"
-        case .health: "Health [Home Widgets]"
         case .inbox: "Inbox [Home Widgets]"
-        case .water: "Water [Home Widgets]"
-        case .protein: "Protein [Home Widgets]"
-        case .healthToday: "Today's Health [Home Widgets]"
         }
     }
 
@@ -38,11 +34,7 @@ enum HomeKind: String, CaseIterable, Codable, Sendable {
         case .usage: "How full your subscription windows are, and today's tokens. [Home Widgets]"
         case .computers: "Your computers: how busy they are, and which are offline. [Home Widgets]"
         case .record: "Start a meeting recording with one tap. [Home Widgets]"
-        case .health: "Today's steps, last night's sleep and your resting heart rate. [Home Widgets]"
         case .inbox: "Messages that need you, and the newest. [Home Widgets]"
-        case .water: "Today's water, what is left and the last seven days. [Home Widgets]"
-        case .protein: "Today's protein, what is left and the last seven days. [Home Widgets]"
-        case .healthToday: "Four health items you choose, at a glance. [Home Widgets]"
         }
     }
 
@@ -51,14 +43,12 @@ enum HomeKind: String, CaseIterable, Codable, Sendable {
         let lock: [WidgetFamily] = [.accessoryCircular, .accessoryRectangular, .accessoryInline]
         switch self {
         case .record: return [.systemSmall, .systemMedium, .accessoryCircular, .accessoryRectangular]
-        case .water, .protein: return [.systemSmall, .systemMedium] + lock
-        case .healthToday: return [.systemSmall, .systemMedium]
         default: return [.systemSmall, .systemMedium, .systemLarge] + lock
         }
     }
 
-    /// Inbox messages and health numbers are the user's own: the system blurs them while the phone is locked.
-    var isPrivate: Bool { self == .inbox || self == .health || self == .healthToday || self == .attention }
+    /// Inbox messages and attention details are the user's own: the system blurs them while the phone is locked.
+    var isPrivate: Bool { self == .inbox || self == .attention }
 }
 
 /// What a widget draws at one moment: the snapshot, the persona's pictures, and the settings from Edit Widget.
@@ -81,13 +71,12 @@ struct HomeEntry: TimelineEntry {
     var calendarView: HomeCalendarView = .today
     var calendarSlot: HomeCalendarState.Slot?
     var calendarKey = ""
-    var healthItems: [HomeHealthItem] = HomeHealthItem.defaults
     var relevance: TimelineEntryRelevance?
 
     var context: HomeContext {
         HomeContext(snapshot: snapshot, date: date, attentionScope: attentionScope, messageTargetID: messageTargetID,
                     agentKind: agentKind, machine: machine, account: account,
-                    calendarView: calendarView, calendarSlot: calendarSlot, calendarKey: calendarKey, healthItems: healthItems)
+                    calendarView: calendarView, calendarSlot: calendarSlot, calendarKey: calendarKey)
     }
 }
 
@@ -103,7 +92,6 @@ struct HomeContext {
     var calendarView: HomeCalendarView = .today
     var calendarSlot: HomeCalendarState.Slot?
     var calendarKey = ""
-    var healthItems: [HomeHealthItem] = HomeHealthItem.defaults
 
     var stale: Bool { snapshot.isStale(at: date) }
     var now: Double { date.timeIntervalSince1970 }
@@ -203,20 +191,13 @@ struct HomeContext {
             return list.contains(where: { $0.working > 0 }) ? .working : .idle
         case .record:
             return snapshot.recording != nil ? .working : .idle
-        case .health:
-            if let h = snapshot.health, let steps = h.steps, let avg = h.stepsAverage, avg > 0, steps >= avg { return .done }
-            return .idle
         case .inbox:
             return (snapshot.inbox?.needsYou ?? 0) > 0 ? .needsYou : .idle
-        case .water, .protein:
-            let value = kind == .water ? intake?.water : intake?.protein
-            return value.map { $0.goal > 0 && $0.today >= $0.goal ? .done : .idle } ?? .idle
         case .attention:
             let a = attention
             if a.l0Count > 0 { return .needsYou }
             if a.l1.contains(where: { if case .agent = $0 { return true }; return false }) { return .done }
             return .idle
-        case .healthToday: return .idle
         }
     }
 }
@@ -289,11 +270,7 @@ struct HomeWidgetView: View {
         case .usage: HomeWidgetTokens.usageCalm
         case .computers: HomeWidgetTokens.computerCalm
         case .record: HomeWidgetTokens.recording
-        case .health: HomeWidgetTokens.steps
         case .inbox: HomeWidgetTokens.inbox.dot
-        case .water: HomeWidgetTokens.water
-        case .protein: HomeWidgetTokens.protein
-        case .healthToday: HomeWidgetTokens.water
         }
     }
 
@@ -307,10 +284,7 @@ struct HomeWidgetView: View {
         case .usage: HomeUsageWidget(c: c, family: family, pictures: p)
         case .computers: HomeComputersWidget(c: c, family: family, pictures: p)
         case .record: HomeRecordWidget(c: c, family: family, pictures: p)
-        case .health: HomeHealthWidget(c: c, family: family, pictures: p)
         case .inbox: HomeInboxWidget(c: c, family: family, pictures: p)
-        case .water, .protein: HomeIntakeWidget(kind: kind, c: c, family: family, pictures: p)
-        case .healthToday: HomeHealthTodayWidget(c: c, family: family, pictures: p)
         }
     }
 }
@@ -1256,149 +1230,6 @@ private struct HomeRecordDisc: View {
     }
 }
 
-// MARK: - Health
-
-/// Today's steps, big, against the week's average; sleep and the resting heart beside them.
-private struct HomeHealthWidget: View {
-    var c: HomeContext
-    var family: WidgetFamily
-    var pictures: HomeFacePictures?
-
-    private var h: HomeSnapshot.Health { c.snapshot.health ?? .init() }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HomeHeader(title: HomeKind.health.title, color: HomeWidgetTokens.steps, mood: c.mood(.health), pictures: pictures)
-            if h.steps == nil, h.sleepHours == nil {
-                Spacer(minLength: 0)
-                HomeEmpty(text: "Allow Health in Persona to see today [Home Widgets]", pictures: pictures, horizontal: family != .systemSmall)
-                Spacer(minLength: 0)
-            } else {
-                switch family {
-                case .systemSmall:
-                    Spacer(minLength: 0)
-                    steps(font: HomeWidgetTokens.heroMedium)
-                case .systemMedium:
-                    Spacer(minLength: 0)
-                    HStack(alignment: .bottom, spacing: HomeWidgetTokens.halves) {
-                        steps(font: HomeWidgetTokens.heroMedium).frame(maxWidth: .infinity, alignment: .leading)
-                        VStack(alignment: .leading, spacing: HomeWidgetTokens.gap) { sleep; heart }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                default:
-                    Spacer().frame(height: HomeWidgetTokens.row)
-                    steps(font: HomeWidgetTokens.hero, bar: false)
-                    Spacer().frame(height: HomeWidgetTokens.row)
-                    if !h.week.isEmpty { HomeWeekChart(days: h.week, average: h.stepsAverage, now: c.date) }
-                    Spacer(minLength: HomeWidgetTokens.row)
-                    HStack(alignment: .top) { sleep; Spacer(); heart }
-                }
-            }
-        }
-    }
-
-    private func steps(font: Font, bar: Bool = true) -> some View {
-        VStack(alignment: .leading, spacing: HomeWidgetTokens.tight) {
-            HStack(alignment: .firstTextBaseline, spacing: HomeWidgetTokens.tight) {
-                HomeHero(text: h.steps.map { $0.formatted() } ?? "–", font: font, color: HomeWidgetTokens.steps)
-                Text("Steps [Home Widgets]").font(HomeWidgetTokens.headline).homeInk(.secondary)
-            }
-            if let steps = h.steps, let avg = h.stepsAverage, avg > 0 {
-                if bar { HomeBar(fraction: Double(steps) / Double(max(steps, avg)), color: HomeWidgetTokens.steps) }
-                Text("7-day average \(avg.formatted()) [Home Widgets]").font(HomeWidgetTokens.caption).lineLimit(1).homeInk(.secondary)
-            }
-        }
-    }
-
-    @ViewBuilder private var sleep: some View {
-        if let hours = h.sleepHours {
-            measure(HomeWidgetTokens.sleepSymbol, Duration.seconds(hours * 3600).formatted(.units(allowed: [.hours, .minutes], width: .narrow)),
-                    interfaceText("Asleep [Home Widgets]"), HomeWidgetTokens.sleep) // perf-ok: drawn once per timeline entry, in the widget extension
-        }
-    }
-
-    @ViewBuilder private var heart: some View {
-        if let bpm = h.restingHeartRate {
-            measure(HomeWidgetTokens.healthSymbol, "\(bpm)", interfaceText("Resting bpm [Home Widgets]"), HomeWidgetTokens.heart) // perf-ok: drawn once per timeline entry, in the widget extension
-        }
-    }
-
-    private func measure(_ symbol: String, _ value: String, _ words: String, _ color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: HomeWidgetTokens.tight) {
-                HomeWidgetTokens.symbol(symbol).font(HomeWidgetTokens.captionStrong).homeTone(color)
-                Text(verbatim: words).font(HomeWidgetTokens.captionStrong).lineLimit(1).homeInk(.secondary)
-            }
-            Text(verbatim: value).font(HomeWidgetTokens.heroSmall).lineLimit(1).minimumScaleFactor(HomeWidgetTokens.heroMinScale).homeInk(.primary)
-        }
-    }
-}
-
-/// Steps a day this week, today lit, the average a dashed line.
-struct HomeWeekChart: View {
-    var days: [Double]
-    var average: Double?
-    var now: Date
-    var color: Color = HomeWidgetTokens.steps
-    var calendar: Calendar = .current
-
-    init(days: [Int], average: Int?, now: Date) {
-        self.days = days.map(Double.init)
-        self.average = average.map(Double.init)
-        self.now = now
-    }
-
-    init(values: [Double], goal: Double, now: Date, color: Color, calendar: Calendar) {
-        days = values; average = goal; self.now = now; self.color = color; self.calendar = calendar
-    }
-
-    var body: some View {
-        let peak = max(1, max(days.max() ?? 1, average ?? 0))
-        VStack(spacing: HomeWidgetTokens.tight) {
-            HStack(alignment: .bottom, spacing: HomeWidgetTokens.gap) {
-                ForEach(Array(days.suffix(7).enumerated()), id: \.offset) { i, n in // a bar is its day's place in the week
-                    UnevenRoundedRectangle(topLeadingRadius: HomeWidgetTokens.tight, topTrailingRadius: HomeWidgetTokens.tight)
-                        .frame(maxWidth: .infinity)
-                        .frame(height: max(HomeWidgetTokens.hair, HomeWidgetTokens.chartHeight * CGFloat(n) / CGFloat(peak)))
-                        .modifier(Tone(today: i == min(6, days.count - 1), color: color))
-                }
-            }
-            .frame(height: HomeWidgetTokens.chartHeight, alignment: .bottom)
-            .overlay(alignment: .bottom) {
-                if let average {
-                    Rectangle().stroke(style: StrokeStyle(lineWidth: 1, dash: [HomeWidgetTokens.tight, HomeWidgetTokens.tight - 1]))
-                        .frame(height: HomeWidgetTokens.hairline).homeInk(.secondary)
-                        .offset(y: -HomeWidgetTokens.chartHeight * CGFloat(average) / CGFloat(peak))
-                }
-            }
-            HStack(spacing: HomeWidgetTokens.gap) {
-                ForEach(0..<min(7, days.count), id: \.self) { i in
-                    Text(calendar.date(byAdding: .day, value: i - (min(7, days.count) - 1), to: now) ?? now, format: weekdayFormat)
-                        .font(HomeWidgetTokens.caption).homeInk(.tertiary).frame(maxWidth: .infinity)
-                }
-            }
-        }
-    }
-
-    private struct Tone: ViewModifier {
-        var today: Bool
-        var color: Color
-        @Environment(\.widgetRenderingMode) private var mode
-        func body(content: Content) -> some View {
-            if today { content.homeTone(color) }
-            else if mode == .fullColor { content.foregroundStyle(color.opacity(0.35)) }
-            else { content.homeInk(.secondary) }
-        }
-    }
-
-    private var weekdayFormat: Date.FormatStyle {
-        var format = Date.FormatStyle().weekday(.narrow)
-        format.calendar = calendar
-        format.timeZone = calendar.timeZone
-        return format
-    }
-}
-
 // MARK: - Inbox
 
 /// How many messages need you, big; the newest beside it.
@@ -1510,8 +1341,6 @@ struct HomeLockView: View {
                 unpaired
             } else if kind == .attention {
                 HomeAttentionLock(c: c, family: family, pictures: entry.pictures)
-            } else if kind == .water || kind == .protein {
-                HomeIntakeLock(kind: kind, c: c, family: family)
             } else {
                 switch family {
                 case .accessoryCircular: circular
@@ -1553,11 +1382,7 @@ struct HomeLockView: View {
         case .usage: HomeWidgetTokens.usageSymbol
         case .computers: HomeWidgetTokens.laptopSymbol
         case .record: HomeWidgetTokens.recordSymbol
-        case .health: HomeWidgetTokens.stepsSymbol
         case .inbox: HomeWidgetTokens.inboxSymbol
-        case .water: HomeWidgetTokens.waterSymbol
-        case .protein: HomeWidgetTokens.proteinSymbol
-        case .healthToday: HomeWidgetTokens.healthSymbol
         }
     }
 
@@ -1579,11 +1404,6 @@ struct HomeLockView: View {
             let w = c.accounts.first?.windows.max { $0.percent < $1.percent }
             Gauge(value: min(100, w?.percent ?? 0), in: 0...100) { HomeWidgetTokens.symbol(symbol) } currentValueLabel: { Text(verbatim: "\(Int((w?.percent ?? 0).rounded()))") }
                 .gaugeStyle(.accessoryCircularCapacity).homeAccent()
-        case .health:
-            let steps = c.snapshot.health?.steps ?? 0
-            let avg = max(1, c.snapshot.health?.stepsAverage ?? 1)
-            Gauge(value: min(1, Double(steps) / Double(avg))) { HomeWidgetTokens.symbol(symbol) } currentValueLabel: { Text(verbatim: homeSteps(steps)).minimumScaleFactor(HomeWidgetTokens.heroMinScale) }
-                .gaugeStyle(.accessoryCircular).privacySensitive()
         case .record:
             if c.snapshot.offersRecordingStart {
                 Button(intent: StartMeetingRecordingIntent()) {
@@ -1672,11 +1492,9 @@ struct HomeLockView: View {
             // The hub's recording module is off (#15214): the page's name, not a start.
             guard c.snapshot.offersRecordingStart else { return interfaceText("Record [Home Widgets]") } // perf-ok: drawn once per timeline entry, in the widget extension
             return interfaceText("Record a Meeting [Home Widgets]") // perf-ok: drawn once per timeline entry, in the widget extension
-        case .health:
-            return interfaceText("\(c.snapshot.health?.steps ?? 0) steps [Home Widgets]") // perf-ok: drawn once per timeline entry, in the widget extension
         case .inbox:
             return interfaceText("\(c.snapshot.inbox?.needsYou ?? 0) messages need you [Home Widgets]") // perf-ok: drawn once per timeline entry, in the widget extension
-        case .water, .protein, .healthToday, .attention: return ""
+        case .attention: return ""
         }
     }
 
@@ -1696,12 +1514,9 @@ struct HomeLockView: View {
         case .record:
             guard c.snapshot.offersRecordingStart else { return [interfaceText("Off on this hub")] } // perf-ok: drawn once per timeline entry, in the widget extension
             return c.eventNow.map { [interfaceText("Named “\($0.title)” [Home Widgets]")] } ?? [] // perf-ok: drawn once per timeline entry, in the widget extension
-        case .health:
-            guard let hrs = c.snapshot.health?.sleepHours else { return [] }
-            return [Duration.seconds(hrs * 3600).formatted(.units(allowed: [.hours, .minutes], width: .narrow)) + " " + interfaceText("Asleep [Home Widgets]")] // perf-ok: drawn once per timeline entry, in the widget extension
         case .inbox:
             return c.snapshot.inbox?.latest.prefix(1).map { $0.sender + ": " + $0.summary } ?? []
-        case .water, .protein, .healthToday, .attention: return []
+        case .attention: return []
         }
     }
 

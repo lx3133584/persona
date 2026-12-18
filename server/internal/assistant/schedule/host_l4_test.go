@@ -252,18 +252,6 @@ func (h *hostL4) ListScopeIncludes(scope spaceprofile.ListScope, raw string) boo
 	return f == nil && scope.Includes(slug)
 }
 
-// KeepWorkoutReceipt is the workout uploads' KeepReceipt (assistant/workouts).
-func (h *hostL4) KeepWorkoutReceipt(ctx context.Context, t Task) error {
-	if t.WorkoutID == "" {
-		return nil
-	}
-	st := h.Store()
-	if st == nil {
-		return errors.New("workout storage unavailable")
-	}
-	return st.PutSetting(ctx, "health.workout.receipt."+t.WorkoutID, true)
-}
-
 // The root's answers with no main conversation, space, mute, relay, supervised to-do or session work saved or set,
 // as none of these tests has: nothing is redacted, muted or denied; a failure notice goes to the owner's push
 // (scheduleFailureTarget); no owner is present (ownersPresent of an empty relay); transient-error triage is on (its

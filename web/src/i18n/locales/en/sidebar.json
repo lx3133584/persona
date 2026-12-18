@@ -162,8 +162,6 @@
   "collapse": "Collapse sidebar",
   "expand": "Expand sidebar",
   "nav_health": "Health",
-  "nav_health_short": "Health",
-  "nav_health_hint": "Health questions, checkup reports, and health information your assistant remembers.",
   "fold_all": "Collapse all",
   "open_all": "Expand all",
   "launching_count_one": "{count} agent starting",

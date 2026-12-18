@@ -377,7 +377,6 @@ struct HomeWidgetTests {
         #expect(score(.today) == 10) // the review starts in 40 minutes
         #expect(score(.today, at: now.addingTimeInterval(30 * 60)) == 70) // and now in 10
         #expect(score(.usage) == 30) // 86 % full: getting close
-        #expect(score(.health) == 10)
         #expect(score(.agents, HomeSamples.stale()) == 0 && score(.agents, HomeSamples.unpaired) == 0)
     }
 

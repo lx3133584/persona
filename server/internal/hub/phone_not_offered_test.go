@@ -20,18 +20,18 @@ func TestAConnectedPhoneWithoutTheToolIsNotCalledOffline(t *testing.T) {
 		// rows (a registration written now would replace it).
 		h.mu.Lock()
 		h.phoneTools["iphone-before-reinstall"] = db.PhoneToolRegistration{DeviceID: "iphone-before-reinstall", Platform: "ios",
-			CredentialID: "dev_iphone", Tools: phoneToolsNamed("phone_device_info", "phone_health_summary"),
+			CredentialID: "dev_iphone", Tools: phoneToolsNamed("phone_device_info", "phone_calendar_events"),
 			UpdatedAt: time.Now().Add(-14 * 24 * time.Hour)}
 		h.mu.Unlock()
 
 		start := time.Now()
-		got := h.callPhone(t.Context(), "phone_health_summary", nil)
+		got := h.callPhone(t.Context(), "phone_calendar_events", nil)
 		if waited := time.Since(start); waited != 0 {
 			t.Fatalf("waited %v for a wake of a phone that is already connected", waited)
 		}
 		text := textOf(got)
 		if !got.IsError || strings.Contains(text, "not connected") || !strings.Contains(text, "is connected") ||
-			!strings.Contains(text, "Test iPhone") || !strings.Contains(text, "phone_health_summary") {
+			!strings.Contains(text, "Test iPhone") || !strings.Contains(text, "phone_calendar_events") {
 			t.Fatalf("result = %+v, want the connected iPhone named and its source said off", got)
 		}
 		synctest.Wait()
@@ -52,8 +52,8 @@ func TestAConnectedPhoneWithoutTheToolIsNotCalledOffline(t *testing.T) {
 // With no phone connected the answer stays "not connected", after the wake.
 func TestNoConnectedPhoneStillSaysNotConnected(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h, _, sink := primaryPhoneHub(t, "phone_health_summary")
-		got := h.callPhone(t.Context(), "phone_health_summary", nil)
+		h, _, sink := primaryPhoneHub(t, "phone_calendar_events")
+		got := h.callPhone(t.Context(), "phone_calendar_events", nil)
 		if !got.IsError || textOf(got) != phoneNotConnected {
 			t.Fatalf("result = %+v, want %q", got, phoneNotConnected)
 		}
@@ -67,9 +67,9 @@ func TestNoConnectedPhoneStillSaysNotConnected(t *testing.T) {
 // Another device that is away and offers the tool is still woken while a phone without it is connected.
 func TestAnAwayDeviceWithTheToolIsWokenBesideAConnectedOneWithout(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h, _, sink := primaryPhoneHub(t, "phone_health_summary")
+		h, _, sink := primaryPhoneHub(t, "phone_calendar_events")
 		connectPhone(t, h, "iphone", "Test iPhone", "ios", "phone_device_info") // Health off on the iPhone
-		done := callPhoneAsync(h, "phone_health_summary", `{}`)
+		done := callPhoneAsync(h, "phone_calendar_events", `{}`)
 		synctest.Wait()
 		if got := sink.count("ipad", "background", ""); got != 1 {
 			t.Fatalf("pushes to the iPad = %d, want 1 wake", got)
@@ -77,8 +77,8 @@ func TestAnAwayDeviceWithTheToolIsWokenBesideAConnectedOneWithout(t *testing.T) 
 		if got := sink.count("iphone", "background", ""); got != 0 {
 			t.Fatalf("the connected iPhone was pushed %d times", got)
 		}
-		ipad := connectPhone(t, h, "ipad", "Test iPad", "ios", "phone_health_summary")
-		answerPhoneCall(t, h, ipad, "phone_health_summary", `{"days":[]}`)
+		ipad := connectPhone(t, h, "ipad", "Test iPad", "ios", "phone_calendar_events")
+		answerPhoneCall(t, h, ipad, "phone_calendar_events", `{"days":[]}`)
 		if r := <-done; r.IsError {
 			t.Fatalf("result = %+v, want the iPad's answer", r)
 		}
@@ -88,7 +88,7 @@ func TestAnAwayDeviceWithTheToolIsWokenBesideAConnectedOneWithout(t *testing.T) 
 // A newer registration under the same credential replaces the older push id's, so its tools are neither listed to
 // the model nor woken for; other credentials' registrations stay.
 func TestANewPushIDReplacesTheSameCredentialsRegistration(t *testing.T) {
-	h, _, _ := primaryPhoneHub(t, "phone_device_info", "phone_health_summary")
+	h, _, _ := primaryPhoneHub(t, "phone_device_info", "phone_calendar_events")
 	h.setPhoneTools(db.PhoneToolRegistration{DeviceID: "iphone-after-reinstall", Platform: "ios", CredentialID: "dev_iphone",
 		Tools: phoneToolsNamed("phone_device_info")})
 	waitHelloWrites(t, h)
@@ -104,7 +104,7 @@ func TestANewPushIDReplacesTheSameCredentialsRegistration(t *testing.T) {
 	for _, tool := range h.phoneToolList() {
 		listed[tool.Name] = true
 	}
-	if !listed["phone_health_summary"] || !listed["phone_device_info"] { // the iPad still offers both
+	if !listed["phone_calendar_events"] || !listed["phone_device_info"] { // the iPad still offers both
 		t.Fatalf("listed = %v", listed)
 	}
 }

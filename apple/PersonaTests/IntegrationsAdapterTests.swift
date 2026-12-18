@@ -486,7 +486,7 @@ struct IntegrationsAdapterTests {
         // All 21 built-in server modules have localized plain-language title and description.
         let all21 = [
             "briefing", "cache-monitor", "engines-extra", "execution-pools", "github",
-            "health", "imessage", "knowledge-history", "lark", "mail", "office",
+            "imessage", "knowledge-history", "lark", "mail", "office",
             "personal-todos", "phone-extra", "recording", "screen-share", "second-opinion",
             "task-workspace", "voice", "volc", "web-publishing", "weekly-review",
         ]

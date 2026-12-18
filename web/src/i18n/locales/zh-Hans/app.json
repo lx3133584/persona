@@ -30,7 +30,6 @@
   "joining": "正在连接 Persona…",
   "session_choices_one": "有 {count} 个会话的 ID 以 {sid} 开头，请选择一个打开",
   "session_choices_other": "有 {count} 个会话的 ID 以 {sid} 开头，请选择一个打开",
-  "title_health": "健康",
   "title_agent_archives": "已归档会话",
   "title_subscriptions": "订阅来源",
   "new_version": "发现新版本",

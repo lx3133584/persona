@@ -91,7 +91,6 @@ internal/assistant/undelivered app-exported-record 1
 internal/assistant/urgentcall app-exported-record 3
 internal/assistant/views app-exported-record 6
 internal/assistant/views app-named-primitive 1
-internal/assistant/workouts app-exported-record 3
 internal/assistantskills app-exported-record 11
 internal/botcard app-exported-record 26
 internal/botcard app-named-primitive 1

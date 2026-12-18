@@ -115,7 +115,7 @@ struct NewSpaceView: View {
     var body: some View {
         Form {
             Section {
-                Text("A space keeps one part of your life together, like health keeps yours: its own conversations, its own notes, and its own memory.")
+                Text("A space brings conversations, notes, and memory together for one part of your life.")
                     .font(Theme.Font.secondary)
                     .foregroundStyle(.secondary)
             }

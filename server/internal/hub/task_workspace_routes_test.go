@@ -12,7 +12,7 @@ import (
 )
 
 func TestTaskWorkspaceRelayFollowsTheSelectedManager(t *testing.T) {
-	h, srv := healthIntakeHub(t)
+	h, srv := managerRoutesHub(t)
 	answer := func(status int) func(string, json.RawMessage) (any, error) {
 		return func(method string, raw json.RawMessage) (any, error) {
 			if method == extwire.MethodAuthorize {

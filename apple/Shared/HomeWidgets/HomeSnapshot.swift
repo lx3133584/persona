@@ -31,9 +31,6 @@ nonisolated struct HomeSnapshot: Codable, Hashable, Sendable {
     /// only when it is off: absent (every file with the module on, and one from before the field) means allowed, as
     /// does a word this build doesn't know. Off, the Record widget and the Control offer no start; Stop stays.
     var recordingModule: PhoneRecordingAllowance?
-    var health: Health?
-    var intake: Intake?
-    var activity: Activity?
     var inbox: Inbox?
     /// The current assistant's offline Message choices. Absent in older v1 files.
     var conversations: [Conversation]?
@@ -261,66 +258,6 @@ nonisolated struct HomeSnapshot: Codable, Hashable, Sendable {
         var id: String
         var title: String
         var started: Double
-    }
-
-    // MARK: Health
-
-    /// Today's summary, read from Health with the user's permission (the Health page's metrics).
-    nonisolated struct Health: Codable, Hashable, Sendable {
-        var steps: Int?
-        /// The average of the last 7 days, for the bar's mark.
-        var stepsAverage: Int?
-        /// Hours asleep last night.
-        var sleepHours: Double?
-        /// The previous seven days with sleep data, excluding today.
-        var sleepAverage: Double?
-        /// The hub day boundary for the new four-cell widget. The existing Health widget ignores it.
-        var dayEnds: Double?
-        var restingHeartRate: Int?
-        var activeEnergy: Int?
-        /// Steps a day for the last 7 days, today last.
-        var week: [Int] = []
-    }
-
-    /// Hub-owned day buckets. Optional at the top level so version 1 snapshots remain readable.
-    nonisolated struct Intake: Codable, Hashable, Sendable {
-        var items: [String]?
-        var supported: Bool
-        /// An opaque app-side hub scope; never a credential. Older snapshots omit it.
-        var scope: String?
-        var day: String = ""
-        var zone: String = "UTC"
-        var nextDay: Double = 0
-        var water = Portion(today: 0, goal: 2000)
-        var protein = Portion(today: 0, goal: 60)
-        var days: [IntakeDay] = []
-    }
-
-    nonisolated struct Portion: Codable, Hashable, Sendable {
-        var today: Double
-        var goal: Double
-    }
-
-    nonisolated struct IntakeDay: Codable, Hashable, Sendable {
-        var date: String
-        var water: Double
-        var protein: Double
-    }
-
-    /// Activity values, never rendered as rings in a widget. Missing goals mean missing rows, not zero goals.
-    nonisolated struct Activity: Codable, Hashable, Sendable {
-        nonisolated enum MoveMode: String, Codable, Sendable { case energy, time }
-        var date: Double
-        var dayEnds: Double?
-        var moveMode: MoveMode = .energy
-        var move: Double = 0
-        var moveGoal: Double = 0
-        var exercise: Double = 0
-        var exerciseGoal: Double?
-        var stand: Double = 0
-        var standGoal: Double?
-        var isPaused = false
-        var needsAccess = false
     }
 
     // MARK: Inbox

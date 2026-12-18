@@ -397,59 +397,6 @@ func (e *briefEnv) nudge(ix proto.Interaction) {
 	keepChatCard(e.s, ix.ID, &botCard{MessageID: "om_" + ix.ID, Ix: ix, At: ix.CreatedAt, NudgedAt: e.clk.Now()})
 }
 
-var needsHealthModule = platformtest.NeedsHealthModule
-
-type intakeTestStore struct {
-	memStore
-	platformtest.HealthIntakeRows
-}
-
-func intakeHTTP(s *Service, method, path, body, role string) *httptest.ResponseRecorder {
-	r := httptest.NewRequest(method, path, strings.NewReader(body))
-	r.Header.Set(RoleHeader, role)
-	w := httptest.NewRecorder()
-	s.ServeHTTP(w, r)
-	return w
-}
-
-type healthTellMemStore struct {
-	memStore
-	platformtest.HealthTellReceipts
-}
-
-func healthTellService(t *testing.T) (*Service, *fakeHub, *healthTellMemStore) {
-	t.Helper()
-	f := healthHub()
-	f.devices[0].Online = true
-	f.answerNode(DeviceAssistantPrepare, func(_ string, raw json.RawMessage) (any, error) {
-		var p struct {
-			Dir string `json:"dir"`
-		}
-		if err := json.Unmarshal(raw, &p); err != nil {
-			return nil, err
-		}
-		return map[string]any{"cwd": "/home/me/" + p.Dir}, nil
-	})
-	st := &healthTellMemStore{}
-	s := newServiceOn(t, f, st)
-	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
-	return s, f, st
-}
-
-func tellHealth(t *testing.T, s *Service, id, text string) assistantwire.HealthTellReceipt {
-	t.Helper()
-	b, _ := json.Marshal(assistantwire.HealthTell{ClientID: id, Text: text})
-	w := intakeHTTP(s, "POST", "/api/v1/assistant/health/tell", string(b), "answer")
-	if w.Code != 202 && w.Code != 200 {
-		t.Fatalf("receipt: %d %s", w.Code, w.Body)
-	}
-	var r assistantwire.HealthTellReceipt
-	if err := json.Unmarshal(w.Body.Bytes(), &r); err != nil {
-		t.Fatal(err)
-	}
-	return r
-}
-
 // healthHub is a fake hub with one machine: the main conversation and another of the assistant's own, and two of the
 // health space's (docs/assistant/health.md).
 func healthHub() *fakeHub {

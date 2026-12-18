@@ -1400,9 +1400,7 @@ struct AssistantMemoryView: View {
     @State private var page: AssistantMemoryModel
     @State private var dreaming = MemoryDreamingModel()
     @State private var dreamHistory = MemoryDreamHistoryModel()
-    /// The health space's memory (Health › Health Memory, docs/assistant/health.md) instead of the assistant's.
-    private var health: Bool { page.space == Session.healthSpace }
-    private var showDreaming: Bool { !health && dreaming.value != nil }
+    private var showDreaming: Bool { dreaming.value != nil }
 
     /// The current hub and assistant together: either one can move a still-open memory view to another settings scope.
     private nonisolated struct DreamingScope: Hashable, Sendable {
@@ -1410,7 +1408,7 @@ struct AssistantMemoryView: View {
         var assistant: Int
     }
 
-    init(space: String? = nil) { _page = State(initialValue: AssistantMemoryModel(space: space)) }
+    init() { _page = State(initialValue: AssistantMemoryModel()) }
     @State private var pendingDelete: AssistantMemoryEntry?
     @State private var debugOpen: AssistantMemoryEntry?
 
@@ -1450,8 +1448,7 @@ struct AssistantMemoryView: View {
                         }
                     }
                 } footer: {
-                    Text(health ? String(localized: "What's noted in health chats is read only by health chats; Persona's other chats can't see it. Fix anything wrong right here, or tell it in a health chat.")
-                                : String(localized: "Review what Persona remembers here or correct it in a chat."))
+                    Text("Review what Persona remembers here or correct it in a chat.")
                 }
             } else if showDreaming {
                 if !page.loaded {
@@ -1483,37 +1480,32 @@ struct AssistantMemoryView: View {
                     ContentUnavailableView("Couldn't Load Memory", systemImage: Theme.Icon.error, description: Text(error))
                 } else if page.entries.isEmpty {
                     ContentUnavailableView("No Memories Yet", systemImage: Theme.Icon.memory,
-                                           description: Text(health ? String(localized: "Goals, allergies, medications and more noted in health chats appear here.")
-                                                                    : String(localized: "Persona keeps your preferences and the corrections you've made here.")))
+                                           description: Text("Persona keeps your preferences and the corrections you've made here."))
                 }
             }
         }
-        .pageTitle(health ? String(localized: "Health Memory") : String(localized: "Memory [Assistant Profile View 7a6335]"))
+        .pageTitle(String(localized: "Memory [Assistant Profile View 7a6335]"))
         .accessibleConfirmationDialog("Delete This Memory?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
                                       titleVisibility: .visible, presenting: pendingDelete) { entry in
             Button("Delete", role: .destructive) { Task { await page.delete(entry.id) } }
         } message: { entry in
-            Text("\(health ? String(localized: "Health Chats") : "Persona") will no longer remember “\(entry.title)”.")
+            Text("\("Persona") will no longer remember “\(entry.title)”.")
         }
         .navigationDestination(item: $debugOpen) { AssistantMemoryDetail(initial: $0, page: page) }
         .task { await load() }
         .refreshable {
             await load()
-            if !health { await dreamHistory.load() }
+            await dreamHistory.load()
         }
         .tabActiveTask(id: DreamingScope(hub: model.hub?.group, assistant: model.assistantSwitches)) {
-            if !health { await dreamHistory.observe() }
+            await dreamHistory.observe()
         }
         .onChange(of: DreamingScope(hub: model.hub?.group, assistant: model.assistantSwitches)) {
             dreamHistory.reset()
             Task {
-                if health {
-                    await page.restart()
-                } else {
-                    async let memory: Void = page.restart()
-                    async let dreamingState: Void = dreaming.restart()
-                    _ = await (memory, dreamingState)
-                }
+                async let memory: Void = page.restart()
+                async let dreamingState: Void = dreaming.restart()
+                _ = await (memory, dreamingState)
             }
         }
     }
@@ -1533,13 +1525,9 @@ struct AssistantMemoryView: View {
     }
 
     private func load() async {
-        if health {
-            await page.load()
-        } else {
-            async let memory: Void = page.load()
-            async let dreamingState: Void = dreaming.load()
-            _ = await (memory, dreamingState)
-        }
+        async let memory: Void = page.load()
+        async let dreamingState: Void = dreaming.load()
+        _ = await (memory, dreamingState)
         #if DEBUG
         if ["memoryFile", "memoryEdit"].contains(UserDefaults.standard.string(forKey: "openAssistantPage")), debugOpen == nil {
             debugOpen = page.entries.first
@@ -1576,7 +1564,6 @@ struct AssistantMemoryDetail: View {
     @State private var deleting = false
 
     private var entry: AssistantMemoryEntry { page.entries.first { $0.id == initial.id } ?? initial }
-    private var health: Bool { page.space == Session.healthSpace }
 
     var body: some View {
         let entry = entry
@@ -1622,7 +1609,7 @@ struct AssistantMemoryDetail: View {
         .accessibleConfirmationDialog("Delete This Memory?", isPresented: $confirmingDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) { Task { await delete() } }
         } message: {
-            Text("\(health ? String(localized: "Health Chats") : "Persona") will no longer remember “\(entry.title)”.")
+            Text("\("Persona") will no longer remember “\(entry.title)”.")
         }
         .sheet(item: $editingEntry, onDismiss: { Task { await page.load() } }) { entry in
             if let revision = entry.file.card?.revision {

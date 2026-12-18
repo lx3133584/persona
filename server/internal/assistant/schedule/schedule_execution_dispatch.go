@@ -10,23 +10,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// WorkoutRouting is the destination policy for one automatic workout report. Its fields stay private so the
-// package's application records keep a stable shape; callers read the policy through its methods. The zero value
-// uses ordinary scheduling and has no destination to save or release.
-type WorkoutRouting struct {
-	ongoing bool
-	release func()
-	keep    func(ref assistantwire.SessionRef, replacedSource bool)
-}
 
 // nativeThreadStartedError is a briefing's failure to send its prompt after its native thread was made
 // (startBriefingInNativeSession): a retry of the run would make another empty thread, so the node's preparation timeout
@@ -34,45 +23,6 @@ type WorkoutRouting struct {
 type nativeThreadStartedError struct{ error }
 
 func (e nativeThreadStartedError) Unwrap() error { return e.error }
-
-// DailyWorkoutRouting saves a workout chat for the report's training day.
-func DailyWorkoutRouting(keep func(assistantwire.SessionRef, bool)) WorkoutRouting {
-	return WorkoutRouting{keep: keep}
-}
-
-// OngoingWorkoutRouting holds the ongoing chat selection until the scheduled attempt ends.
-func OngoingWorkoutRouting(release func(), keep func(assistantwire.SessionRef, bool)) WorkoutRouting {
-	return WorkoutRouting{ongoing: true, release: release, keep: keep}
-}
-
-// UsesOngoingChat reports whether the report must continue the persisted ongoing main chat.
-func (r WorkoutRouting) UsesOngoingChat() bool { return r.ongoing }
-
-// Release frees the ongoing chat selection. It is safe to call on a zero value and more than once is the caller's
-// concern (the lock token itself is one-shot).
-func (r WorkoutRouting) Release() {
-	if r.release != nil {
-		r.release()
-	}
-}
-
-// Keep records the conversation that actually carried the report.
-func (r WorkoutRouting) Keep(ref assistantwire.SessionRef, replacedSource bool) {
-	if r.keep != nil {
-		r.keep(ref, replacedSource)
-	}
-}
-
-func (t Task) HealthWorkoutReport() bool {
-	return t.WorkoutID != "" && t.Space == identity.SpaceHealth
-}
-
-func ongoingWorkoutUnavailable(err error, sid string) bool {
-	var refusal *rpc.Error
-	return err != nil && (err.Error() == "conversation "+sid+" is gone" ||
-		errors.Is(err, assistantwire.ErrNoDevice) || errors.Is(err, db.ErrConversationDeleted) ||
-		errors.As(err, &refusal) && refusal.Code == "conversation_deleted")
-}
 
 // followupCompact reports whether a follow-up into machine/sid should ask the runtime to compact before the text
 // goes in: the conversation's latest reply filled most of its context window, so a message sent into it as it is can

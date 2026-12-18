@@ -1,5 +1,7 @@
 # Health space (#2691)
 
+> Historical reference. This fork retains the isolation of earlier conversations and the stored data. Health records, sample sync, workout reports and their routes have been retired.
+
 Health-related chats are split out of the assistant's main chat into a separate **Health** space: its own entry point, its own chat directory, its own memory.
 The first version is modeled on ChatGPT Health and starts with the hub and the web (#2789); the iOS and Mac entry points then reuse the same APIs (#2901). Android has a minimal entry (#4329): its health chats and a new health chat page.
 
@@ -468,7 +470,7 @@ With the trial on, the overview offers an optional **Offline exercise library**.
 (99,776,481 bytes). The default Manager checks the archive hash and installs the exercise index and JPEGs under
 `health-assets/catalog/` in its own data directory. The original [Unlicense text](https://github.com/yuhonas/free-exercise-db/blob/583f22e9361376e76762d4bb95129254717a6cb5/LICENSE.md)
 is saved as `UNLICENSE` alongside each version. The trusted release and reviewed exercise matches are listed in
-`server/internal/modules/health/offline_catalog_archive.go`. To update the release, verify the archive hash, entry count,
+the retired Health module. To update the release, verify the archive hash, entry count,
 unpacked size, license and reviewed matches together. Deep links, page reads and training messages never start a download.
 
 A matched exercise can show two static demonstration frames and the source's English instructions below personal
@@ -497,7 +499,7 @@ existing report prompt. Three scenarios in English, Simplified Chinese and Japan
 ## Water and protein
 
 Persona keeps water and protein entries in the default assistant manager's database (#13175).
-The server half is the Health module (`server/internal/modules/health`, docs/architecture/core-and-modules.md
+The server half is the Health module (the retired Health module, docs/architecture/core-and-modules.md
 "Health"); a hub built or switched without it serves none of the routes below and announces no `health_intake`.
 These are Persona's own records, counted independently of other apps' dietary samples below.
 An entry has a UUID, kind, amount (ml or g), measurement time and optional food note. Recording
@@ -677,7 +679,7 @@ Activity energy remains `active_energy` (kcal), separate from resting energy and
 
 For today's intake, call `phone_health_summary` with `{"metrics":["dietary_energy","protein","carbs","fat","resting_energy"],"days":1}`. Days start at the phone's local midnight; today's values end at the query time. Missing data or denied read access must not be presented as zero intake. The Health space's generated instructions include these names, units, day boundaries and limitations.
 
-On iOS, `HealthTool` reads the corresponding HealthKit quantity types and requests their read permissions alongside the existing metrics. An existing installation may need authorization for these newly added categories. Open Persona, grant access, and reconnect it to the hub so the registered tool description and schema refresh (`docs/apple/phone-tools.md`, "Daily health summaries").
+On iOS, `HealthTool` reads the corresponding HealthKit quantity types and requests their read permissions alongside the existing metrics. An existing installation may need authorization for these newly added categories. Open Persona, grant access, and reconnect it to the hub so the registered tool description and schema refresh.
 
 ## Every health type and sample (#13740)
 
@@ -696,8 +698,6 @@ where the app uses it (App Review 2.5.1, #13118).
   A build without HealthKit background delivery refreshes those snapshots only when Persona opens or is woken while unlocked.
 - Health data goes back only to the hub that asked and is not written to logs on the phone or the hub; it reaches the model that
   called the tool like every other tool result.
-
-Details, anchors and platform differences: `docs/apple/phone-tools.md`, "Every health type, sample by sample".
 
 ## Web entry point
 
@@ -720,7 +720,7 @@ Verification image removed; see the associated PR.
 
 ## iOS and Mac entry points (#2901)
 
-- Entry on iPhone and iPad: the sidebar's **Health** opens the Health home immediately, with its open conversations listed newest first ("Entering Health" above). `AssistantView.enterHealth()` synchronously calls `backToRoot(); present(.health)`; the embedded Sidebar layout selects Health as its page root. Opening the home does not wait for the conversation list. **New Chat** in a health conversation still returns to the home, and the first message in its composer starts a new health conversation (`apple/Modules/Health/HealthView.swift`).
+- Entry on iPhone and iPad: the sidebar's **Health** opens the Health home immediately, with its open conversations listed newest first ("Entering Health" above). `AssistantView.enterHealth()` synchronously calls `backToRoot(); present(.health)`; the embedded Sidebar layout selects Health as its page root. Opening the home does not wait for the conversation list. **New Chat** in a health conversation still returns to the home, and the first message in its composer starts a new health conversation (the retired Health module).
 - Health page: a one-line note; **Works with Apple Health** (#13118), the Health app's icon and what is read and saved, which on an iPhone or iPad opens Settings › Connectors › This iPhone (App Review 2.5.1 wants HealthKit named Apple Health where it is used; the phone data row is **Apple Health** too); suggested questions (tap one to start a health chat with it), health chats (`GET /api/v1/assistant?space=health`, merged with pushed ones carrying `space: "health"`; swipe / right-click to archive),
   health memory (pushes the memory page `AssistantMemoryView(space: "health")`; view, edit and delete all carry `?space=health`), data sources, privacy. At the bottom is an input box; sending does `POST /api/v1/assistant/conversations` with `"space":"health"`, never set as the main chat.
 - iOS input box (#3825): Persona's new conversation's composer in every style (`StarterComposer` in the shell's composer): + opens the attach panel on the iPhone (touch and hold, or the iPad's tap: the + menu), and the model button picks the launcher and one of its models (#11472; Health's, the default manager's, until one is picked), the effort and, a level down, the permission mode. The effort and mode are the ones Persona's new conversation picks (a health conversation already started with them). Files still go to `reports/`. The Mac keeps its input line (BeautifulUI: the prompt bar with its launcher menu).
@@ -758,28 +758,8 @@ Verification image removed; see the associated PR.
 
 ## Checkup reports (#4546)
 
-Checkup reports are usually PDFs dozens of pages long. If only the chat history remains after reading one, there is no way to compare across years, so the original and an item-by-item record both stay in the health directory.
+The fork no longer lists, uploads or deletes health reports. Files already in a manager’s isolated reports directory remain there.
 
-- **Upload**: attach a PDF or another file in the input box of the web Health page (home and health chats); it goes to the assistant's machine via `POST /api/v1/machines/{mid}/files?dest=health`
-  (`proto.UploadDestHealth`). node stores it in the health directory's `reports/` (`originalname-YYYYMMDD-HHMMSS.ext`, 0700 / 0600, never expires; the computer's manager's health space: `health-<id>/` for another manager than the built-in one, `docs/assistant/managers.md` ("Directories on a computer"). Reports uploaded before the computer moved to another manager stay in the previous manager's space there: the new owner does not list them, and they show again if the computer moves back), and the path is inserted into the input box and sent with the message.
-  Images are still sent as images (Claude looks at them directly) and are not saved to disk. The main chat cannot read `reports/`: it is inside the health directory denied by #3282.
-- **Record**: the health chat reads the original and writes a same-named `.md` next to it: report date (the exam date printed on the report), institution, type, a table of "Item | Result | Unit | Reference range | Abnormal",
-  values copied as in the original and "illegible" where unreadable, ending with the doctor's conclusions and advice. Photos sent directly in the chat get a record the same way. The procedure is in the health CLAUDE.md (`server/internal/prompts/assistant/health_claude_md.md`, "数据").
-- **Compare**: when asked about "the past few years" or "compared with last year", it reads all records under `reports/`, merges the same item ("triglycerides" and "TG") and compares by date, drawn as a `line` card; originals without a record get one first.
-- **No approval every time**: the health chat's `--allowedTools` includes `Edit(//<health dir>/reports/**)` (`healthReportRules` in `node/healthdeny.go`), so writing records does not pop a confirmation on the phone;
-  everywhere else in the health directory still asks according to the chat's permission mode. Claude Code matches only `Read` and `Edit` rules by path; `Edit(path)` covers every file-modifying tool, and `Write(path)` never matches,
-  so tapping **Always Allow** on the phone for Write / MultiEdit / NotebookEdit also records `Edit(<dir>/**)`.
-- Tested (Claude Code 2.1.318, two fake reports): both records were copied correctly item by item, the date was the exam date on the report, "TG" and "LDL-C" were matched with last year's "triglycerides" and "low-density lipoprotein", and the answer had three `line` cards.
-- iOS / Mac (#4587): files picked via the Health page's input box (both interface styles) and via **Files** in a health chat's input box, as well as files dragged in on Mac, all carry `dest=health` (`FileUploads.start(…, dest:)`);
-  photos are still sent as images, and videos still go to the temporary directory. A hub / node older than #4546 returns 400 / "unknown upload destination"; the App reports the upload failed, which goes away after updating the hub.
-- **Entry point (#4656)**: with only the input box's `+`, it is not obvious you can upload, so the Health page has an explicit **Upload a Checkup Report**: on the web below the home input box, on iOS / Mac at the front of **Try Asking**.
-  Tapping it picks a PDF or images (images are also uploaded as files, with the original kept in `reports/` as well). Once everything is uploaded, a health chat starts automatically (`modules/health/reports.ts`, `FileUploads.startAll`) with the paths in the first message;
-  it still starts if you leave the page mid-upload. To test the whole path: iOS launch argument `-showReportUpload <file name>[,<file name>…]` (on the mock hub, look for `POST …/files?dest=health` and `POST /api/v1/assistant/conversations`); with `-showReportUploadMB <n>` each file is that big and stays on its way a while.
-- **View and delete (#4998)**: **Checkup Reports** on the Health page lists reports in `reports/` (`server/internal/node/healthreports.go`): an original and its same-named `.md` record count as one report; record-only reports (photos sent in chat) count too.
-  View the structured record, open the original or delete. Deletion is permanent and removes both original and record; **content already mentioned in chats and health memory is not deleted with them**, as the confirmation explains. Names must identify a single regular file in `reports/`; symlinks, directories and `../` are rejected.
-  On the web it is on the home page (`modules/health/HealthReports.tsx`); iOS / Mac use a separate page (`HealthReportsView.swift`). An old node returns 409 `node_outdated`, which the page displays. APIs live in `server/internal/devices/healthreports.go`, forwarded by hub (`devicewire.Routes`).
-  Screenshot arguments: `-openReportRecord YES` (open the first report's record directly), `-showReportDelete YES` (show delete confirmation directly), both starting from the reports page.
-- Not yet: Android (its Health entry has no reports section and its box takes no files, #4329).
 
 ## Not in v1
 
@@ -789,7 +769,7 @@ Checkup reports are usually PDFs dozens of pages long. If only the chat history 
 
 ## Health trends on iOS (#3272)
 
-- `apple/Modules/Health/HealthTrendsSection.swift`: **Health Trends**, steps (`bar`), sleep and weight (`line`; `stat` when there is only one day) over the last 7 / 30 days, drawn as `persona-card` with the same renderer as cards in health answers (`AssistantViewCard`).
+- the retired Health module: **Health Trends**, steps (`bar`), sleep and weight (`line`; `stat` when there is only one day) over the last 7 / 30 days, drawn as `persona-card` with the same renderer as cards in health answers (`AssistantViewCard`).
 - Data is read directly from Apple Health on the iPhone or iPad (`HealthTool.daily`, the same queries as `phone_health_summary`), not via the hub. The reusable section can offer **Allow Access** before permission has been requested, or explain how to allow reading when it has no data; the home hides these empty states as described below.
 - On the Health home, trends follow Today and, on iPhone, Activity rings. iPhone and iPad show the section only when at least one metric has data; unavailable, unreadable or not-yet-authorized data leaves it hidden. Home reads do not request access. Vision Pro and the web do not include this section.
 - Screenshots: `-showHealthTrends sample` (the simulator has no health data, so sample data is used), `empty`, `ask`, `YES` (reads the device).
@@ -898,7 +878,7 @@ The report then draws a pace chart from the splits, and compares the workout wit
 user's recent ones of the same activity through `phone_workouts_recent`. When the tool
 isn't available or finds nothing else, the comparison is skipped and not mentioned.
 The Health conversation's instructions point later questions at `phone_workouts_recent`
-and `phone_workout_detail` (`docs/apple/phone-tools.md`, "Workouts").
+and `phone_workout_detail`.
 
 The hub validates the new fields like the others:
 

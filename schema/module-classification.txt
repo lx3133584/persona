@@ -25,7 +25,6 @@ module volc
 module recording
 module lark
 module mail
-module health
 module knowledge-ui
 module knowledge-history
 module office
@@ -344,7 +343,6 @@ go server/internal/assistant/gitlabhost core
 go server/internal/assistant/idleclose core
 go server/internal/assistant/idleness core
 go server/internal/assistant/handoffstats core
-go server/internal/assistant/healthtell core
 go server/internal/assistant/histguard core
 go server/internal/assistant/histguard/integration core
 go server/internal/assistant/hometerm core
@@ -656,7 +654,6 @@ go server/internal/assistant/watchstall/integration core
 go server/internal/assistant/webfonts core
 go server/internal/assistant/webpublishadapt core
 go server/internal/assistant/webpublishadapt/integration core
-go server/internal/assistant/workouts core
 go server/internal/assistant/writerlease core
 go server/internal/assistantskills core
 go server/internal/assistantshare core
@@ -1071,7 +1068,6 @@ apple apple/IslandPeer core
 apple apple/LiveActivity core
 apple apple/Mac core
 apple apple/Modules core
-apple apple/Modules/Health health
 apple apple/Modules/ScreenShare screen-share
 apple apple/Modules/Voice voice
 apple apple/Modules/WeeklyReview weekly-review

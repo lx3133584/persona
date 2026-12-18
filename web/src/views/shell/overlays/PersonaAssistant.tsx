@@ -10,7 +10,7 @@ import { feedCacheScope, mainConversationMachine, readFeedCache } from "../../..
 import { openFirstScreenGate, startFirstScreenItemsCap } from "../../../lib/first-screen-gate";
 import { codedFailure, helpTopic, refreshReadiness, type CodedFailure } from "../../../lib/readiness";
 import { spacePage } from "../../../lib/conversation-page";
-import { healthModuleOff, healthReadOnly } from "../../../lib/health-archive";
+import { healthReadOnly } from "../../../lib/health-archive";
 import { navigate } from "../../../lib/router";
 import { lazyPage } from "../../../lib/lazy-page";
 import { hubHas, refreshAssistant, useStore } from "../../../lib/store";
@@ -178,12 +178,10 @@ export function PersonaAssistant({ sid, fresh, routed, at, onToggleSidebar }: { 
   useEffect(() => {
     if (sid && !fresh && !assistant && !assistantError) void refreshAssistant({ coalesce: true }).catch(() => {});
   }, [sid, fresh, assistant, assistantError, manager]);
-  // A stored Health conversation whose module is off is the read-only archive, not this writer chat: a `/persona/<id>`
-  // link (a starred message's `?at=` one included) moves there once the session list says it is Health's, target kept.
-  // With the module on the selector does no scanning. Off, summary rows count too (a paged hub lists a conversation
-  // only there), and before the first list arrives a cold start waits instead of mounting the writer chat.
+  // Wait for the first session list so a stored Health transcript never opens in a writer.
+  // A paged hub may include it only in summary rows.
   const healthArchive = useStore((s) => {
-    if (!sid || fresh || !healthModuleOff()) return "";
+    if (!sid || fresh) return "";
     let row: Session | undefined;
     for (const list of Object.values(s.sessions)) {
       row = list.find((x) => x.session_id === sid);
@@ -191,7 +189,7 @@ export function PersonaAssistant({ sid, fresh, routed, at, onToggleSidebar }: { 
     }
     row ??= s.sessionSummaries.find((x) => x.session_id === sid) ?? s.assistant?.conversations.find((x) => x.session_id === sid);
     if (row?.assistant && row.space && healthReadOnly(row.space)) return row.space;
-    return !row && !s.loaded && healthModuleOff(true) ? "wait" : "";
+    return !row && !s.loaded ? "wait" : "";
   });
   useEffect(() => {
     if (healthArchive && healthArchive !== "wait" && sid) navigate(spacePage(healthArchive, sid, at), true);

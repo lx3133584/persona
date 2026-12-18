@@ -75,8 +75,7 @@ function extensionPageOf(d: ModuleDescriptor): LazyPageComponent<ModuleExtension
   return page;
 }
 
-/** A reserved extension-page id's page, drawn by the module that claims it (the health module's water and protein
- *  pages); nothing while that module is not on. */
+/** A reserved extension-page id's page, drawn by the module that claims it; nothing while that module is not on. */
 export function ModuleExtensionPage(props: ModuleExtensionPageProps) {
   const d = moduleExtensionAt(props.extension);
   if (!d || d === "absent" || moduleState(d) !== "on") return null;

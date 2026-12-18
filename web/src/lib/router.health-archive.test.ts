@@ -1,33 +1,19 @@
 // @vitest-environment jsdom
-// The read-only Health archive route keeps a message link's ?at= (lib/health-archive.ts): the address a starred
-// message or a copied `/s/…?at=` link is moved to while the module is off. The enabled module owns it unchanged.
-import { afterEach, describe, expect, it } from "vitest";
-// registers the feature modules, the health page among them (docs/web/web.md "Modules")
+import { describe, expect, it } from "vitest";
 import { MODULES } from "../modules";
-import { setModuleSwitchedOff } from "../core/module-switch";
 import { parse, routePath } from "./router";
 
-const HEALTH = MODULES.some((m) => m.id === "health");
-
-afterEach(() => setModuleSwitchedOff("health", false));
-
-describe("a space chat opened at a message", () => {
-  it("keeps ?at= through the read-only Health archive route", () => {
-    setModuleSwitchedOff("health", true);
+describe("stored Health conversations", () => {
+  it("keeps the message target on a read-only conversation link", () => {
     const r = parse("/tracks/health/c1", "?at=u1%230");
     expect(r).toEqual({ name: "track", slug: "health", sid: "c1", at: "u1#0" });
     expect(routePath(r)).toBe("/tracks/health/c1?at=u1%230");
-    // the old /health alias is the same archive address
-    expect(parse("/health/c1", "?at=u1%230")).toEqual(r);
-    // the archive home takes no message target
-    expect(parse("/tracks/health", "")).toEqual({ name: "track", slug: "health", fresh: true });
   });
 
-  it.skipIf(!HEALTH)("leaves the enabled module route unchanged", () => {
-    const r = parse("/health/c1", "?at=u1%230");
-    expect(r).toEqual({ name: "module", module: "health", base: "health", path: ["c1"] });
-    // HealthPage reads the still-present query itself; the generic module route does not copy it.
-    expect(routePath(r)).toBe("/health/c1");
-    expect(parse("/tracks/health/c1", "?at=u1%230")).toEqual(r);
+  it("does not offer a module, a new chat, records, or training pages", () => {
+    expect(MODULES.some((m) => m.id === "health")).toBe(false);
+    for (const path of ["/health", "/health/new", "/tracks/health", "/tracks/health/new", "/extension/-health-intake/pages", "/plugin/-health-intake/pages"]) {
+      expect(parse(path).name, path).toBe("not-found");
+    }
   });
 });

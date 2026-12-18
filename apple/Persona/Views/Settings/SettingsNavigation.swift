@@ -196,8 +196,6 @@ enum SettingsCatalog {
             .init(id: "sidebarPages", title: String(localized: "Sidebar Pages", defaultValue: "Sidebar Pages", comment: "Settings search title for sidebar page arrangement"), symbol: Theme.Icon.sidebar, group: .device, page: .sidebarPages,
                   aliases: String(localized: "settings.search.sidebar_pages", defaultValue: "sidebar navigation order visibility pages", comment: "Settings search aliases for Sidebar Pages"),
                   shown: .pairedHub),
-            .init(id: "health", title: String(localized: "Health"), symbol: Theme.Icon.health, group: .device, page: .health,
-                  aliases: String(localized: "settings.search.health"), shown: .hubModule("health")),
             .init(id: "phoneData", title: ConnectorText.device, symbol: Theme.Icon.thisDevice, group: .device, page: .phoneData,
                   aliases: String(localized: "settings.search.phoneData"), row: "settings-phone-data")
         ]
@@ -218,21 +216,21 @@ enum SettingsCatalog {
                        "notifications", "about", "hubs"]
     /// Settings › Advanced: every other row Settings home had, in the order it had them.
     static let advanced = ["knowledgeSelection", "meetings", "agents", "labs",
-                           "messages", "appearance", "language", "live-screen", "weekly-review", "translation", "storage", "health", "alarms", "phoneData",
+                           "messages", "appearance", "language", "live-screen", "weekly-review", "translation", "storage", "alarms", "phoneData",
                            "hub", "sharing-links", "published-pages", "managers", "persona", "devices"]
     #else
     static let core = ["models", "assistant", "channels", "connectors", "inbox-sources", "plugins", "computers",
                        "notifications", "about", "hubs"]
     /// Settings › Advanced: every other row Settings home had, in the order it had them.
     static let advanced = ["knowledgeSelection", "meetings", "agents", "labs",
-                           "messages", "appearance", "language", "live-screen", "weekly-review", "translation", "storage", "health", "alarms", "phoneData",
+                           "messages", "appearance", "language", "live-screen", "weekly-review", "translation", "storage", "alarms", "phoneData",
                            "hub", "sharing-links", "published-pages", "managers", "persona", "devices"]
     #endif
     static let coreLimit = 10
 
 
-    /// The rows of one tier in one scope, as `model` shows them now: an entry this platform does not have (Health off
-    /// the iPhone) or whose condition is not met (`SettingsEntry.Shown`) is left out.
+    /// The rows of one tier in one scope, as `model` shows them now: an entry this platform does not have
+    /// or whose condition is not met (`SettingsEntry.Shown`) is left out.
     @MainActor static func rows(_ tier: SettingsEntry.Tier, in group: SettingsEntry.Group, _ model: AppModel) -> [SettingsEntry] {
         let all = entries
         if NativeTemplateStore.shared.shortSettings, tier == .advanced {

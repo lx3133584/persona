@@ -19,7 +19,3 @@ type HealthTellReceipt struct {
 	Status    string `json:"status"`
 	Duplicate bool   `json:"duplicate,omitempty"`
 }
-
-func init() {
-	Routes = append(Routes, "POST /api/v1/assistant/health/tell")
-}

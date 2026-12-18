@@ -108,7 +108,7 @@ nonisolated enum ServerEvent: Sendable {
     /// The direction tree changed on the hub (#4352): a to-do, an Agent's session, a direction or its name. No payload:
     /// the clients read `GET /api/v1/assistant/directions/tree` again, and on every (re)connect.
     case directions
-    /// Intake changed; values and notes are read through the health route, never broadcast.
+    /// Compatibility with earlier hubs. This client ignores the legacy events.
     case healthIntake
     case healthItems
     case healthStrength
@@ -426,7 +426,6 @@ nonisolated enum ServerEvent: Sendable {
             return .look(id: e.id, effective: e.effective)
         case "managers": return .managers
         case "directions": return .directions
-        // The app refreshes the home totals and any open reserved intake page for this hub.
         case "health_strength": return .healthStrength
         case "health_items": return .healthItems
         case "health_intake": return .healthIntake

@@ -17,7 +17,7 @@ const KEY = "persona.sidebar-icons";
  * amber Overview, an orange Inbox, blue To-dos …). Red is left out: on these pages it would read as an error. Every
  * named color reads at 3:1 on the sidebar and its hover fill, light and dark (ui/theme-contrast.test.ts). History
  * belongs to Agents and is not one of the pages (SidebarParts.tsx useNavPages). A feature module's page names its own
- * (core/module-host.ts ModuleNavItem.color; the health module's is pink).
+ * (core/module-host.ts ModuleNavItem.color).
  */
 export const BUILTIN_PAGE_COLORS: Record<Exclude<(typeof NAV_PAGES)[number], "terminal" | "starred" | "review-center" | "published">, UIColor> = {
   home: "amber",

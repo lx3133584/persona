@@ -1,8 +1,10 @@
 # Health archive: raw Apple Health samples on the hub (#18135)
 
+> Historical reference. This fork retains the isolation of earlier conversations and the stored data. Health records, sample sync, workout reports and their routes have been retired.
+
 Who it serves: the owner who wants every Apple Health record backed up to their own hub, and the tools they run that read it
 (a sync script, an extension). The everyday surface is one switch; the counts and the API below are for Agents and advanced
-settings. Not to be confused with the web's read-only Health view when the Health module is off (`web/src/lib/health-archive.ts`).
+settings. Not to be confused with the web's read-only Health view when the Health module is off (the retired Health module).
 
 The owner's iPhone reads each HealthKit sample type with an anchored query from the start of its history, then keeps reading
 the same anchor for what changed, and uploads the result in batches. The manager's Health module stores every sample once
@@ -10,7 +12,7 @@ by its HealthKit UUID in Postgres and hands consumers an ordered change feed. No
 what HealthKit gave the phone, and every consumer decides its own units, day boundaries and source preference.
 
 Status: the contract (#18135), its storage (#18136: `server/internal/db/health_archive.go`, the manager migration
-`*_health_archive.sql`) and the HTTP API (#18137: `server/internal/modules/health/health_archive.go`) are in; the iPhone side
+`*_health_archive.sql`) and the HTTP API (#18137: the retired Health module) are in; the iPhone side
 follows them. The hub's hello does not announce the archive yet: a client that finds the routes 404 is on an older hub.
 
 ## The rules the contract keeps

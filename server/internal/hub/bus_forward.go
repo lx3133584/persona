@@ -377,11 +377,6 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 	if r.URL.Path == "/api/v1/assistant" && p.Role == roleFull && p.Extension == "" {
 		hdr.Set(assistantwire.ConversationPinsHeader, "1") // The manager derives both pin capabilities from these routes.
 	}
-	if (r.Pattern == assistantwire.RouteHealthIntakeUI || r.Pattern == assistantwire.RouteHealthCatalogMedia) && p.Role == roleFull && p.Extension == "" {
-		if owner, err := h.defaultOwnerOrErr(ctx); err == nil && owner == id {
-			hdr.Set(assistantwire.HealthCatalogHeader, "1")
-		}
-	}
 	set(assistantwire.DeviceNameHeader, p.Name)
 	set(assistantwire.DeviceIDHeader, originDeviceID(ctx))
 	if rc := requestClientOf(ctx); rc.Platform != "" {

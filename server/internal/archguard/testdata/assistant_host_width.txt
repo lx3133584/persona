@@ -53,7 +53,6 @@ aside                 11   # embeds platform.Base, platform.Routes
 mcpdiscovery          11   # embeds nothing
 notifygate            10   # embeds platform.Base
 readiness             11   # embeds platform.Base, platform.Routes
-healthtell            10   # embeds platform.Base, platform.Routes
 durablehistory        9    # embeds platform.Base, platform.Routes
 pageroutine           9    # embeds platform.Base
 secretfill            9    # embeds platform.Base
@@ -93,7 +92,6 @@ ownerwords/source     4    # embeds platform.Base
 ownerwords/triage     4    # embeds platform.Base
 promisecheck          4    # embeds nothing
 todo/categories       4    # embeds platform.Base, platform.Routes
-workouts              4    # embeds platform.Base, platform.Routes
 agentprefs            3    # embeds platform.Base, platform.Routes
 appointments          3    # embeds nothing
 attachments           3    # embeds platform.Base

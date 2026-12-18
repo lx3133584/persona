@@ -159,8 +159,6 @@
   "collapse": "收起侧边栏",
   "expand": "展开侧边栏",
   "nav_health": "健康",
-  "nav_health_short": "健康",
-  "nav_health_hint": "健康问答、体检报告，以及助手记住的健康信息。",
   "fold_all": "全部折叠",
   "open_all": "全部展开",
   "launching_count": "{count} 个正在启动",

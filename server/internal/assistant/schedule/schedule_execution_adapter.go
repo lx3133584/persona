@@ -4,7 +4,6 @@ import (
 	"context"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -179,14 +178,9 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 		t.kbDir = knowledgeDir // the hint names where the knowledge base is, not the default
 	}
 	t.WakeText = c.TaskWakeText(ctx, t) // what answered in the chat it waited on (schedule_wake_on.go)
-	t, workout, err := c.host.PrepareWorkoutRun(ctx, t)
-	defer workout.Release()
 	// Allocate before delivery so even identical consecutive prompts can be distinguished.
 	run.ID = "run_" + randomHex(12)
 	t.promptRunID = run.ID
-	if err != nil {
-		return taskAttemptResult{task: t, run: run, err: err}
-	}
 	isolateScheduledConversation(&t, c.mayBeMainNow(ctx))
 	c.host.RetargetFormerMainTask(ctx, &t, &run)
 	// Told it may end as nothing to report only where that can hold: not a briefing or a dashboard routine, and not in
@@ -196,19 +190,13 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 	// context leaves out the live snapshot (schedule_grant.go cleanRound): only such a round may use the grant. Not a
 	// retry: it goes on in the round's conversation, which has its earlier work, and its plans ask.
 	clean := t.SessionID == "" && !retried && t.GrantEligible() && t.LiveGrant(t.RunGrantBasis) != nil
-	if fallback != nil && !workout.UsesOngoingChat() {
+	if fallback != nil {
 		t.SessionID = ""
 	}
 	if t.SessionID != "" {
-		sourceCwd, sourceOK := c.taskSourceCwd(ctx, t, workout.UsesOngoingChat())
-		if workout.UsesOngoingChat() && !sourceOK {
-			return taskAttemptResult{task: t, run: run, err: apierr.ErrOffline}
-		}
+		sourceCwd, sourceOK := c.taskSourceCwd(ctx, t, false)
 		m, known := c.host.Device(ctx, t.MachineID)
-		if workout.UsesOngoingChat() && !known {
-			m.ID = t.MachineID // a logical chat can outlive the computer where it started
-		}
-		if sourceOK && (workout.UsesOngoingChat() || known && m.Online) {
+		if sourceOK && known && m.Online {
 			// A follow-up the assistant scheduled for itself is a turn of that conversation: it keeps the
 			// conversation's launcher like a message from the phone does. On the task's category launcher (Agents
 			// then) it moved the main conversation onto another one (plain claude, not logged in there) for good (#1518).
@@ -262,12 +250,8 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 				startRun(&m)
 				return taskAttemptResult{sess: proto.Session{MachineID: t.MachineID, SessionID: t.SessionID}, handled: true}
 			}
-			mayReplace := unsent
-			if workout.UsesOngoingChat() {
-				mayReplace = ongoingWorkoutUnavailable(err, t.SessionID)
-			}
-			if !mayReplace {
-				return taskAttemptResult{task: t, run: run, err: err, unknown: !unsent && sourceSendUnknown(err)}
+			if !unsent {
+				return taskAttemptResult{task: t, run: run, err: err, unknown: sourceSendUnknown(err)}
 			}
 			c.host.Logf("task %s into %s refused before delivery: %v; using its own conversation", t.ID, t.SessionID, err)
 		}
@@ -389,7 +373,6 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 	if fallback == nil {
 		c.AdoptConversation(t.ID, t.Visitor, sess.MachineID, sess.SessionID, sess.Launcher, ex)
 	}
-	workout.Keep(assistantwire.SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}, run.ConversationReason == "source_unavailable")
 	c.host.TitleFixed(sess.MachineID, sess.SessionID, time.Now(), t.Label()) // "MMDD | scheduled | task name", the same for every run in it
 	var m *assistantwire.Device
 	if d, ok := c.host.Device(ctx, sess.MachineID); ok {

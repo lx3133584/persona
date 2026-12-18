@@ -109,7 +109,6 @@ import Testing
 
     @Test func theShadedPlaceFollowsTheRoot() {
         #expect(inbox.place == .inbox && recordings.place == .recordings)
-        #expect(SidebarPageRoot.page(SidebarRoute.health).place == .health)
         #expect(agent.place == nil && SidebarPageRoot.conversation.place == nil)
     }
 }

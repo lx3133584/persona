@@ -82,8 +82,6 @@ type Host interface {
 	IsStopping() bool
 	// KeepNoticeLater is Service.keepNoticeLater (2 uses).
 	KeepNoticeLater(to string, src string, title string, text string) (int, bool)
-	// KeepWorkoutReceipt must succeed before deletion or pruning can remove the upload's deduplication key.
-	KeepWorkoutReceipt(ctx context.Context, t Task) error
 	// KnownMain is Service.knownMain (4 uses).
 	KnownMain(ctx context.Context) (string, bool)
 	// LastTurnItems is Service.lastTurnItems (4 uses).
@@ -121,9 +119,6 @@ type Host interface {
 	OwnerHold(now time.Time) func(Task, time.Time) time.Duration
 	// PrepareSpace is Service.prepareSpace (3 uses).
 	PrepareSpace(ctx context.Context, machine string, space string) (string, error)
-	// PrepareWorkoutRun assembles the report and selects the training chat for its local start day.
-	// Without a fresh report it returns the original task and an empty day.
-	PrepareWorkoutRun(ctx context.Context, t Task) (Task, WorkoutRouting, error)
 	// PublishSessions is Service.publishSessions (1 uses).
 	PublishSessions(machine string)
 	// QuietRow is Service.quietRow (1 uses).

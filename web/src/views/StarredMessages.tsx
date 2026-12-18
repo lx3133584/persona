@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../i18n";
 import { conversationPage, spacePage } from "../lib/conversation-page";
 import { shortTime } from "../lib/format";
-import { healthModuleOff, healthReadOnly } from "../lib/health-archive";
+import { healthReadOnly } from "../lib/health-archive";
 import { href, navigate, onLinkClick, type Route } from "../lib/router";
 import { restoredStarKey } from "../lib/starred-backup";
 import { positionalStar, type Star, useStarMark } from "../lib/starred-rows";
@@ -26,8 +26,7 @@ const PREVIEW_LINES = 6;
 export function starRoute(star: Star, row?: Session): Route {
   const { machine_id: mid, session_id: sid, item_id: item } = star;
   const at = positionalStar(item) ? (star.source_fingerprint && `star:${star.source_fingerprint}:${item}`) || undefined : item;
-  // A stored Health conversation whose module is off opens in the read-only archive, at the starred message; the
-  // writer chat its conversation address would open is not there while the module is off.
+  // Open stored Health conversations in the read-only viewer at the starred message.
   if (star.conversation === "assistant" && row?.assistant && row.space && healthReadOnly(row.space)) {
     return spacePage(row.space, sid, at);
   }
@@ -35,10 +34,9 @@ export function starRoute(star: Star, row?: Session): Route {
 }
 
 /** The session row a star points at: the machine's complete rows, then the paged hub's summary rows (the only row
- *  such a conversation has). Consulted only while the Health module is off, where starRoute needs the row to choose
- *  the read-only archive; with the module on no list is scanned. */
+ *  such a conversation has). */
 export function starSessionRow(s: Pick<State, "sessions" | "sessionSummaries">, star: Star): Session | undefined {
-  if (!healthModuleOff()) return undefined;
+  if (star.conversation !== "assistant") return undefined;
   const complete = (s.sessions[star.machine_id] ?? []).find((x) => x.session_id === star.session_id);
   if (complete) return complete;
   return s.sessionSummaries.find((x) => x.machine_id === star.machine_id && x.session_id === star.session_id);

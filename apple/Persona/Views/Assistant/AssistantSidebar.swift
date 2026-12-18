@@ -827,11 +827,6 @@ struct AssistantSidebar: View {
     /// nil where they are listed elsewhere (the Mac's sections column).
     // Not `openExtension`: Swift keeps property names in the binary, and that is a DEBUG switch release.sh rejects.
     var onOpenExtension: ((ExtensionNavRoute) -> Void)? = nil
-    /// Health: the health space's page (docs/assistant/health.md); nil leaves the row out.
-    var openHealth: (() -> Void)? = nil
-    /// The `health` module provides Health's page (#14278); while it is off the row is left out. Observed: a hello that
-    /// turns it on or off draws the sidebar again.
-    private var hasHealth: Bool { Modules.registry.shellPage(id: SidebarRoute.healthPage) != nil }
     /// A domain space (#13500, docs/apple/ios.md "Domain spaces"): its home and space-bound composer; and New
     /// space. nil leaves the Spaces section out.
     var openSpace: ((String) -> Void)? = nil
@@ -1569,8 +1564,7 @@ extension AssistantSidebar {
         }
     }
 
-    /// One row per space (`SpaceStore.sidebar`, worked out when the tracks change), then New space. Health keeps its own
-    /// row among the places.
+    /// One row per space (`SpaceStore.sidebar`, worked out when the tracks change), then New space.
     @ViewBuilder private var spaceRows: some View {
         if let openSpace {
             VStack(alignment: .leading, spacing: 0) {
@@ -1642,7 +1636,6 @@ extension AssistantSidebar {
                     action(String(localized: "Scheduled Tasks"), Theme.Icon.schedule, place: .routines, run: openRoutines)
                 }
                 action(String(localized: "Knowledge"), Theme.Icon.knowledge, place: .knowledge, run: openKnowledge)
-                if let openHealth, hasHealth { action(String(localized: "Health"), Theme.Icon.health, id: "sidebar-health", place: .health, run: openHealth) }
                 action(String(localized: "Resources"), Theme.Icon.machines, id: "sidebar-machines", place: .machines, run: onMachines)
                 terminalRow
                 #if os(iOS)
@@ -1671,7 +1664,6 @@ extension AssistantSidebar {
             hasTodos: TodoStore.shared.isSupported,
             todosSplit: TodosSplit.isOn(in: model),
             hasPersonalTodos: TodosSplit.hasPersonalTodos(in: model),
-            hasHealth: openHealth != nil && hasHealth,
             extensionPages: extensionPlaces
         )
         let nav = SidebarNavigationController.shared
@@ -1733,10 +1725,6 @@ extension AssistantSidebar {
             action(String(localized: "Scheduled Tasks"), Theme.Icon.schedule, place: .routines, run: openRoutines)
         case SidebarNavigationCatalog.knowledge:
             action(String(localized: "Knowledge"), Theme.Icon.knowledge, place: .knowledge, run: openKnowledge)
-        case SidebarNavigationCatalog.health:
-            if let openHealth, hasHealth {
-                action(String(localized: "Health"), Theme.Icon.health, id: "sidebar-health", place: .health, run: openHealth)
-            }
         case SidebarNavigationCatalog.machines:
             action(String(localized: "Resources"), Theme.Icon.machines, id: "sidebar-machines", place: .machines, run: onMachines)
         default:
@@ -1768,7 +1756,6 @@ extension AssistantSidebar {
                 action(String(localized: "Scheduled Tasks"), Theme.Icon.schedule, run: openRoutines)
             }
             if showsEntry("kb") { action(String(localized: "Knowledge"), Theme.Icon.knowledge, run: openKnowledge) }
-            if let openHealth, hasHealth, showsEntry("health") { action(String(localized: "Health"), Theme.Icon.health, id: "sidebar-health", run: openHealth) }
             extensionRows
         }
     }

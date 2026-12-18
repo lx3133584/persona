@@ -21,7 +21,6 @@ import { decodeSettingsPrefill } from "./settings-prefill";
 import { currentLanguage, t } from "../i18n";
 import type { Comment, Hunk, Thread, TreeEntry } from "./code-view";
 import type { UIColor, UIImageSource, UIRowAction, UIRowControl, UISpark, UITile } from "./extension-ui-v6";
-import { HEALTH_INTAKE_UI } from "./health-intake-ui";
 import { SUBSCRIPTIONS_UI } from "./subscriptions-ui";
 import type { BindableBoolean, BindableString, ComponentSpan, CopyAction, GraphEdge, GraphStep, PushPresentation, SceneCamera, SceneLabel, ScenePin, SceneShape, TableComponent } from "./extension-wire";
 import type { UITone } from "./extension-ui-slots";
@@ -558,11 +557,8 @@ export function uiContext(context?: UIContext): UIContextSent {
 // ── the hub ─────────────────────────────────────────────
 
 // The manager's own pages are drawn and pressed like an extension's page under a reserved id (ids never start with "-"):
-// where each is asked. The health pages (#13176) name the health space, which stays the default manager's whichever
-// assistant the Persona page shows (lib/manager-choice.ts `managerHeaderFor` adds none to a request with `space=`).
 const RESERVED_UI_PATHS: Record<string, string> = {
   [SUBSCRIPTIONS_UI]: "/subscriptions/-/ui",
-  [HEALTH_INTAKE_UI]: "/assistant/health/intake/ui?space=health",
 };
 /** Whether `extension` is one of the manager's own pages: drawn over HTTP only, never as an extension's. */
 export const isReservedUI = (extension: string): boolean => Object.hasOwn(RESERVED_UI_PATHS, extension);
@@ -578,9 +574,7 @@ export const uiPath = (extension: string, ui: string) =>
 /** Draws the view (no action). A view that does not read at all is an error; unknown items are left out. */
 function requestUI<T>(path: string, json: unknown, manager?: string, client?: ScopedAssistantClient) {
   const mutation = { method: "POST", json } as const;
-  // A space-scoped page (the Health intake's `?space=health`) is that space's own, whichever assistant is shown:
-  // stamping a manager makes the hub refuse it (lib/manager-choice.ts `managerHeaderFor` leaves such requests bare too).
-  return client ? client.request<T>(path, mutation) : api<T>(path, { ...mutation, headers: stampedHeaders(/[?&]space=/.test(path) ? undefined : manager) });
+  return client ? client.request<T>(path, mutation) : api<T>(path, { ...mutation, headers: stampedHeaders(manager) });
 }
 
 export const renderUI = (extension: string, ui: string, context?: UIContext, state?: string, manager?: string, client?: ScopedAssistantClient) =>

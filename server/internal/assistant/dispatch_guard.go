@@ -131,7 +131,7 @@ func (s *Service) ToolsFor(ctx context.Context, machine, session string) []proto
 	if visibility.Mode == assistantwire.ToolVisibilityFailClosed {
 		return []proto.Tool{}
 	}
-	tools := append(s.Tools(ctx), s.healthTools(ctx, machine, session)...)
+	tools := s.Tools(ctx)
 	if _, guest, err := s.guestOf(ctx, machine, session); err == nil && !guest {
 		replies, _ := s.channelReplyTools(ctx, machine, session)
 		tools = append(tools, replies...)

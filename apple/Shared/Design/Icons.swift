@@ -387,8 +387,6 @@ extension Theme {
         static let currentLocation = "location"
         /// Directions to a place, handed to Apple Maps (the chat's place map, #5543).
         static let directions = "arrow.triangle.turn.up.right.diamond"
-        /// The phone's own health trends (steps, sleep, weight drawn from Apple Health, #3272).
-        static let healthTrends = "chart.line.uptrend.xyaxis"
         /// Persona itself (the brand's four-point star).
         static let persona = "sparkle"
         /// AI does it: summaries, drafts, AI edits, hand to Persona.
@@ -800,14 +798,9 @@ extension Theme {
         static let topic = "lightbulb.2"
         /// The knowledge map (#7251): topics and projects as one outline.
         static let knowledgeMap = "map"
-        /// Health: the health space (docs/assistant/health.md), its entry and its conversations' mark.
+        /// Heart glyph for extension and integration icons.
         static let health = "heart"
-        static let healthFilled = "heart.fill"
-        /// Health intake and the iPhone's Activity summary.
-        static let water = pluginDroplet
-        static let protein = "fork.knife"
-        static let fitness = "figure.run"
-        /// What stays private (Health's note on where its conversations and memory are kept).
+        /// What stays private.
         static let privacy = "checkmark.shield"
         /// A tool the app has no symbol for.
         static let unknownTool = "wrench.and.screwdriver"
@@ -963,7 +956,6 @@ extension Theme {
         static let iosContacts = "ios-app-contacts"
         static let iosCalendar = "ios-app-calendar"
         static let iosReminders = "ios-app-reminders"
-        static let iosHealth = "ios-app-health"
         static let iosPhotos = "ios-app-photos"
         static let iosMaps = "ios-app-maps"
 

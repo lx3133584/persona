@@ -25,7 +25,6 @@ enum SidebarNavigationCatalog {
     nonisolated static let tasks = NavigationPageID(rawValue: "tasks")
     nonisolated static let routines = NavigationPageID(rawValue: "routines")
     nonisolated static let knowledge = NavigationPageID(rawValue: "kb")
-    nonisolated static let health = NavigationPageID(rawValue: "health")
     nonisolated static let machines = NavigationPageID(rawValue: "machines")
 
     nonisolated static func extensionID(owner: String, id: String) -> NavigationPageID {
@@ -168,7 +167,6 @@ enum SidebarNavigationCatalog {
         hasTodos: Bool,
         todosSplit: Bool,
         hasPersonalTodos: Bool,
-        hasHealth: Bool,
         extensionPages: [ExtensionUIPlace]
     ) -> [PageItem] {
         var items: [PageItem] = [
@@ -190,9 +188,6 @@ enum SidebarNavigationCatalog {
         }
         items.append(PageItem(id: routines, title: String(localized: "Scheduled Tasks"), subtitle: nil, symbol: Theme.Icon.schedule, defaultVisible: true, isExtension: false))
         items.append(PageItem(id: knowledge, title: String(localized: "Knowledge"), subtitle: nil, symbol: Theme.Icon.knowledge, defaultVisible: true, isExtension: false))
-        if hasHealth {
-            items.append(PageItem(id: health, title: String(localized: "Health"), subtitle: nil, symbol: Theme.Icon.health, defaultVisible: true, isExtension: false))
-        }
         items.append(PageItem(id: machines, title: String(localized: "Resources"), subtitle: nil, symbol: Theme.Icon.machines, defaultVisible: true, isExtension: false))
         var seen = Set(items.map(\.id))
         for place in extensionPages {

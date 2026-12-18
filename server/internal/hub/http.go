@@ -2371,15 +2371,14 @@ func (h *Hub) phoneClient(tool ...string) *client {
 	if len(tool) > 0 {
 		name = tool[0]
 	}
-	hints := h.phoneDeviceHints()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if primary, offers := h.primaryPhoneLocked(name, hints); offers {
-		if c := h.phoneClientLocked(name, primary, hints); c != nil {
+	if primary, offers := h.primaryPhoneLocked(name); offers {
+		if c := h.phoneClientLocked(name, primary); c != nil {
 			return c
 		}
 	}
-	return h.phoneClientLocked(name, "", hints)
+	return h.phoneClientLocked(name, "")
 }
 
 func (h *Hub) socketUnavailableLocked(c *client) bool {

@@ -1,9 +1,10 @@
 import { hash, randomBytes, randomUUID } from "node:crypto";
+import { createConnection } from "node:net";
 import { acpErrorLog, acpModelId, acpResourceError, isAuthenticationRequired, nativeAuthError } from "./errors.js";
 import { NativeOAuthRecovery, isNativeOAuthChannel, profileIdOf } from "./pool.js";
 import { fileSignInEnv } from "./sign-in.js";
 import{RpcError}from"../../runtime-sdk/index.js";
-import{assistantSearchPaths}from"./compat.js";import{nativeMethodMissing,nativePortOf}from"./probe.js";import{spawn}from"node:child_process";import{EventEmitter}from"node:events";import{createInterface}from"node:readline";import{closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,mkdtempSync,openSync,readdirSync,readFileSync,readSync,realpathSync,rmSync,statSync,writeFileSync}from"node:fs";import{tmpdir}from"node:os";import{join,dirname,delimiter,isAbsolute,sep}from"node:path";import{request}from"node:http";const launchPath=(value,cwd)=>value.split(delimiter).map(entry=>isAbsolute(entry)?entry:cwd+sep+entry).join(delimiter),sessionPath=(value,cwd)=>value&&!isAbsolute(value)?cwd+sep+value:value,MCP_PRELOAD_TIMEOUT_MARKER="Failed to preload the session's MCP servers",GOOGLE_UNREACHABLE_MARKER="failed to get load code assist response",GOOGLE_REACHED_MARKER="loadCodeAssist Trace",DEFAULT_MCP_PRELOAD_RETRY_LIMIT=2,DEFAULT_MCP_PRELOAD_RECOVERY_BUDGET_MS=15e3,
+import{assistantSearchPaths}from"./compat.js";import{nativeMethodMissing,nativePortOf}from"./probe.js";import{spawn}from"node:child_process";import{EventEmitter}from"node:events";import{createInterface}from"node:readline";import{closeSync,constants,existsSync,fstatSync,lstatSync,mkdirSync,mkdtempSync,openSync,readdirSync,readFileSync,readSync,realpathSync,rmSync,statSync,writeFileSync}from"node:fs";import{tmpdir}from"node:os";import{basename,join,dirname,delimiter,isAbsolute,sep}from"node:path";import{request}from"node:http";const launchPath=(value,cwd)=>value.split(delimiter).map(entry=>isAbsolute(entry)?entry:cwd+sep+entry).join(delimiter),sessionPath=(value,cwd)=>value&&!isAbsolute(value)?cwd+sep+value:value,MCP_PRELOAD_TIMEOUT_MARKER="Failed to preload the session's MCP servers",GOOGLE_UNREACHABLE_MARKER="failed to get load code assist response",GOOGLE_REACHED_MARKER="loadCodeAssist Trace",DEFAULT_MCP_PRELOAD_RETRY_LIMIT=2,DEFAULT_MCP_PRELOAD_RECOVERY_BUDGET_MS=15e3,
 // A cold or heavily loaded mcp-proxy can finish tools/list and write its pid well after the ACP resume returns.
 // Before treating discovery as unconfirmed and deleting the receipt on retry, poll the current receipt for this
 // window; a confirmation there means discovery actually completed and no reconnect is needed. On a loaded box after
@@ -233,10 +234,21 @@ notify(method,params,path=""){if(method==="session/cancel"){this.log(`agy acp: s
       const sentAt = Date.now();
       try {
         if (opts?.verifyMcp) {
-          const issue = this.mcpPromptIssue(params.sessionId);
+          const loaded = this.loadedSessions.get(params.sessionId);
+          const probedOpSeq = loaded?.opSeq, probedReceipt = loaded?.mcpReceipt, probedLiveness = loaded?.mcpLiveness;
+          const issue = !loaded
+            ? "session_changed"
+            : !this.guest && (loaded.mcpInvalidated ? "discovery_unconfirmed" : await verifyMcp(probedReceipt, probedLiveness));
+          if (signal?.aborted || opts?.cancelled?.()) throw abortError(signal);
+          if (this.closed || !this.ready || this.proc !== child) throw this._mcpUnavailable(method, "session_changed");
+          const current = this.loadedSessions.get(params.sessionId);
+          if (!current || current.opSeq !== probedOpSeq || current.mcpReceipt !== probedReceipt || current.mcpLiveness !== probedLiveness) {
+            throw this._mcpUnavailable(method, "session_changed");
+          }
+          if (!this.guest && current.mcpInvalidated) {
+            throw this._mcpUnavailable(method, "discovery_unconfirmed");
+          }
           if (issue) {
-            // The prompt gate is the last check before a send. A dead or unreadable proxy pid on an already
-            // loaded warm worker is the same stuck-reconnect condition as the resume recovery (#33248).
             if ((issue === "discovery_unconfirmed" || issue === "proxy_exited") && this._warmSessionWasLoaded(params.sessionId)) this.mcpStale = issue;
             throw this._mcpUnavailable(method, issue);
           }
@@ -320,7 +332,7 @@ _onMessage(msg,child){if(child===this.proc&&msg&&typeof msg=="object"&&!Array.is
   const paths = this.nativeLogs.get(child);
   if (!paths) return;
   const removed = this._removeLaunchPaths(paths);
-  if (removed || ((!paths.directory || !existsSync(paths.directory)) && (!paths.workspace || !existsSync(paths.workspace.path)))) {
+  if (removed || ((!paths.directory || !existsSync(paths.directory)) && (!paths.mcpDir || !existsSync(paths.mcpDir)) && (!paths.workspace || !existsSync(paths.workspace.path)))) {
     this.nativeLogs.delete(child);
     untrackLaunchDir(paths);
   }
@@ -390,7 +402,7 @@ evictSession(id, proc, seq) {
   if (!id || (proc !== undefined && this.proc !== proc)) return false;
   const current = this.loadedSessions.get(id);
   if (seq !== undefined && (current?.opSeq > seq || seq <= (this.sessionEvictedAt.get(id) || 0))) return false;
-  removeMcpReceipt(current?.mcpReceipt);
+  removeMcpReceipt(current?.mcpReceipt, current?.mcpLiveness);
   this.loadedSessions.delete(id);
   if (this.newSessionInFlight > 0 || this.sessionInFlight.has(id)) {
     this.sessionEvictedAt.set(id, seq ?? ++this.opSeq);
@@ -401,7 +413,7 @@ evictInspectOnlySession(id, proc) {
   if (!id || (proc !== undefined && this.proc !== proc)) return false;
   const current = this.loadedSessions.get(id);
   if (!current?.inspectOnly) return false;
-  removeMcpReceipt(current.mcpReceipt);
+  removeMcpReceipt(current.mcpReceipt, current.mcpLiveness);
   this.loadedSessions.delete(id);
   return true;
 }
@@ -418,7 +430,7 @@ _recordLoadedSession(id, proc, seq, started, patch) {
   if (prev?.opSeq > seq) {
     this.loadedSessions.set(id, { ...patch, ...prev, loadedAt, inspectOnly: nextInspectOnly });
   } else {
-    if (prev?.mcpReceipt !== patch.mcpReceipt) removeMcpReceipt(prev?.mcpReceipt);
+    if (prev?.mcpReceipt !== patch.mcpReceipt) removeMcpReceipt(prev?.mcpReceipt, prev?.mcpLiveness);
     this.loadedSessions.set(id, { ...prev, ...patch, loadedAt, inspectOnly: nextInspectOnly, opSeq: seq });
   }
   return true;
@@ -431,8 +443,9 @@ _mcpUnavailable(method, reason) {
     : new RpcError("Antigravity could not load Persona tools. Try again.", "agy_mcp_unavailable", { delivered: "none", retryable: true });
 }
 _prepareMcp(params, child, probe) {
-  removeMcpReceipt(probe.receipt);
+  removeMcpReceipt(probe.receipt, probe.liveness);
   probe.receipt = undefined;
+  probe.liveness = undefined;
   probe.child = child;
   probe.offset = params.mcpServers.length ? this._nativeLogOffset(child) : -1;
   const persona = !this.guest && params.mcpServers.find(server => server.name === "persona");
@@ -451,22 +464,33 @@ _prepareMcp(params, child, probe) {
       throw this._mcpUnavailable("mcp.setup", "receipt_unavailable");
     }
     const previous = this.loadedSessions.get(id);
-    removeMcpReceipt(previous?.mcpReceipt);
+    removeMcpReceipt(previous?.mcpReceipt, previous?.mcpLiveness);
     // A history read can finish before this resume is recorded. Its cleanup
     // must no longer own the path when we create the replacement receipt.
-    if (previous?.inspectOnly) previous.mcpReceipt = undefined;
+    if (previous?.inspectOnly) { previous.mcpReceipt = undefined; previous.mcpLiveness = undefined; }
     if (!createReceipt(receipt)) {
       throw this._mcpUnavailable("mcp.setup", "receipt_unavailable");
     }
+    const liveness = allocateMcpLivenessPath(paths, child, receipt, probe.key.slice(0, 12));
+    if (!liveness) {
+      removeMcpReceipt(receipt);
+      throw this._mcpUnavailable("mcp.setup", "liveness_path_too_long");
+    }
     probe.receipt = receipt;
-    args = [args[0], "--receipt", name, ...args.slice(1)];
+    probe.liveness = liveness;
+    const extraFlags = liveness === defaultLivenessPath(receipt)
+      ? ["--receipt", name]
+      : ["--receipt", name, "--liveness", liveness];
+    args = [args[0], ...extraFlags, ...args.slice(1)];
   }
   // mcp-proxy.mjs passes a folded tool list through whole for agy 1.5.26 and later, which reports its version here.
   if (this.agentVersion) env = [...env || [], { name: "PERSONA_AGY_VERSION", value: this.agentVersion }];
   return { ...params, mcpServers: params.mcpServers.map(server => server === persona ? { ...server, args, env } : server) };
 }
-_mcpPreloadIssue(probe) {
-  const issue = this._sawMcpPreloadTimeout(probe.child, probe.offset) ? "preload_timeout" : probe.receipt && mcpReceiptIssue(probe.receipt);
+async _mcpPreloadIssue(probe) {
+  const issue = this._sawMcpPreloadTimeout(probe.child, probe.offset)
+    ? "preload_timeout"
+    : probe.receipt && await verifyMcp(probe.receipt, probe.liveness);
   // agy starts no MCP server while it cannot fetch its account settings from Google (seen on 1.5.30), so a failed
   // preload whose native log says so is a network problem rather than a Persona tools problem.
   return issue && this._readNativeLogDelta(probe.child, probe.offset).includes(GOOGLE_UNREACHABLE_MARKER) ? "google_unreachable" : issue;
@@ -488,7 +512,7 @@ async _awaitMcpReceiptConfirmation(probe, deadline, signal) {
   if (!probe.receipt || waitMs <= 0) return false;
   const until = Date.now() + waitMs;
   for (;;) {
-    if (!mcpReceiptIssue(probe.receipt)) return true;
+    if (!(await verifyMcp(probe.receipt, probe.liveness))) return true;
     if (signal?.aborted) throw abortError(signal);
     const remaining = until - Date.now();
     if (remaining <= 0) return false;
@@ -501,7 +525,10 @@ _discoveryBackoffMs(attempt, deadline) {
   return Math.max(0, Math.min(configured, deadline - Date.now()));
 }
 invalidateMcp(sessionId) {
-  removeMcpReceipt(this.loadedSessions.get(sessionId)?.mcpReceipt);
+  const current = this.loadedSessions.get(sessionId);
+  if (!current) return;
+  current.mcpInvalidated = true;
+  removeMcpReceipt(current.mcpReceipt, current.mcpLiveness);
 }
 // Single source of truth for whether a session's Persona MCP receipt is safe to prompt with.
 // Returns undefined when prompting is allowed, otherwise a stable mcpReceiptIssue reason.
@@ -532,7 +559,7 @@ async _recoverMcpPreload({ sessionId, params, originMethod, probe, seq, signal, 
     // would make _prepareMcp unlink the live receipt and kill the half-started proxy. The last resume's result is
     // still the valid configuration, so return it without another RPC. This check also runs on the final attempt,
     // because the last resume's proxy can still confirm late even though no further reconnect follows.
-    if (reason === "discovery_unconfirmed" && await this._awaitMcpReceiptConfirmation(probe, deadline, signal)) {
+    if ((reason === "discovery_unconfirmed" || reason === "pending") && await this._awaitMcpReceiptConfirmation(probe, deadline, signal)) {
       if (!this._sessionSeqValid(sessionId, child, seq)) {
         reason = "session_changed";
         break;
@@ -580,7 +607,12 @@ async _recoverMcpPreload({ sessionId, params, originMethod, probe, seq, signal, 
       break;
     }
     lastResult = res;
-    reason = this._mcpPreloadIssue(probe);
+    reason = await this._mcpPreloadIssue(probe);
+    if (signal?.aborted) throw abortError(signal);
+    if (!this._sessionSeqValid(sessionId, child, seq)) {
+      reason = "session_changed";
+      break;
+    }
     if (!reason) {
       this.mcpStale = null;
       this._resetColdStaleBudget();
@@ -731,7 +763,9 @@ async newSession({ cwd, mcpServers = [], additionalDirectories = [] }, { timeout
       if (servers.length && !this._sessionSeqValid(id, probe.child, seq)) throw this._mcpUnavailable("session/new", "session_changed");
       // A session created with tools attached gets its id only after the first probe.
       if (probe.key) (this.newReceiptKeys ??= new Map()).set(id, probe.key);
-      const reason = this._mcpPreloadIssue(probe);
+      const reason = await this._mcpPreloadIssue(probe);
+      if (signal?.aborted) throw abortError(signal);
+      if (servers.length && !this._sessionSeqValid(id, probe.child, seq)) throw this._mcpUnavailable("session/new", "session_changed");
       if (reason) {
         configured = await this._recoverMcpPreload({ sessionId: id, params, originMethod: "session/new", probe, seq, signal, timeoutMs, reason, previousResult: res });
       } else {
@@ -739,7 +773,7 @@ async newSession({ cwd, mcpServers = [], additionalDirectories = [] }, { timeout
         this._resetColdStaleBudget();
       }
       if (this._recordLoadedSession(id, probe.child, seq, started, {
-        mcpKey: JSON.stringify(servers), extraDirsKey: JSON.stringify(extraDirs), mcpReceipt: probe.receipt, acpModel: acpModelId(configured ?? {}),
+        mcpKey: JSON.stringify(servers), extraDirsKey: JSON.stringify(extraDirs), mcpReceipt: probe.receipt, mcpLiveness: probe.liveness, mcpInvalidated: false, acpModel: acpModelId(configured ?? {}),
       }) && configured?.models?.availableModels) {
         this.availableModels = configured.models.availableModels;
       }
@@ -749,7 +783,7 @@ async newSession({ cwd, mcpServers = [], additionalDirectories = [] }, { timeout
     rollbackLate(res?.sessionId);
     throw error;
   } finally {
-    if (this.loadedSessions.get(res?.sessionId)?.mcpReceipt !== probe.receipt) removeMcpReceipt(probe.receipt);
+    if (this.loadedSessions.get(res?.sessionId)?.mcpReceipt !== probe.receipt) removeMcpReceipt(probe.receipt, probe.liveness);
     this._endSessionOp();
   }
 }
@@ -776,8 +810,21 @@ async ensureSessionLoaded(sessionId, cwd, mcpServers = [], additionalDirectories
     const extraDirs = (Array.isArray(additionalDirectories) ? additionalDirectories.filter(Boolean) : []).map(dir => sessionPath(dir, this.launchCwd));
     const mcpKey = JSON.stringify(servers), extraDirsKey = JSON.stringify(extraDirs);
     const loaded = this.loadedSessions.get(sessionId);
-    if (loaded?.loadedAt > 0 && (!loaded.inspectOnly || inspectOnly) && loaded.extraDirsKey === extraDirsKey &&
-        (servers.length ? loaded.mcpKey === mcpKey && (!loaded.mcpReceipt || !mcpReceiptIssue(loaded.mcpReceipt)) : loaded.mcpKey)) return;
+    if (loaded?.loadedAt > 0 && (!loaded.inspectOnly || inspectOnly) && loaded.extraDirsKey === extraDirsKey) {
+      if (!servers.length) {
+        if (loaded.mcpKey) return;
+      } else if (loaded.mcpKey === mcpKey && !loaded.mcpInvalidated) {
+        const probedOpSeq = loaded.opSeq, probedReceipt = loaded.mcpReceipt, probedLiveness = loaded.mcpLiveness;
+        if (!probedReceipt || !(await verifyMcp(probedReceipt, probedLiveness))) {
+          if (signal?.aborted) throw abortError(signal);
+          if (!this._sessionSeqValid(sessionId, this.proc, seq)) return;
+          const current = this.loadedSessions.get(sessionId);
+          if (current && current.opSeq === probedOpSeq && !current.mcpInvalidated &&
+              current.mcpReceipt === probedReceipt && current.mcpLiveness === probedLiveness) return;
+        }
+      }
+    }
+    if (signal?.aborted) throw abortError(signal);
     if (!this._sessionSeqValid(sessionId, this.proc, seq)) return;
     // A flagged worker must be replaced before a real load resumes it, including callers that do not go through the
     // runtime's busyCall wrapper. This runs only on a cache miss; inspect-only history reads never own a session and
@@ -799,7 +846,9 @@ async ensureSessionLoaded(sessionId, cwd, mcpServers = [], additionalDirectories
     });
     if (signal?.aborted) throw abortError(signal);
     if (servers.length && !this._sessionSeqValid(sessionId, probe.child, seq)) throw this._mcpUnavailable("session/resume", "session_changed");
-    const reason = this._mcpPreloadIssue(probe);
+    const reason = await this._mcpPreloadIssue(probe);
+    if (signal?.aborted) throw abortError(signal);
+    if (servers.length && !this._sessionSeqValid(sessionId, probe.child, seq)) throw this._mcpUnavailable("session/resume", "session_changed");
     if (reason) {
       res = await this._recoverMcpPreload({ sessionId, params, originMethod: "session/resume", probe, seq, signal, timeoutMs, reason, previousResult: res });
     } else {
@@ -808,7 +857,7 @@ async ensureSessionLoaded(sessionId, cwd, mcpServers = [], additionalDirectories
     }
     const optionsReset = { appliedModel: undefined, appliedMode: undefined, appliedEffort: undefined, appliedOrch: undefined };
     if (this._recordLoadedSession(sessionId, probe.child, seq, started, {
-      mcpKey, extraDirsKey, mcpReceipt: probe.receipt, acpModel: acpModelId(res ?? {}), inspectOnly, ...optionsReset,
+      mcpKey, extraDirsKey, mcpReceipt: probe.receipt, mcpLiveness: probe.liveness, mcpInvalidated: false, acpModel: acpModelId(res ?? {}), inspectOnly, ...optionsReset,
     }) && res?.models?.availableModels) {
       this.availableModels = res.models.availableModels;
     }
@@ -817,7 +866,7 @@ async ensureSessionLoaded(sessionId, cwd, mcpServers = [], additionalDirectories
     if (probe.child) this.evictSession(sessionId, probe.child, seq);
     throw error;
   } finally {
-    if (this.loadedSessions.get(sessionId)?.mcpReceipt !== probe.receipt) removeMcpReceipt(probe.receipt);
+    if (this.loadedSessions.get(sessionId)?.mcpReceipt !== probe.receipt) removeMcpReceipt(probe.receipt, probe.liveness);
     if (lock) {
       this.mcpLoads.delete(sessionId);
       lock.resolve();
@@ -836,6 +885,9 @@ async prompt(sessionId, promptBlocks, opts) {
 }
 async cancel(sessionId,path="cancel"){this.notify("session/cancel",{sessionId},path)}async closeSession(sessionId,{noSpawn=!1}={}){if(this.evictSession(sessionId),noSpawn){if(!this.proc||this.closed)return{};try{return await this._rawCall("session/close",{sessionId},1e4)}catch(error){if(error?.authRecovery)throw error;return{}}}if((this.inbox||this.guest)&&!this.proc)return{};try{return await this.call("session/close",{sessionId},1e4)}catch(error){if(error?.authRecovery)throw error;return{}}}recycle(reason="agy acp recycled",quiet=!1,killReason){const child=this.proc,err=reason instanceof Error?reason:new Error(reason);return child&&(this.recycledChildren??=new WeakSet).add(child),!child||!this._forget(child,err)?Promise.resolve():(quiet||this.log(`agy acp: replacing the process (${err.message})`),this._kill(child,killReason??reason))}stop(err,reason){if(!this.closeError&&err)this.closeError=err;const stopErr=this.closeError||stoppedError();this.closeError?this.startAbort.abort(this.closeError):this.startAbort.abort();this.closed=!0;const child=this.proc;return child&&(this._forget(child,stopErr),this._kill(child,reason??(err?`error:${formatKillReason(err)}`:"shutdown"))),Promise.all([...this.dying,...[...this.startFlights].map(f=>f.catch(()=>{}))]).then(()=>{for(const c of[...this.nativeLogs.keys()])(!c?.pid||c.exitCode!==null||c.signalCode!==null)&&this._removeNativeLog(c)})}}function stoppedError(){return new Error("agy acp client stopped")}
 const LAUNCH_PREFIX = "persona-agy-", OWNER_FILE = ".persona-owner", LEGACY_ORPHAN_MAX_AGE_MS = 7 * 864e5, DEFAULT_ORPHAN_SCAN_LIMIT = 256;
+const MCP_LIVENESS_TIMEOUT_MS = 400, UNIX_SUN_PATH_SAFE_MAX_BYTES = 96, SHORT_MCP_DIR_PREFIX = "pagy-";
+const VALID_MCP_LIVENESS_STATES = new Set(["pending", "ready", "empty_catalog", "discovery_failed", "proxy_exited"]);
+const isWindowsNamedPipe = (p) => typeof p === "string" && p.startsWith("\\\\.\\pipe\\");
 const activeLaunchDirs = new Map, activeLaunchIds = new Set;
 let exitHookRegistered = false;
 
@@ -853,10 +905,6 @@ function createReceipt(path) {
   try { writeFileSync(path, "", { flag: "wx", mode: 0o600 }); return true; } catch { return false; }
 }
 
-function removeMcpReceipt(path) {
-  if (path) try { rmSync(path, { force: true }); } catch {}
-}
-
 // agy logs its plugin admin controls at start and on every change.
 const PLUGINS_DISABLED_MARKER = "Plugins disabled by admin controls: true", PLUGINS_ALLOWED_MARKER = "Plugins disabled by admin controls: false";
 
@@ -867,6 +915,132 @@ function mcpReceiptIssue(path) {
   const pid = Number(status);
   if (!Number.isSafeInteger(pid) || pid <= 0) return "discovery_unconfirmed";
   if (isPidDead(pid)) return "proxy_exited";
+}
+
+function defaultLivenessPath(receiptPath) {
+  if (!receiptPath || process.platform === "win32") return "";
+  const direct = `${receiptPath}.sock`;
+  if (Buffer.byteLength(direct) < UNIX_SUN_PATH_SAFE_MAX_BYTES) return direct;
+  return join(dirname(receiptPath), `s-${basename(receiptPath).replace(/^mcp-/, "").slice(0, 16)}.s`);
+}
+
+function removeMcpReceipt(receiptPath, livenessPath) {
+  if (receiptPath) try { rmSync(receiptPath, { force: true }); } catch {}
+  const sock = livenessPath || defaultLivenessPath(receiptPath);
+  if (sock && !isWindowsNamedPipe(sock)) {
+    try { rmSync(sock, { force: true }); } catch {}
+  }
+}
+
+function allocateMcpLivenessPath(paths, child, receiptPath, id) {
+  if (process.platform === "win32") {
+    return `\\\\.\\pipe\\persona-agy-${randomBytes(8).toString("hex")}-mcp-${id}`;
+  }
+  const defaultSock = defaultLivenessPath(receiptPath);
+  if (defaultSock && Buffer.byteLength(defaultSock) < UNIX_SUN_PATH_SAFE_MAX_BYTES) return defaultSock;
+  const shortName = `m${id}.s`;
+  if (paths.mcpDir) {
+    const reused = join(paths.mcpDir, shortName);
+    if (Buffer.byteLength(reused) < UNIX_SUN_PATH_SAFE_MAX_BYTES) return reused;
+  }
+  const parents = [...new Set([dirname(paths.directory), tmpdir(), "/tmp"].filter(Boolean))];
+  for (const parent of parents) {
+    const estimate = join(parent, `${SHORT_MCP_DIR_PREFIX}XXXXXX`, shortName);
+    if (Buffer.byteLength(estimate) >= UNIX_SUN_PATH_SAFE_MAX_BYTES) continue;
+    let dir;
+    try {
+      dir = mkdtempSync(join(parent, SHORT_MCP_DIR_PREFIX));
+    } catch {
+      continue;
+    }
+    const candidate = join(dir, shortName);
+    if (Buffer.byteLength(candidate) < UNIX_SUN_PATH_SAFE_MAX_BYTES) {
+      try {
+        writeOwnerFile(dir, process.pid, child?.pid);
+        paths.mcpDir = dir;
+        return candidate;
+      } catch {}
+    }
+    try { rmSync(dir, { recursive: true, force: true }); } catch {}
+  }
+  return "";
+}
+
+function readReceiptLastStatus(receiptPath) {
+  if (!receiptPath) return "";
+  try {
+    return readFileSync(receiptPath, "utf8").trimEnd().split("\n").at(-1) || "";
+  } catch {
+    return "";
+  }
+}
+
+function receiptStatusWithoutPidCheck(receiptPath) {
+  if (!receiptPath) return undefined;
+  const status = readReceiptLastStatus(receiptPath);
+  if (["empty_catalog", "discovery_failed", "proxy_exited"].includes(status)) return status;
+  const pid = Number(status);
+  if (!Number.isSafeInteger(pid) || pid <= 0) return "discovery_unconfirmed";
+  return undefined;
+}
+
+async function verifyMcp(receiptPath, sockPath, { timeoutMs = MCP_LIVENESS_TIMEOUT_MS } = {}) {
+  const target = sockPath || defaultLivenessPath(receiptPath);
+  if (!target) return receiptPath ? mcpReceiptIssue(receiptPath) : "discovery_unconfirmed";
+  if (process.platform !== "win32" && target.startsWith("\0")) return "discovery_unconfirmed";
+  return await new Promise((resolve) => {
+    let settled = false;
+    let buf = "";
+    let socket;
+    const done = (issue) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { socket?.destroy(); } catch {}
+      resolve(issue);
+    };
+    const timer = setTimeout(() => done("proxy_exited"), timeoutMs);
+    timer.unref?.();
+    try {
+      socket = createConnection(target);
+    } catch (err) {
+      if (err?.code === "ENOENT") {
+        done(receiptPath ? mcpReceiptIssue(receiptPath) : "discovery_unconfirmed");
+      } else {
+        done("proxy_exited");
+      }
+      return;
+    }
+    socket.setEncoding("utf8");
+    const handleLine = (raw) => {
+      const state = raw.trim();
+      if (state === "ready") return done(receiptStatusWithoutPidCheck(receiptPath));
+      if (VALID_MCP_LIVENESS_STATES.has(state)) return done(state);
+      return done(state || "proxy_exited");
+    };
+    socket.on("data", (chunk) => {
+      buf += chunk;
+      const nl = buf.indexOf("\n");
+      if (nl >= 0) {
+        handleLine(buf.slice(0, nl));
+      } else if (buf.length > 256) {
+        done("proxy_exited");
+      }
+    });
+    socket.on("end", () => {
+      if (!settled) handleLine(buf);
+    });
+    socket.on("close", () => {
+      if (!settled) done("proxy_exited");
+    });
+    socket.on("error", (err) => {
+      if (err?.code === "ENOENT") {
+        done(receiptPath ? mcpReceiptIssue(receiptPath) : "discovery_unconfirmed");
+      } else {
+        done("proxy_exited");
+      }
+    });
+  });
 }
 
 function isPidDead(pid, killFn = process.kill) {
@@ -897,9 +1071,10 @@ function readOwnerFile(filePath, expectedUid) {
   } catch { return null; } finally { if (fd !== undefined) try { closeSync(fd); } catch {} }
 }
 
-function removeLaunchPathsSync({ directory, workspace } = {}, log) {
+function removeLaunchPathsSync({ directory, workspace, mcpDir } = {}, log) {
   let ok = true;
   if (directory) try { rmSync(directory, { recursive: true, force: true }); } catch (e) { ok = false; log?.(`agy acp log cleanup: ${e.message}`); }
+  if (mcpDir && mcpDir !== directory) try { rmSync(mcpDir, { recursive: true, force: true }); } catch (e) { ok = false; log?.(`agy acp mcp dir cleanup: ${e.message}`); }
   if (workspace) {
     try {
       const cur = lstatSync(workspace.path, { throwIfNoEntry: false });
@@ -935,7 +1110,7 @@ function untrackLaunchDir(paths) {
   if (prev.id) activeLaunchIds.delete(prev.id);
 }
 
-function canRemoveLaunchDir(fullPath, st, { now, legacyMaxAgeMs, kill, uid }) {
+function canRemoveLaunchDir(fullPath, st, { now, legacyMaxAgeMs, kill, uid, allowLegacy = true }) {
   let ownerSt;
   try { ownerSt = lstatSync(join(fullPath, OWNER_FILE), { throwIfNoEntry: false }); } catch { return false; }
   if (ownerSt) {
@@ -946,7 +1121,7 @@ function canRemoveLaunchDir(fullPath, st, { now, legacyMaxAgeMs, kill, uid }) {
     if (childPid !== undefined && (!Number.isSafeInteger(childPid) || childPid <= 0 || childPid === process.pid)) return false;
     return isPidDead(ownerPid, kill) && (childPid === undefined || isPidDead(childPid, kill));
   }
-  if (!(legacyMaxAgeMs > 0) || now - Number(st.mtimeMs) < legacyMaxAgeMs) return false;
+  if (!allowLegacy || !(legacyMaxAgeMs > 0) || now - Number(st.mtimeMs) < legacyMaxAgeMs) return false;
   let logSt, names;
   try {
     logSt = lstatSync(join(fullPath, "native.log"), { throwIfNoEntry: false });
@@ -955,7 +1130,7 @@ function canRemoveLaunchDir(fullPath, st, { now, legacyMaxAgeMs, kill, uid }) {
     if (names.length > 16) return false;
     for (const name of names) {
       const cs = lstatSync(join(fullPath, name));
-      if (cs.isSymbolicLink() || !cs.isFile() || (uid !== undefined && cs.uid !== uid) || now - cs.mtimeMs < legacyMaxAgeMs) return false;
+      if (cs.isSymbolicLink() || (!cs.isFile() && !cs.isSocket()) || (uid !== undefined && cs.uid !== uid) || now - cs.mtimeMs < legacyMaxAgeMs) return false;
     }
     return true;
   } catch { return false; }
@@ -974,7 +1149,9 @@ function sweepOrphanLaunchDirs({
   let cwdId = "", cwdReal = "";
   try { const cs = statSync(process.cwd(), { bigint: true }); cwdId = `${cs.dev}:${cs.ino}`; cwdReal = normPath(realpathSync(process.cwd())); } catch {}
   for (const name of entries) {
-    if (!name.startsWith(LAUNCH_PREFIX)) continue;
+    const isLaunch = name.startsWith(LAUNCH_PREFIX);
+    const isShortMcp = name.startsWith(SHORT_MCP_DIR_PREFIX);
+    if (!isLaunch && !isShortMcp) continue;
     if (stats.scanned >= maxEntries) break;
     stats.scanned++;
     const fullPath = join(absDir, name);
@@ -987,7 +1164,7 @@ function sweepOrphanLaunchDirs({
       try { const rp = normPath(realpathSync(fullPath)); inCwd = cwdReal === rp || cwdReal.startsWith(rp + (rp.endsWith(sep) ? "" : sep)); } catch {}
     }
     if (st.isSymbolicLink() || !st.isDirectory() || (uid !== undefined && Number(st.uid) !== uid) ||
-        activeLaunchIds.has(dirId) || inCwd || !canRemoveLaunchDir(fullPath, st, { now, legacyMaxAgeMs, kill, uid })) {
+        activeLaunchIds.has(dirId) || inCwd || !canRemoveLaunchDir(fullPath, st, { now, legacyMaxAgeMs, kill, uid, allowLegacy: isLaunch })) {
       stats.skipped++;
       continue;
     }
@@ -1035,4 +1212,4 @@ function mergeSandboxLaunch(launch) {
   merged[i + 2] = `${rest[i + 2]}\n${outer}`;
   return { bin: merged[0], args: merged.slice(1), env: launch.env };
 }
-export{AgyAcpClient,OWNER_FILE,isPidDead,mergeSandboxLaunch,sweepOrphanLaunchDirs};
+export{AgyAcpClient,OWNER_FILE,isPidDead,mergeSandboxLaunch,sweepOrphanLaunchDirs,verifyMcp};

@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Persona MCP proxy for Antigravity. See docs/integrations/runtimes.md.
 import { spawn } from "node:child_process";
-import { constants, fstatSync, openSync, watch, writeFileSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { chmodSync, constants, fstatSync, openSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { basename, dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
 
 // Keep in sync with toolschema.Portable.
@@ -196,26 +197,96 @@ const LEADER_PRIORITY = [
 const [agyMajor, agyMinor, agyPatch] = (process.env.PERSONA_AGY_VERSION || "").split(".").map((n) => parseInt(n, 10) || 0);
 const AGY_LAZY_TOOLS = agyMajor * 1e6 + agyMinor * 1e3 + agyPatch >= 1005026;
 
-const receipt = process.argv[2] === "--receipt" ? process.argv[3] : undefined;
+let receipt;
+let liveness;
+let AGENT_MODE = false;
+let offset = 2;
+while (offset < process.argv.length) {
+  const flag = process.argv[offset];
+  if (flag === "--receipt" && offset + 1 < process.argv.length) {
+    receipt = process.argv[offset + 1];
+    offset += 2;
+  } else if (flag === "--liveness" && offset + 1 < process.argv.length) {
+    liveness = process.argv[offset + 1];
+    offset += 2;
+  } else if (flag === "--agent") {
+    AGENT_MODE = true;
+    offset += 1;
+  } else {
+    break;
+  }
+}
+const [command, ...args] = process.argv.slice(offset);
+const receiptPath = receipt ? (isAbsolute(receipt) ? receipt : join(process.env.PERSONA_AGY_RECEIPT_DIR, receipt)) : undefined;
 // Pin this launch's inode before discovery. A later resume can unlink and reuse the
 // name without receiving this proxy's late list replies or exit notification.
 let receiptFd;
-if (receipt) {
+if (receiptPath) {
   // Neither step is caught. When the receipt is missing, or goes before the watch begins, agy started this proxy for a
   // load the companion already gave up on after its ACP timeout, and removed the receipt. agy would reuse such a proxy
   // for every later preload of the session, and none could be confirmed (#34063). The throw ends this process before
   // its server starts, as a retired proxy ends, and agy starts a fresh one on the next preload.
-  const path = isAbsolute(receipt) ? receipt : join(process.env.PERSONA_AGY_RECEIPT_DIR, receipt);
-  receiptFd = openSync(path, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW);
+  receiptFd = openSync(receiptPath, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW);
   // agy reuses live proxies with identical configurations. Retire this one on
   // invalidation so the next preload performs discovery again.
-  watch(path, () => {
+  watch(receiptPath, () => {
     if (!fstatSync(receiptFd).nlink) shutdown();
   }).on("error", () => shutdown());
 }
-const offset = receipt ? 4 : 2;
-const AGENT_MODE = process.argv[offset] === "--agent";
-const [command, ...args] = process.argv.slice(offset + Number(AGENT_MODE));
+const UNIX_SUN_PATH_SAFE_MAX_BYTES = 96;
+function defaultLivenessPath(p) {
+  if (!p || process.platform === "win32") return undefined;
+  const direct = `${p}.sock`;
+  if (Buffer.byteLength(direct) < UNIX_SUN_PATH_SAFE_MAX_BYTES) return direct;
+  return join(dirname(p), `s-${basename(p).replace(/^mcp-/, "").slice(0, 16)}.s`);
+}
+const livenessPath = liveness
+  ? (process.platform === "win32" || isAbsolute(liveness) ? liveness : join(process.env.PERSONA_AGY_RECEIPT_DIR, liveness))
+  : defaultLivenessPath(receiptPath);
+
+let discoveryState = "pending";
+let closing = false;
+function setDiscoveryState(state) {
+  if (closing && state !== "proxy_exited") return;
+  discoveryState = state;
+}
+
+let livenessServer;
+function cleanupLivenessSocket() {
+  if (!livenessPath || process.platform === "win32") return;
+  try {
+    unlinkSync(livenessPath);
+  } catch {}
+}
+function closeLivenessServer() {
+  const server = livenessServer;
+  if (!server) return;
+  livenessServer = undefined;
+  try {
+    server.close();
+  } catch {}
+}
+if (livenessPath && (process.platform === "win32" || !livenessPath.startsWith("\0"))) {
+  const server = createServer((socket) => {
+    socket.on("error", () => {});
+    socket.end(`${discoveryState}\n`);
+  });
+  server.on("error", () => {});
+  server.on("listening", () => {
+    if (process.platform !== "win32") {
+      try {
+        chmodSync(livenessPath, 0o600);
+      } catch {}
+    }
+  });
+  livenessServer = server;
+  try {
+    server.listen(livenessPath);
+    server.unref();
+  } catch {
+    livenessServer = undefined;
+  }
+}
 const child = spawn(command, args, { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
 
 let lastStatus;
@@ -227,14 +298,20 @@ function reportDiscovery(status) {
     lastStatus = status;
   } catch {}
 }
-process.on("exit", () => reportDiscovery("proxy_exited"));
+process.on("exit", () => {
+  discoveryState = "proxy_exited";
+  reportDiscovery("proxy_exited");
+  cleanupLivenessSocket();
+});
 
-let closing = false;
 let exitCode = 0;
 let killTimer;
 function shutdown(signal = "SIGTERM", code = 0) {
   if (closing) return;
   closing = true;
+  discoveryState = "proxy_exited";
+  reportDiscovery("proxy_exited");
+  closeLivenessServer();
   exitCode = code;
   process.stdin.pause();
   child.stdin.end();
@@ -662,11 +739,13 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
     listed = list;
     latestList = msg;
     if (msg.error || !Array.isArray(tools)) {
+      setDiscoveryState("discovery_failed");
       reportDiscovery("discovery_failed");
     } else if (!tools.length) {
       hidden.clear();
       names = [];
       upstreamFolded = false;
+      setDiscoveryState("empty_catalog");
       reportDiscovery("empty_catalog");
     } else {
       const all = tools.map((tool) => ({ ...tool, inputSchema: agyInputSchema(tool.inputSchema) }));
@@ -714,6 +793,7 @@ createInterface({ input: child.stdout, crlfDelay: 1 / 0 }).on("line", (line) => 
       msg.result.tools = advertised;
       line = JSON.stringify(msg);
       reportDiscovery(process.pid);
+      setDiscoveryState("ready");
     }
   }
   process.stdout.write(line + "\n");

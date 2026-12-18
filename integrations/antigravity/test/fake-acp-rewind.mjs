@@ -1,6 +1,7 @@
-import { join } from 'node:path'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { createServer as createNetServer } from 'node:net'
 import { createInterface } from 'node:readline'
 import { DatabaseSync } from 'node:sqlite'
 
@@ -225,7 +226,27 @@ input.on('line', (line) => {
     if (snapshot.confirmFirstMcp && !loaded.has(req.params.sessionId)) {
       const args = req.params.mcpServers?.[0]?.args ?? []
       // Stand in for the initial proxy. Later resumes intentionally leave their receipt empty.
-      if (args[1] === '--receipt') writeFileSync(join(process.env.PERSONA_AGY_RECEIPT_DIR, args[2]), `${process.pid}\n`)
+      const receiptIdx = args.indexOf('--receipt')
+      const livenessIdx = args.indexOf('--liveness')
+      if (receiptIdx >= 0 && args[receiptIdx + 1]) {
+        const rawReceipt = args[receiptIdx + 1]
+        const receiptPath = isAbsolute(rawReceipt) ? rawReceipt : join(process.env.PERSONA_AGY_RECEIPT_DIR, rawReceipt)
+        writeFileSync(receiptPath, `${process.pid}\n`)
+        const rawLiveness = livenessIdx >= 0 ? args[livenessIdx + 1] : ''
+        const defaultSock = Buffer.byteLength(`${receiptPath}.sock`) < 96
+          ? `${receiptPath}.sock`
+          : join(dirname(receiptPath), `s-${basename(receiptPath).replace(/^mcp-/, '').slice(0, 16)}.s`)
+        const sockPath = rawLiveness
+          ? (isAbsolute(rawLiveness) ? rawLiveness : join(process.env.PERSONA_AGY_RECEIPT_DIR, rawLiveness))
+          : defaultSock
+        const srv = createNetServer((socket) => {
+          socket.on('error', () => {})
+          socket.end('ready\n')
+        })
+        srv.on('error', () => {})
+        srv.listen(sockPath)
+        srv.unref()
+      }
     }
     loaded.add(req.params.sessionId)
     if (snapshot.resumeDefaults) {

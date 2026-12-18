@@ -1879,7 +1879,6 @@ export const WORKBENCH_REGIONS: readonly WorkbenchRegionDef[] = [
       },
       { id: "core/agents.row-seen", titleKey: "settings-ui-layout.item_agents_row_seen", descKey: "settings-ui-layout.item_agents_row_seen_desc", icon: "check", defaultVisibility: "more" },
       { id: "core/agents.row-attach", titleKey: "settings-ui-layout.item_agents_row_attach", descKey: "settings-ui-layout.item_agents_row_attach_desc", icon: "link", defaultVisibility: "more" },
-      { id: "core/agents.row-open-spatial", titleKey: "settings-ui-layout.item_agents_row_open_spatial", descKey: "settings-ui-layout.item_agents_row_open_spatial_desc", icon: "external", defaultVisibility: "more" },
       { id: "core/agents.row-open-split", titleKey: "settings-ui-layout.item_agents_row_open_split", descKey: "settings-ui-layout.item_agents_row_open_split_desc", icon: "grid", defaultVisibility: "more" },
       { id: "core/agents.row-pin", titleKey: "settings-ui-layout.item_agents_row_pin", descKey: "settings-ui-layout.item_agents_row_pin_desc", icon: "pin", defaultVisibility: "more" },
       { id: "core/agents.row-rename", titleKey: "settings-ui-layout.item_agents_row_rename", descKey: "settings-ui-layout.item_agents_row_rename_desc", icon: "pencil", defaultVisibility: "more" },

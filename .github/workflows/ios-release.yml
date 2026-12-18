@@ -227,13 +227,10 @@ jobs:
           printf '# Public identifiers/generic fixture words are not private; all other checks remain active.\n!chyroc\n!chen\n' > "$RUNNER_TEMP/persona-public-config/persona/private-words.txt"
           printf 'XDG_CONFIG_HOME=%s\n' "$RUNNER_TEMP/persona-public-config" >> "$GITHUB_ENV"
 
-      - name: Stage the exact source and its Meta-specific package-resolution input
-        env:
-          PERSONA_META_WEARABLES: ${{ vars.PERSONA_META_WEARABLES }}
+      - name: Stage the exact source and the checked-in package lockfile
         run: |
           set -euo pipefail
-          meta="${PERSONA_META_WEARABLES:-NO}"
-          python3 scripts/ci/apple_release_source.py --source "$GITHUB_WORKSPACE" --destination "$RUNNER_TEMP/apple-release-source" --meta "$meta"
+          python3 scripts/ci/apple_release_source.py --source "$GITHUB_WORKSPACE" --destination "$RUNNER_TEMP/apple-release-source"
           printf 'PERSONA_RELEASE_SOURCE=%s\n' "$RUNNER_TEMP/apple-release-source" >> "$GITHUB_ENV"
 
       - name: Resolve the TestFlight build number and stamp the marketing version

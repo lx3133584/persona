@@ -159,7 +159,7 @@ export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false,
     );
   };
   return (
-    <aside data-sidebar-rail onPointerEnter={(e) => e.pointerType !== "touch" && !document.documentElement.classList.contains("is-spatial") && onPeek?.(true)} onPointerLeave={() => onPeek?.(false)} className="flex h-full w-full flex-col items-center bg-canvas py-2.5">
+    <aside data-sidebar-rail onPointerEnter={(e) => e.pointerType !== "touch" && onPeek?.(true)} onPointerLeave={() => onPeek?.(false)} className="flex h-full w-full flex-col items-center bg-canvas py-2.5">
       {!hideCollapse && (
         <div data-rail-top-controls className="flex flex-col items-center">
           <CollapseButton collapsed chord={bindings["left-sidebar"]} />

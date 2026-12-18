@@ -41,9 +41,5 @@
     "wrangler": ""
   },
   "simulator": "",
-  "xcode": "",
-  "android": {
-    "application_id": "com.example.persona",
-    "google_oauth_scheme": ""
-  }
+  "xcode": ""
 }

@@ -4674,28 +4674,6 @@ what it takes, and a button (or a row) whose action has `upload: true` asks for 
   extension moves or copies what it keeps (a rename within its data directory is enough). An extension in the sandbox can
   read them, since they are in its own data directory.
 
-### Android floating capsule (#2124)
-
-`capsule_card` is a declarative content and action slot opened up by Android's native floating module. It only shows after the app turns it on in **Settings › Floating capsule** and gets the system overlay permission.
-An extension manifest adding this placement goes into the install permission summary and the upgrade confirmation, stating clearly that the content shows outside the app; the switch, window, dragging, keyboard and system permissions always belong to the client.
-Other clients ignore slots they do not support. Extensions cannot use this slot to run code on the phone, or to get screenshot or microphone permission.
-
-```json
-"contributes": {"ui": [
-  {"id": "home", "title": "Task details", "placement": "extension_page"},
-  {"id": "task", "title": "Task status", "placement": "capsule_card", "opens": "home"}
-]}
-```
-
-When the capsule expands to the main chat / session details, it queries `GET /api/v1/extensions/-/ui?placement=capsule_card` and requests `ui.render` per card; the unread and Inbox lists do not load extension cards. The extension receives
-`placement: "capsule_card"`, `size: "compact"`, `platform: "android"`. Card limits apply (at most 2 sections, 12 items, no field / search / filter / more);
-buttons, rows and segmented choices go through the usual `ui.action`. Buttons that need confirmation first show a confirmation row inside the capsule, and the action is sent only after confirming; errors and receipts also stay inside the card.
-`opens` and an action's `push` open the full extension page inside the app, and links are https only. `refresh_after` and `ui.invalidate` only refresh while the card is expanded and the window visible;
-on collapse, close, unpairing or switching identity, the composition is removed and requests are canceled; no extra WebSocket is added.
-
-When writing the manifest, set `engines.persona` to the first hub build number that supports this slot; older hubs explicitly reject unknown placements. A full manifest example is in
-`schema/extension/examples/Manifest.capsule-card.json`. The client entry point is `ExtensionCapsuleCards(api, onOpen)`.
-
 ### Inbox items (`inbox_item`, #1681)
 
 For items the extension's connector collects into the Inbox, the body of the detail page can be drawn by the extension from that item's data (for example, once the Inbox groups messages into events (#1680), the Lark extension draws an event's message chain from the item's meta). Sources without this slot keep the current details.
@@ -6441,8 +6419,8 @@ Views, components, actions, responses, placements and context all use schema-gen
   #1828: while the master switch is off, the switch is greyed out too, keeping the extension's saved value (`globalAuto` in `ExtensionSettingsPage.tsx`).
   #1681 adds `inbox_item` (`inbox/InboxExtensionBody.tsx`: Inbox detail body; list from `lib/extension-slots.ts` cache), see "UI slots" under "Settings" in `docs/web/web.md`.
   #13402 adds **Automatic runs** to the extension detail right after the Contributions list (`web/src/views/settings/IntegrationDetail.tsx`, covered by `Extensions.schedules.test.tsx`): one expanded row per `schedules[]` view of `GET /api/v1/extensions/{id}/-/` (generated `web/src/lib/extension-schedules-wire.ts`) showing the translated job title and the server's own words — `rule_text`, then the server-worded `next_text` (the `Next: … GMT±offset` phrase in the owning assistant's zone and the request language, shown verbatim; the client does no owner-time-zone derivation, so a cross-assistant `@<manager>` detail and any failed/missing timezone read cannot mislabel the zone) and `Last: <status_text>`; an older hub that sends `next_run` without `next_text` gets the UTC instant formatted in the device/browser zone with an explicit GMT offset label. `off` rows add the plain `Off` word and `held` rows the waiting sentence, and the client computes no state or words. The section is omitted when the details answer has no `schedules` field (an older hub or manager), and stopping a job stays the existing `schedules/<id>` contribution switch in the Contributions list above. The same issue adds the hub-wide **Extension alerts** section to Settings › Notifications on web (see `docs/web/web.md` "Notification settings").
-- Android (#13402) adds **Automatic runs** on an extension's page (`ExtensionsScreen.kt` `schedules`, `ExtensionScheduleText` in `ExtensionsState.kt`, decoded into `ExtensionDetail.schedules`) and **Extension alerts** at the end of Settings › Notifications (`DeviceSettingsPages.kt` `extensionAlertsItems`, `ExtensionAlertsState` in `DeviceSettingsState.kt`, scoped to the current assistant via `PinnedExtensionManagement.notificationCategories`). Automatic runs renders each `schedules[]` row from server fields (`rule_text`, `next_text` verbatim without client-side owner-zone derivation, `Off`/`Waiting until the extension can run`, and `Last: <status_text>`), with an older-hub `next_run` fallback labeled `GMT±h`, and hides the section when `schedules` is null or empty. Extension alerts lists `GET /api/v1/extensions/-/notification-categories` only when the hub announces `extension_notify_categories` and the list is non-empty, toggles each category optimistically through `notification_categories/<id>` with revert and a localized failure message, shows a localized reason on dimmed rows (read-only extension `can_disable=false` via `settings_extension_alerts_reason_read_only`, in-flight `Saving…`, or scoped credentials), and applies channels non-destructively via `ExtensionNotificationChannels.upsert` while deletion stays with the resident all-hub union coordinator. Point labels for `schedules` ("Automatic run") and `notification_categories` ("Alert") ship in en/zh-Hans/ja. Full Android detail: [android.md](../android/android.md) ("Notifications (no push service)").
-- Android (#1206) has the same features, entered through **Extensions** on the Settings home; code and screenshots in [android.md](../android/android.md) ("Extensions (Settings › Extensions)"). Extension-rendered UI (extension pages, launcher sections) and the marketplace (#1329) are covered by "Extension-rendered UI and the extension marketplace" in that section. Auto-upgrade, per-machine switches and detail-page uninstall (**Keep data** checked by default) are in "Auto-upgrade, per-machine switches and uninstall" (#3049).
+- Android (#13402) adds **Automatic runs** on an extension's page (`ExtensionsScreen.kt` `schedules`, `ExtensionScheduleText` in `ExtensionsState.kt`, decoded into `ExtensionDetail.schedules`) and **Extension alerts** at the end of Settings › Notifications (`DeviceSettingsPages.kt` `extensionAlertsItems`, `ExtensionAlertsState` in `DeviceSettingsState.kt`, scoped to the current assistant via `PinnedExtensionManagement.notificationCategories`). Automatic runs renders each `schedules[]` row from server fields (`rule_text`, `next_text` verbatim without client-side owner-zone derivation, `Off`/`Waiting until the extension can run`, and `Last: <status_text>`), with an older-hub `next_run` fallback labeled `GMT±h`, and hides the section when `schedules` is null or empty. Extension alerts lists `GET /api/v1/extensions/-/notification-categories` only when the hub announces `extension_notify_categories` and the list is non-empty, toggles each category optimistically through `notification_categories/<id>` with revert and a localized failure message, shows a localized reason on dimmed rows (read-only extension `can_disable=false` via `settings_extension_alerts_reason_read_only`, in-flight `Saving…`, or scoped credentials), and applies channels non-destructively via `ExtensionNotificationChannels.upsert` while deletion stays with the resident all-hub union coordinator. Point labels for `schedules` ("Automatic run") and `notification_categories` ("Alert") ship in en/zh-Hans/ja. Full Android detail: [android.md] ("Notifications (no push service)").
+- Android (#1206) has the same features, entered through **Extensions** on the Settings home; code and screenshots in [android.md] ("Extensions (Settings › Extensions)"). Extension-rendered UI (extension pages, launcher sections) and the marketplace (#1329) are covered by "Extension-rendered UI and the extension marketplace" in that section. Auto-upgrade, per-machine switches and detail-page uninstall (**Keep data** checked by default) are in "Auto-upgrade, per-machine switches and uninstall" (#3049).
 
 ## Admin UI: Extensions
 
@@ -7011,9 +6989,6 @@ Closing the WebSocket ends this conversation.
 
 ### App
 
-- Android: tap the **Persona** tab title, then **Voice chat** in its menu (only with a `running` voice extension) to open voice; **Voice** at top right
-  (a **Model configuration / Voice** menu once model configuration is wired into the host). Model comes from purpose `plugin.<id>`; old hubs use the extension's default.
-  Recording uses `VOICE_COMMUNICATION` plus system echo cancellation (so the model does not hear itself on speaker), see `docs/android/android.md`.
 - iOS: duplex voice chat in CarPlay (`docs/apple/carplay.md`), using the plugin's default model and voice.
 
 ### Source-idempotent to-dos and private owner confirmation

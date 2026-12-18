@@ -23,10 +23,9 @@ func (u *updater) selectedBeta() bool {
 }
 
 type releaseTarget struct {
-	channel  string
-	beta     bool
-	cacheDir string
-	source   updateSource
+	channel string
+	beta    bool
+	source  updateSource
 }
 
 // releaseSourceLocked chooses the feed for one release operation with u.mu held.
@@ -45,15 +44,11 @@ func (u *updater) releaseSourceLocked() (updateSource, error) {
 	return s, nil
 }
 
-// releaseTargetLocked snapshots the selected release channel, feed source, and
-// Android cache subdirectory atomically under u.mu.
+// releaseTargetLocked snapshots the selected release channel and feed source under u.mu.
 func (u *updater) releaseTargetLocked() (releaseTarget, error) {
 	t := releaseTarget{
 		channel: u.channelLocked(),
 		beta:    u.betaLocked(),
-	}
-	if t.beta {
-		t.cacheDir = "beta"
 	}
 	s, err := u.releaseSourceLocked()
 	if err != nil {

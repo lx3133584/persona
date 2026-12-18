@@ -323,8 +323,7 @@ never asked (`result=deadline took=0s sent=false`, the fallback running on an ex
   look for `\u0000`.
 - A fixture time near today, fed to code that reads the real clock, is a time bomb: an echo test pinned its send to
   01:00 UTC on the day it merged, and `echoWithin` (2 h of `time.Since`) dropped the echo from 03:00 UTC on every
-  commit. Build such times from `time.Now()`, or hand the code a fixed now when it takes one (`docs/lessons/android.md`
-  has the same pitfall).
+  commit. Build such times from `time.Now()`, or hand the code a fixed now when it takes one.
   Two more on 2026-12-09: a journey test seeded a to-do at 2026-12-05 07:00 UTC with a lifecycle expiring 96 hours
   later, and from 2026-12-09 07:00 UTC its next action read `expired` (#27100). A virtual clock is no shelter when the
   code under it also stamps with `time.Now()`: the urgent relay test pinned the wake clock to 2026-12-07 15:00 UTC,

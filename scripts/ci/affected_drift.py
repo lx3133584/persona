@@ -42,7 +42,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # frozen reader index needs only the standard library and tracked Git matches.
 
 # CI's platform lanes. scripts is "**" in CI, so it is left out of the lane comparison.
-LANES = ("server", "web", "android", "apple", "core", "runtimes", "desktop", "image")
+LANES = ("server", "web", "apple", "core", "runtimes", "desktop", "image")
 
 # The check-fast lines that cover a lane: a queued check that runs a fast part of the lane's work. A SKIP or INFO line
 # runs nothing, so it covers nothing.
@@ -80,8 +80,7 @@ def _comparison():
 # A named path difference; its human-readable reason is attached by compare.
 _NAMED = "check-fast names it instead (the apple SKIP line, or the INFO line of the CI lanes it does not run)"
 _READERS = "; the reader check holds check-fast to every one"
-_SAMPLE_CONSUMERS = ("apple/Persona/Views/Machines/MachinesView.swift",
-                     "android/feature/machines/src/main/kotlin/persona/feature/machines/MachineConcern.kt")
+_SAMPLE_CONSUMERS = ("apple/Persona/Views/Machines/MachinesView.swift",)
 _SAMPLE_REASON = ("internal/hub's wire samples name these client decoders as the samples' consumers without reading "
                   "them; check-fast runs internal/hub for them, CI's server lane does not watch them")
 
@@ -89,7 +88,6 @@ _SAMPLE_REASON = ("internal/hub's wire samples name these client decoders as the
 def ALLOWED_ROWS(lane_paths):
     return (
     # Lanes check-fast never runs: they need a toolchain or a build that takes minutes.
-    ("android", "ci", ("**",), "check-fast never runs Gradle; " + _NAMED),
     ("apple", "ci", ("**",), "check-fast never runs Xcode; " + _NAMED),
     ("core", "ci", ("**",), "check-fast never runs cargo; " + _NAMED),
     ("desktop", "ci", ("**",), "check-fast never installs Electron; " + _NAMED),
@@ -143,10 +141,6 @@ DEDICATED = {
     "scripts/test/test_external_service_refs.py": "external service refs",
     "scripts/test/test_sdk_bundle.py": "sdk bundle snapshot",
     "scripts/test/test_extension_schema.py": "extension schema conformance",
-    "scripts/app/test_android_i18n_check.py": "android i18n",
-    "scripts/app/test_android_token_baseline.py": "android i18n",
-    "scripts/app/test_android_motion_baseline.py": "android i18n",
-    "scripts/app/test_android_slot_order.py": "android i18n",
 }
 
 _GO_LITERAL = re.compile(r'"((?:[^"\\\n]|\\.)*)"|`([^`\n]*)`')
@@ -373,7 +367,7 @@ def _reader_regex(path):
 
 def _git_reader_lines(root):
     result = subprocess.run(["git", "grep", "-nE", r'spec/fixtures|"spec", *"fixtures"|schema/|"schema", *|'
-                            r'integrations/|"integrations"|server_test_env\.py|docs/|"(apple|android)/[^"]*"',
+                            r'integrations/|"integrations"|server_test_env\.py|docs/|"apple/[^"]*"',
                             "--", "server/*_test.go"], cwd=root, capture_output=True, text=True, timeout=120)
     if result.returncode not in (0, 1):
         raise RuntimeError("the --each Go reader index could not search the tracked tests: " + result.stderr[-500:])
@@ -402,7 +396,7 @@ def reader_plan(path_list, root=ROOT):
         for path, regex in regexes.items():
             if regex.search(text):
                 server[path].add(package)
-        for match in re.finditer(r'"(apple|android)/[^"]*"', text):
+        for match in re.finditer(r'"apple/[^"]*"', text):
             name = match.group()[1:-1]
             if name in server:
                 server[name].add(package)

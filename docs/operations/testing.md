@@ -48,7 +48,7 @@ python3 -I -B scripts/ci/changed_ratchets.py --ui-only --base origin/main --head
 ```
 
 The [incremental checks](../architecture/core-ui-governance.md#incremental-enforcement) cover shared shell and
-action slots, placement parity and hidden defaults across nine device scopes, legacy default exposure, top-level
+action slots, placement parity and hidden defaults across device scopes, legacy default exposure, top-level
 Settings categories and navigation ownership. Existing debt is not credit for another entry. Register new
 optional entries as `hidden` in each supported scope. Moving from `hidden` to `more` or `pinned`, or from `more` to
 `pinned`, fails even if client and server agree. Preserve protected defaults. For changes to existing entries, keep
@@ -66,21 +66,6 @@ Guard edits are named in the log, must preserve the guard files, and trigger par
 are syntax-checked, not executed. Exit 1 means a violation; exit 2 means verification was impossible. Resolve merge
 conflicts, restore missing tools or inputs, or fix invalid host syntax and retry. Neither result is approval.
 
-**Android release compile** (`.github/workflows/android-release-compile.yml`, #27133) runs the release APK's Kotlin
-compile on PRs that change Android. Before it, that compile first ran in the release workflow's signed build: #26488
-merged a break that `android-release.yml` hit about two hours later. A selection job reads the synthetic merge's diff
-against its first parent, as Git objects only. When `android/`, `scripts/ci/android.sh`, the `scripts/ci/common.sh` it
-sources or the workflow changed, the compile job runs `scripts/ci/android.sh --lane compile-release`:
-`:app:compileReleaseKotlin`, the Kotlin `:app:assembleRelease` compiles,
-with the CI lanes' placeholder application id. It installs no NDK or Rust targets and runs no native build, lint, tests or
-signing, and it only restores Gradle caches. `native/app-core` is not an input: the Rust core's Kotlin binding and its
-generated codecs live under `android/`. The workflow runs on every PR so that `Android release Kotlin compile` can be a
-required check (branch protection is an administrator's setting): GitHub counts a job its condition skipped as passed,
-whereas a path filter on the trigger would leave the check pending on other PRs. Only an explicit "no Android change"
-skips it; a selection that fails or finds no two-parent merge compiles. Reproduce it locally with the same command
-(JDK 21 and the SDK platform and build tools only); on Windows it runs in Git Bash from a `subst` drive
-(`docs/android/android.md`, "Windows host").
-
 Before merging a PR, run the relevant
 commands in `docs/operations/development-workflow.md` ("Build and verify") locally, inspect required screenshots and run `scripts/privacy_check.py`. The `CI required` check is
 not a PR gate. A scheduler explicitly dispatches full CI on the latest `main`; a failure is fixed separately. Local PR verification
@@ -91,7 +76,7 @@ failures and opens a bounded repair PR; the PR semantic-review/merge watcher doe
 `ci.yml` accepts only `workflow_dispatch`. Its `full` boolean defaults to **true**, so a plain dispatch runs every platform lane
 even on unchanged `main`; path filtering cannot silently turn a default run
 into a collection of skipped jobs. Set `full=false` to use `lanes`: `all`, `auto` (diff against `origin/main`), or comma-separated
-`server,web,android,apple,core,runtimes,scripts`. `base` overrides the comparison for `auto`. Unknown lane names fail.
+`server,web,apple,core,runtimes,scripts`. `base` overrides the comparison for `auto`. Unknown lane names fail.
 Inspect selection locally with `python3 scripts/ci/paths.py --all` or `python3 scripts/ci/paths.py --base origin/main`.
 
 ```sh
@@ -149,7 +134,7 @@ workflow uses metadata-only write permissions and runs only from the default bra
 pending/running work, while different selections stay independent. Reusable workflows retain their file-specific lane groups: deriving
 a caller and callee's group only from `github.workflow` would let a called workflow cancel its caller.
 
-Manual server and Android matrices allow at most **two** simultaneous shards each; the full scripts matrix allows **one**. All shards
+Manual server matrices allow at most **two** simultaneous shards each; the full scripts matrix allows **one**. All shards
 still execute with `fail-fast: false`; these caps trade wall-clock latency for available runner slots. Hosted queue time is outside
 repository control and must be reported separately from test execution. Do not change repository settings/rulesets or procure paid or
 self-hosted capacity as part of these controls.
@@ -190,37 +175,20 @@ commands below all pass `-count=1`, so no Go test result comes from Go's test ca
 compilation. The test cache reuses a result while the test binary, its flags and the environment variables and files
 the test process itself consulted are unchanged, and it checks those files only inside the module root, `server/`
 (`go help test`). Server tests read inputs outside it (`spec/fixtures/` alone in 19 packages; `schema/`, `sdk/go/`,
-`docs/`, `apple/` and `android/` sources), which are exactly the paths check-fast routes to the packages that read
+`docs/`, `apple/` sources), which are exactly the paths check-fast routes to the packages that read
 them, and guards such as `internal/archguard` read the module through a child `go list`, whose reads are never
 recorded. A cached run then repeats an old `ok` for a change that breaks the test, while a hit saves only seconds per
 package, and only on packages the change did not reach
 (`docs/lessons/testing.md`, "Go's test cache can repeat a pass the change broke").
 A plain `go test` while editing is fine; a result reported as verification comes from `-count=1`.
 
-Android runs two independently isolated lanes, both at once: `lint-build-test-0` (checker tests, all-module lint, the debug APK and
-the first of two disjoint sorted feature-test shards) and `test-1` (core tests, the second feature shard, and platform/app tests).
-The parts are balanced by measured task time, and each lane runs its parts in one Gradle invocation, so the upstream compilation they
-share runs once per lane rather than once per part (#3056). Module declarations are dynamically partitioned; unknown module prefixes
-use a fallback part, while unsupported declarations fail rather than skip coverage. Every module's complete test selector retains all
-variants. Gradle workers remain bounded; build and public Robolectric dependency caches do not contain private config. Per-lane Gradle
-profiles and test/lint reports are uploaded for diagnosis. An independent exact-source result job then verifies run-bound receipts from
-both lanes and publishes one aggregate artifact even when a lane fails or disappears; missing receipts are recorded as unavailable rather
-than as passes or ordinary test failures, and release signing consumes only a verified aggregate. Local entry points without lane
-options still run complete verification.
-The Robolectric-heavy feature modules (`:feature:chat`, `:feature:agents`, `:feature:inbox`, `:feature:settings`) run unit tests
-with a `1536m` heap, `forkEvery = 40`, and `-XX:+ExitOnOutOfMemoryError` so accumulated Robolectric resource/theme tables and
-Compose state are periodically reclaimed instead of stalling in Full GC. A two-worker lane runs at most two test JVMs at once
-(3 GB combined test-heap cap); the 4 GB Gradle daemon and non-heap allocations are separate.
-
-| Platform / reusable workflow | Local entry | Checks | Hosted runner | Planning duration (warm / cold) |
 | --- | --- | --- | --- | --- |
 | Server / `.github/workflows/server-test.yml` | `scripts/ci/server.sh` | gofmt, vet, complete Go tests against disposable Postgres 18, build, Windows cross-build/vet, the programs and tunnel tests with `server/build-tags.txt`, extension schema/examples/SDK bundle, Go SDK tests; hub route/architecture, prompts and hub i18n guards are Go tests; CI's routine dispatch runs the build shard and the core-only install from packages only, without the test shards (`ci.yml`'s `server_tests`, off by default; a direct dispatch of `server-test.yml` runs everything) | ubuntu-latest | 8–15 / 15–30 min |
 | Web / `.github/workflows/web-test.yml` | `scripts/ci/web.sh` | npm ci, scoped ESLint, TypeScript, complete Vitest in two disjoint native file shards, production build and privacy; the core-only build and suite use the same two shards | ubuntu-latest, two lanes | 2–4 / 4–7 min |
-| Android / `.github/workflows/android-test.yml` | `scripts/ci/android.sh` | i18n/token/motion/Compose-budget/nested-exception checker tests, translations/literals, token, motion and Compose budget ratchets, nested exception name rules, all-module lint and unit-test variants, debug APK | ubuntu-latest, two lanes | 8–15 / 15–30 min (branch runs with main's caches measured 15–18 min, #3056); each shard's job timeout is 90 minutes, while individual checks retain their own timeout and final verdict |
 | Apple / `.github/workflows/apple-test.yml` | `scripts/ci/apple.sh ios` and `scripts/ci/apple.sh macos` | PersonaKit/iOS/Watch/HTML and Mac build/unit tests, and in the iOS lane the isolation lint with its own tests (`scripts/test/isolation-lint.sh`; `docs/apple/performance.md`, "Isolation lint") and the no-CallKit check of the device and simulator apps (`scripts/release/check_no_callkit.py`; `docs/operations/release.md`, "No CallKit"); synthetic configuration, no distribution signing; real results remain visible | macos-26 runners, Xcode 26.0.1 (Swift 6.2) | queue and execution measured separately |
 | iOS 18.6 compatibility / `.github/workflows/apple-test.yml` | `scripts/ci/apple.sh ios18` | offline `PersonaTests` at the deployment floor, with iPhone 16 Pro and iPad layout coverage, separate HTML batches and a test-host restart check | macos-15 (arm64), Xcode 26.3 | one runner for up to 150 minutes per manual dispatch, about 8.86 GB to download a missing runtime |
 | Scripts/docs / `.github/workflows/scripts-tests.yml` | `scripts/ci/scripts.sh` | every Python script test, doc/code paths and index, layout/shell/Python compatibility, privacy-rule regression, catalog/translation/token checks, actionlint, issue-link logic, website worker | ubuntu-latest | 2–4 / 4–7 min |
-| Rust core / `.github/workflows/core-test.yml` | `scripts/ci/core.sh` | rustfmt, clippy, the shared core's unit tests and the fixtures it implements (directly and through its runtime), generated codecs up to date, the HarmonyOS NAPI binding linted for `aarch64-unknown-linux-ohos` with its `ohos` feature (the Rust target only, no SDK and nothing linked) and its notices, the HarmonyOS host and domain suites, including the generated ArkTS codec against the real runtime (`scripts/ci/harmony-host.sh`, Node.js from the workflow), release library, an independently compiled C11 client and dynamic-export check on Linux (not Swift/Apple ABI); the Android lane also builds it for `:core:rustcore`'s binding tests | ubuntu-latest | measured on the first runs |
+| Rust core / `.github/workflows/core-test.yml` | `scripts/ci/core.sh` | rustfmt, clippy, the shared core's unit tests and the fixtures it implements (directly and through its runtime), generated Swift codecs, release library and C ABI checks | ubuntu-latest | measured on the first runs |
 | Runtimes / `.github/workflows/runtimes-test.yml` | `scripts/ci/runtimes.sh` | TypeScript SDK typecheck/test/portability, every runtime integration's npm tests | ubuntu-latest | 2–4 / 4–7 min |
 | Container and Release / `.github/workflows/release.yml` | `scripts/ci/hub-image.sh` | amd64 build; isolated Compose Postgres, HTTP/TLS health, pairing, web, admin isolation, file ownership/0600; publication remains amd64+arm64, then a version-tag run creates the GitHub Release | ubuntu-latest | 8–15 / 15–30 min |
 
@@ -246,7 +214,7 @@ With `full=false` and `lanes=auto`, Apple is selected by Apple/shared schema/spe
 not by a plain docs/web/server edit. The default `full=true` always includes it. Go/npm/Gradle/SPM download/build caches are used;
 caches on dispatched branches are read-only except for the cache-writing paths explicitly restricted to `main`, and no credentials
 are stored. Server Go and Robolectric caches restore with `actions/cache/restore` and save only on a `workflow_dispatch` of `main`
-(`scripts/ci/test_shards.py`, `scripts/ci/test_android_shards.py`), so branch runs cannot push main's entries out of the
+(`scripts/ci/test_shards.py`), so branch runs cannot push main's entries out of the
 repository's 10 GB cache. The initial SPM/runtime download makes a cold Apple run materially slower. Cache and parallelization work remains
 tracked in #1214; cache-based test substitution is not allowed.
 
@@ -282,14 +250,12 @@ the job. Failure artifacts include the batch logs and xcresults.
 Local prerequisites: Go from `server/go.mod`, Node from `web/.nvmrc`, Python 3.9+ (CI uses 3.11), Docker/Compose for server/image,
 `pip install -r scripts/ci/requirements.txt` and `go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12` for scripts (on Windows
 `tzdata` there gives the mock hub its IANA time zones; install it into the Python the mock suites start as `python3 -I`, not with `--user`), Bun 1.4.2 for
-TypeScript SDK. Android needs JDK 21 and SDK `platforms;android-37.0` / `build-tools;37.0.0` plus GNU timeout.
+TypeScript SDK.
 Both Apple lanes need XcodeGen and rsync. The regular lane needs macOS 26 and Xcode 26.0.1. For the iOS 18.6 lane use
 Xcode 26.3 on macOS 15, or set `DEVELOPER_DIR` to a newer local Xcode with the same 18.6 simulator image.
 Local scripts fail on missing required tools rather than claim success. They do not deploy or publish.
 Python suites write a fake tool with `scripts/test/fake_exe.py`'s `write()`, not as a `#!` file and a chmod: on Windows it makes a program that Python and Git Bash both start (a launcher built once with the .NET Framework's `csc.exe`, part of Windows), elsewhere the same script as before (#32687).
 Go tests write one with `fakeexe.Write` (`server/internal/testkit/fakeexe`): on Windows a program that Go, PowerShell and Git Bash start (a Go launcher built once with the go tool, running the script in Git Bash's `sh`), so no test hands PowerShell an extensionless script, which opens Windows' "Choose an app" dialog (#32726); elsewhere the script itself.
-Android also needs NDK `29.0.14206865` and the pinned Rust `aarch64-linux-android` / `x86_64-linux-android` targets to package
-`:core:rustcore-android` (its setup, ABI/size report and owned-device fixture replay: `android/core/rustcore-android/README.md`).
 The retired native-Mac offline-test entitlement preparation was removed with that target. iOS keeps its shipping entitlements and local ad-hoc test signing; no legacy profile-stripping helper is run.
 On Apple failure, collect the simulator UDID log, boot command/status log, installed runtime metadata, `xcrun simctl list --json`, available
 disk space, and any xcresult bundles before deleting the owned simulator. The workflow uploads the allowlisted diagnostics as
@@ -346,7 +312,7 @@ The offline web tests still run completely. Apple explicitly excludes five fixtu
 `VideoFileResourceTests/realHTTPReadsMiddleTailAndRejectsChangedRevision`, `AssistantHTMLSecurityTests/aRealInfiniteLoopCanBeDiscardedWithoutBlockingANewCard`).
 Apple result parsing rejects any unexpected skip and
 requires the four design-system suites. PersonaSSH's native package integration tests run before the app builds, using a temporary
-loopback SSH server and mock hub; their failure fails the lane. UI suites, visionOS and Persona Link remain outside this lane.
+loopback SSH server and mock hub; their failure fails the lane. UI suites and Persona Link remain outside this lane.
 Full simulator screenshots, device/instrumentation/UI suites, real Agent/phone integrations, release entitlements,
 production signing and publication need devices, explicit lab inputs or secrets; retain the manual checks below.
 The stock iOS unit-test simulator is granted Reminders access for the synthetic CI app, and `TEST_RUNNER_PERSONA_EVENTKIT_ROUNDTRIP=1`
@@ -457,12 +423,6 @@ repair worker may not edit baselines (`docs/operations/main-verification.md`), s
 | Apple design rules | per Swift file: `SecureField(` outside `SecretEntry.swift`, `AppStyle.current` outside `apple/Shared/Design` and `apple/Persona/DesignSystem`, `.launchPersona(` in the UI tests; the same file holds the zero-count rules (no direct glass, no branch on `AppStyle`, every UI-test launch pins a style) | `scripts/test/apple_design_rules_baseline.json` | `scripts/test/test_apple_design_rules.py` (scripts lane) | `--update` |
 | Assistant root package | source files, test files, the fields declared in `Service`, and source and test lines of the root package `server/internal/assistant` (hard; the lines since the platform base and the knowledge component landed, #22547), and its `Service` methods (printed only), counted from the source; the files and fields open PRs were adding the day it landed have a row each in `assistant_root_pending.txt` beside the baseline (`docs/server/architecture.md` "The assistant root package") | `server/internal/archguard/testdata/assistant_root.txt` | `TestAssistantRootOnlyShrinks` (server lane; check-fast, with its merge base; `scripts/hooks/merge-pr.sh` on the merge result through `scripts/ci/merge_assistant_root.py`, with the base's copy, `TestAssistantRootMerge`) | `ASSISTANT_ROOT_UPDATE=1`; `scripts/test/assistant_root_pending.py fold --write`, on a checkout of `main`, takes a landed row into the baseline and drops a closed one |
 | Assistant component `Host` width | methods each `type Host interface` under `server/internal/assistant` declares itself, and `platform.Base` and every exported interface the `platform` package declares; the interfaces a `Host` embeds are named beside its number, not folded in, and one no line caps fails; a component no line knows takes at most 30, `knowledge`'s width (`docs/server/architecture.md` "The assistant root package") | `server/internal/archguard/testdata/assistant_host_width.txt` | `TestAssistantHostWidthOnlyShrinks` (server lane; check-fast, with its merge base) | `ASSISTANT_HOST_WIDTH_UPDATE=1`, which also drops the line of an interface that is gone |
-| Android text | hard-coded Chinese / Japanese and English UI text per Kotlin file | each module's `i18n-baseline.json` and `i18n-english-baseline.json` | `scripts/app/android_i18n_check.py` (Android lane, check-fast) | `--update` |
-| Android tokens | hard-coded values and Material 3 components per file | `android/core/designsystem/tools/token-baseline.json` | `scripts/app/android_token_baseline.py` (Android lane, check-fast) | `--update-baseline` |
-| Android motion | literal animation specs per file | `android/core/designsystem/tools/motion-baseline.json` | `scripts/app/android_motion_baseline.py` (Android lane, check-fast) | `--update-baseline` |
-| Android slot order | design-system components that end after their slot | `android/core/designsystem/tools/slot-order-baseline.json` | `scripts/app/android_slot_order.py` (Android lane, check-fast) | `--update-baseline` |
-| Android Compose budget | per `@Composable` function, its code lines, `remember*` calls and effects over the caps (400, 30, 12); a count the baseline does not list is held to its cap | `scripts/app/android_compose_budget_baseline.json` | `scripts/app/android_compose_budget.py` (Android lane, scripts lane, check-fast) | `--update-baseline` |
-| Android nested exception names | nested Throwables whose outer class no `-keepnames` / `-keep` rule names, so R8 drops their simple name (`docs/android/android.md`, "Release shrinking") | `scripts/app/android_nested_throwables_baseline.json` | `scripts/app/android_nested_throwables.py` (Android lane, scripts lane, check-fast) | `--update-baseline` |
 
 - **Only a rise fails.** A count at or under its baseline passes; under it, the check says so and how to lower the baseline.
   A change that takes sleeps, font sizes or hard-coded text out need not touch the baseline at all, which keeps baseline files out
@@ -491,8 +451,8 @@ repair worker may not edit baselines (`docs/operations/main-verification.md`), s
   (`docs/operations/main-verification.md`), so right after a merge it usually names the parent and would hold the merged files to
   the parent's counts, a limit `merge-pr.sh` does not apply. A hosted run on `main` gets `origin/main` of its own fresh clone, so
   its merge base is `HEAD`. The never-raise checks on the baseline files themselves keep their defaults (the clone's default
-  branch for the sleep ratchet, `origin/main` for the prompt-language and prompt-English ratchets). The other ratchets inside `go test`, vitest and the
-  Android scripts know no base and check only the baseline, as does `changed_ratchets.py` at merge time but for the
+  branch for the sleep ratchet, `origin/main` for the prompt-language and prompt-English ratchets). The other ratchets inside `go test` and vitest
+  know no base and check only the baseline, as does `changed_ratchets.py` at merge time but for the
   records of packages a change moved .go files between (above).
 - **Merge time does not hold a file to its merge-base count.** `scripts/hooks/merge-pr.sh` (through `changed_ratchets.py`, which
   covers the sleep and web font ratchets) refuses a merge that raises a count above its baseline, but one that raises a count back
@@ -823,14 +783,13 @@ python3 scripts/heavy_slot.py run --kind xcode|gradle|go|web -- <command> [<argu
 python3 scripts/heavy_slot.py status    # every kind's slots and who holds them
 ```
 
-- **Who takes one**: `scripts/app/sim.sh` for its xcodebuild (`xcode`), `scripts/app/android.sh` for every Gradle build
-  (`gradle`), and `scripts/check-fast.sh` for each `go test` / `go build` / `go vet` (`go`) and vitest (`web`) step; its
+- **Who takes one**: `scripts/app/sim.sh` for its xcodebuild (`xcode`), and `scripts/check-fast.sh` for each `go test` / `go build` / `go vet` (`go`) and vitest (`web`) step; its
   gofmt step compiles nothing and takes none. check-fast takes the slot outside the step's timeout, so time in the queue
   is not a hung check; a wait past the slot timeout is a TIMEOUT that says the check never ran. While a step waits,
   check-fast prints the helper's waiting line on stderr at once, and its line when the slot comes free (`check-fast: go
   test ./...: waiting for a go slot (3 busy, up to 45m)`); the summary counts the wait apart from the check's own time
   (`PASS     server go test ./... (95s, plus 140s waiting for a go slot)`). With `PERSONA_HEAVY_SLOTS=0`, or without
-  `python3`, check-fast and `android.sh` run the command directly, without the helper.
+  `python3`, check-fast runs the command directly, without the helper.
 - **A slot** is an exclusive `fcntl.flock` on a lock file in a per-user cache directory
   (`~/Library/Caches/persona/slots` on macOS, else `$XDG_CACHE_HOME/persona/slots` or `~/.cache/persona/slots`;
   `PERSONA_HEAVY_SLOT_DIR` moves it). The helper holds the lock and runs the command as its child. The lock is not
@@ -908,8 +867,7 @@ example configs and services) and both watcher skills under `.claude/skills/`. T
   writes only when the code was linked again (`Persona.debug.dylib`), the Info.plist was written again or HEAD moved
   since its marker, and never fails a build (no git: Unknown). `PERSONA_BUILD_MACHINE` names the build machine for
   captures shown in public. A build with nothing changed writes no Info.plist
-  and signs nothing again, unless the opt-in Siri calls (`apple/siri-calls.yml`) or Meta glasses
-  (`apple/meta-wearables.yml`) include is on: their build phases rewrite the built Info.plist on every build, so the app
+  and signs nothing again, unless the opt-in Siri calls (`apple/siri-calls.yml`) include is on. Its build phases rewrite the built Info.plist on every build, so the app
   is signed again each time. Every Release build, and so every TestFlight build, is stamped as before; a Debug build that
   must name its commit (the README's captures, `scripts/assets/make_readme_assets.py`) passes the build setting
   `PERSONA_STAMP_COMMIT=YES`.
@@ -952,11 +910,11 @@ Runs only relevant second-scale checks based on git changes, with independent ch
 ./scripts/check-fast.sh --assistant-root-tests  # also run the assistant root package's tests for a component-only change
 ```
 
-After the plan, an `INFO` line names the CI lanes the change selects that check-fast runs no part of (for example `android`, `core`, `desktop`, or `apple` for a shared fixture), read from `python3 scripts/ci/paths.py --lanes-for`, the selection CI and the PR watcher use; run `bash scripts/ci/<lane>.sh` for one of them before pushing. See "What a change affects" below for how the three selections are kept in step.
+After the plan, an `INFO` line names the CI lanes the change selects that check-fast runs no part of (for example `core`, `desktop`, or `apple` for a shared fixture), read from `python3 scripts/ci/paths.py --lanes-for`, the selection CI and the PR watcher use; run `bash scripts/ci/<lane>.sh` for one of them before pushing. See "What a change affects" below for how the three selections are kept in step.
 
 Without `--base`, the base is the clone's default branch, read from local refs only (it works offline): `origin/HEAD` if it points at a commit, else `origin/main`, else `origin/master`. With none of them it stops with exit 2 and says how to fix it (`git fetch origin` then `git remote set-head origin --auto`, or `--base <ref>`).
 
-`--all` also runs all `scripts/**/test_*.py` like CI’s Scripts tests job (the same `find`; it skips only tests already covered by dedicated checks: `test_external_service_refs.py`, `test_sdk_bundle.py`, `test_extension_schema.py`, and the four `scripts/app/test_android_*` suites the Android check runs (`test_android_i18n_check.py`, `test_android_token_baseline.py`, `test_android_motion_baseline.py`, `test_android_slot_order.py`), see `script_test_add`; update this skip list when renaming or removing dedicated checks). They run sequentially in one check, each suite from its own directory with its own `CHECK_FAST_TIMEOUT_OTHER`. One failure does not stop the rest; the final summary lists failed and timed-out files. A `test_*.py` that never mentions `unittest` is a verification script, not a suite: like CI (`scripts/ci/python-tests.py`), check-fast prints `SKIP <path> (not a unittest suite)` for it instead of running it, in diff mode too (`python -m unittest` runs no tests there and exits 5, "NO TESTS RAN", from Python 3.12); `scripts/test/test_check_fast.py` compares the `--all` selection with CI's.
+`--all` also runs all `scripts/**/test_*.py` like CI’s Scripts tests job (the same `find`; it skips only tests already covered by dedicated checks: `test_external_service_refs.py`, `test_sdk_bundle.py`, `test_extension_schema.py`, see `script_test_add`; update this skip list when renaming or removing dedicated checks). They run sequentially in one check, each suite from its own directory with its own `CHECK_FAST_TIMEOUT_OTHER`. One failure does not stop the rest; the final summary lists failed and timed-out files. A `test_*.py` that never mentions `unittest` is a verification script, not a suite: like CI (`scripts/ci/python-tests.py`), check-fast prints `SKIP <path> (not a unittest suite)` for it instead of running it, in diff mode too (`python -m unittest` runs no tests there and exits 5, "NO TESTS RAN", from Python 3.12); `scripts/test/test_check_fast.py` compares the `--all` selection with CI's.
 
 Path mapping (a new mapping is a rule in check-fast's per-path table, `scripts/ci/check_fast_map.py`; `scripts/test/check-fast.sh` adds only what it finds at run time, such as the Go tests that read a changed fixture, and the frozen-migration and fixed-sleep checks, which also follow a rename):
 
@@ -977,22 +935,21 @@ Path mapping (a new mapping is a rule in check-fast's per-path table, `scripts/c
 | `server/internal/db/migrations/**`, `scripts/ci/migration_freeze.py` | `python3 scripts/ci/migration_freeze.py`: a migration already on the base cannot be edited, deleted or renamed (comment-only and whitespace-only edits pass; a new file may be added, named `YYYYMMDDHHMMSS_<name>.sql` by the UTC second it is written, from 2026-11-18 to a day ahead; a numbered file outside the frozen ones up to `0561` fails). A rename out of the directory counts. `--all` runs it when the script is present |
 | `server/**/*_test.go`, `sdk/go/**/*_test.go`, `scripts/ci/sleep_ratchet.py`, `scripts/ci/sleep_baseline.json` | `python3 scripts/ci/sleep_ratchet.py`: the number of `time.Sleep` calls in each Go test file may stay or fall, never rise (comments, string literals and a `// sleep-ok: <reason>` line do not count; a new file starts at zero). `--update` only lowers the baseline. A rename out of those trees counts; a file git sees as moved within them keeps its entry under its new path, so moving a package is no raise (#13431). `--all` runs it when the script is present |
 | `spec/fixtures/**`, `schema/<dir>/**` (each schema family: `extension`, `wire`, `configuration`), `integrations/**`, `docs/<file>`, `scripts/test/server_test_env.py` | In addition to other checks in this table, `go test ./internal/<package>/...` for server packages reading these files (repository inputs covered by `server-test.yml` filters). At runtime, `git grep` finds packages referencing the path in `server/**/*_test.go` (strings or `filepath.Join` components; `//` comment lines excluded), so new readers need no script changes; other `spec/` files remain unmapped |
-| `apple/**`, `android/**` | In addition to other checks in this table, `go test` on the server packages whose tests name the changed file whole, in quotes (`internal/proto` reads `"apple/Shared/Models.swift"` for its Swift contract checks; a longer string such as a wire sample's `"apple/Shared/Models.swift: Fold"` does not count). One search lists every client path the server tests name, and the changed paths are matched against it, so a change of thousands of client files costs the same (#11250). CI's server lane covers these client sources too (`SERVER_CLIENT_INPUTS` in `scripts/ci/paths.py`) |
+| `apple/**` | In addition to other checks in this table, `go test` on the server packages whose tests name the changed file whole, in quotes (`internal/proto` reads `"apple/Shared/Models.swift"` for its Swift contract checks; a longer string such as a wire sample's `"apple/Shared/Models.swift: Fold"` does not count). One search lists every client path the server tests name, and the changed paths are matched against it, so a change of thousands of client files costs the same (#11250). CI's server lane covers these client sources too (`SERVER_CLIENT_INPUTS` in `scripts/ci/paths.py`) |
 | `spec/**`, `schema/**` read by a runtime package | In addition to other checks in this table, the tests of each `integrations/<pkg>` and of `sdk/ts` whose files name the changed path or a directory it is in, outside a comment line (`integrations/runtime-sdk` reads `spec/fixtures/input-clip/cases.json`, `sdk/ts` reads `schema/extension/examples/`). Found at run time with `git grep`; CI's runtimes lane runs for all of `spec/` and `schema/` |
-| `android/**`, `scripts/app/*android*` (including the `test_android_*` self-tests) | `scripts/app/android_i18n_check.py`, the token, motion, slot order, Compose budget and nested exception name checks, and Android checker unittests (i18n, token and motion baselines; no Gradle build) |
 | `.github/**` | `scripts/test/pr_needs_issue_test.mjs` |
 | `.github/workflows/*.yml`, `scripts/ci/*.sh`, `scripts/ci/*.py`, `scripts/operations/*.py`, `scripts/operations/*watch*.json`, `scripts/operations/*watch*.service`, `.claude/skills/pr-review-merge-loop/**`, `.claude/skills/main-verify-fix-loop/**` (not `test_*` files) | Also `scripts/test/test_heavy_slot.py`: a CI lane or a watcher step that names a script taking a heavy slot must set `PERSONA_HEAVY_SLOTS=0` ("Heavy build slots" above). A new lane script once broke it with nothing local running it (#11026) |
 | `schema/**` | `scripts/test/test_extension_schema.py`, `scripts/test/test_sdk_bundle.py`, plus `go test ./...` in sdk/go (the same three checks as CI's Extension schema job) |
 | `schema/wire/**`, `spec/fixtures/**`, `scripts/gen/extension_schema.py`, `scripts/gen/wiregen/**`, `scripts/test/test_extension_schema.py` | Also `scripts/test/test_wire_schema.py`: every sample the shared fixtures keep for a wire schema holds to it at any depth, and the generated wire types are current (it imports the extension test's validator). CI's guards step always runs it |
 | `spec/fixtures/todo-detail/**`, `spec/fixtures/todo-layout/**`, `spec/fixtures/todo-view/README.md`, `spec/fixtures/agent-names/**`, `schema/wire/todo-view.schema.json`, `server/internal/assistant/todos.go`, `server/internal/assistant/todo_ask.go`, `scripts/test/test_wire_schema.py`, `scripts/test/test_extension_schema.py` | Also `scripts/test/test_todo_fixtures.py`: the to-do page and window fixtures hold to their READMEs' rules, the view schema, the todo-view line keys, the agent names and the fields the hub writes on a listed to-do (it imports the wire and extension schema tests) |
 | `scripts/test/test_external_service_refs.py`, `scripts/{gen,test}/sdk_bundle*` | The scripts' own tests |
-| `scripts/**` | Select second-scale privacy / PR / schema / refs / bundle / i18n checks by path; when uncertain run PR and schema. Also run changed `scripts/<subdirectory>/test_*.py`, and `test_<name>.py` for changed `<name>.py` / `<name>.sh` scripts (`-`→`_`; `.sh` also checks `test_<name>_sh.py`), from the test directory like CI (#3968). `scripts/hooks/**` also runs `scripts/test/test_privacy_check.py` and `scripts/test/test_check_deno_adapter_sh.py` (they run the hooks in their temp repositories; the latter also for `scripts/gen/deno_adapter.sh`); `scripts/privacy_check.py` also runs `scripts/release/test_check_bundle_privacy.py` (it imports `privacy_check`) and `scripts/test/test_merge_pr_sh.py`; `scripts/operations/pr_watch_merge.py`, `scripts/ci/changed_ratchets.py`, `scripts/ci/sleep_ratchet.py`, `scripts/ci/web_font_ratchet.py` and `scripts/ci/ratchet_base.py` also run `scripts/test/test_merge_pr_sh.py` (it copies the scripts into its temp repositories, where `merge-pr.sh` runs them, and checks the watcher's merge lock), and the two ratchets and `ratchet_base.py` also `scripts/ci/test_changed_ratchets.py` (it imports the ratchets, which import `ratchet_base.py`); `ratchet_base.py` also runs the sleep, web font, prompt-language and prompt-English ratchets' own suites, which load it through their ratchets or copy it, `scripts/ci/prompt_language_ratchet.py` runs `scripts/test/test_prompt_language_ratchet.py`, which loads it by path, and `scripts/ci/prompt_english_ratchet.py` runs `scripts/test/test_prompt_english_ratchet.py`, which copies it; `scripts/test/go_trimpath.sh` also runs `scripts/ci/test_ci.py` and `scripts/test/test_check_fast_inputs.py` (they run `scripts/ci/server.sh` and `scripts/test/check-fast.sh`, whose `GOFLAGS` it composes); `scripts/heavy_slot.py` also runs `scripts/test/test_check_fast_inputs.py` and `scripts/test/test_android_sh.py` (they run `check-fast.sh` and `android.sh` with it); `check-fast.sh` and `scripts/test/test_check_fast.py` also run `scripts/test/test_check_fast_guards.py`, `scripts/test/test_check_fast_inputs.py`, `scripts/test/test_check_fast_base.py`, `scripts/test/test_check_fast_reports.py` and `scripts/test/test_check_fast_callers.py` (check-fast's tests are six files, split so each stays well under the per-suite limit; the other five import `test_check_fast.py`'s fixtures), and `scripts/ci/check_fast_compare.py`, `scripts/test/go_test_partitioned.py` and `scripts/test/go_partitions.py` all three (they copy them into their temp repositories, where every Go group runs through the partitioned runner); `scripts/release/debug_switches.txt`, `scripts/release/debug_switches.py` and `scripts/release/release.sh` also run `scripts/release/test_debug_switches.py`, `scripts/release/test_release_debug_guard.py` and `scripts/test/test_apple_release_switch_names.py`; `scripts/ci/paths.py` also runs `scripts/ci/test_ci.py`, `scripts/test/test_check_fast_inputs.py` and `scripts/ci/test_affected_drift.py`, `scripts/test/check-fast.sh`, `scripts/ci/affected_drift.py` and `scripts/operations/pr_watch_verify.py` also `scripts/ci/test_affected_drift.py`, and each `scripts/operations/pr_watch_*.py` also `scripts/operations/test_pr_watch.py`. A changed `scripts/**/<name>.py` also runs every `scripts/**/test_*.py` that imports it (`import <name>` or `from <name> import` at the start of a line) from its own directory or from a directory it names, found at run time with `git grep`; a suite a dedicated check runs (refs, bundle, extension schema, four Android checker suites) schedules that check instead |
-| `spec/tokens/**`, `apple/Shared/Design/**`, `android/core/designsystem/src/main/kotlin/persona/core/designsystem/Tokens.kt` | `scripts/assets/test_gen_tokens.py`: the token sources against the iOS values and the committed Android `Tokens.kt` |
-| `spec/icons/**`, `apple/Shared/Design/Icons.swift`, `android/core/designsystem/src/main/kotlin/persona/core/designsystem/icons/**` | `scripts/assets/test_gen_icon_meanings.py`: the icon meanings against `Theme.Icon`, the Phosphor glyphs and `PersonaIcons.kt` |
+| `scripts/**` | Select second-scale privacy / PR / schema / refs / bundle / i18n checks by path; when uncertain run PR and schema. Also run changed `scripts/<subdirectory>/test_*.py`, and `test_<name>.py` for changed `<name>.py` / `<name>.sh` scripts (`-`→`_`; `.sh` also checks `test_<name>_sh.py`), from the test directory like CI (#3968). `scripts/hooks/**` also runs `scripts/test/test_privacy_check.py` and `scripts/test/test_check_deno_adapter_sh.py` (they run the hooks in their temp repositories; the latter also for `scripts/gen/deno_adapter.sh`); `scripts/privacy_check.py` also runs `scripts/release/test_check_bundle_privacy.py` (it imports `privacy_check`) and `scripts/test/test_merge_pr_sh.py`; `scripts/operations/pr_watch_merge.py`, `scripts/ci/changed_ratchets.py`, `scripts/ci/sleep_ratchet.py`, `scripts/ci/web_font_ratchet.py` and `scripts/ci/ratchet_base.py` also run `scripts/test/test_merge_pr_sh.py` (it copies the scripts into its temp repositories, where `merge-pr.sh` runs them, and checks the watcher's merge lock), and the two ratchets and `ratchet_base.py` also `scripts/ci/test_changed_ratchets.py` (it imports the ratchets, which import `ratchet_base.py`); `ratchet_base.py` also runs the sleep, web font, prompt-language and prompt-English ratchets' own suites, which load it through their ratchets or copy it, `scripts/ci/prompt_language_ratchet.py` runs `scripts/test/test_prompt_language_ratchet.py`, which loads it by path, and `scripts/ci/prompt_english_ratchet.py` runs `scripts/test/test_prompt_english_ratchet.py`, which copies it; `scripts/test/go_trimpath.sh` also runs `scripts/ci/test_ci.py` and `scripts/test/test_check_fast_inputs.py` (they run `scripts/ci/server.sh` and `scripts/test/check-fast.sh`, whose `GOFLAGS` it composes); `scripts/heavy_slot.py` also runs `scripts/test/test_check_fast_inputs.py` (it runs `check-fast.sh` with it); `check-fast.sh` and `scripts/test/test_check_fast.py` also run `scripts/test/test_check_fast_guards.py`, `scripts/test/test_check_fast_inputs.py`, `scripts/test/test_check_fast_base.py`, `scripts/test/test_check_fast_reports.py` and `scripts/test/test_check_fast_callers.py` (check-fast's tests are six files, split so each stays well under the per-suite limit; the other five import `test_check_fast.py`'s fixtures), and `scripts/ci/check_fast_compare.py`, `scripts/test/go_test_partitioned.py` and `scripts/test/go_partitions.py` all three (they copy them into their temp repositories, where every Go group runs through the partitioned runner); `scripts/release/debug_switches.txt`, `scripts/release/debug_switches.py` and `scripts/release/release.sh` also run `scripts/release/test_debug_switches.py`, `scripts/release/test_release_debug_guard.py` and `scripts/test/test_apple_release_switch_names.py`; `scripts/ci/paths.py` also runs `scripts/ci/test_ci.py`, `scripts/test/test_check_fast_inputs.py` and `scripts/ci/test_affected_drift.py`, `scripts/test/check-fast.sh`, `scripts/ci/affected_drift.py` and `scripts/operations/pr_watch_verify.py` also `scripts/ci/test_affected_drift.py`, and each `scripts/operations/pr_watch_*.py` also `scripts/operations/test_pr_watch.py`. A changed `scripts/**/<name>.py` also runs every `scripts/**/test_*.py` that imports it (`import <name>` or `from <name> import` at the start of a line) from its own directory or from a directory it names, found at run time with `git grep`; a suite a dedicated check runs (refs, bundle, extension schema) schedules that check instead |
+| `spec/tokens/**`, `apple/Shared/Design/**` | `scripts/assets/test_gen_tokens.py`: the token sources against the iOS values |
+| `spec/icons/**`, `apple/Shared/Design/Icons.swift` | `scripts/assets/test_gen_icon_meanings.py`: the icon meanings against `Theme.Icon` |
 | `docs/**`, any `*.md` | `scripts/test/test_doc_paths.py`, `scripts/test/test_doc_go_paths.py` (quoted paths and the `docs/README.md` documentation index; test_doc_paths.py also fails a table that a blank line splits), `scripts/test/test_doc_sections.py` (section names quoted after a doc path match a heading, a **bold** label, an `<a id>` or a list item's opening phrase of that doc; `scripts/test/doc_sections_known.txt` lists the ones left for now and only shrinks), `scripts/test/test_doc_wire.py` (protocol.md and extensions.md list every WebSocket type, feature flag, extension point and manifest field the code has) |
 | `server/internal/{proto,hub,extension}/**`, `schema/extension/manifest.schema.json` | Also `scripts/test/test_doc_wire.py`: these hold the code side of the lists it compares with the docs |
 | `AGENTS.md`, `CLAUDE.md` | Also `scripts/test/test_agents_md.py`: git records `AGENTS.md` as a symlink (mode 120000) whose target is exactly `CLAUDE.md`, and `CLAUDE.md` as a regular file; it reads the index, so a checkout without symlinks passes too |
-| `server/**`, `web/src/**`, `web/e2e/**`, `scripts/**`, `sdk/**`, `apple/**`, `android/**`, `integrations/**`, `spec/**`, `schema/**` | Also `scripts/test/test_doc_sections.py`: most of the section names it checks are in code comments there |
+| `server/**`, `web/src/**`, `web/e2e/**`, `scripts/**`, `sdk/**`, `apple/**`, `integrations/**`, `spec/**`, `schema/**` | Also `scripts/test/test_doc_sections.py`: most of the section names it checks are in code comments there |
 | `apple/**` | `scripts/test/test_apple_l10n.py` (complete String Catalogs and Swift Chinese literals included in catalogs) and `scripts/test/test_apple_no_callkit.py` (no CallKit import or link setting; also run for `scripts/persona_config.py`); iOS / macOS builds and tests need a Mac and are reported as skipped |
 | `apple/project.yml` and the includes its tests turn on (`apple/app-entitlements.yml`, `apple/watch-and-share.yml`, `apple/lean-dev-build.yml`, `apple/siri-calls.yml`), `scripts/app/sim.sh`, `scripts/app/ui-test.sh`, `scripts/app/perf-test.sh`, `scripts/app/share-from-apps.sh`, `scripts/app/lean-build-note.sh`, `scripts/app/island_peer.sh`, `scripts/diag/stream-scroll/run-ios.sh`, `scripts/release/release.sh`, `scripts/ci/apple.sh`, `native/iphone-bridge/build.sh` | Also `scripts/test/test_apple_dev_build.py`: the switch that leaves the watch app and the share extension out of a development build, that only `sim.sh` sets it and every other script that generates a project clears it, which slices of the Rust core each build takes, the line a lean build prints, and the Release-only commit stamp ("Development builds"; the project checks need xcodegen). Its searches of the whole tree also catch a new caller, which no row maps |
 | `native/app-core/scripts/build-apple.sh` | `scripts/test/test_app_core_apple_build.py`: the simulator-only build and the XCFramework cache shared between worktrees, with fake cargo and Xcode tools, and the Linux path with no Xcode tool on PATH ("Development builds") |
@@ -1025,7 +982,6 @@ Not covered:
 
 - iOS / macOS / watchOS builds, simulator screenshots and UI tests still run on Mac with `scripts/app/sim.sh`, `scripts/app/ui-test.sh`; PersonaKit uses `swift test`.
 - Full server tests against real Postgres still use `scripts/test/test-server.sh` (`internal/db`, etc. skip without `PERSONA_TEST_DATABASE_URL`; full `internal/node`, `internal/hub`, etc. assume a hub-machine environment. Fast-check timeouts aren't failures; test-server.sh is authoritative).
-- Android Gradle builds/screenshots use `scripts/app/android.sh`.
 
 **PersonaKit** (`apple/Packages/PersonaKit`, #2095): non-UI App logic moves into this package. Tests run with `swift test` on Mac: about 10 seconds cold,
 2 seconds after one file change (the same tests through `PersonaTests` took about 140 seconds cold, 45 after one file change, building the whole App and starting a simulator). Run `swift test` before merging package changes;
@@ -1089,7 +1045,7 @@ Three selections decide what a change affects: `scripts/ci/paths.py` picks CI's 
 `python3 scripts/ci/affected_drift.py` compares the three for each tracked file (`--table <file>` writes the per-path table; paths as arguments compare only those). It checks two things:
 
 - **Lanes.** A check-fast check counts for a lane when it runs a fast part of that lane's work: the web check for web, Go tests and builds for server, the integration and `sdk/ts` tests for runtimes. Every difference must be listed in its `ALLOWED` table with the reason: check-fast never runs Gradle, cargo, Electron, Xcode or the image build; CI runs the server and runtimes lanes for whole directories of client contract sources, fixtures, schemas and protocol docs where check-fast runs only the tests that read the changed file; check-fast's doc search also runs Go tests that only mention a doc; a lane's own runner and workflow. A CI lane check-fast runs no part of must also be named in its plan (the `INFO` line, or the apple `SKIP` line).
-- **Readers.** Where CI runs a whole lane and check-fast runs only what reads the changed file, the readers are worked out in Python from the tests themselves (`Readers`), not from check-fast's rules, and each must be in check-fast's plan: the Go packages whose `_test.go` files name a file of the server lane's inputs outside `server/` (or anywhere under `apple/` and `android/`) as a string, as `filepath.Join` elements or as a directory it is in; the `integrations/<pkg>` and `sdk/ts` packages that name a fixture or schema; the `scripts/**/test_*.py` suites that import a scripts module from their own directory or from one they name. CI must select the lane of each Go reader too. These have no `ALLOWED` rows, apart from the two client files `internal/hub`'s wire samples name as consumers.
+- **Readers.** Where CI runs a whole lane and check-fast runs only what reads the changed file, the readers are worked out in Python from the tests themselves (`Readers`), not from check-fast's rules, and each must be in check-fast's plan: the Go packages whose `_test.go` files name a file of the server lane's inputs outside `server/` (or anywhere under `apple/`) as a string, as `filepath.Join` elements or as a directory it is in; the `integrations/<pkg>` and `sdk/ts` packages that name a fixture or schema; the `scripts/**/test_*.py` suites that import a scripts module from their own directory or from one they name. CI must select the lane of each Go reader too. These have no `ALLOWED` rows, apart from the two client files `internal/hub`'s wire samples name as consumers.
 
 `scripts/ci/test_affected_drift.py` runs the comparison on a derived probe set (two files per CI lane pattern, the first file of each directory and of each one below it, every path check-fast names, every path that has a reader) and fails on an unlisted difference. It also takes the line each fix of #11026 added out of a real plan and checks that the comparison then fails: the Go tests reading client sources, a schema family's Go reader, a runtime package reading a fixture, a suite importing a watcher module, and the `INFO` line.
 
@@ -1318,57 +1274,6 @@ hub homes and logs for diagnosis; without it the driver removes them. Every run 
 A failed build or assertion, a missing proof, or a missing capture is never a pass.
 
 This is simulator UI evidence, not visionOS, physical-device, push, microphone, permission or performance verification.
-
-## Android real core-only and full hubs
-
-Run `python3 scripts/ci/android-core-only-hub.py --evidence /tmp/android-hub-editions.json` from the repository root with
-Go, Docker (`DOCKER` names another client), JDK 21 and the Android build toolchain. Lane 0 of `scripts/ci/android.sh`
-runs the same check without private configuration.
-
-The driver builds and starts two independent hubs in turn: one with `-tags persona_core_only`, then a default full build.
-Each has a temporary `HOME` and explicit `PERSONA_HOME`, a generated pairing token, a free loopback port and its own
-uniquely named disposable Postgres 18 container; the driver prints the home and confirmed loopback address before
-Android pairs, and removes only its own hub processes and container. It runs
-`persona.android.CoreOnlyHubLiveTest` in the default app build with `PERSONA_ANDROID_CORE_HUB_FIXTURE` naming the
-phase's 0600 fixture. Ordinary Android test runs skip this test when that variable is absent.
-
-The JVM test uses the production `HubPairingClient` to obtain a device credential (falling back to the pairing token is
-a failure), opens `OkHttpHubConnection`, consumes the real WebSocket hello, reads the manager roster, sessions, the
-Inbox and To-dos lists, and the current device through the production transports, and applies the live features to
-`Modules.carried`, `ModuleRegistry`
-and `HubModule`. On the core-only hub every carried module and Recording/Lark/Mail is off, so no module's `navEntries`
-runs and every debug page the carried modules expose falls through to the unavailable-page fallback; on the full hub
-the same modules and pages are on and registered. The
-sanitized evidence contains counts, ids and flags, never either credential. The script bounds each Gradle invocation
-(`--gradle-timeout`, default 900 seconds) and prints one `PASS`, `FAIL` or `TIMEOUT` verdict.
-
-This is hub/client integration evidence, not an emulator or device UI test. It does not claim Android screen rendering,
-crash freedom across UI flows, microphone or permission behavior, push, or other device-only paths.
-
-## Android Inbox Agent handoff to a named manager
-
-Run `python3 scripts/test/android-named-inbox-handoff.py --report /tmp/persona-handoff.json` from the repository root with Docker, Go and the Android build toolchain available. The fixture creates a loopback hub, two managers with separate PostgreSQL stores, and two controlled target machines. Seed data and credentials live in its temporary directory.
-
-The fixture runs `persona.core.data.NamedManagerInboxHandoffLiveTest` in `:core:data:testDebugUnitTest`. The Android repository reads the merged Inbox and hands the named manager's item to the target session. Each of two attempts uses a fresh Room outbox and reply journal so the same operation crosses HTTP twice. The session-message route names the manager's machine, and the Inbox record request names the manager. The test compares the complete returned handoff, including the original Agent chain entry. The report includes the request and response hashes for each observed route, delivery counts for both machines, and handoff and chain counts from both databases. Ordinary Android test runs skip this fixture unless `PERSONA_ANDROID_HANDOFF_FIXTURE` names its private configuration file.
-
-## Android Inbox Agent handoff to a running engine
-
-Run `python3 scripts/test/android-engine-inbox-handoff.py --model <installed-model> --report /tmp/engine-handoff.json`
-with Docker, Go, the Android SDK and JDK, Node 22+, Codex CLI and a local Ollama model that supports the Responses API
-on port 11434. Use `--codex <path>` to select a CLI that writes session items Persona can read. Codex CLI 0.169.1
-was verified with `gemma4:e4b`. The test creates a disposable Codex profile, thread, loopback hub, default manager and PostgreSQL store.
-
-Android sends one synthetic Inbox instruction through its real outbox. At the injected HTTP 409 the driver inspects
-the engine transcript and the Inbox database before allowing the composer to retry. It then checks the single completed
-engine turn, the returned reply in Android's session history and the handoff recorded under the original client ID.
-The report contains HTTP receipts, counts and SHA-256 digests. The separate named-manager test covers cross-manager routing.
-
-## Android screenshots
-
-`./scripts/app/android.sh shots -s emulator-<port> --out <directory>` installs a separate test package on a dedicated emulator and auto-pairs to anonymized `scripts/mock/mock_hub.py`,
-screenshotting the four tabs and main pages in light and dark (`docs/android/android.md` ("Batch screenshots with a mock hub"); code-only refactors use that section's before/after pixel comparison with `scripts/app/android_shots_diff.py`).
-UI changes also need all three styles (Glass / Morning / Board, `docs/android/android-design.md`); tablet/foldable screenshots in `docs/lessons/android.md`.
-Inspect gestures, keyboards, notifications and real networking on devices or emulators.
 
 ## Mock-data screenshots (README / promotional images)
 
@@ -2596,7 +2501,7 @@ Not private: loopback (`127.0.0.0/8`, `::1`, `localhost`, including protocol/por
 backtick paths/commands/config keys in `CLAUDE.local.md` (only ID/host/email/IP-like values count), and `site/` contact/site domain
 (`app_store.feedback_email`, `privacy_url`, already public for App Store/OAuth). Docs say hub machine/another Mac;
 example machine ids `server` / `laptop`. `release.sh` scans before packaging;
-precommit hooks: `git config core.hooksPath scripts/hooks` (`pre-commit` staged content, plus `scripts/assets/gen_tokens.py --check` and the token drift tests when `spec/tokens`, `apple/Shared/Design` or the generated Android tokens are staged; `commit-msg` commit message, `pre-push` changed files/messages against the first of `origin/HEAD`, `origin/main`, `origin/master` that shares history with the pushed commit, every file and message of an orphan branch; `pre-push` also checks the trusted Deno adapter, see "Trusted Deno adapter", and refuses a branch under `artifacts/` or `pr-assets/`, see `docs/operations/collaboration.md`, "Screenshots in PRs").
+precommit hooks: `git config core.hooksPath scripts/hooks` (`pre-commit` staged content, plus `scripts/assets/gen_tokens.py --check` and the token drift tests when `spec/tokens` or `apple/Shared/Design` are staged; `commit-msg` commit message, `pre-push` changed files/messages against the first of `origin/HEAD`, `origin/main`, `origin/master` that shares history with the pushed commit, every file and message of an orphan branch; `pre-push` also checks the trusted Deno adapter, see "Trusted Deno adapter", and refuses a branch under `artifacts/` or `pr-assets/`, see `docs/operations/collaboration.md`, "Screenshots in PRs").
 **Message lines** (#1107): `--message <file>` checks every line, Markdown headings included (a PR's title and body become the squash commit's message as they are).
 `commit-msg` passes `--commit-msg`, which checks only what `git commit` records: when git opened an editor it skips the comment lines (hints, branch, paths) and everything from the scissors line down (the `commit -v` diff);
 a `-m` / `-F` message keeps its `#` lines, so they are checked. It follows git's comment string and `commit.cleanup` (`commit_msg_lines`), but cannot see `--cleanup` or `-v` on the command line; `pre-push` still reads every recorded line.

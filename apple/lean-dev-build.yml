@@ -6,7 +6,7 @@
 # then finds no watch app, and Share › Persona is not offered.
 # A later include's `:REPLACE` key replaces what the includes before it merged, so this empties the dependencies
 # watch-and-share.yml added; project.yml's own dependencies merge after every include and stay. Keep it right after
-# watch-and-share.yml, before any include that adds a dependency of its own (siri-calls.yml, meta-wearables.yml).
+# watch-and-share.yml, before any include that adds a dependency of its own (siri-calls.yml).
 targets:
   Persona:
     dependencies:REPLACE: []

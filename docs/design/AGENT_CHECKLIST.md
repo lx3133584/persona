@@ -11,7 +11,7 @@ Read this before changing a UI, interaction, setting or default. The product pri
   Agent as **AI edit** or **Use as context**, carried in the message as XML tags.
 - **Never change how an existing screen looks directly**: a different visual style is a new **style** (`AppStyle`), a different color set a
   new **theme color** (`ThemeColor`); the default and every other option stay pixel-identical. Bug fixes and changes the user asked for
-  don't count. Android works the same way with its three styles (`docs/android/android-design.md`).
+  don't count. Android works the same way with its three styles.
 - **The UI uses only the design system**: font sizes, spacing, radii, sizes, animation, colors, icons and brand marks come from tokens;
   pages never hard-code numbers, system font sizes, SF Symbol names or hex colors. Missing something? Add a token first.
 - **Follow industry conventions and keep identity stable**: design around the user's mental model, not internal implementation;
@@ -90,5 +90,3 @@ The complete design-system contract is in `docs/design/DESIGN_SYSTEM.md`.
   after reducing them, delete `apple/PersonaTests/TokenBaseline.json` and rerun) and `StyleSpecTests` (contrast). Never add exemptions or raise a baseline.
 - **Logic layer**: load → show → edit → save pages use an `@Observable` `XxxModel` with dependencies from `Deps` and tests with `FakeHub`;
   pull pure computation out of busy pages first (`docs/apple/ios.md`, "Logic-layer choice").
-- **Android** has its own design system (`android/core/designsystem`, `docs/android/android-design.md`); `scripts/app/android_token_baseline.py`
-  keeps hard-coded values going down. Check UI changes with `scripts/app/android.sh shots` in all three styles, dark and light.

@@ -69,9 +69,9 @@ async function pressAndAnswer(result: { open_url?: string; toast?: string }) {
 
 describe("a native page's link to the phone's own settings", () => {
   it.each([
-    ["en", "Open this on your Android phone to change what Persona can do there"],
-    ["ja", "Persona がスマートフォンでできることを変えるには、Android のスマートフォンで開いてください"],
-    ["zh-Hans", "请在安卓手机上打开，管理 Persona 在手机上能做什么"],
+    ["en", "Open this on your phone to change what Persona can do there"],
+    ["ja", "Persona がスマートフォンでできることを変えるには、スマートフォンで開いてください"],
+    ["zh-Hans", "请在手机上打开，管理 Persona 在手机上能做什么"],
   ] as const)("says in %s where the page is, in place of the page's toast, and opens nothing", async (lang, note) => {
     await initI18n(lang);
     await pressAndAnswer({ open_url: "persona://settings/connectors/phone", toast: "Opening phone settings" });

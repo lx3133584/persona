@@ -7792,7 +7792,7 @@ struct Composer: View, Equatable {
     @State private var picks: [PhotosPickerItem] = []
     @State private var showPhotos = false
     @State private var showCamera = false
-    @State private var moduleSheet: ModuleComposerAction? // a module's composer action whose sheet is up (Glasses Photo)
+    @State private var moduleSheet: ModuleComposerAction? // a module's composer action whose sheet is up
     @State private var showScan = false // Scan Document (#3720), only where the device can scan
     #if os(iOS)
     /// Add as Context › (#3721): the kind whose picker is open.
@@ -7878,7 +7878,7 @@ struct Composer: View, Equatable {
         }
     }
 
-    /// The active modules' composer actions (Glasses Photo) in the + menus that list their rows themselves, after Take
+    /// The active modules' composer actions in the + menus that list their rows themselves, after Take
     /// Photo; each opens its sheet (`ComposerCaptureSheets`). `Modules.registry` is built once at launch: a plain read.
     @ViewBuilder private var moduleMenuItems: some View {
         ForEach(Modules.registry.composerActions) { action in

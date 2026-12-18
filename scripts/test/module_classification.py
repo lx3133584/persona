@@ -6,15 +6,13 @@ Used by test_module_classification.py (every unit classified, no stale line) and
 """
 from dataclasses import dataclass
 from functools import cached_property
-from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 import re
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[2]
 FILE = ROOT / "schema" / "module-classification.txt"
-KINDS = ("go", "apple", "gradle", "web", "harmony")
-HARMONY_ROOT = "harmony/entry/src/main/ets"
+KINDS = ("go", "apple", "web")
 CORE = "core"
 
 
@@ -35,7 +33,7 @@ class Rule:
 
     @cached_property
     def regex(self):
-        sep = ":" if self.kind == "gradle" else "/"
+        sep = "/"
         body = self.pattern[:-4] if self.recursive else self.pattern
         parts = [f"([^{sep}]+)" if seg == "*" else re.escape(seg) for seg in body.split(sep)]
         return re.compile(re.escape(sep).join(parts) + (r"(?:/.*)?" if self.recursive else "") + r"\Z")
@@ -81,8 +79,6 @@ def parse(text):
             raise FormatError(f"line {n}: a wildcard unit takes its module from the wildcard; write `*` as the class: {raw!r}")
         if rule.recursive and rule.target == CORE:
             raise FormatError(f"line {n}: core is never inherited; list each core unit on its own line: {raw!r}")
-        if rule.recursive and rule.kind == "gradle":
-            raise FormatError(f"line {n}: Gradle projects take no `/...`: {raw!r}")
         rules.append(rule)
     for rule in rules:
         if rule.target not in (CORE, "*") and rule.target not in modules:
@@ -91,20 +87,12 @@ def parse(text):
 
 
 def tracked_files(root=ROOT):
-    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "server", "sdk/go", "apple", "web/src", HARMONY_ROOT],
+    out = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--", "server", "sdk/go", "apple", "web/src"],
                          check=True, capture_output=True).stdout.decode()
     return [p for p in out.split("\0") if p]
 
 
-def gradle_projects(settings_text):
-    """Use the same literal include inventory as the Android CI shards."""
-    spec = spec_from_file_location("android_shards", ROOT / "scripts/ci/android-shards.py")
-    shards = module_from_spec(spec)
-    spec.loader.exec_module(shards)
-    return shards.modules(settings_text)
-
-
-def inventory(files, settings_text):
+def inventory(files):
     """kind -> the units to classify; and the set of every tracked directory (a deeper line may name one)."""
     dirs = set()
     for f in files:
@@ -116,14 +104,13 @@ def inventory(files, settings_text):
     apple = {d for d in dirs if re.fullmatch(r"apple/[^/]+", d) and d not in ("apple/Persona", "apple/Packages")}
     apple |= {d for d in dirs if re.fullmatch(r"apple/(Modules|Persona|Packages)/[^/]+", d)}
     web = {d for d in dirs if d.startswith("web/src/")}
-    harmony = {d for d in dirs if d.startswith(HARMONY_ROOT + "/")}
-    return {"go": go, "apple": apple, "gradle": set(gradle_projects(settings_text)), "web": web, "harmony": harmony}, dirs
+    return {"go": go, "apple": apple, "web": web}, dirs
 
 
 def load(root=ROOT):
     """(module ids, rules, units by kind, tracked directories) of the repository at root."""
     modules, rules = parse((root / "schema" / "module-classification.txt").read_text(encoding="utf-8"))
-    units, dirs = inventory(tracked_files(root), (root / "android" / "settings.gradle.kts").read_text(encoding="utf-8"))
+    units, dirs = inventory(tracked_files(root))
     return modules, rules, units, dirs
 
 

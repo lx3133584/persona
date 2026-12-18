@@ -70,33 +70,23 @@ class AppleRenameTests(unittest.TestCase):
     def test_targets_use_canonical_product_modules(self):
         targets = blocks(TARGETS)
         expected = {
-            'Persona': 'Persona', 'PersonaWatch': 'Persona', 'PersonaVision': 'Persona',
-            'PersonaWidgets': 'PersonaWidgets', 'PersonaNotify': 'PersonaNotify', 'PersonaVisionNotify': 'PersonaNotify',
-            'PersonaShare': 'PersonaShare', 'PersonaVisionShare': 'PersonaShare',
-            'PersonaWatchWidgets': 'PersonaWatchWidgets', 'PersonaVisionWidgets': 'PersonaWidgets',
+            'Persona': 'Persona', 'PersonaWatch': 'Persona',
+            'PersonaWidgets': 'PersonaWidgets', 'PersonaNotify': 'PersonaNotify',
+            'PersonaShare': 'PersonaShare',
+            'PersonaWatchWidgets': 'PersonaWatchWidgets',
         }
-        self.assertEqual(set(targets), {*expected, 'PersonaTests', 'PersonaUITests', 'PersonaVisionUITests',
+        self.assertEqual(set(targets), {*expected, 'PersonaTests', 'PersonaUITests',
                                          *TEST_ONLY_TARGET_EXCEPTIONS})
         for target, module in expected.items():
             with self.subTest(target=target):
                 self.assertIn('PRODUCT_MODULE_NAME: ' + module + '\n', targets[target])
                 self.assertIn('PRODUCT_NAME: Persona', targets[target])
         self.assertIn('TEST_TARGET_NAME: Persona\n', targets['PersonaUITests'])
-        self.assertIn('TEST_TARGET_NAME: PersonaVision\n', targets['PersonaVisionUITests'])
-        self.assertIn('platform: visionOS\n', targets['PersonaVisionUITests'])
         self.assertIn('Persona.app/Persona"', targets['PersonaTests'])
-
-    def test_vision_target_uses_canonical_source_and_scheme(self):
-        target = blocks(TARGETS)['PersonaVision']
-        self.assertIn('platform: visionOS\n', target)
-        self.assertIn('- path: Vision\n', target)
-        self.assertIn('PRODUCT_NAME: Persona\n', target)
-        self.assertTrue((APPLE / 'Vision').is_dir())
-        self.assertIn('PersonaVision: all\n', blocks(SCHEMES)['PersonaVision'])
 
     def test_only_canonical_schemes_build_existing_targets(self):
         schemes = blocks(SCHEMES)
-        canonical = {'Persona', 'PersonaWatch', 'PersonaVision'}
+        canonical = {'Persona', 'PersonaWatch'}
         self.assertEqual(set(schemes), {*canonical, *TEST_ONLY_SCHEME_EXCEPTIONS})
         for name in canonical:
             self.assertIn(name + ': all\n', schemes[name])
@@ -150,7 +140,7 @@ class AppleRenameTests(unittest.TestCase):
         for key in ('PushKeychainGroup', 'PushRelay', 'AppGroup'):
             self.assertIn('Persona' + key + ':', PROJECT)
             self.assertNotIn(FORMER_NAME + key + ':', PROJECT)
-        for relative in ('Persona/Resources/Info.plist', 'Vision/Resources/Info.plist'):
+        for relative in ('Persona/Resources/Info.plist',):
             info = plistlib.loads((APPLE / relative).read_bytes())
             self.assertEqual(info['CFBundleURLTypes'][0]['CFBundleURLSchemes'], ['persona', FORMER_NAME.lower()])
 

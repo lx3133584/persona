@@ -21,8 +21,6 @@ PLATFORMS = (
     ("server", "Server"),
     ("web", "Web"),
     ("ios", "iOS"),
-    ("android", "Android"),
-    ("harmony", "Harmony"),
 )
 PLATFORM_KEYS = tuple(key for key, _ in PLATFORMS)
 
@@ -302,8 +300,8 @@ def render_markdown(data):
         "",
         "## Matrix",
         "",
-        "| Item | Priority | Kind | Server | Web | iOS | Android | Harmony |",
-        "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        "| Item | Priority | Kind | Server | Web | iOS |",
+        "| --- | --- | --- | --- | --- | --- |",
     ]
 
     for item in items:

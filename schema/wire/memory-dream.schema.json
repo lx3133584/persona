@@ -6,9 +6,7 @@
   "x-out": {
     "go": "server/internal/assistantwire/memory_dream_gen.go",
     "ts": "web/src/lib/memory-dream-wire.ts",
-    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/MemoryDreamWire.swift",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/MemoryDreamWire.kt",
-    "arkts": "harmony/entry/src/main/ets/models/MemoryDreamWire.ets"
+    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/MemoryDreamWire.swift"
   },
   "$defs": {
     "MemoryDreamOperationID": {

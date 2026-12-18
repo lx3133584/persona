@@ -1,4 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="designsystem_agent_stopped">This session has ended. Its conversation and terminal are still available. Resume it to send messages.</string>
-</resources>

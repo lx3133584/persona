@@ -1760,26 +1760,3 @@ select:not([multiple], [size], .appearance-none) {
   .dictation-recording-dot { animation: dictation-dot 1.8s ease-in-out infinite; }
 }
 @keyframes dictation-dot { 50% { opacity: .5; } }
-
-/* ── PICO OS 6 WebSpatial Cloud Crystal materials & Z-depth (progressive; inactive in 2D browsers) ───────── */
-:is(html.is-spatial, html[data-spatial="true"]),
-:is(html.is-spatial, html[data-spatial="true"]) body {
-  background: transparent;
-}
-:is(html.is-spatial, html[data-spatial="true"]) [data-app-shell] {
-  --xr-background-material: translucent;
-  background: transparent;
-}
-:is(html.is-spatial, html[data-spatial="true"]) :is([data-sidebar-root], [data-sidebar-rail]) {
-  --xr-background-material: thin;
-  --xr-back: 12;
-  background: transparent;
-}
-:is(html.is-spatial, html[data-spatial="true"]) [data-assistant-actionbar] {
-  --xr-background-material: thin;
-  --xr-back: 36;
-}
-:is(html.is-spatial, html[data-spatial="true"]) [data-side-panel] {
-  --xr-background-material: thin;
-  --xr-back: 18;
-}

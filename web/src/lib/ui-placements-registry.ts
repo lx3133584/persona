@@ -95,7 +95,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
   ],
   "agents.row-menu": [
     {
-      ...items("core/agents.row-menu", "core/agents.row-seen", "core/agents.row-attach", "core/agents.row-open-spatial",
+      ...items("core/agents.row-menu", "core/agents.row-seen", "core/agents.row-attach",
         "core/agents.row-open-split", "core/agents.row-pin", "core/agents.row-rename", "core/agents.row-mute",
         "core/agents.row-hand-off", "core/agents.row-link-todo", "core/agents.row-unlink-todo", "core/agents.row-move-direction",
         "core/agents.row-copy-folder", "core/agents.row-copy-resume", "core/agents.row-archive", "core/agents.row-close", "core/agents.row-delete"),
@@ -194,7 +194,7 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
   ],
   "conversation.header-actions": [
     // Fixed header controls are separate from the movable toolbar.
-    items("core/conversation.header-actions", "core/conversation.team", "core/conversation.screen", "core/conversation.open-spatial",
+    items("core/conversation.header-actions", "core/conversation.team", "core/conversation.screen",
       "core/conversation.terminal-switch", "core/conversation.takeover-button", "core/conversation.space-actions",
       "core/conversation.module-actions", "core/conversation.panel-open-page", "core/conversation.panel-beside",
       "core/conversation.panel-lead"),

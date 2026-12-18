@@ -37,8 +37,6 @@
     "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
     "@novnc/novnc": "1.7.0",
     "@tanstack/react-virtual": "^3.14.26",
-    "@webspatial/core-sdk": "2.0.0",
-    "@webspatial/react-sdk": "2.0.0",
     "@xterm/addon-clipboard": "0.2.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/addon-search": "0.16.0",
@@ -92,9 +90,15 @@
   },
   "overrides": {
     "katex": "$katex",
-    "eslint": { "minimatch": "11.0.1" },
-    "@eslint/config-array": { "minimatch": "11.0.1" },
-    "@typescript-eslint/typescript-estree": { "minimatch": "11.0.1" },
+    "eslint": {
+      "minimatch": "11.0.1"
+    },
+    "@eslint/config-array": {
+      "minimatch": "11.0.1"
+    },
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "11.0.1"
+    },
     "rollup": "4.67.5",
     "cross-spawn": "7.1.2"
   }

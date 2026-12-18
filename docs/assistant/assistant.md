@@ -744,7 +744,7 @@ With over ten Agents running, most mid-task questions concern internal choices t
 - **Audit and changing answers**: triage answers sent to Agents explain "The assistant answered for me under my rules (reason: …); I may change my answer later" (`prompts/agents/answer.md`); task chat activity says "Assistant answered: X, because Y". Don't record delegation as to-do decisions (those are the user's). To change: `POST /api/v1/interactions/{id}/reanswer {answers}` (hub forwards to manager; card-answer-only devices can't use it). The Agent has already acted, so send the new answer as a message (`prompts/agents/reanswer.md`, including original assistant answer), broadcast `interaction_reanswered`, and record the user answer in task history / decisions.
 - **Statistics**: each evaluation writes `session_work_events` (`delegate_answered` / `delegate_asked` / `delegate_failed`), shown with triage statistics.
 - **Manager restart while deciding** (#2587): `delegating` and the background decision live in the manager's memory, and a restored card comes back with neither (`restoreInteractions` does not know whether it rang). So `delegate` records `delegate_start` (the card id) in `session_work_events`, and `delegateNow` records `delegate_end` once it has decided: after the assistant's answer, and before the user is told on a hand-over, so a restart right after does not push twice. No migration. As the next manager starts, `resumeDelegations` takes the restored cards whose latest mark is `delegate_start` (within 24 hours) and that do not find a supervisor route again (`restoreRoute`, "Asks go to the supervisor first" in `docs/assistant/unified-entry.md`); a hook that claims its card before the hub's handshake gets the same, from `waitInteraction`. within `timeout_seconds` of that start the assistant decides again for the time left (the card is `delegating` in the hub's first full list); past it, or when delegation is now off or the question repeats, the card goes to the user through the usual push / bot / channel path (`escalate`), recording `delegate_failed` with reason `restart` when it was the time. Restored cards without an open start were told before the restart and are not told again. Only resumable hook cards (Claude Code) are restored this way; a Codex card a node lists again after a restart goes through `announce` again (`codexAnnounced` starts empty), so it is delegated anew.
-- **Client UI**: web has "Assistant is looking", the `delegate` context and "Change answer", plus the delegated answers in **Session info** (#544, `docs/web/web.md` "Pages"); iOS / Mac have the same (`docs/apple/ios.md`, "Information architecture"). Android has the same pending-card looking/context presentation (#544, `docs/android/android.md` "Session controls, session origin and capabilities") and already has Change Answer.
+- **Client UI**: web has "Assistant is looking", the `delegate` context and "Change answer", plus the delegated answers in **Session info** (#544, `docs/web/web.md` "Pages"); iOS / Mac have the same (`docs/apple/ios.md`, "Information architecture"). Android has the same pending-card looking/context presentation (#544) and already has Change Answer.
 
 ### Cards come only from structured asks (#22121)
 
@@ -1693,7 +1693,7 @@ attachment can be left behind, so those states first ask in the app's own dialog
 `+` menu no longer duplicates `/clear`; the command and the top-bar menu remain. After success an eight-second toast links
 the archived conversation. "New main chat…" stays for carrying a summary over.
 
-Android offers it in the main chat's title menu and as `/clear` in its `/` list (`docs/android/android.md`). iOS offers it
+Android offers it in the main chat's title menu and as `/clear` in its `/` list. iOS offers it
 in the avatar menu and the sidebar main-chat long press, and in the `/` list where that composer offers commands (#5100).
 Neither `+` sheet includes it. Without `assistant_main_clear` none of it shows. After it, the page stays an empty
 conversation (the same top bar and composer); the first message starts the new main chat, and the toast action opens the
@@ -2807,7 +2807,7 @@ supervisor" below, `setup_suggest_tier.go`); every rule of this section holds fo
   (`docs/protocol/protocol.md` ("Tasks and the chat feed")), with an **Open settings** button on the lines that have
   a page (`docs/web/web.md`). The model is also given the lines and copies them at the end of its answer when no
   Lark card goes out, as it does the briefing's other rows. The Android app draws the `setup` list on its briefing
-  card too, with **Open settings** on the lines whose mechanism has a page there (#5802, `docs/android/android.md`
+  card too, with **Open settings** on the lines whose mechanism has a page there (#5802
   "Rule suggestions, held decisions, recommended setup and purpose descriptions"), and so do the Apple apps (#5804,
   `docs/apple/ios.md` "Briefing card"), with a button on the lines whose mechanism has a page there (Session Triage,
   the background supervisor's model). An app that does not draw `setup` leaves its owner, without
@@ -3688,12 +3688,6 @@ DSH details (permission preset mapping, persistent `dsh web`): `docs/integration
   Not beside messages (full-width assistant replies would lose a column), nor notifications (requires Notification Service Extension + communication notification, separate work).
 - Since 2026-10-31 avatar / name can change (Settings › Appearance › Avatar, `docs/apple/persona.md`; avatar colors used only with "Match Avatar" theme). Visor is default, Circuit next and selectable. Both animate by top-bar state:
   idle blinks, thinking looks up with thought bubble, working Visor scans / Circuit signals flow along three traces, Needs you red breathing outer ring, offline gray.
-
-## Android entry points
-
-Android management lives in Settings › Assistant (`docs/android/android.md` ("Assistant settings")): Settings "Assistant › Persona", Persona title-menu "Assistant settings", top-right avatar, and drawer "Profile" all open it. Content: Run on (machine, working directory, machine switch; launcher / model in Model Configuration › Main chat, #1291), data location, knowing you (About Me, memory), timezone (phone default), accessible data; proactive work (scheduled tasks, follow-ups, run history) is separate, added here after integration.
-
-Unlike iOS, Android can switch the assistant machine. Warn "Memory and chat history stay on the old computer and won't follow", and send `"main":"-"` in the same `PUT /api/v1/assistant` to clear main chat. hub doesn't change `main` on machine changes; without clearing, the App combines old `main` with the new machine and seeks nonexistent history.
 
 ## Tests
 

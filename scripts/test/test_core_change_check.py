@@ -30,8 +30,8 @@ class RuleTests(unittest.TestCase):
                       [CORE.replace(".go", "_test.go")], ["server/internal/hub/testdata/a.json"],
                       ["web/src/views/chat/Chat.test.tsx"], [],
                       # the default panel (tier panel) is not Core
-                      ["web/src/views/shell/chat/ChatView.tsx", "web/src/App.tsx"], ["android/feature/agents/src/main/kotlin/A.kt"],
-                      ["android/app/src/main/kotlin/A.kt", "apple/Persona/Views/Chat/ChatView.swift"],
+                      ["web/src/views/shell/chat/ChatView.tsx", "web/src/App.tsx"],
+                      ["apple/Persona/Views/Chat/ChatView.swift"],
                       # web/src/lib files that serve one page, menu or popover (the review of #14928)
                       ["web/src/lib/model-panel.ts", "web/src/lib/session-panel.ts", "web/src/lib/node-palette.ts",
                        "web/src/lib/model-id-input.ts", "web/src/lib/machine-alerts.ts", "web/src/lib/machine-capabilities.ts",
@@ -87,7 +87,7 @@ class RuleTests(unittest.TestCase):
         self.assertIn("tier core", message)
         self.assertIn("web/src/lib/model-config.ts", message)
         self.assertNotIn("ChatView.tsx", message)
-        for headless in ("android/core/hub/src/main/kotlin/A.kt", "apple/Packages/PersonaWire/Sources/A.swift", "native/app-core/src/lib.rs"):
+        for headless in ("apple/Packages/PersonaWire/Sources/A.swift", "native/app-core/src/lib.rs"):
             self.assertTrue(self.ok([headless])[0], headless)
 
     def test_lists_the_first_twenty(self):

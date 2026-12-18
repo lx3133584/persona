@@ -12,19 +12,6 @@ import { lazyDialog } from "./LazyOverlay";
 import { lazyPage } from "../lib/lazy-page";
 import { onDemand } from "../lib/on-demand";
 
-/** Active WebSpatial session marker synced by SpatialBridge (or `?spatial=1` preview) with zero extra startup chunks. */
-export function isSpatialUi(): boolean {
-  return typeof document !== "undefined" && (
-    document.documentElement.dataset.spatial === "true" ||
-    document.documentElement.classList.contains("is-spatial")
-  );
-}
-
-/** Opens an Agent session in a dedicated spatial window while keeping `lib/spatial` and the WebSpatial SDK lazy. */
-export function openAgentSpatial(machineId: string, sessionId: string): Promise<Window | null> {
-  return import("../lib/spatial").then((m) => m.openAgentSpatialWindow(machineId, sessionId));
-}
-
 export type NoticeTone = "ok" | "error" | "info";
 export interface ArchiveCloseActions {
   onArchive?: (s: Session) => void | Promise<void>;

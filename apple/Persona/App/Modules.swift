@@ -110,7 +110,7 @@ enum Modules {
     /// The built-in modules, in the order their entries appear. A module is active only when it is listed here,
     /// enabled (`isEnabled`) and allowed by the hub (`HubModules`).
     static var builtIn: [any PersonaModule<PersonaHostApp>] {
-        var list: [any PersonaModule<PersonaHostApp>] = [GlassesModule()]
+        var list: [any PersonaModule<PersonaHostApp>] = []
         // A module in a directory of its own (apple/Modules/<Name>) is compiled in by apple/modules.yml, which sets its
         // condition; apple/modules-core-only.yml (PERSONA_CORE_ONLY=YES) leaves every one of them out.
         #if PERSONA_MODULE_SCREEN_SHARE
@@ -132,8 +132,7 @@ enum Modules {
     /// Reads are array reads, cheap in `body` (docs/apple/performance.md, P4 / P5).
     static var registry: ModuleRegistry<PersonaHostApp> { ModuleState.shared.registry }
 
-    /// The switch. A module is enabled when its build includes it: the build-time overlay or config that compiles its
-    /// SDK in (for glasses `apple/meta-wearables.yml`, `app.meta_wearables.enabled`). There is no everyday setting; the
+    /// The switch. A module is enabled when its build includes it: the build-time overlay selects its sources. The
     /// hub can still turn a module with a `feature` off (`HubModules`).
     /// DEBUG builds take `-showModules <ids>`: the comma-separated modules to turn on, all others off (`none` for
     /// none), so screenshots and tests can show a module on or off in any build; an entry of a module whose SDK is

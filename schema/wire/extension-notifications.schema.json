@@ -6,10 +6,9 @@
   "x-out": {
     "go": "server/internal/extwire/extension_notifications_gen.go",
     "ts": "web/src/lib/extension-notifications-wire.ts",
-    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/ExtensionNotificationsWire.swift",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/ExtensionNotificationsWire.kt"
+    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/ExtensionNotificationsWire.swift"
   },
-  "x-guard": ["arkts", "rust"],
+  "x-guard": ["rust"],
   "$defs": {
     "ExtensionAlertCategoryID": {
       "type": "string",

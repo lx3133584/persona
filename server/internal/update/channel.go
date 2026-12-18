@@ -12,7 +12,7 @@ import (
 )
 
 // A versioned prerelease owns immutable files. The beta-channel Release only
-// points clients at its latest.json/android.json; it is not a source tag.
+// points clients at its latest.json; it is not a source tag.
 const (
 	ChannelStable = "release"
 	ChannelBeta   = "beta"
@@ -75,15 +75,6 @@ func BetaReleaseBase(feed string, m *Manifest) string {
 		return ""
 	}
 	return releaseBase(feed, m.Version)
-}
-
-// BetaAndroidReleaseBase resolves the immutable prerelease tag for an Android
-// manifest read from the GitHub beta pointer feed.
-func BetaAndroidReleaseBase(feed string, r *AndroidRelease) string {
-	if r == nil || githubBetaRepo(strings.TrimSuffix(feed, "/")) == "" || !isBetaVersion(r.Version) {
-		return ""
-	}
-	return releaseBase(feed, r.Version)
 }
 
 // BetaFeed converts only the official GitHub stable feed to its independent

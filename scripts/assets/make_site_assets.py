@@ -4,7 +4,7 @@
   python3 scripts/assets/make_site_assets.py serif           # only the headline font, after editing headline text
   python3 scripts/assets/make_site_assets.py --serif-font /path/NotoSerifCJKsc-Bold.otf serif
 
-- img/paper.webp: the mascot alone, cut from Apple Vision Pro's front icon layer (the drawing without its paper).
+- img/paper.webp: the mascot alone, cut from the app icon (the drawing without its paper).
 - img/recording.webp: the Chinese README's demo-mode recording (docs/assets/readme/hero-dark.zh-CN.webp), copied as is.
 - img/recording-en.webp: the English README's demo-mode recording (docs/assets/readme/hero-dark.webp), copied as is.
 - fonts/persona-serif.woff: Noto Serif CJK SC Bold, subset to the characters the pages set in it (h1, h2 and .hello
@@ -24,8 +24,6 @@ SITE = os.path.join(ROOT, "site", "public")
 # them never grows this CJK font or requires another font download.
 PAGES = [os.path.join(SITE, "index.html"), os.path.join(SITE, "extensions", "index.html"),
          os.path.join(SITE, "releases", "index.html")]
-FRONT = os.path.join(ROOT, "apple/Persona/Resources/Assets.xcassets/AppIcon-Vision.solidimagestack",
-                     "Front.solidimagestacklayer/Content.imageset/front.png")
 RECORDING = os.path.join(ROOT, "docs/assets/readme/hero-dark.zh-CN.webp")
 RECORDING_EN = os.path.join(ROOT, "docs/assets/readme/hero-dark.webp")
 # (path, font number) of system copies of Noto Serif CJK SC Bold, tried in order
@@ -40,7 +38,8 @@ VOID = {"br", "img", "meta", "link", "input", "hr", "source", "path", "rect", "c
 def mascot():
     """Crop the drawing to its solid outline (plus a margin for the soft shadow) and drop the faint paper residue."""
     from PIL import Image
-    im = Image.open(FRONT).convert("RGBA")
+    from make_icon import IOS, art_layers
+    _, im = art_layers(Image.open(os.path.join(IOS, "icon.png")))
     alpha = im.getchannel("A")
     box = alpha.point(lambda v: 255 if v > 200 else 0).getbbox()
     pad = 12

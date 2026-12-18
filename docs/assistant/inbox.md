@@ -502,7 +502,6 @@ a summary up to 40 characters, and a short reason:
   - Button: Set Up only for `unconfigured`, opening Settings › Model configuration › Information filtering (`inbox.triage`). Show only if this device can edit settings, otherwise text alone. Other states only explain the cause.
   - All clients use a clock icon. Web `TriageBanner` (`docs/web/web.md`, "Inbox") has Set Up to the text's right. iOS / Mac `InboxStore.triage` uses design-system `NoticeBanner` (`apple/Persona/DesignSystem/Notice.swift`, `Theme.Icon.time`)
     as the first list row (iPhone below filters with Set Up below text; Mac first row in the list column, Set Up on the right). Set Up opens an Information filtering model-edit sheet, hidden in demo mode.
-    Android shows Set Up only if it can read `GET /api/v1/model-config/purposes/inbox.triage` (reply-only devices or hubs lacking that purpose show text only; hidden in demo); details in `docs/android/android.md`.
     Normally paired devices behave identically across clients: devices able to save this setting get the button.
   - Screenshots / integration use mock `MOCK_INBOX_TRIAGE=<state>[:<count>[:<source names, comma-separated>[:<reason>]]]` (`unconfigured`, `behind:8:Lark`, `error:7:Lark,Mail,GitHub`, `error:2:GitHub:Model has no quota`).
 - First run 2026-10-27: of 51 items, 3 needed you and 29 were noise (all marketing mail). An example summary: "A contact asks whether the Codex code was merged into 1013, awaiting your confirmation."

@@ -1,7 +1,7 @@
 {
   "sandbox_badge_privileged": "Sandboxed Web View",
   "action_confirm_title": "Confirm extension action",
-  "biometric_required": "This action requires biometrics. Use Persona on a supported iPhone, Mac or Android device.",
+  "biometric_required": "This action requires biometrics. Use Persona on a supported iPhone or Mac.",
   "reauthorize_title": "Confirm this sensitive action",
   "reauthorize_body": "Biometrics aren’t available here. Allow {extension} to run “{action}” this once?",
   "protected_copied": "Copied. Persona will try to clear the clipboard in {seconds}s if it hasn’t changed.",

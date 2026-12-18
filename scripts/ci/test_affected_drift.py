@@ -28,7 +28,7 @@ import paths  # noqa: E402
 import pr_watch_verify  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-_NAMED = re.compile(r"(?<![\w/.-])((?:\.github|android|apple|deploy|desktop|docs|harmony|integrations|native|schema|"
+_NAMED = re.compile(r"(?<![\w/.-])((?:\.github|apple|deploy|desktop|docs|integrations|native|schema|"
                     r"scripts|sdk|server|site|spec|web)/[\w./{},*-]+)")
 
 
@@ -74,14 +74,14 @@ class LaneComparisonTests(unittest.TestCase):
         # A SKIP or INFO note runs nothing, and the privacy scan and the scripts suites are the scripts lane's.
         self.assertEqual(set(), affected_drift.fast_lanes(["SKIP  apple/** builds and tests: need a Mac",
                                                            "INFO  CI lanes this change selects that check-fast does "
-                                                           "not run: android", "  queued: privacy scan"]))
+                                                           "not run: desktop", "  queued: privacy scan"]))
 
     def test_the_lanes_a_plan_names_as_not_run(self):
         lines = ["SKIP  apple/** builds and tests: iOS/macOS checks need a Mac",
-                 "INFO  CI lanes this change selects that check-fast does not run: server, android, core "
+                 "INFO  CI lanes this change selects that check-fast does not run: server, desktop, core "
                  "(bash scripts/ci/<lane>.sh)"]
-        self.assertEqual({"apple", "server", "android", "core"}, affected_drift.named_lanes(lines))
-        self.assertEqual(set(), affected_drift.named_lanes(["  queued: android i18n"]))
+        self.assertEqual({"apple", "server", "desktop", "core"}, affected_drift.named_lanes(lines))
+        self.assertEqual(set(), affected_drift.named_lanes(["  queued: desktop i18n"]))
 
     def test_a_lane_only_one_side_runs_is_a_disagreement_unless_listed(self):
         found = affected_drift.compare("web/src/App.tsx", [])
@@ -92,14 +92,14 @@ class LaneComparisonTests(unittest.TestCase):
                               if row.reason is None and row.lane == "web"])
 
     def test_a_ci_lane_check_fast_does_not_run_must_be_named(self):
-        info = "INFO  CI lanes this change selects that check-fast does not run: android, apple, core (bash ...)"
+        info = "INFO  CI lanes this change selects that check-fast does not run: apple, core (bash ...)"
         self.assertEqual([], [row for row in affected_drift.compare("native/app-core/Cargo.toml", [info])
                               if row.reason is None])
         found = affected_drift.compare("native/app-core/Cargo.toml", [])
-        self.assertEqual({"android", "apple", "core"}, {row.lane for row in found if row.side == "named"})
+        self.assertEqual({"apple", "core"}, {row.lane for row in found if row.side == "named"})
         # Named, but run (or not CI's) is a disagreement too.
         found = affected_drift.compare("web/src/App.tsx", ["  queued: web", info])
-        self.assertIn(("android", "named", None, "named, but not CI's"), found)
+        self.assertIn(("core", "named", None, "named, but not CI's"), found)
 
     def test_a_reader_missing_from_the_plan_is_a_disagreement(self):
         expected = [("server", "server go test ./internal/proto/..."), ("runtimes", "integrations/runtime-sdk"),
@@ -116,8 +116,6 @@ class LaneComparisonTests(unittest.TestCase):
                                                  {"server go test ./internal/pro/..."}))
 
     def test_listed_differences_say_why(self):
-        reason = affected_drift.allowed("android", "ci", "android/app/build.gradle.kts")
-        self.assertIn("Gradle", reason)
         self.assertIsNone(affected_drift.allowed("web", "ci", "web/src/App.tsx"))
         for lane, side, patterns, reason in affected_drift.ALLOWED:
             self.assertIn(lane, affected_drift.LANES)
@@ -232,8 +230,6 @@ class WatcherLaneTests(unittest.TestCase):
         names = ["server/internal/hub/hub_test.go", "web/src/App.test.tsx"]
         # The desktop lane loads the web client, so a web test still runs it.
         self.assertEqual(["desktop"], pr_watch_verify.watcher_lanes(paths.select(names), names, focused=True))
-        names = ["android/app/src/test/FooTest.kt"]
-        self.assertEqual(["android"], pr_watch_verify.watcher_lanes(paths.select(names), names, focused=True))
 
 
 class FrozenReaderPlanTests(unittest.TestCase):
@@ -289,12 +285,12 @@ class ResolverCommandLineTests(unittest.TestCase):
                               capture_output=True, text=True, timeout=120, check=True).stdout
 
     def test_lanes_for_prints_the_lanes_ci_runs(self):
-        self.assertEqual("server android apple core scripts\n",
+        self.assertEqual("server apple core scripts\n",
                          self.run_paths("--lanes-for", "apple/Shared/Models.swift\nnative/app-core/Cargo.toml\n"))
         self.assertEqual("scripts\n", self.run_paths("--lanes-for", "docs/example.md\n"))
 
     def test_lanes_for_each_prints_the_lanes_of_each_path_on_its_own(self):
-        self.assertEqual("server apple scripts\nandroid apple core scripts\nscripts\n",
+        self.assertEqual("server apple scripts\napple core scripts\nscripts\n",
                          self.run_paths("--lanes-for-each",
                                         "apple/Shared/Models.swift\nnative/app-core/Cargo.toml\ndocs/example.md\n"))
 

@@ -15,33 +15,6 @@ import file_modes  # noqa: E402
 
 
 class CIReleaseConfigTests(unittest.TestCase):
-    def test_android_configuration_reuses_the_existing_signer_contract(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            env = {"GITHUB_REPOSITORY": "nwverse/persona", "ANDROID_HOME": "/sdk", "GITHUB_WORKSPACE": str(root),
-                   "PERSONA_ANDROID_CERTIFICATE_SHA256": "a" * 64,
-                   "PERSONA_ANDROID_KEYSTORE_BASE64": base64.b64encode(b"fixture keystore").decode(),
-                   "PERSONA_ANDROID_KEY_ALIAS": "release", "PERSONA_ANDROID_APPLICATION_ID": "example.app"}
-            path = config.prepare_android(root, env)
-            data = json.loads(path.read_text())
-            self.assertEqual(data["repository"], "nwverse/persona")
-            self.assertEqual(data["git_url"], "https://github.com/nwverse/persona.git")
-            self.assertEqual(data["checkout"], str(root))
-            self.assertEqual(data["build_environment"]["ANDROID_HOME"], "/sdk")
-            self.assertEqual((root / "android-release.jks").read_bytes(), b"fixture keystore")
-            file_modes.assert_mode(self, path, 0o600)
-            file_modes.assert_mode(self, root / "android-release.jks", 0o600)
-            for command in data["local_signing"]["password_command"], data["local_signing"]["key_password_command"]:
-                self.assertNotIn("fixture", " ".join(command))
-                self.assertNotIn("password=", " ".join(command))
-
-    def test_missing_or_invalid_secrets_fail_before_building(self):
-        with tempfile.TemporaryDirectory() as directory:
-            for env in ({}, {"PERSONA_ANDROID_CERTIFICATE_SHA256": "invalid"},
-                        {"PERSONA_ANDROID_CERTIFICATE_SHA256": "a" * 64, "PERSONA_ANDROID_KEYSTORE_BASE64": ""}):
-                with self.subTest(env=env), self.assertRaises((config.ConfigurationError, ValueError)):
-                    config.prepare_android(Path(directory), env)
-
     def test_apple_configuration_keeps_api_key_out_of_json_and_preserves_public_update_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -119,39 +92,11 @@ class CIReleaseConfigTests(unittest.TestCase):
                 self.assertTrue(flags & os.O_NOFOLLOW)
             self.assertEqual(mode, 0o600)
 
-    def test_prepare_android_falls_back_to_android_sdk_root_when_android_home_empty(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            for blank in ("", "   "):
-                with self.subTest(android_home=blank):
-                    env = {
-                        "GITHUB_REPOSITORY": "nwverse/persona",
-                        "ANDROID_HOME": blank,
-                        "ANDROID_SDK_ROOT": "/sdk-root",
-                        "GITHUB_WORKSPACE": str(root),
-                        "PERSONA_ANDROID_CERTIFICATE_SHA256": "a" * 64,
-                        "PERSONA_ANDROID_KEYSTORE_BASE64": base64.b64encode(b"fixture keystore").decode(),
-                        "PERSONA_ANDROID_KEY_ALIAS": "release",
-                        "PERSONA_ANDROID_APPLICATION_ID": "example.app",
-                    }
-                    path = config.prepare_android(root, env)
-                    data = json.loads(path.read_text())
-                    self.assertEqual(data["build_environment"]["ANDROID_HOME"], "/sdk-root")
-
     def test_invalid_github_repository_rejected_across_all_platforms(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for bad_repo in ("../evil", "example/..", "./persona", "nwverse/persona?x=1", "nwverse/persona extra", "onlyname"):
                 with self.subTest(bad_repo=bad_repo):
-                    android_env = {
-                        "GITHUB_REPOSITORY": bad_repo,
-                        "ANDROID_HOME": "/sdk",
-                        "GITHUB_WORKSPACE": str(root),
-                        "PERSONA_ANDROID_CERTIFICATE_SHA256": "a" * 64,
-                        "PERSONA_ANDROID_KEYSTORE_BASE64": base64.b64encode(b"fixture keystore").decode(),
-                        "PERSONA_ANDROID_KEY_ALIAS": "release",
-                        "PERSONA_ANDROID_APPLICATION_ID": "example.app",
-                    }
                     apple_env = {
                         "GITHUB_REPOSITORY": bad_repo,
                         "PERSONA_APPLE_API_KEY": "private-key-text",
@@ -164,7 +109,6 @@ class CIReleaseConfigTests(unittest.TestCase):
                         "PERSONA_TESTFLIGHT_EXTERNAL_JSON": '{"group":"Friends"}',
                     }
                     for prepare, env in (
-                        (config.prepare_android, android_env),
                         (config.prepare_apple, apple_env),
                         (config.prepare_public, {"GITHUB_REPOSITORY": bad_repo}),
                     ):

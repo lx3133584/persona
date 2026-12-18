@@ -88,7 +88,6 @@ APPLE_VISUAL_PATHS = (
     "apple/PersonaWidgets/",
     "apple/PersonaWatch/",
     "apple/LiveActivity/",
-    "apple/Vision/",
 )
 APPLE_VISUAL_MARKERS = re.compile(
     r"\b(?:SwiftUI|UIKit|AppKit|UIView|NSView|View|ViewModifier|ViewBuilder|"
@@ -109,17 +108,13 @@ APPLE_NON_UI_SHARED = (
 )
 APPLE_PORTABLE_CORE = (
     "native/app-core/crates/persona-core-runtime/",
-    "native/app-core/crates/persona-core-ohos/",
-)
-APPLE_ANDROID_SHARED = (
-    "android/core/rustcore/",
 )
 
 
 def non_ui_apple_change(worktree, base, head, names):
     """Shared backend/schema changes can use the Linux non-visual policy too."""
     if not names or not all(name.startswith(APPLE_NON_UI_PATHS + APPLE_NON_UI_SHARED +
-                                          APPLE_PORTABLE_CORE + APPLE_ANDROID_SHARED) for name in names):
+                                          APPLE_PORTABLE_CORE) for name in names):
         return False
     for path in names:
         if path == "native/app-core/crates/persona-core-runtime/src/wire.rs":
@@ -150,7 +145,7 @@ def non_ui_apple_change(worktree, base, head, names):
 
 def ui_change(names):
     for path in names:
-        if path.startswith(("apple/", "web/src/", "android/", "harmony/")):
+        if path.startswith(("apple/", "web/src/")):
             if "/test" not in path and "/docs/" not in path and not path.endswith((".md", ".xcstrings", "strings.xml")):
                 return True
     return False
@@ -221,7 +216,7 @@ def scoped_test_checks(worktree, base, head, names):
 
 # The CI lanes the watcher runs, each as scripts/ci/<lane>.sh. CI's image lane builds the release image, and the
 # apple lane needs a Mac (persona_checks records a policy line for it instead).
-WATCHER_LANES = ("server", "web", "android", "runtimes", "scripts", "core", "desktop")
+WATCHER_LANES = ("server", "web", "runtimes", "scripts", "core", "desktop")
 
 
 def watcher_lanes(selected, names, focused=False):

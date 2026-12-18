@@ -55,13 +55,6 @@ commit's build is VALID and in the Internal group. The Watch build is embedded
 in the iOS archive. The frozen native Mac app is not restarted by a generic
 release; desktop support is the web artifact plus Persona Link.
 
-For `android`, use the existing Android signing/publication pipeline through
-`scripts/release/android_tag_release.py`. Never publish a debug or unsigned APK
-as a Release. Verify package, version code, source commit, and signing
-certificate; upload only a verified signed APK and the `android.json` that
-describes it. Without the private signing and publication configuration, stop
-with an explicit prerequisite error.
-
 For `hub`, use the existing publication script and its deployment lock. Publish
 its verified multi-platform binary, web, node, and connector downloads under
 this version tag. Do not manually deploy a Worker or bypass its live-readback
@@ -85,7 +78,7 @@ with the locally verified Windows archives and reports into one final manifest;
 a failed job stops publication. An existing final `latest.json` or `SHA256SUMS`
 means the Release is already coordinated and is never used as CI staging input.
 Every initial publication and every uploaded-state resume repeats the same
-manifest, beta, Android and native Windows validation before upload.
+manifest, beta and native Windows validation before upload.
 
 For a Windows CLI ZIP or a current `persona-link` / `personad` / `persona-node-windows-<arch>.exe.gz`,
 run `scripts/operations/windows_release.py` on Windows of the matching architecture before writing the artifact receipt. Include each `<artifact-stem>.verification.json` report with the exact artifact and release metadata. Node programs also require their exact `latest.json` entry. The coordinator verifies native command results, the selected beta/stable receipt identity, PE architecture and the binding to exact archive and executable hashes. A Link report never verifies personad or persona-node. Without native verification, report the Windows artifact as blocked; do not infer its version from a filename, a build number, or a string found in its bytes. These command-line programs are not Authenticode-signed; native execution and publisher signing are separate requirements.

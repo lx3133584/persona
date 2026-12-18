@@ -71,7 +71,6 @@
   "renamed": "已重命名为「{name}」",
   "screen": "查看屏幕",
   "screen_hint": "打开这台 Mac 的实时屏幕（屏幕共享）",
-  "screen_spatial_hint": "在空间窗口中打开这台 Mac 的实时屏幕",
   "files": "文件",
   "machine_switch_link_intro": "当前通过 SSH 连接。切换到 Persona Link 后，这台电脑会自动连接 Persona 服务器，更换网络后也能保持连接。",
   "machine_switch_link_action": "切换到 Persona Link…",

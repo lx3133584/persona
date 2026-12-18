@@ -22,7 +22,7 @@ import type { UIPlacementFormFactor } from "../lib/ui-placements-projection";
 import { PHONE, useMedia } from "../lib/viewport";
 import { copyText, toast, type MenuItem } from "../ui/atoms";
 import { archiveCloseItems, runControlled } from "./agent-menu-layout";
-import { isSpatialUi, openAgentSpatial, type AgentRowMenuItemsOptions, type AgentRowMenuProps, type NoticeTone } from "./AgentMenus";
+import { type AgentRowMenuItemsOptions, type AgentRowMenuProps, type NoticeTone } from "./AgentMenus";
 import { applyAgentRowMenuPlacements, projectAgentRowMenu } from "./agents/agent-row-menu-placements";
 import { preloadSessionDialogs } from "./chat/SessionDialogs";
 import { NodeMenu } from "./NodeMenu";
@@ -75,10 +75,6 @@ export function agentRowMenuItems(
     ...(allowed.includes("attach") ? [
       // projected core/agents.row-attach menu row
       { key: "attach", label: t("chat-chatview.attach"), icon: "link" as const, onSelect: () => (o.onAttach ? runControlled(() => o.onAttach!(s), o.onNotice) : void import("../lib/attach-live").then((m) => m.attachLive(s))) },
-    ] : []),
-    ...(isSpatialUi() ? [
-      // projected core/agents.row-open-spatial menu row
-      { key: "open-spatial", label: t("agentmenus.open_spatial_window"), icon: "external" as const, onSelect: () => void openAgentSpatial(s.machine_id, s.session_id) },
     ] : []),
     ...(!s.assistant ? [
       // projected core/agents.row-open-split menu row

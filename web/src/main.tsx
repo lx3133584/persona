@@ -38,32 +38,17 @@ try {
   // A module's page of its own (the live screen): no sign-in flow, no sidebar, and its code loads only there. While its
   // module is off the address is an unknown one, and its fragment (a token the app meant for that page) goes before App
   // could take it for a sign-in (modules/standalone.ts).
-  // Inline runtime check keeps `main.tsx` (top-level await) from forcing a separate tiny shared chunk on the first screen.
-  const spatialRuntime =
-    /\b(?:WebSpatial|WSAppShell|PicoOS|PicoWebApp|PicoBrowser|SpaceWebApp)\b/i.test(navigator.userAgent) ||
-    Boolean(window.__WebSpatial__ || window.__XR_ENV__) ||
-    document.documentElement.classList.contains("is-spatial") ||
-    new URLSearchParams(window.location.search).get("spatial") === "1";
-  const spatialBridge = spatialRuntime
-    ? (document.documentElement.dataset.spatial = "true",
-      document.documentElement.classList.add("is-spatial"),
-      import("./views/SpatialBridge").then(async (m) => {
-        await m.preloadWebSpatialSdk();
-        return m.SpatialBridge;
-      }))
-    : null;
-  const wrapRoot = async (node: ReactElement) => {
-    const Bridge = spatialBridge ? await spatialBridge : null;
-    return createElement(StrictMode, null, Bridge ? createElement(Bridge, null, node) : node);
+  const wrapRoot = (node: ReactElement) => {
+    return createElement(StrictMode, null, node);
   };
   const page = await standalonePage(window.location.href);
   // a crash a boundary catches is logged with its component stack (lib/caught-error.ts)
   const root = createRoot(mount, { onCaughtError: logCaughtError });
   if (page) {
-    root.render(await wrapRoot(page));
+    root.render(wrapRoot(page));
   } else if (window.location.pathname === "/login/device") {
     const { NativePasswordLogin } = await import("./views/PasswordLogin");
-    root.render(await wrapRoot(createElement(NativePasswordLogin)));
+    root.render(wrapRoot(createElement(NativePasswordLogin)));
   } else {
     // Match devModeSince() without pulling the Developing Persona probe onto the first screen.
     let developing = false;
@@ -79,7 +64,7 @@ try {
     const diagnostics = import("./lib/error-reports-start").then((m) => m.startDiagnostics()).catch(() => {});
     const [{ ExtensionThemeProvider }, { App }] = await shell;
     if (developing) await diagnostics; // Wrap WebSocket before App opens the first connection.
-    const tree = await wrapRoot(createElement(ExtensionThemeProvider, null, createElement(App)));
+    const tree = wrapRoot(createElement(ExtensionThemeProvider, null, createElement(App)));
     bufferEarlyErrors();
     void diagnostics.then(discardEarlyErrors); // A failed import has no reporter to take the buffer.
     root.render(tree);

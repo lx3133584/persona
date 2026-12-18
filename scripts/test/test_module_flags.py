@@ -32,13 +32,6 @@ def gated():
     for path in files("web/src/modules", ".ts", ".tsx"):
         for m in re.finditer(r'moduleFeature\("([a-z0-9-]+)"\)', path.read_text(encoding="utf-8")):
             found.setdefault(m.group(1), str(path.relative_to(ROOT)))
-    for path in files("android/module", ".kt"):
-        text = path.read_text(encoding="utf-8")
-        if re.search(r"override val feature\s*=\s*ModuleRegistry\.moduleFeature\(id\)", text):
-            for m in re.finditer(r'override val id\s*=\s*"([a-z0-9-]+)"', text):
-                found.setdefault(m.group(1), str(path.relative_to(ROOT)))
-        for m in re.finditer(r'ModuleRegistry\.moduleFeature\("([a-z0-9-]+)"\)', text):
-            found.setdefault(m.group(1), str(path.relative_to(ROOT)))
     for path in files("apple", ".swift"):
         for m in re.finditer(r'ModuleDescriptor\(\s*id:\s*"([a-z0-9-]+)",\s*hubGated:\s*true', path.read_text(encoding="utf-8")):
             found.setdefault(m.group(1), str(path.relative_to(ROOT)))

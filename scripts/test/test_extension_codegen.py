@@ -49,10 +49,6 @@ class ExtensionCodegenTests(unittest.TestCase):
         self.assertIn("struct ExtensionEnvelope:", swift)
         self.assertIn("var name: String", swift)
         self.assertIn("var additionalProperties: [String: JSONValue]", swift)
-        kotlin = GEN.gen_kotlin(definitions)
-        self.assertIn("object ExtensionEnvelopeSerializer", kotlin)
-        self.assertIn("val name: String", kotlin)
-        self.assertIn("val additionalProperties: Map<String, JsonElement>", kotlin)
 
     def test_stream_extensions_are_generic(self):
         definitions = self.definitions({
@@ -79,15 +75,12 @@ class ExtensionCodegenTests(unittest.TestCase):
         self.assertIn("func (v Operation) MarshalJSON", go)
         self.assertRegex(go, r'Values\s+\[\]Value `json:"values"`')
         self.assertNotIn('var fields map[string]json.RawMessage', go)
-        kotlin = GEN.gen_kotlin(definitions)
-        self.assertIn("object ExtensionSendSerializer", kotlin)
-        self.assertIn("Json(output.json) { encodeDefaults = true; explicitNulls = false }", kotlin)
         swift = GEN.gen_swift(definitions)
         self.assertIn("self.protocol = try c.decode(Int.self, forKey: .`protocol`)", swift)
         self.assertIn("self.left = c.contains(.left) ? try c.decode(ExtensionNative.self, forKey: .left) : nil", swift)
         # Existing native models remain permissive; only new stream envelopes inherit preservation/strictness.
         self.assertIn("self.key = try? c.decodeIfPresent(String.self, forKey: .key)", swift)
-        for output in [swift, kotlin]:
+        for output in [swift]:
             self.assertIn("request a full snapshot", output)
 
     def test_stream_native_wrappers_leave_legacy_encoding_unchanged(self):
@@ -154,14 +147,7 @@ class ExtensionCodegenTests(unittest.TestCase):
         self.assertNotIn("import", go)
         self.assertIn("var countDefs = map[string]func() any{", go)
         self.assertNotIn("newDef", go)
-        kotlin = GEN.gen_kotlin(definitions, header=["// A test."], prefix="", package="persona.test")
-        self.assertIn("package persona.test", kotlin)
-        self.assertIn("data class Count(", kotlin)
-        self.assertNotIn("ExtensionCount", kotlin)
-        self.assertNotIn("import kotlinx.serialization.KSerializer", kotlin)
-        self.assertIn("import kotlinx.serialization.Serializable", kotlin)
         # A value named like the list of values takes a suffix where both share a namespace.
-        self.assertIn('const val ALL_VALUE = "all"', kotlin)
         self.assertIn('public static let allValue = "all"', GEN.gen_swift(definitions, prefix=""))
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "doc.go").write_text("// Package other.\npackage other\n")
@@ -190,13 +176,6 @@ class ExtensionCodegenTests(unittest.TestCase):
         notification = defs["ExtensionNotification"]
         self.assertEqual(
             [field.name for field in notification.fields],
-            ["extension", "ui", "state", "actions", "category"],
-        )
-        kotlin = GEN.gen_kotlin(GEN.for_apps(defs))
-        match = re.search(r"data class ExtensionNotification\((.*?)\n\)", kotlin, re.S)
-        self.assertIsNotNone(match, "generated ExtensionNotification data class not found")
-        self.assertEqual(
-            re.findall(r"val (\w+):", match.group(1)),
             ["extension", "ui", "state", "actions", "category"],
         )
         swift = GEN.gen_swift(GEN.for_apps(defs))

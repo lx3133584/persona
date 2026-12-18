@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 persona-core-runtime.workspace = true
 serde-reflection = "=0.6.0"
-serde-generate = { version = "=0.34.1", default-features = false, features = ["kotlin", "swift"] }
+serde-generate = { version = "=0.34.1", default-features = false, features = ["swift"] }
 
 [lints]
 workspace = true

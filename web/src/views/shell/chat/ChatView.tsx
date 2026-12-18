@@ -199,7 +199,7 @@ import { DeleteSessionDialog, preloadSessionDialogs, RenameDialog, RenameSpaceDi
 import { PermissionPicker, usePlanMode } from "../../chat/PermissionPicker";
 import { stoppedClaudeModes } from "../../../lib/model-switch";
 import { permissionsCommand } from "../../../lib/permissions-command";
-import { agentMenuLayout, isSpatialUi, openAgentSpatial } from "../../AgentMenus";
+import { agentMenuLayout } from "../../AgentMenus";
 import { ChatSidebarButton } from "../../ShellSwitch";
 import { appArchiveDeps, archiveAgent, archiveOffers, offerSessionDelete, useArchived } from "../../../lib/agent-archives";
 import { isUltracodeQueued, lostShown, ultracodeQueueDone } from "../../../lib/ultracode-reads";
@@ -6103,7 +6103,6 @@ export const Header = memo(function Header({
   const bgSupervisor = useStore((s) => s.assistant?.background_supervisor);
   const mainId = useStore((s) => s.assistant?.main);
   const assistantPick = useMemo(() => ({ background_supervisor: bgSupervisor, main: mainId }), [bgSupervisor, mainId]);
-  const showSpatialWindow = fixed.controls.has("open-spatial") && Boolean(isAgentMenu && session && isSpatialUi());
   const panelVisible = ownPanel && (!layout.maximized || narrow);
   const terminalVisible = showTerminal && view === "term";
   const backToChat = () => {
@@ -6680,7 +6679,7 @@ export const Header = memo(function Header({
   const showSwitch = !toolbarHasTerminal && (terminalVisible || fixed.controls.has("terminal-switch"));
   const hasToolbar = Boolean(
     unread || toolbar.length > 0 || showTeam || showSides || (screenOffered && !workspace) ||
-    (showSwitch && ((showTerminal && !workspaceAgent) || openPanelTerminal)) || pageActions || showTakeoverButton || showSpatialWindow,
+    (showSwitch && ((showTerminal && !workspaceAgent) || openPanelTerminal)) || pageActions || showTakeoverButton,
   );
   const assistantMachine = useStore((s) => (assistant ? s.assistant?.machine_id : undefined));
   const switchedMachine = Boolean(assistant && session && isSwitchedMachine(session, assistantMachine) && machineName);
@@ -6834,16 +6833,6 @@ export const Header = memo(function Header({
       {pageActions}
       {showTakeoverButton && session &&
         <Suspense fallback={null}><TakeoverAction key={`${session.machine_id}:${session.session_id}`} session={session} /></Suspense>}
-      {showSpatialWindow && session && (
-        <IconButton
-          icon="external"
-          label={t("agentmenus.open_spatial_window")}
-          size={60}
-          iconSize={20}
-          className="sp-spatial-action"
-          onClick={() => void openAgentSpatial(session.machine_id, session.session_id)}
-        />
-      )}
       {showMore && hasToolbar && (
         <span aria-hidden data-header-divider className="mx-0.5 h-3.5 w-px shrink-0 bg-line" />
       )}

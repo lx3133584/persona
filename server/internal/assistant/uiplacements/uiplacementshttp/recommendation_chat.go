@@ -73,7 +73,6 @@ func globalChatBuckets() []assistantwire.UIPlacementBucket {
 			Entries: []assistantwire.UIPlacementEntry{
 				web("core/conversation.team", hidden),
 				web("core/conversation.screen", hidden),
-				web("core/conversation.open-spatial", hidden),
 				web("core/conversation.terminal-switch", hidden),
 				web("core/conversation.takeover-button", hidden),
 				web("core/conversation.space-actions", hidden),

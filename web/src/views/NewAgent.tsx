@@ -1689,7 +1689,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
               }} /></div>}
               <textarea
                 ref={firstMessage}
-                autoFocus={typeof document === "undefined" || !document.documentElement.classList.contains("is-spatial")}
+                autoFocus
                 value={prompt}
                 onChange={(e) => { promptRevision.current++; setPrompt(e.target.value); }}
                 onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); addFiles(e.clipboardData.files); } }}

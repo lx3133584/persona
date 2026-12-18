@@ -70,7 +70,7 @@ class AppleOfflineProjectTests(unittest.TestCase):
             modules['settings']['base']['SWIFT_ACTIVE_COMPILATION_CONDITIONS']
         self.project['schemes'] = {name: self.base['schemes'][name] for name in (
             'Persona', 'PersonaOfflineUnitTests', 'AboutVersionVisualTests',
-            'AboutVersionAccessibilityHost', 'PersonaWatch', 'PersonaVision')}
+            'AboutVersionAccessibilityHost', 'PersonaWatch')}
         self.project['targets']['Persona']['dependencies'] = [
             {'target': 'PersonaWatch'}, {'target': 'PersonaShare'},
             *self.project['targets']['Persona']['dependencies'],
@@ -295,9 +295,9 @@ class AppleOfflineProjectTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             stage_apple(root / 'source/apple')
-            about = ROOT / 'android/refract/about/AboutVersionRow.swift'
-            (root / 'source/android/refract/about').mkdir(parents=True)
-            shutil.copy2(about, root / 'source/android/refract/about/AboutVersionRow.swift')
+            about = ROOT / 'apple/AboutVersionSupport/AboutVersionRow.swift'
+            (root / 'source/apple/AboutVersionSupport').mkdir(parents=True)
+            shutil.copy2(about, root / 'source/apple/AboutVersionSupport/AboutVersionRow.swift')
             (root / 'source/apple/Config.xcconfig').write_text('')
             # Exercise the XcodeGen header preparation without staging binaries or running a native build.
             framework = root / 'source/apple/Packages/PersonaTerminalVT/build/PersonaTerminalVTC.xcframework'
@@ -318,7 +318,7 @@ class AppleOfflineProjectTests(unittest.TestCase):
             original = json.loads(whole.read_text())
             self.assertGreaterEqual(set(original['targets']), {
                 'Persona', 'PersonaTests', 'PersonaWidgets', 'PersonaNotify', 'PersonaWatch',
-                'PersonaWatchWidgets', 'PersonaShare', 'PersonaVision', 'PersonaUITests',
+                'PersonaWatchWidgets', 'PersonaShare', 'PersonaUITests',
                 'AboutVersionAccessibilityHost', 'AboutVersionAccessibilityUITests',
             })
             self.assertEqual(original['targets']['Persona']['dependencies'][:2], [
@@ -384,7 +384,7 @@ class AppleOfflineProjectTests(unittest.TestCase):
                                        whole_native)
             self.assertGreaterEqual(set(whole_targets), {
                 'Persona', 'PersonaTests', 'PersonaWidgets', 'PersonaNotify', 'PersonaWatch',
-                'PersonaWatchWidgets', 'PersonaShare', 'PersonaVision', 'PersonaUITests',
+                'PersonaWatchWidgets', 'PersonaShare', 'PersonaUITests',
                 'AboutVersionAccessibilityHost', 'AboutVersionAccessibilityUITests',
             })
             whole_copy = whole_pbx.split('/* Begin PBXCopyFilesBuildPhase section */', 1)[1].split(

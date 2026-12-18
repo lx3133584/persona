@@ -1,22 +1,18 @@
 # Persona Terminal VT
 
 Persona Terminal VT is a headless terminal parser and viewport snapshot library for Persona client developers.
-It wraps pinned libghostty-vt with a C11 API and an Android JNI bridge. The Apple package and Android module
-that consume these artifacts are delivered separately.
+It wraps pinned libghostty-vt with a C11 API for the Apple package.
 
 ## Building
 
-Use Python 3.10 or later and a host with Bash, curl, tar and patch: macOS, Linux, or Windows x86-64 in Git Bash for
-the Android and host builds (`docs/android/android.md`, "Windows host"). The [lock file](upstream.json) pins
-Ghostty, Zig for all supported toolchain hosts, and Android NDK r29. The Zig build uses ReleaseSmall,
-SIMD disabled, stripping enabled and two jobs by default. Android builds retain native symbols
-until the packaging step and use the same pinned dependencies and optimization.
+Use Python 3.10 or later and a host with Bash, curl, tar and patch. The [lock file](upstream.json) pins
+Ghostty and Zig for all supported toolchain hosts. The Zig build uses ReleaseSmall,
+SIMD disabled, stripping enabled and two jobs by default.
 
 | Command | Outputs and prerequisites |
 | --- | --- |
-| `scripts/build-host.sh [output_dir]` | `libpersona_terminal_vt.a` and host JNI `.dylib`, `.so` or, on Windows, `.dll` under `build/host`. Requires Clang (on Windows the pinned Zig's `zig cc`, for `x86_64-windows-gnu`), JDK 21, and `readelf` on Linux to validate libc allocator imports. The script checks `JAVA_HOME` first and Homebrew `openjdk@21` on macOS. |
+| `scripts/build-host.sh [output_dir]` | `libpersona_terminal_vt.a` under `build/host`. |
 | `scripts/build-apple.sh [--simulator] [--output DIR]` | `PersonaTerminalVTC.xcframework` with arm64 iOS, arm64 iOS simulator and arm64 macOS on macOS. Linux produces the two iOS slices with a portable writer. The default is `apple/Packages/PersonaTerminalVT/build/PersonaTerminalVTC.xcframework` from the repository root. `--simulator` produces a simulator-only bundle. |
-| `scripts/build-android.sh [output_dir] [symbols_dir] [reports_dir]` | Default outputs under `build/android`, `build/android-symbols` and `build/android-reports`. Set `ANDROID_NDK_HOME` or select the pinned NDK through `ANDROID_HOME`. The default `PERSONA_ANDROID_ABIS` is `arm64-v8a x86_64`. |
 
 Apple builds use Xcode on macOS. On Linux, point `APPLE_BUILD_SDK_ROOT` at imported iPhoneOS and
 iPhoneSimulator SDKs in Xcode's directory layout, or set `sdk_root` in
@@ -26,11 +22,6 @@ to the resolved SDK path for each slice's Ghostty build. The Apple defaults are 
 force-loads every archive into a C program and checks that libSystem is its only dynamic dependency.
 It compares the portable writer's iOS slice files and SHA-256 hashes and parsed plist metadata with Xcode output
 using the same input archives.
-
-Android links against API 30 and produces separate unstripped and stripped copies for each requested ABI.
-The build checks every ELF `LOAD` alignment for exactly `0x4000` and checks dynamic dependencies in both copies.
-`abi-sizes.json` records sizes, hashes, alignments and `NEEDED` entries. The report directory also includes
-the raw `llvm-readelf` output.
 
 ### Shared cache and offline CI
 
@@ -43,8 +34,7 @@ the raw `llvm-readelf` output.
 - Build staging uses `TMPDIR` when set and the ignored build directory otherwise.
   When set, use a writable `TMPDIR` for the run.
 
-Seed the cache on a connected worker of the same host OS and architecture. Verify the Android NDK or Apple SDK
-and install the host JDK separately as appropriate. Restore the `inputs` subtree on the offline worker.
+Seed the cache on a connected worker of the same host OS and architecture. Restore the `inputs` subtree on the offline worker.
 You can omit the `artifacts` subtree to force fresh compilation. To seed from archives carried into an
 isolated environment, run `prefetch --archives DIR` with the official filenames from the lock file.
 
@@ -56,7 +46,6 @@ python3 -B native/terminal-vt/scripts/build_support.py prefetch
 export PERSONA_TERMINAL_VT_OFFLINE=1
 native/terminal-vt/tests/run-tests.sh
 native/terminal-vt/scripts/build-apple.sh
-native/terminal-vt/scripts/build-android.sh
 ```
 
 The helper verifies the official tarballs by size and SHA-256 before extraction, applies the ordered local
@@ -75,8 +64,7 @@ counted in physical lines and pruned by Ghostty at page boundaries.
 
 A successful snapshot returns one buffer owned by the caller. Release it with
 `persona_terminal_vt_buffer_free`. With `ack_clean=0`, changes remain pending for subsequent snapshots.
-A successful acknowledged snapshot consumes the pending render damage. A failed serialization or JNI
-delivery retains damage for retry. If feeding succeeded before delivery failed, retry with a snapshot
+A successful acknowledged snapshot consumes the pending render damage. A failed serialization retains damage for retry. If feeding succeeded before delivery failed, retry with a snapshot
 alone to avoid applying the input twice. A failed Ghostty render update may require a full snapshot on retry.
 
 ## Snapshot wire format v1
@@ -130,28 +118,6 @@ A hyperlink record is a u32 pool offset followed by a u32 byte length. Identical
 one entry within a snapshot. Cells with invalid UTF-8 URIs have ID 0. Decoders must resolve links
 within the same snapshot, check section lengths and bounds with overflow-safe arithmetic, and advance
 by byte lengths, including for graphemes with combining marks.
-
-## JNI contract
-
-The bridge exports static methods on `persona.core.terminalvt.NativeTerminalVt`.
-
-| Java method | JNI descriptor |
-| --- | --- |
-| `int nativeAbiVersion()` | `()I` |
-| `long nativeCreate(int cols, int rows, int maxScrollback)` | `(III)J` |
-| `void nativeDestroy(long handle)` | `(J)V` |
-| `void nativeFeed(long handle, byte[] bytes, int offset, int length)` | `(J[BII)V` |
-| `void nativeResize(long handle, int cols, int rows)` | `(JII)V` |
-| `void nativeReset(long handle)` | `(J)V` |
-| `byte[] nativeSnapshot(long handle, boolean ackClean)` | `(JZ)[B` |
-| `byte[] nativeFeedAndSnapshot(long handle, byte[] bytes, int offset, int length, boolean ackClean)` | `(J[BIIZ)[B` |
-
-`nativeFeedAndSnapshot` feeds bytes and returns a snapshot during a single call while holding the
-terminal lock. It copies the requested input slice and returns one Java byte array. Invalid slices
-throw `IndexOutOfBoundsException`, null input throws `NullPointerException`, invalid dimensions or
-negative scrollback throw `IllegalArgumentException`, and invalid handles or native terminal
-failures throw `IllegalStateException`. JVM allocation failures propagate through JNI and the bridge
-only acknowledges the snapshot after copying it successfully to Java.
 
 ## Non-goals
 

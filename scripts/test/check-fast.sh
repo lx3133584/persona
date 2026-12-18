@@ -68,8 +68,8 @@
 #   spec/fixtures/**, schema/<dir>/**, integrations/**, docs/<file>, scripts/test/server_test_env.py
 #                              also go test on each server package whose _test.go names that input (server-test.yml's
 #                              path filter), found at run time with git grep (comment lines are ignored)
-#   apple/**, android/**       also go test on each server package whose _test.go names the file whole, in quotes
-#                              (internal/proto's Swift and Kotlin contract checks, #11026)
+#   apple/**       also go test on each server package whose _test.go names the file whole, in quotes
+#                              (internal/proto's Swift contract checks, #11026)
 #   spec/**, schema/**         also the tests of each integrations/<pkg> and of sdk/ts whose files name the path or a
 #                              directory it is in (CI's runtimes lane runs for all of them), found at run time
 #   scripts/**                 each changed scripts/<dir>/test_*.py and the test_<name>.py of each changed script
@@ -91,7 +91,7 @@
 # compiles nothing, so it reports in seconds even while every go slot is busy.
 # scripts/privacy_check.py runs on every invocation that has changes (it is a seconds-long local scan, no network).
 # The plan ends with an INFO line naming the CI lanes the change selects (python3 scripts/ci/paths.py --lanes-for, the
-# selection CI and the PR watcher read) that it runs no part of, such as android, core or desktop (#11026).
+# selection CI and the PR watcher read) that it runs no part of, such as core or desktop (#11026).
 #
 # Independent checks run in parallel; each command gets a GNU timeout (override with the CHECK_FAST_TIMEOUT_*
 # variables below). The go test / go build / go vet and vitest commands first take a machine-wide slot of their kind
@@ -124,7 +124,7 @@
 # check-fast stops with exit 2, as it does when a search the plan depends on fails.
 #
 # This script never runs iOS/macOS checks (use a Mac with scripts/app/sim.sh; PersonaKit: swift test, docs/operations/testing.md),
-# the Android gradle build (scripts/app/android.sh), or the full server suite against real Postgres
+# the full server suite against real Postgres
 # (scripts/test/test-server.sh).
 set -uo pipefail
 # A caller that closed stderr (2>&-) would make every redirection that copies it fail: each job subshell's 4>&2, so no
@@ -700,25 +700,6 @@ job_sdk_go() {  # sdk/go is its own Go module (its own go.mod), not part of serv
   in_dir sdk/go step "$TIMEOUT_GO_TEST" "sdk/go: go test ./..." go test -count=1 -timeout "${_inner}s" ./...
 }
 
-job_i18n() {
-  [ "$HAVE_PY" -eq 1 ] || skip "python3 not found"
-  step "$TIMEOUT_OTHER" "python3 scripts/app/android_i18n_check.py" python3 scripts/app/android_i18n_check.py || return $?
-  # The checkers' own unittests, run from scripts/app the way CI does (their fixture paths are relative).
-  in_dir scripts/app step "$TIMEOUT_OTHER" "scripts/app: test_android_i18n_check.py self-test" \
-    python3 -B test_android_i18n_check.py || return $?
-  in_dir scripts/app step "$TIMEOUT_OTHER" "scripts/app: test_android_token_baseline.py self-test" \
-    python3 -B test_android_token_baseline.py || return $?
-  in_dir scripts/app step "$TIMEOUT_OTHER" "scripts/app: test_android_motion_baseline.py self-test" \
-    python3 -B test_android_motion_baseline.py || return $?
-  in_dir scripts/app step "$TIMEOUT_OTHER" "scripts/app: test_android_slot_order.py self-test" \
-    python3 -B test_android_slot_order.py || return $?
-  in_dir scripts/app step "$TIMEOUT_OTHER" "scripts/app: android_slot_order.py" python3 -B android_slot_order.py || return $?
-  in_dir scripts/app step "$TIMEOUT_OTHER" "scripts/app: android_token_baseline.py" python3 -B android_token_baseline.py || return $?
-  in_dir scripts/app step "$TIMEOUT_OTHER" "scripts/app: android_motion_baseline.py" python3 -B android_motion_baseline.py || return $?
-  in_dir scripts/app step "$TIMEOUT_OTHER" "scripts/app: android_compose_budget.py" python3 -B android_compose_budget.py || return $?
-  in_dir scripts/app step "$TIMEOUT_OTHER" "scripts/app: android_nested_throwables.py" python3 -B android_nested_throwables.py
-}
-
 job_external_refs() {
   [ "$HAVE_PY" -eq 1 ] || skip "python3 not found"
   step "$TIMEOUT_OTHER" "python3 scripts/test/test_external_service_refs.py" \
@@ -878,7 +859,7 @@ job_extension_schema() {
 # plan_reset empties the plan, so --each can plan one listed path after another.
 plan_reset() {
   CORE_FAIL=0
-  WEB=0; SDKTS=0; ANDROID=0; PRNEEDS=0; EXTSCHEMA=0; SERVER_BUILD=0; APPLE=0; UNMAPPED=0; GO_GUARDS=0
+  WEB=0; SDKTS=0; PRNEEDS=0; EXTSCHEMA=0; SERVER_BUILD=0; APPLE=0; UNMAPPED=0; GO_GUARDS=0
   SITE=0; SDKGO=0; EXTREFS=0; SDKBUNDLE=0; WEB_INSTALL=0; DENO_ADAPTER=0
   INTEG=(); GO_GROUPS=(); UNMAPPED_FILES=(); SCRIPT_TESTS=(); TABLE_SUITES=(); GO_FMT_FILES=(); GO_VET_GROUPS=()
   CORE_MISSING=(); INFO=()
@@ -1014,7 +995,7 @@ if [ "$ALL" -eq 0 ] && [ "$HAVE_PY" -eq 1 ] && [ -f scripts/ci/paths.py ]; then
   fi
 fi
 if [ "$ALL" -eq 1 ]; then
-  WEB=1; SDKTS=1; ANDROID=1; PRNEEDS=1; EXTSCHEMA=1; SITE=1; SDKGO=1; EXTREFS=1; SDKBUNDLE=1
+  WEB=1; SDKTS=1; PRNEEDS=1; EXTSCHEMA=1; SITE=1; SDKGO=1; EXTREFS=1; SDKBUNDLE=1
   for _d in integrations/*/; do
     if [ -f "$_d/package.json" ]; then
       _p=$(basename "$_d")
@@ -1056,7 +1037,6 @@ else
         go-vet:*) _g=${_c#go-vet:}; arr_has "$_g" "${GO_VET_GROUPS[@]:-}" || GO_VET_GROUPS+=("$_g") ;;
         go-fmt) GO_FMT_FILES+=("$f") ;;
         sdk-go) SDKGO=1 ;;
-        android) ANDROID=1 ;;
         pr-needs-issue) PRNEEDS=1 ;;
         extension-schema) EXTSCHEMA=1 ;;
         sdk-bundle) SDKBUNDLE=1 ;;
@@ -1124,7 +1104,7 @@ server_readers() {
     | while IFS= read -r _file; do _dir=$(dirname "$_file"); printf '%s\n' "${_dir#server/}"; done | sort -u
 }
 
-# client_named writes CLIENT_NAMED once a run: "<path><tab><package dir>" for each whole "apple/…" or "android/…"
+# client_named writes CLIENT_NAMED once a run: "<path><tab><package dir>" for each whole "apple/…"
 # string in a server _test.go outside a // comment line, the text between its quotes, so a longer string that only
 # mentions a file ("apple/Shared/Models.swift: Fold") names that longer string. A plan matches the changed client paths
 # against it, so a diff of thousands of client files still costs one search.
@@ -1133,13 +1113,13 @@ client_named() {
   [ "$CLIENT_NAMED_READ" -eq 1 ] && return 0
   CLIENT_NAMED="$WORK/client-named.txt"
   search "the server tests for the client sources they name" "$WORK/client-grep.txt" \
-    -nE '"(apple|android)/[^"]*"' -- 'server/*_test.go'
+    -nE '"apple/[^"]*"' -- 'server/*_test.go'
   LC_ALL=C grep -vE '^[^:]*:[0-9]+:[[:space:]]*//' "$WORK/client-grep.txt" | LC_ALL=C awk '
     {
       file = $0; sub(/:.*/, "", file)
       dir = file; sub(/\/[^\/]*$/, "", dir); sub(/^server\//, "", dir)
       text = $0; sub(/^[^:]*:[0-9]+:/, "", text)
-      while (match(text, /"(apple|android)\/[^"]*"/)) {
+      while (match(text, /"apple\/[^"]*"/)) {
         print substr(text, RSTART + 1, RLENGTH - 2) "\t" dir
         text = substr(text, RSTART + RLENGTH)
       }
@@ -1190,7 +1170,7 @@ if [ "$ALL" -eq 0 ]; then
       integrations/*/*) _re='integrations/|"integrations"' ;;
       scripts/test/server_test_env.py) _re='server_test_env\.py' ;;
       docs/*) _re=$(printf '%s' "$f" | sed 's/[][\.^$*+?(){}|]/\\&/g') ;;  # docs/example-guide.md -> docs/example-guide\.md
-      apple/*|android/*) _client=1 ;;  # below
+      apple/*) _client=1 ;;  # below
     esac
     [ -n "$_re" ] && { arr_has "$_re" "${READER_RES[@]:-}" || READER_RES+=("$_re"); }
   done <<< "$CHANGED"
@@ -1203,7 +1183,7 @@ if [ "$ALL" -eq 0 ]; then
   # the whole path in quotes counts, not a longer string that mentions it (client_named).
   if [ "$_client" -eq 1 ]; then
     client_named
-    printf '%s\n' "$CHANGED" | LC_ALL=C grep -E '^(apple|android)/' > "$WORK/client-changed.txt"
+    printf '%s\n' "$CHANGED" | LC_ALL=C grep -E '^apple/' > "$WORK/client-changed.txt"
     while IFS= read -r _g; do go_reader_add "$_g"; done < <(LC_ALL=C awk -F '\t' 'NR == FNR { changed[$0] = 1; next } $1 in changed { print $2 }' \
                "$WORK/client-changed.txt" "$CLIENT_NAMED" | LC_ALL=C sort -u)
   fi
@@ -1407,17 +1387,14 @@ if [ "$ALL" -eq 0 ] && [ "$NO_SERVER_GO" -eq 0 ] && [ "${#ASSISTANT_PATHS[@]}" -
 fi
 
 # script_test_add adds a scripts/<dir>/test_*.py that exists (a deleted one is not run); for one a dedicated job runs
-# (refs, bundle, extension schema, the android checkers) it schedules that job instead. A file that never mentions
+# (refs, bundle, extension schema) it schedules that job instead. A file that never mentions
 # unittest is a SKIP line instead, the rule of is_suite in scripts/ci/python-tests.py: python -m unittest runs no tests
 # in such a verification script and exits 5 ("NO TESTS RAN") on Python 3.12 and later.
 script_test_add() {
-  # job_i18n runs four of the scripts/app/test_android_* suites; the others run here (#11026).
   case "$1" in
     scripts/test/test_external_service_refs.py) EXTREFS=1; return 0 ;;
     scripts/test/test_sdk_bundle.py) SDKBUNDLE=1; return 0 ;;
     scripts/test/test_extension_schema.py) EXTSCHEMA=1; return 0 ;;
-    scripts/app/test_android_i18n_check.py|scripts/app/test_android_token_baseline.py|\
-    scripts/app/test_android_motion_baseline.py|scripts/app/test_android_slot_order.py) ANDROID=1; return 0 ;;
   esac
   # Already added: every file of a large diff adds the same few suites again, and the grep below is a process each.
   arr_has "$1" "${SCRIPT_TESTS[@]:-}" && return 0
@@ -1469,7 +1446,7 @@ script_test_add() {
 script_importers() {
   local _dir _mod _t
   _dir=${1%/*}; _mod=${1##*/}; _mod=${_mod%.py}
-  case "$_mod" in ""|*[!A-Za-z0-9_]*) return 0 ;; esac  # android-shards.py cannot be imported by name
+  case "$_mod" in ""|*[!A-Za-z0-9_]*) return 0 ;; esac  # server-shards.py cannot be imported by name
   search "the scripts suites that import $1" "$WORK/importers-grep.txt" \
     -lE "^[[:space:]]*(from[[:space:]]+$_mod[[:space:]]+import|import[[:space:]]+([A-Za-z0-9_]+[[:space:]]*,[[:space:]]*)*$_mod([[:space:],]|\$))" \
     -- 'scripts/*test_*.py'
@@ -1618,9 +1595,6 @@ else
   if [ "${#GO_FMT_FILES[@]}" -gt 0 ]; then schedule "gofmt (changed files)" job_go_fmt ""; fi
 fi
 
-if [ "$ANDROID" -eq 1 ]; then
-  if [ "$HAVE_PY" -eq 1 ]; then schedule "android i18n" job_i18n ""; else core_missing "python3 not found; android i18n check skipped"; fi
-fi
 if [ "$PRNEEDS" -eq 1 ]; then
   if node_ok; then schedule "pr-needs-issue workflow test" job_pr_needs_issue ""; else core_missing "node >= 22 not found; pr-needs-issue test skipped"; fi
 fi
@@ -1826,7 +1800,7 @@ fi
 if [ "$N_TIMEOUT" -gt 0 ]; then
   echo "check-fast: $N_PASS passed, $N_SKIP skipped, 0 failed, $N_TIMEOUT timed out (TIMEOUT); logs in $WORK"
   echo "check-fast: a timeout is not a pass. Rerun the timed-out job directly, or run the full suite for it"
-  echo "check-fast: (docs/operations/testing.md: web 'npm test', server scripts/test/test-server.sh, android scripts/app/android.sh)."
+  echo "check-fast: (docs/operations/testing.md: web 'npm test', server scripts/test/test-server.sh)."
   KEEP_WORK=1
   exit 124
 fi

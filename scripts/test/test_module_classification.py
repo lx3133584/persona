@@ -11,7 +11,6 @@ import unittest
 
 import module_classification as mc
 
-SETTINGS = 'include(":app", ":core:hub")\ninclude(\n    ":module:voice",\n)\nincludeBuild("build-logic")\n'
 FIXTURE = """
 module voice
 go server/internal/modules/*/... *
@@ -20,27 +19,20 @@ go server/internal/voice/... voice
 apple apple/Persona/App core
 apple apple/Persona/Views core
 apple apple/Persona/Views/Mail voice
-gradle :app core
-gradle :core:hub core
-gradle :module:* *
 web web/src/views core
 web web/src/views/chat core
-harmony harmony/entry/src/main/ets/platform core
-harmony harmony/entry/src/main/ets/platform/device voice
 """
 FILES = [
     "server/internal/hub/hub.go", "server/internal/voice/voice.go", "server/internal/voice/voicetest/fake.go",
     "server/internal/voice/testdata/x.go", "server/internal/modules/voice/module.go",
     "apple/Persona/App/App.swift", "apple/Persona/Views/Mail/MailView.swift",
     "web/src/views/chat/Chat.tsx",
-    "harmony/entry/src/main/ets/platform/device/VoiceAudioBridge.ets",
-    "harmony/entry/src/test/ets/ignored/Example.ts", "harmony/entry/src/main/resources/rawfile/example.json",
 ]
 
 
-def check(text=FIXTURE, files=FILES, settings=SETTINGS):
+def check(text=FIXTURE, files=FILES):
     modules, rules = mc.parse(text)
-    units, dirs = mc.inventory(files, settings)
+    units, dirs = mc.inventory(files)
     return mc.problems(modules, rules, units, dirs)
 
 
@@ -50,7 +42,7 @@ class Repository(unittest.TestCase):
         self.assertEqual([], found, "\n" + "\n".join(found))
 
     def test_the_apple_ratchet_reads_the_file(self):
-        self.assertIn("apple/Persona/Glasses", mc.apple_module_dirs()["glasses"])
+        self.assertIn("apple/Modules/Health", mc.apple_module_dirs()["health"])
 
 
 class Fixture(unittest.TestCase):
@@ -58,43 +50,21 @@ class Fixture(unittest.TestCase):
         self.assertEqual([], check())
 
     def test_inventory(self):
-        units, _ = mc.inventory(FILES, SETTINGS)
+        units, _ = mc.inventory(FILES)
         self.assertEqual({"server/internal/hub", "server/internal/voice", "server/internal/voice/voicetest",
                           "server/internal/modules/voice"}, units["go"])  # testdata is not a package
-        self.assertEqual({":app", ":core:hub", ":module:voice"}, units["gradle"])  # includeBuild is not a project
         self.assertEqual({"apple/Persona/App", "apple/Persona/Views"}, units["apple"])
         self.assertEqual({"web/src/views", "web/src/views/chat"}, units["web"])
-        self.assertEqual({"harmony/entry/src/main/ets/platform", "harmony/entry/src/main/ets/platform/device"}, units["harmony"])
-
-    def test_gradle_inventory_ignores_mentions_outside_literal_includes(self):
-        settings = '''
-        // include(":feature:comment")
-        /* Outer /* include(":feature:nested") */ comment */
-        val example = """include(":feature:example")"""
-        include(":app", /* include(":feature:inline") */ ":core:hub")
-        include(
-            ":module:voice",
-        )
-        includeBuild("build-logic")
-        '''
-        self.assertEqual([], check(settings=settings))
-
-    def test_gradle_inventory_refuses_computed_includes(self):
-        with self.assertRaisesRegex(ValueError, "Computed include"):
-            check(settings=SETTINGS + 'include(extraProjects)\n')
 
     def test_an_unclassified_new_unit_fails(self):
-        for kind, extra, settings in [
-            ("go", "server/internal/newthing/x.go", SETTINGS),
-            ("apple", "apple/Persona/NewThing/X.swift", SETTINGS),
-            ("web", "web/src/views/newthing/x.tsx", SETTINGS),
-            ("web", "web/src/views/chat/newthing/x.tsx", SETTINGS),
-            ("harmony", "harmony/entry/src/main/ets/newthing/X.ets", SETTINGS),
-            ("harmony", "harmony/entry/src/main/ets/platform/newthing/X.ts", SETTINGS),
-            ("gradle", None, SETTINGS + 'include(":feature:newthing")\n'),
+        for kind, extra in [
+            ("go", "server/internal/newthing/x.go"),
+            ("apple", "apple/Persona/NewThing/X.swift"),
+            ("web", "web/src/views/newthing/x.tsx"),
+            ("web", "web/src/views/chat/newthing/x.tsx"),
         ]:
             with self.subTest(kind=kind):
-                found = check(files=FILES + ([extra] if extra else []), settings=settings)
+                found = check(files=FILES + ([extra] if extra else []))
                 self.assertEqual(1, len(found), found)
                 self.assertTrue(found[0].startswith(f"unclassified {kind} unit "), found)
 
@@ -116,8 +86,7 @@ class Fixture(unittest.TestCase):
 
     def test_a_stale_line_fails(self):
         for line in ["go server/internal/gone core", "apple apple/Persona/Gone core", "web web/src/gone core",
-                     "harmony harmony/entry/src/main/ets/gone core",
-                     "gradle :feature:gone core", "go server/internal/gone/... voice"]:
+                     "go server/internal/gone/... voice"]:
             with self.subTest(line=line):
                 found = check(FIXTURE + line + "\n")
                 self.assertEqual(1, len(found), found)
@@ -144,14 +113,12 @@ class Fixture(unittest.TestCase):
         self.assertEqual("voice", mc.classify("server/internal/voice", "go", rules)[0])
         self.assertEqual("core", mc.classify("server/internal/voice/voicetest", "go", rules)[0])
         self.assertEqual("voice", mc.classify("server/internal/modules/voice", "go", rules)[0])
-        self.assertEqual("voice", mc.classify("harmony/entry/src/main/ets/platform/device", "harmony", rules)[0])
 
     def test_malformed_lines_are_refused(self):
         for bad in ["go server/internal/x/... core",   # core is never inherited
                     "go server/internal/x mystery",    # undeclared module
                     "go server/internal/hub core",     # duplicate
                     "web web/src/*/x core",            # wildcard without `*` class
-                    "gradle :module:x/... voice",      # Gradle takes no /...
                     "rust native/app-core core",       # unknown kind
                     "go server/internal/x"]:           # missing class
             with self.subTest(line=bad), self.assertRaises(mc.FormatError):

@@ -7,13 +7,10 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
-
-import apple_resolved
 
 
-def snapshot(source: Path, destination: Path, meta: str) -> None:
-    """Copy the exact tracked source into a fresh directory, then stage the lockfile for this Meta configuration.
+def snapshot(source: Path, destination: Path) -> None:
+    """Copy the exact tracked source into a fresh directory, including the tracked package lockfile.
 
     Untracked local configuration is deliberately excluded. A release can opt into this staging explicitly; without it
     the existing developer-checkout release behavior is unchanged.
@@ -46,21 +43,15 @@ def snapshot(source: Path, destination: Path, meta: str) -> None:
             target.symlink_to(os.readlink(origin))
         else:
             shutil.copy2(origin, target)
-    tracked = source / "apple/Packages/PersonaSSH/Package.resolved"
-    staged = destination / "apple/Packages/PersonaSSH/Package.resolved"
-    evidence = destination / "resolved-variant.txt"
-    apple_resolved.stage(tracked, staged, meta, evidence)
     print(f"release-source: {destination}")
-    print(f"release-resolved: {evidence}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--destination", type=Path, required=True)
-    parser.add_argument("--meta", choices=("YES", "NO"), required=True)
     args = parser.parse_args()
-    snapshot(args.source.resolve(), args.destination.resolve(), args.meta)
+    snapshot(args.source.resolve(), args.destination.resolve())
 
 
 if __name__ == "__main__":

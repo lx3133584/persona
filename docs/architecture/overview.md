@@ -272,7 +272,7 @@ is not automatically served. Disabling a module retains its data.
 
 | Layer | Where to look in the repository |
 | --- | --- |
-| Entrypoints | [`apple/`](../../apple/), [`android/`](../../android/), [`harmony/`](../../harmony/), [`web/`](../../web/), [`desktop/`](../../desktop/) |
+| Entrypoints | [`apple/`](../../apple/), [`android/`], [`harmony/`], [`web/`](../../web/), [`desktop/`](../../desktop/) |
 | Hub control plane | [`hub/`](../../server/internal/hub/) for transport; [`assistant/`](../../server/internal/assistant/), [`devices/`](../../server/internal/devices/), [`extmgr/`](../../server/internal/extmgr/) for business domains |
 | Machine / node | [`node/`](../../server/internal/node/), [`link/`](../../server/internal/link/), [`nodeclient/`](../../server/internal/nodeclient/) |
 | Session hosting | [`host/`](../../server/internal/host/), [`node/hostherdr.go`](../../server/internal/node/hostherdr.go); headless paths in [`node/assistant.go`](../../server/internal/node/assistant.go), [`node/assistant_codex.go`](../../server/internal/node/assistant_codex.go), [`node/runtimehost.go`](../../server/internal/node/runtimehost.go) |

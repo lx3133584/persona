@@ -4228,7 +4228,6 @@ class VerifyTests(unittest.TestCase):
                 ".", SHA_BASE, SHA_A, ["apple/Persona/App/TasksStore.swift"]))
         self.assertTrue(pr_watch_verify.non_ui_apple_change(
             ".", SHA_BASE, SHA_A, ["native/app-core/crates/persona-core-runtime/src/lib.rs",
-                                    "android/core/rustcore/src/main/kotlin/persona/core/rustcore/Codec.kt",
                                     "schema/extension/manifest.json"]))
         self.assertFalse(pr_watch_verify.non_ui_apple_change(
             ".", SHA_BASE, SHA_A, ["native/app-core/crates/persona-core-ffi/src/lib.rs"]))
@@ -4256,10 +4255,9 @@ class VerifyTests(unittest.TestCase):
         with patch.object(pr_watch_verify, "checked", return_value=names), \
                 patch.object(pr_watch_verify, "non_ui_apple_change", return_value=True), \
                 patch.object(pr_watch_verify, "load_paths") as selector:
-            selector.return_value.select.return_value = {"apple": True, "core": True, "android": True, "scripts": True}
+            selector.return_value.select.return_value = {"apple": True, "core": True, "scripts": True}
             commands = pr_watch_verify.persona_checks(".", pr(), 1, {})
-        self.assertEqual(commands[:2], [("CI android", [host_bash.bash(), "scripts/ci/android.sh"]),
-                                    ("CI core", [host_bash.bash(), "scripts/ci/core.sh"])])
+        self.assertEqual(commands[:1], [("CI core", [host_bash.bash(), "scripts/ci/core.sh"])])
         self.assertEqual(commands[-1], ("Apple semantic and portable verification policy", ["true"]))
 
     def test_apple_ffi_keeps_semantic_and_portable_checks_without_macos(self):

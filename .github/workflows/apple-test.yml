@@ -12,23 +12,18 @@ on:
       lane:
         description: Apple platform lane
         type: choice
-        options: [ios, ios18, ios-terminal, ios-build, ios-core-only, packages, ios-focused, ios-regressions, ios-model-picker, ios-ipad-diagnostic, vision]
+        options: [ios, ios18, ios-terminal, ios-build, ios-core-only, packages, ios-focused, ios-regressions, ios-model-picker, ios-ipad-diagnostic]
         default: ios
         required: true
-      vision_journey:
-        description: UI test to run after the vision lane's demo smoke
-        type: choice
-        options: [pairing, navigation]
-        default: pairing
 permissions:
   contents: read
 concurrency:
   # A file-specific prefix cannot collide with the CI caller's group.
-  group: apple-${{ github.repository }}-${{ github.ref_name }}-${{ inputs.lane || 'ios' }}${{ inputs.lane == 'vision' && format('-{0}', inputs.vision_journey || 'pairing') || '' }}
+  group: apple-${{ github.repository }}-${{ github.ref_name }}-${{ inputs.lane || 'ios' }}
   cancel-in-progress: true
 jobs:
   apple:
-    if: inputs.lane != 'ios18' && inputs.lane != 'ios-terminal' && inputs.lane != 'ios-build' && inputs.lane != 'ios-core-only' && inputs.lane != 'vision'
+    if: inputs.lane != 'ios18' && inputs.lane != 'ios-terminal' && inputs.lane != 'ios-build' && inputs.lane != 'ios-core-only'
     name: ${{ inputs.lane == 'packages' && 'Native package tests (Xcode 26.0)' || inputs.lane == 'ios-focused' && 'Focused iOS and About tests (Xcode 26.0)' || inputs.lane == 'ios-regressions' && 'iOS stack and Live Activity regressions (Xcode 26.0)' || inputs.lane == 'ios-model-picker' && 'iOS Assistant model picker regressions (Xcode 26.0)' || inputs.lane == 'ios-ipad-diagnostic' && 'Regular iPad app-host launch diagnostics (Xcode 26.0)' || 'iOS, Watch and HTML tests (Xcode 26.0)' }}
     runs-on: macos-26
     timeout-minutes: 120
@@ -75,55 +70,6 @@ jobs:
         with:
           name: apple-${{ inputs.lane }}-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/persona-apple-diagnostics-${{ inputs.lane }}-${{ github.run_id }}-${{ github.run_attempt }}
-          if-no-files-found: warn
-          retention-days: 7
-  vision:
-    if: inputs.lane == 'vision'
-    name: Vision Pro build and smoke (Xcode 26.0.1)
-    runs-on: macos-26
-    timeout-minutes: 120
-    env:
-      PERSONA_VISION_JOURNEY: ${{ inputs.vision_journey || 'pairing' }}
-      DEVELOPER_DIR: /Applications/Xcode_26.0.1.app/Contents/Developer
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
-      - name: Initialize pinned visionOS toolchain
-        run: |
-          source scripts/ci/common.sh
-          ci_run 'Select visionOS Xcode' 60 sudo xcode-select --switch "$DEVELOPER_DIR"
-          ci_run 'Initialize visionOS platform services' 900 sudo env DEVELOPER_DIR="$DEVELOPER_DIR" xcodebuild -runFirstLaunch
-      - name: Install XcodeGen
-        run: brew install xcodegen
-      - name: Run Vision Pro smoke and selected UI tests
-        env:
-          CI_APPLE_DIAGNOSTICS: ${{ runner.temp }}/persona-vision-diagnostics
-          PERSONA_TEST_VISION_PAIRING: '1'
-        run: scripts/ci/apple.sh vision
-      - name: Upload Vision Pro smoke screenshot
-        uses: actions/upload-artifact@v4
-        with:
-          name: persona-vision-smoke-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/persona-vision-diagnostics/vision-demo.png
-          if-no-files-found: error
-          retention-days: 7
-      - name: Upload Vision Pro journey screenshots
-        uses: actions/upload-artifact@v4
-        with:
-          name: persona-vision-${{ env.PERSONA_VISION_JOURNEY }}-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/persona-vision-diagnostics/${{ env.PERSONA_VISION_JOURNEY }}/
-          if-no-files-found: error
-          retention-days: 7
-      - name: Upload Vision Pro failure diagnostics
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: persona-vision-diagnostics-${{ github.run_id }}-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/persona-vision-diagnostics
           if-no-files-found: warn
           retention-days: 7
   ios-core-only:

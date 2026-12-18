@@ -45,10 +45,6 @@
       }
     }
   },
-  "android": {
-    "version": "29.0.14206865",
-    "api": 30
-  },
   "defaults": {
     "optimize": "ReleaseSmall",
     "simd": false,

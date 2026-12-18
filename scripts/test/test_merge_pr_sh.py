@@ -86,8 +86,8 @@ class MergePrTests(unittest.TestCase):
         (self.repo / "spec/ui-governance").mkdir(parents=True)
         catalog = "spec/ui-governance/slots.json"
         shutil.copy2(SCRIPTS.parent / catalog, self.repo / catalog)
-        for rel in ("scripts/test/core_paths.py", "scripts/test/module_classification.py", "scripts/ci/android-shards.py",
-                    "schema/core-paths.txt", "schema/module-classification.txt", "android/settings.gradle.kts"):
+        for rel in ("scripts/test/core_paths.py", "scripts/test/module_classification.py",
+                    "schema/core-paths.txt", "schema/module-classification.txt"):
             (self.repo / rel).parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(SCRIPTS.parent / rel, self.repo / rel)  # what core-change-check.py reads
         (self.repo / "config.example.json").write_text("{}\n", encoding="utf-8", newline="\n")
@@ -161,8 +161,7 @@ class MergePrTests(unittest.TestCase):
         for name, files in (("module", ["server/internal/modules/voice/voice.go", "web/src/modules/lark/a.ts"]),
                             ("docs", ["docs/architecture/core-and-modules.md"]),
                             ("tests", ["server/internal/hub/hub_test.go", "web/src/lib/model-config.test.ts"]),
-                            ("panel only", ["web/src/views/chat/TeamPanel.tsx", "web/src/lib/model-panel.ts",
-                                            "android/feature/agents/src/main/kotlin/A.kt"])):
+                            ("panel only", ["web/src/views/chat/TeamPanel.tsx", "web/src/lib/model-panel.ts"])):
             with self.subTest(name):
                 self.log.unlink(missing_ok=True)
                 result, calls = self.merge_with_files(files)

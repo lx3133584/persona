@@ -214,7 +214,7 @@ func appChannel(l i18n.Lang) channel.View {
 	return channel.View{ID: channel.App, Name: "Persona", Kind: channel.KindApp, Source: channel.SourceBuiltin, Installed: true,
 		Enabled: true, State: channel.StateConnected, Bind: channel.BindNone, ReadOnly: true,
 		Description: i18n.T(l, "hub-channels.app_description"),
-		Surfaces:    []string{"iPhone", "Mac", "Apple Watch", "Android", i18n.T(l, "hub-channels.web"), "Siri"},
+		Surfaces:    []string{"iPhone", "Mac", "Apple Watch", i18n.T(l, "hub-channels.web"), "Siri"},
 		Capabilities: channel.Capabilities{ImagesIn: true, FilesIn: true, VoiceIn: true, Format: channel.FormatMarkdown, Asks: channel.AsksButtons,
 			Push: true, Typing: true, Progress: true}}
 }

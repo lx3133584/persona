@@ -6,10 +6,9 @@
   "x-out": {
     "go": "server/internal/extwire/extension_schedules_gen.go",
     "ts": "web/src/lib/extension-schedules-wire.ts",
-    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/ExtensionSchedulesWire.swift",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/ExtensionSchedulesWire.kt"
+    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/ExtensionSchedulesWire.swift"
   },
-  "x-guard": ["arkts", "rust"],
+  "x-guard": ["rust"],
   "$defs": {
     "ExtensionScheduleID": {
       "type": "string",

@@ -414,20 +414,16 @@ func (c *Config) PairURL() string {
 }
 
 // Pair prints a pairing QR code for the app (`personad hub pair`); ctx is the command's (Ctrl-C ends the wait for the hub).
-func Pair(ctx context.Context, legacy bool, android ...bool) error {
+func Pair(ctx context.Context, legacy bool) error {
 	cfg, err := runningHubConfig()
 	if err != nil {
 		return err
 	}
-	return cfg.printPair(ctx, legacy, os.Stdout, android...)
+	return cfg.printPair(ctx, legacy, os.Stdout)
 }
 
-func (c *Config) printPair(ctx context.Context, legacy bool, out io.Writer, android ...bool) error {
+func (c *Config) printPair(ctx context.Context, legacy bool, out io.Writer) error {
 	l := i18n.Terminal()
-	withAndroid := len(android) > 0 && android[0]
-	if legacy && withAndroid {
-		return errors.New(i18n.T(l, "hub-cli.pair_android_legacy_conflict"))
-	}
 	if legacy {
 		writePair(out, c)
 		return nil
@@ -441,10 +437,6 @@ func (c *Config) printPair(ctx context.Context, legacy bool, out io.Writer, andr
 	fmt.Fprint(out, i18n.T(l, "hub-cli.pair_normal_expires", i18n.Args{"expires": p.ExpiresAt.UTC().Format(time.RFC3339)}))
 	if p.FP != "" {
 		fmt.Fprint(out, i18n.T(l, "hub-cli.pair_normal_fingerprint", i18n.Args{"fingerprint": p.FP}))
-	}
-	if withAndroid {
-		download := strings.TrimRight(c.PublicURL, "/") + "/api/v1/app/android/apk?" + url.Values{"token": {p.Token}}.Encode()
-		fmt.Fprint(out, i18n.T(l, "hub-cli.pair_normal_android", i18n.Args{"url": download}))
 	}
 	return nil
 }

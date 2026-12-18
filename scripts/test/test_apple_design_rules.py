@@ -41,7 +41,6 @@ BASELINE = Path(__file__).resolve().with_name("apple_design_rules_baseline.json"
 GLASS_FILES = {
     "apple/Persona/DesignSystem/Styling.swift",
     "apple/Persona/DesignSystem/SystemCompat.swift",
-    "apple/Vision/Compat/SwiftUICompat.swift",
 }
 SECRET_ENTRY = "apple/Persona/DesignSystem/SecretEntry.swift"
 STYLE_HOME = ("apple/Shared/Design/",)

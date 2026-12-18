@@ -1,7 +1,7 @@
 {
   "sandbox_badge_privileged": "沙盒网页",
   "action_confirm_title": "确认扩展操作",
-  "biometric_required": "此操作需要生物识别。请在支持生物识别的 iPhone、Mac 或 Android 设备上使用 Persona。",
+  "biometric_required": "此操作需要生物识别。请在支持生物识别的 iPhone 或 Mac上使用 Persona。",
   "reauthorize_title": "请再次确认敏感操作",
   "reauthorize_body": "此处无法使用生物识别。仅本次允许 {extension} 执行「{action}」吗？",
   "protected_copied": "已复制。若剪贴板内容未更改，Persona 将在 {seconds} 秒后尝试清空。",

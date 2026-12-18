@@ -765,9 +765,9 @@ export function isPhoneSettingsURL(url: string): boolean {
   return url === PHONE_SETTINGS_URL;
 }
 
-/** What the web says for that link: the page is on the Android phone, not here. */
+/** What the web says for that link: the page is on the phone, not here. */
 export function phoneSettingsNote(): string {
-  return t("lib-extension-ui.phone_settings_on_android");
+  return t("lib-extension-ui.phone_settings_on_phone");
 }
 
 /** The extension can propose values for its own settings. The workbench supplies its assistant and extension IDs. */

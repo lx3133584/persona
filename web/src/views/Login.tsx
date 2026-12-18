@@ -20,13 +20,12 @@ const PasswordLogin = lazy(() => import("./PasswordLogin").then((m) => ({ defaul
 const formError = "text-center text-[12.5px] leading-snug text-red";
 
 // The platform paths the Help panel lists for the copy-a-sign-in-link flow (step 1): each uses the menu names of
-// that platform's current Settings (web lists Devices at the top of Settings, Android nests it under Advanced; Apple's
+// that platform's current Settings (web lists Devices at the top of Settings; Apple's
 // link flow is Devices & Persona Server › Devices & Pairing › Devices › Connect New Device › Browser). The QR scan
 // hint instead uses the separate login.path_apple_scan_signin key for Apple's one-tap Settings-root scanner row (#26595).
 const PLATFORM_PATHS: readonly (readonly [string, string])[] = [
   ["login.platform_web", "login.path_web_devices"],
   ["login.platform_apple", "login.path_apple_devices"],
-  ["login.platform_android", "login.path_android_devices"],
 ];
 
 // Sign in without a terminal (docs/assistant/onboarding.md 4.2, 4.5): first a login link from a device that is already
@@ -154,7 +153,7 @@ export function Login({ onDone, error: linkError = "" }: { onDone: () => void; e
                   <label className={cx(field, "min-w-0 flex-1")}>
                     <Icon name="link" size={14} className="text-ink-3" />
                     <input
-                      autoFocus={typeof document === "undefined" || !document.documentElement.classList.contains("is-spatial")}
+                      autoFocus
                       // The pasted value is a credential-bearing link; mask it like a secret (round-2 finding 6).
                       type="password"
                       value={link}

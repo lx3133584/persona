@@ -21,8 +21,7 @@ WORKFLOW_FILE = "ci.yml"
 # whatever else passed: the routine dispatch runs the server's compile checks only ("Server build (no tests)",
 # "Server core-other (no tests)") and none of these server test shards, so only a run dispatched with server_tests counts
 # (ci-server-tests.yml dispatches one a day). Keep this in step with the workflows: a job renamed there leaves no run
-# green until it is renamed here too, so the schedule then finds no commit rather than a wrong one. The iOS 18.6 and
-# Vision Pro lanes are not here: a full run skips them.
+# green until it is renamed here too, so the schedule then finds no commit rather than a wrong one. A full run skips the iOS 18.6 lane.
 REQUIRED_JOBS = (
     "Manual path selection",
     "Manual repository guards",
@@ -36,9 +35,6 @@ REQUIRED_JOBS = (
     "server / Server core-other",
     "web / Web lint, tests and build (1/2)",
     "web / Web lint, tests and build (2/2)",
-    "android / Android lint-build-test-0",
-    "android / Android test-1",
-    "android / Android exact-source result",
     "iOS and Watch / iOS, Watch and HTML tests (Xcode 26.0)",
     "iOS and Watch / Unsigned iOS and Watch build (Xcode 26.0)",
     "iOS and Watch / Core-only iOS build (Xcode 26.0)",

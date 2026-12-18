@@ -1,6 +1,6 @@
 [package]
 name = "persona-core-ffi"
-description = "The core's entry points: C for Swift, JNI for Android"
+description = "The core's entry points: C for Swift"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,15 +13,12 @@ crate-type = ["cdylib", "staticlib", "rlib"]
 
 [features]
 test-support = ["persona-core-runtime/test-support"]
-# The app excludes sort and answer shadow-only JNI entry points from its Release native libraries.
-release-android = []
 
 [dependencies]
 persona-core-runtime.workspace = true
 persona-core-domain.workspace = true
 serde = { workspace = true }
 serde_json = { workspace = true }
-jni = { version = "=0.21.1", default-features = false }
 
 [dev-dependencies]
 persona-core-ffi = { path = ".", features = ["test-support"] }

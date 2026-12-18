@@ -70,42 +70,6 @@ def write_private(path, data, mode=0o600):
         stream.flush()
 
 
-def prepare_android(directory, env):
-    certificate = required("PERSONA_ANDROID_CERTIFICATE_SHA256", env).lower()
-    if not SHA256.fullmatch(certificate):
-        raise ConfigurationError("Android certificate digest is invalid")
-    raw = base64.b64decode(required("PERSONA_ANDROID_KEYSTORE_BASE64", env), validate=True)
-    if not raw:
-        raise ConfigurationError("Android keystore must not be empty")
-    repository = validate_repository(required("GITHUB_REPOSITORY", env))
-    workspace = env.get("GITHUB_WORKSPACE", "")
-    if not workspace or not Path(workspace).is_dir():
-        raise ConfigurationError("Android release must use the checked-out fixed-source workspace")
-    android_home = (env.get("ANDROID_HOME") or "").strip() or (env.get("ANDROID_SDK_ROOT") or "").strip()
-    if not android_home:
-        raise ConfigurationError("Android SDK path is missing")
-    keystore = directory / "android-release.jks"
-    write_private(keystore, raw)
-    config = {
-        "repository": repository,
-        "git_url": "https://github.com/" + repository + ".git",
-        "checkout": workspace,
-        "branch": "main",
-        "application_id": required("PERSONA_ANDROID_APPLICATION_ID", env),
-        "certificate_sha256": certificate,
-        "state_directory": str(directory / "state"),
-        "build_environment": {"ANDROID_HOME": android_home},
-        "local_signing": {
-            "keystore": str(keystore), "alias": required("PERSONA_ANDROID_KEY_ALIAS", env),
-            "password_command": ["/bin/sh", "-c", 'printf %s "$PERSONA_ANDROID_KEYSTORE_PASSWORD"'],
-            "key_password_command": ["/bin/sh", "-c", 'printf %s "$PERSONA_ANDROID_KEY_PASSWORD"'],
-        },
-    }
-    path = directory / "android.json"
-    write_private(path, (json.dumps(config, indent=2) + "\n").encode())
-    return path
-
-
 def prepare_apple(directory, env):
     api_key = required("PERSONA_APPLE_API_KEY", env).encode()
     bundle_id = required("PERSONA_APP_BUNDLE_ID", env)
@@ -160,7 +124,7 @@ def prepare_public(directory, env):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("platform", choices=("android", "apple", "public"))
+    parser.add_argument("platform", choices=("apple", "public"))
     parser.add_argument("--directory", type=Path, required=True)
     args = parser.parse_args(argv)
     raw_directory = args.directory.expanduser()
@@ -175,9 +139,7 @@ def main(argv=None):
     directory.chmod(0o700)
     if directory.stat().st_mode & 0o077:
         raise ConfigurationError("private release configuration directory must not be accessible by others")
-    if args.platform == "android":
-        print(prepare_android(directory, os.environ))
-    elif args.platform == "apple":
+    if args.platform == "apple":
         print(prepare_apple(directory, os.environ))
     elif args.platform == "public":
         print(prepare_public(directory, os.environ))

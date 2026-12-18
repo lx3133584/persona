@@ -1057,7 +1057,6 @@ modules, shared domain logic lives in the Go server while clients stay thin (`do
   A module the hub may turn off declares `feature` = `module.<id>`; the app follows the rule agreed on #13844 (off only
   when the hello has the marker `modules` and lacks the flag; remembered per hub before the hello). See
   `docs/apple/ios.md`, "Modules" (#13849).
-- **Android** (#13433): `:core:moduleapi` and `:module:<id>`. See `docs/android/` (written with #13433).
 - **Web** (#13434, #13846): the module host `web/src/core/module-host.ts` and `web/src/modules/<id>/` serve routes,
   sidebar entries, chat slots, integration settings and card renderers. **Hide interface in this browser** lives in the
   detail for each registered Web module. The browser stores hidden module IDs in `persona.modules.off`. A core-only Web

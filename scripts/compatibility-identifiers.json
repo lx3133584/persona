@@ -12,185 +12,6 @@
       "path_tokens": [],
       "external_refs": []
     },
-    "android/app/src/main/res/values/compatibility.xml": {
-      "reason": "Dedicated adapter for a versioned runtime, protocol or persisted identity.",
-      "tokens": [
-        "jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/app/src/test/java/persona/android/ui/ProtocolCompatibilityPanesTest.kt": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "jarvis-panes",
-        "split.jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/core/contracts/src/main/kotlin/persona/core/contracts/ProtocolCompatibility.kt": {
-      "reason": "Dedicated adapter for a versioned runtime, protocol or persisted identity.",
-      "tokens": [
-        "1jarvis",
-        "1jarvis-",
-        "X-Jarvis-Client",
-        "X-Jarvis-Op-Id",
-        "ask_jarvis",
-        "jarvis",
-        "jarvis-",
-        "jarvis-blob",
-        "jarvis-circuit",
-        "jarvis-context",
-        "jarvis-facet",
-        "jarvis-file",
-        "jarvis-panes",
-        "jarvis-pixel",
-        "jarvis-update-",
-        "jarvis.hub-data.master",
-        "jarvis.phone.confirm",
-        "jarvis.token",
-        "jarvis.tokenId",
-        "jarvis_settings",
-        "split.jarvis",
-        "started_by_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/core/data/src/test/kotlin/persona/core/data/PortDiscoveryMockServer.kt": {
-      "reason": "Exact discovery-request regression fixture retaining both protocol generations.",
-      "tokens": [
-        "jarvis-ports"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/core/data/src/test/kotlin/persona/core/data/PortDiscoveryMockServerTest.kt": {
-      "reason": "Exact discovery-request regression fixture retaining both protocol generations.",
-      "tokens": [
-        "jarvis-ports"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/core/contracts/src/test/kotlin/persona/core/contracts/ProtocolCompatibilityTest.kt": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "X-Jarvis-Op-Id",
-        "ask_jarvis",
-        "jarvis",
-        "jarvis-circuit",
-        "jarvis-context",
-        "jarvis-file",
-        "jarvis_settings",
-        "mcp__jarvis__agent_read",
-        "my-jarvis-art",
-        "plugin_jarvis",
-        "started_by_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/core/domain/src/test/kotlin/persona/core/domain/ProtocolCompatibilityTest.kt": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "jarvis",
-        "jarvis-context",
-        "jarvis-file",
-        "mcp__jarvis__ask_jarvis",
-        "mcp__jarvis__jarvis_settings",
-        "mcp__plugin_jarvis__ask_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/core/hub/src/test/kotlin/persona/core/hub/ProtocolCompatibilityMockServer.kt": {
-      "reason": "Baseline regression fixture or generated carrier asserting an exact versioned contract.",
-      "tokens": [
-        "jarvis-ports"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/module/voice/src/test/kotlin/persona/module/voice/ProtocolCompatibilityMockServer.kt": {
-      "reason": "Copy of the core:hub fixture for the voice module's tests (test sources are not shared): skips the exact discovery request.",
-      "tokens": [
-        "jarvis-ports"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/core/hub/src/test/kotlin/persona/core/hub/ProtocolCompatibilityMockServerTest.kt": {
-      "reason": "Exact discovery-request regression fixtures; ordinary requests remain visible.",
-      "tokens": [
-        "jarvis-ports"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/core/hub/src/test/kotlin/persona/core/hub/ProtocolCompatibilityTest.kt": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "X-Jarvis-Client",
-        "X-Jarvis-Op-Id",
-        "jarvis-context",
-        "jarvis-file",
-        "started_by_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/core/navigation/src/testDebug/kotlin/persona/core/navigation/ProtocolCompatibilityTest.kt": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/feature/settings/src/test/kotlin/persona/feature/settings/ExtensionUiStateTest.kt": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/feature/settings/src/test/kotlin/persona/feature/settings/ProtocolCompatibilityStorageTest.kt": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "jarvis-update-123.apk"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/feature/settings/src/test/kotlin/persona/feature/settings/ProtocolCompatibilityTest.kt": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "JARVIS",
-        "jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/platform/shortcuts/src/test/kotlin/persona/platform/shortcuts/MainChatWidgetTest.kt": {
-      "reason": "Exact legacy context-block fixture proves widget summaries strip both protocol generations.",
-      "tokens": [
-        "jarvis-context"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/platform/phonetools/src/test/kotlin/persona/platform/phonetools/ProtocolCompatibilityConfirmationsTest.kt": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "jarvis-phone",
-        "jarvis.phone.confirm"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
     "apple/PersonaLink/App/Info.plist": {
       "reason": "Exact OS URL scheme retained for installed clients and existing pairing links.",
       "tokens": [
@@ -243,14 +64,6 @@
         "jarvisRecordingReceipt",
         "jarvis_group",
         "started_by_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "apple/Vision/Resources/Info.plist": {
-      "reason": "Exact OS URL scheme retained for installed clients and existing pairing links.",
-      "tokens": [
-        "jarvis"
       ],
       "path_tokens": [],
       "external_refs": []
@@ -554,65 +367,6 @@
       "path_tokens": [],
       "external_refs": []
     },
-    "harmony/entry/src/main/ets/core/DeviceLook.ts": {
-      "reason": "Reserved former built-in look package ids that a downloaded device look may not take, kept as the other clients' compatibility adapters keep them.",
-      "tokens": [
-        "jarvis",
-        "jarvis-blob",
-        "jarvis-circuit",
-        "jarvis-facet",
-        "jarvis-pixel"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "harmony/entry/src/main/ets/core/WireCompatibility.ts": {
-      "reason": "Harmony native transport, persisted session, pairing, deep-link and forwarded-context compatibility with existing deployed hubs.",
-      "tokens": [
-        "X-Jarvis-Client",
-        "X-Jarvis-Op-Id",
-        "jarvis",
-        "jarvis-context",
-        "jarvis-file"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "harmony/entry/src/main/ets/models/Compatibility.ets": {
-      "reason": "Harmony context envelopes read and send the existing negotiated wire tag.",
-      "tokens": [
-        "jarvis",
-        "jarvis-context",
-        "jarvis-file"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "harmony/tests/assistant-card-integration.test.mjs": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "harmony/tests/device-look.test.mjs": {
-      "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
-      "tokens": [
-        "jarvis",
-        "jarvis-blob"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "harmony/tests/native-transport-fixture.py": {
-      "reason": "Native TLS fixture verifies that the deployed compatibility header equals the canonical client identity.",
-      "tokens": [
-        "X-Jarvis-Client"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
     "integrations/antigravity/lib/compat.js": {
       "reason": "Dedicated adapter for a versioned runtime, protocol or persisted identity.",
       "tokens": [
@@ -784,14 +538,6 @@
       "reason": "Baseline regression fixture or exact compatibility assertion for a persisted contract.",
       "tokens": [
         "jarvis-context"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "scripts/app/android_baseline_profile.py": {
-      "reason": "The Android application id the store and installed apps keep; renaming it would ship a different app.",
-      "tokens": [
-        "com.lyinsun.jarvis"
       ],
       "path_tokens": [],
       "external_refs": []
@@ -1655,39 +1401,6 @@
       "path_tokens": [],
       "external_refs": []
     },
-    "harmony/tests/agent-task-groups.test.mjs": {
-      "reason": "Exact persisted started-by compatibility fixture for the manual-task grouping contract.",
-      "tokens": [
-        "started_by_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "harmony/tests/extension-ui.test.mjs": {
-      "reason": "Exact legacy deep-link compatibility assertion for the app-owned subscription setup route.",
-      "tokens": [
-        "jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "harmony/entry/src/main/ets/models/Wire.ets": {
-      "reason": "Exact persisted started-by compatibility field used by the task-grouping reader.",
-      "tokens": [
-        "started_by_jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/core/domain/src/test/kotlin/persona/core/domain/QueuedOutboxDedupeTest.kt": {
-      "reason": "Exact legacy file/context tag fixtures prove outbox dedupe and transcript transition strip both protocol generations.",
-      "tokens": [
-        "jarvis-context",
-        "jarvis-file"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
     "integrations/antigravity/test/inbox-policy.test.js": {
       "reason": "Exact lookalike and legacy MCP server tool-name regression fixtures.",
       "tokens": [
@@ -1738,14 +1451,6 @@
       "path_tokens": [],
       "external_refs": []
     },
-    "harmony/entry/src/main/ets/core/ProviderWizard.ts": {
-      "reason": "Harmony ProviderWizard recognizes sessions launched by the previous product runtime source alongside the current one.",
-      "tokens": [
-        "jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
     "web/src/modules/personal-todos/PersonalTodosPage.test.tsx": {
       "reason": "Personal To-dos hand-off test asserts the session context marker matches both the current and previous product runtime tag forms.",
       "tokens": [
@@ -1766,23 +1471,6 @@
       "reason": "The recently-notified context delta test uses the previous product runtime context tag as a hostile title fixture and asserts the block keeps one opening and closing tag.",
       "tokens": [
         "jarvis-context"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/core/domain/src/test/kotlin/persona/core/domain/ShareRedactTest.kt": {
-      "reason": "Regression fixture proving legacy pairing URLs survive default plain-text redaction.",
-      "tokens": [
-        "jarvis"
-      ],
-      "path_tokens": [],
-      "external_refs": []
-    },
-    "android/core/hub/src/test/kotlin/persona/core/hub/HubWebViewAuthTest.kt": {
-      "reason": "Regression fixture verifying WebView bootstrap writes both canonical and legacy localStorage auth keys.",
-      "tokens": [
-        "jarvis.token",
-        "jarvis.tokenId"
       ],
       "path_tokens": [],
       "external_refs": []

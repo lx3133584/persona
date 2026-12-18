@@ -6,11 +6,9 @@
   "x-out": {
     "ts": "web/src/lib/todo-view-wire.ts",
     "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/TodoViewWire.swift",
-    "go": "server/internal/assistantwire/todo_view_gen.go",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/TodoViewWire.kt",
-    "arkts": "harmony/entry/src/main/ets/models/TodoViewWire.ets"
+    "go": "server/internal/assistantwire/todo_view_gen.go"
   },
-  "x-guard": ["arkts", "rust"],
+  "x-guard": ["rust"],
   "x-reserved": ["AssistantNeeds"],
   "x-guard-keys": ["next_change_at", "default_at", "can_wait", "finished_seen", "finished_recent", "closed_unseen", "steps_proposed"],
   "$defs": {

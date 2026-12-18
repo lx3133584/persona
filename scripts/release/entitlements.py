@@ -53,11 +53,6 @@ HEALTH_BACKGROUND = "com.apple.developer.healthkit.background-delivery"
 # "call Persona using Persona" to the app's extension. Asked only of a target whose entitlements have it, so a build
 # with the switch off is checked as before.
 SIRI = "com.apple.developer.siri"
-# The same for Meta glasses (config.json app.meta_wearables.enabled, docs/apple/meta-glasses.md): without the hotspot
-# and Wi-Fi information entitlements the glasses' camera cannot stream over Wi-Fi; without Associated Domains an https
-# callback_url never brings the Meta AI app back to Persona. Asked only of a target whose entitlements have them.
-HOTSPOT = "com.apple.developer.networking.HotspotConfiguration"
-WIFI_INFO = "com.apple.developer.networking.wifi-info"
 ASSOCIATED_DOMAINS = "com.apple.developer.associated-domains"
 
 
@@ -239,14 +234,9 @@ def check(path):
             if ents.get(SIRI) and not have.get(SIRI):
                 problems.append("%s: %s missing (Siri can't call Persona; enable SIRIKIT with asc_signing.py --only, "
                                 "docs/operations/release.md \"Siri calls\")" % (name, SIRI))
-            for k in (HOTSPOT, WIFI_INFO):
-                if ents.get(k) and not have.get(k):
-                    problems.append("%s: %s missing (the Meta glasses cannot stream; enable it on the App ID with "
-                                    "asc_signing.py, docs/apple/meta-glasses.md)" % (name, k))
             for d in ents.get(ASSOCIATED_DOMAINS, []):
                 if d not in have.get(ASSOCIATED_DOMAINS, []):
-                    problems.append("%s: associated domain %s missing (the Meta AI app cannot call back; "
-                                    "docs/apple/meta-glasses.md)" % (name, d))
+                    problems.append("%s: associated domain %s missing" % (name, d))
             for k in (k for k in APS if k in ents):
                 if k not in have:
                     problems.append("%s: %s missing (no push)" % (name, k))

@@ -1285,6 +1285,6 @@ Open-source sources are linked; the rest are general engineering practice.
 | --- | --- |
 | Rules | `docs/SUPER_RULES.md` · `docs/design/PRINCIPLES.md` · `docs/design/DESIGN_SYSTEM.md` (2.7, 3.4, 4.3, 4.8, 5.6, 6.2) · `docs/design/DECISIONS.md` · `docs/design/HIG_AUDIT.md` · `docs/design/sidebar-navigation.md` · `docs/design/task-cards.md` |
 | To-dos and the assistant | `docs/assistant/todos.md` · `docs/assistant/todo-status-sop.md` · `docs/assistant/unified-entry.md` · `docs/assistant/inbox.md` · `docs/assistant/agent-work.md` · `docs/design/proposals/owner-at-a-glance.md` |
-| Platforms | `docs/apple/ios.md` · `docs/apple/live-activity.md` · `docs/apple/performance.md` · `docs/lessons/ios.md` · `docs/android/android-design.md` · `docs/web/web.md` |
+| Platforms | `docs/apple/ios.md` · `docs/apple/live-activity.md` · `docs/apple/performance.md` · `docs/lessons/ios.md` · `docs/web/web.md` |
 | Wire and architecture | `docs/protocol/protocol.md` · `docs/server/architecture.md` · `docs/plans/plan-rust-core.md` · `docs/plans/plan-rust-core-phase4-storage.md` · `schema/wire/README.md` · `spec/fixtures/triage/README.md` |
 | Prototypes | `docs/design/prototypes/todos/README.md` · `docs/operations/collaboration.md` ("Screenshots in PRs") |

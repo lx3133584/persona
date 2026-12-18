@@ -1,6 +1,0 @@
-<paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <cache-path name="chat-captures" path="chat-captures/" />
-    <cache-path name="assist" path="assist/" />
-    <cache-path name="chat-drops" path="chat-drops/" />
-    <cache-path name="shared" path="shared/" />
-</paths>

@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"slices"
 	"time"
 
@@ -17,8 +16,7 @@ import (
 )
 
 // loop checks for releases (a minute after starting, then every hour) and installs one when updating itself is
-// on and the release is newer and not a build that went back. Each check first brings the Android app the phones
-// update from to the release's (syncAndroid): before, so an install's restart does not cut its download short.
+// on and the release is newer and not a build that went back.
 func (u *updater) loop(ctx context.Context) {
 	wait := updateFirstCheck
 	for {
@@ -28,13 +26,9 @@ func (u *updater) loop(ctx context.Context) {
 		case <-time.After(wait):
 		}
 		wait = updateCheckEvery
-		// One scheduler serves both channels. A channel selected after startup is
-		// picked up here too; development updates never fetch mobile artifacts.
-		if !u.selectedDevelopment() {
-			if !u.h.selfUpdates() && u.h.build.Channel != update.Docker {
-				continue
-			}
-			u.syncAndroid(ctx)
+		// Pick up channel changes without restarting the scheduler.
+		if !u.selectedDevelopment() && !u.h.selfUpdates() && u.h.build.Channel != update.Docker {
+			continue
 		}
 		if job, start, _ := u.reserveCheck(ctx, updateCheckOptions{autoAfter: true}); start {
 			u.finishCheck(ctx, job, ctx)
@@ -217,7 +211,7 @@ func (u *updater) performCheck(ctx context.Context, preview, dev bool) (*update.
 }
 
 // noteBehind logs that the update source looks stopped (Build.Behind, #8108): its newest release is older than the one
-// this hub's code contains, so every check finds nothing newer and the phones no newer Android app. Once per source and
+// this hub's code contains, so every check finds nothing newer. Once per source and
 // release, not at every hourly check; again when either changes. The app shows it too (updateView.SourceBehind).
 func (u *updater) noteBehind(src updateSource, m *update.Manifest) {
 	note := ""
@@ -238,55 +232,6 @@ func (u *updater) noteBehind(src updateSource, m *update.Manifest) {
 	u.h.logf("update: the update source %s (%s) has nothing newer than %s (build %d), older than this hub's %s: it looks stopped, "+
 		"so neither this hub nor its phones get updates from it; hub.json update.url sets another (docs/operations/hub-update.md \"Update source\")",
 		src.url, from, m.Version, m.Build, u.h.version)
-}
-
-// syncAndroid keeps apps/android, which the phones update from (androidapp.go), at the Android app the release
-// carries (docs/operations/hub-update.md "The Android app"): nothing without an update source, or for a release without
-// one. It logs an APK it took, and a failure once, until what it finds changes (not every hour).
-func (u *updater) syncAndroid(ctx context.Context) {
-	target, sourceErr := u.releaseTarget()
-	source := target.source.url
-	if sourceErr != nil {
-		u.mu.Lock()
-		if u.developmentLocked() || u.betaLocked() != target.beta {
-			u.mu.Unlock()
-			return
-		}
-		note := "update: beta source: " + sourceErr.Error()
-		again := note == u.androidNote
-		u.androidNote = note
-		u.mu.Unlock()
-		if !again {
-			u.h.logf("%s", note)
-		}
-		return
-	}
-	if source == "" || u.h.cfg == nil {
-		return
-	}
-	cctx, cancel := context.WithTimeout(ctx, androidSyncLimit)
-	defer cancel()
-	result, r, err := update.SyncAndroid(cctx, u.client, source, filepath.Join(u.h.cfg.dir, "apps", "android", target.cacheDir))
-	note := ""
-	switch {
-	case err != nil && r != nil:
-		note = fmt.Sprintf("update: the Android app %q (version code %d) in the release is not offered to the phones: %v", r.VersionName, r.VersionCode, err)
-	case err != nil:
-		note = fmt.Sprintf("update: the release's Android app: %v", err)
-	case result == update.AndroidUpdated:
-		note = fmt.Sprintf("update: the phones are offered the release's Android app %q (version code %d)", r.VersionName, r.VersionCode)
-	}
-	u.mu.Lock()
-	if u.developmentLocked() || u.betaLocked() != target.beta {
-		u.mu.Unlock()
-		return
-	}
-	again := note == u.androidNote
-	u.androidNote = note
-	u.mu.Unlock()
-	if note != "" && !again {
-		u.h.logf("%s", note)
-	}
 }
 
 // updateActiveLocked includes the new process, where boot clears confirmed before confirm starts and running is false.

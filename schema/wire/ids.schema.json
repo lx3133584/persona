@@ -6,9 +6,7 @@
   "x-out": {
     "go": "server/internal/wireids/ids_gen.go",
     "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/IDsWire.swift",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/IDsWire.kt",
     "ts": "web/src/lib/ids-wire.ts",
-    "arkts": "harmony/entry/src/main/ets/models/IDsWire.ets",
     "rust": "native/app-core/crates/persona-core/src/ids_wire.rs"
   },
   "$defs": {

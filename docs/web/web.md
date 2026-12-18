@@ -1945,7 +1945,7 @@ or writes them: the main chat's fixed payload stays as it was.
 - **Save as Prompt…** on your own message's menu (right click, a long press, the ⋯ beside the bubble) where the chat
   can send: the editor over the page, filled with the message's words and a name from its first ones (lower case, joined
   by `-`, moved past a name taken). Not on replies, and not in a read-only chat.
-- iOS (#9436, `docs/apple/ios.md` "Saved prompts") and Android (#11667, `docs/android/android.md` "Saved prompts") share the hub list.
+- iOS (#9436, `docs/apple/ios.md` "Saved prompts") and Android (#11667) share the hub list.
 - Checks: `lib/saved-prompts.test.ts`, `views/settings/SavedPrompts.test.tsx`, `views/chat/Composer.saved-prompts.test.tsx`,
   `views/chat/MessageActions.save-prompt.test.tsx`; end to end against the mock hub (`MOCK_SAVED_PROMPTS=1`), wide and phone,
   light and dark: `node web/e2e/saved-prompts.mjs <web URL> --hub <mock hub URL> [--shots <dir>]`.
@@ -2572,7 +2572,7 @@ the chat page header, ⌘K search results, and the computer picker in New agent 
 
 ### Switch hub (#1014)
 
-When one person uses several hubs that are not linked (their own, a family member's), the web app switches between them. Android pairs with several at once (`docs/android/android.md` ("Multiple hubs")); the web app does not:
+When one person uses several hubs that are not linked (their own, a family member's), the web app switches between them. The web app pairs with one hub at a time.
 connecting one page to several hubs at once needs CORS and cross-origin tokens, which conflicts with the same-origin design. So **switching means opening the web app hosted by that hub itself**:
 
 - Each hub's sign-in is still stored in its own origin, and tokens never cross origins. The first time you open a hub you paste its token (or use a sign-in link); after that you go straight in.
@@ -4930,7 +4930,7 @@ Compared item by item with iOS as the reference and Android for comparison. #297
 | Connectors: GitHub (sign-in source, device code sign-in, permissions, Inbox options) | Yes | #1324 | |
 | Connectors: Telegram, connectors provided by extensions (toggle, step-by-step sign-in, into knowledge base / into Inbox, sign out, delete) | Yes | #1324, #1425 | Brand, footer, and "Reply in X" are looked up by connector id in a table in `lib/connectors.ts`; extension connectors not in the table use a generic icon and generic copy (with their own name); WeChat's brand image is not decided yet, so it uses the generic icon for now |
 | Connectors: Messages (iMessage) | Yes | #1324, #2898 | Status, the "Hand to Persona" toggle, deleting messages already stored on the hub; browsing that Mac's chats is phone-only |
-| Sent as you: what Persona sent in your name through the connectors, how the gate let it through, the chat that asked, the full text | Yes | #5278, #2412 | Settings › Integrations & Extensions › Records sent as you (`GET /api/v1/connectors/sent`, full-access devices only); filter by connector only. iOS and the Mac have the same page, **Settings › Sent as You** (`SentView`, `docs/extensions/connectors.md` "Sent as the user"); Android has it too, **Settings › Sent as you** (`SentScreen.kt`, `docs/android/android.md`); web and Android can recall a message the hub says can be taken back (#3100), iOS and the Mac too (#3219); web per-chat rules are available on eligible records |
+| Sent as you: what Persona sent in your name through the connectors, how the gate let it through, the chat that asked, the full text | Yes | #5278, #2412 | Settings › Integrations & Extensions › Records sent as you (`GET /api/v1/connectors/sent`, full-access devices only); filter by connector only. iOS and the Mac have the same page, **Settings › Sent as You** (`SentView`, `docs/extensions/connectors.md` "Sent as the user"); Android has it too, **Settings › Sent as you** (`SentScreen.kt`); web and Android can recall a message the hub says can be taken back (#3100), iOS and the Mac too (#3219); web per-chat rules are available on eligible records |
 | Extensions (list, toggles, schema-driven forms, write-only secrets) | Yes | #1207, #17699 | Install, upgrade, and uninstall happen on the hub machine. Web information-access settings follow the owning assistant when it advertises scoped access. Older peers keep the default-assistant entry. |
 | "Run isolation" in extension details, entry from channel extensions to the Channels page | Yes | #2968 | After Android; iOS doesn't have it yet (#2919) |
 | Keyboard shortcuts, command palette | Yes | #2330 | See "Shortcuts and command palette"; the phones have no physical keyboard |

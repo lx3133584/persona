@@ -353,7 +353,7 @@ func (u *updater) routes(api *http.ServeMux) {
 				u.upgradeFor, u.upgradeProblem = nil, ""
 				u.releaseRead, u.refreshTried = time.Time{}, time.Time{}
 				u.setLocked("idle", "", "")
-				u.androidNote, u.behindNote = "", ""
+				u.behindNote = ""
 				if u.upgradeStatus != nil {
 					publishStatusChange = true
 					u.setUpgradeStatusLocked("", nil, u.upgradeStatus.Attempt)

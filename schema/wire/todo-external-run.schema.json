@@ -6,9 +6,7 @@
   "x-out": {
     "go": "server/internal/assistantwire/todo_external_run_gen.go",
     "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/TodoExternalRunWire.swift",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/TodoExternalRunWire.kt",
-    "ts": "web/src/lib/todo-external-run-wire.ts",
-    "arkts": "harmony/entry/src/main/ets/models/TodoExternalRunWire.ets"
+    "ts": "web/src/lib/todo-external-run-wire.ts"
   },
   "x-guard": ["rust"],
   "$defs": {

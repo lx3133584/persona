@@ -8,7 +8,7 @@
     "ts": "web/src/lib/prompt-cache-wire.ts",
     "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/PromptCacheWire.swift"
   },
-  "x-guard": ["kotlin", "arkts", "rust"],
+  "x-guard": ["rust"],
   "$defs": {
     "PromptCacheTTL": {
       "type": "string",

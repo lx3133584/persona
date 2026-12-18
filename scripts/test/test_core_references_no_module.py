@@ -4,7 +4,7 @@ TestCoreImportsNoModule; web: the ESLint boundary; Android: ./gradlew :app:modul
 This is one cheap check that runs wherever Python does (scripts/ci/scripts.sh, scripts/hooks/merge-pr.sh's checkout):
 
   1. each guard's baseline of known violations is still empty;
-  2. no tier-core or tier-panel Go, web or Kotlin file has an import line that names a module (the Apple ratchet's own
+  2. no tier-core or tier-panel Go or web file has an import line that names a module (the Apple ratchet's own
      scan covers Swift). Tier panel is the clients' interface code: it is scanned like the core under the same rule.
 
 Run: python3 scripts/test/test_core_references_no_module.py   (--list prints each violation)
@@ -25,14 +25,11 @@ ROOTS_FILE = "server/internal/archguard/testdata/module_roots.txt"
 BASELINES = {
     "server": ("server/internal/archguard/testdata/module_imports_baseline.txt", "lines"),
     "web": ("scripts/ci/web_module_boundary_baseline.json", "json"),
-    "android": ("android/module-guard-baseline.txt", "lines"),
     "apple": ("scripts/test/apple_module_refs_baseline.json", "json"),
 }
 GO_IMPORT = re.compile(r'"github\.com/[^"/]+/[^"/]+/server/internal/modules/([^"]+)"')
 # The module list (src/modules/index.ts, standalone.ts) is the way in; this is web/eslint.modules.config.mjs' INTO_A_MODULE.
 WEB_IMPORT = re.compile(r"""(?:from\s*|import\s*\(?\s*|require\(\s*)(['"`])((?:[^'"`]*/)?modules/(?!(?:index|standalone)\1)[^/'"`]+[^'"`]*)\1""")
-KOTLIN_IMPORT = re.compile(r"^\s*import\s+persona\.module\.", re.M)
-KOTLIN_ALLOWED = {"android/app/src/main/java/persona/android/Modules.kt"}  # the app's module list
 
 
 def baseline_problems(root=ROOT):
@@ -81,12 +78,6 @@ def web_violations(path, text):
     return [f"{path}:{text.count(chr(10), 0, m.start()) + 1}: imports {m.group(2)}" for m in WEB_IMPORT.finditer(text)]
 
 
-def kotlin_violations(path, text):
-    if not path.endswith((".kt", ".java")) or path in KOTLIN_ALLOWED:
-        return []
-    return [f"{path}:{text.count(chr(10), 0, m.start()) + 1}: imports persona.module.*" for m in KOTLIN_IMPORT.finditer(text)]
-
-
 def in_scope(core, f):
     """Whether the rule covers this file: tier core AND tier panel (the clients' interface code is the default panel, built
     on Core, and references no module either). A module's own files and everything outside both tiers are not scanned.
@@ -101,7 +92,7 @@ def scan(root=ROOT, texts=None):
     roots = composition_roots(root)
     out = []
     for f in (texts if texts is not None else cp.tracked(root)):
-        if not f.endswith((".go", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs", ".kt", ".java")):
+        if not f.endswith((".go", ".ts", ".tsx", ".mts", ".js", ".jsx", ".mjs")):
             continue
         if not in_scope(core, f):
             continue
@@ -114,8 +105,6 @@ def scan(root=ROOT, texts=None):
             out += go_violations(f, text, roots)
         elif f.startswith("web/src/"):
             out += web_violations(f, text)
-        elif f.startswith("android/"):
-            out += kotlin_violations(f, text)
     return out
 
 
@@ -134,24 +123,21 @@ class CoreReferencesNoModuleTests(unittest.TestCase):
     def test_scope_is_both_tiers_selected_by_tier(self):
         c = cp.Core()
         for f in ("server/internal/hub/hub.go", "web/src/lib/model-config.ts", "web/src/views/shell/chat/ChatView.tsx",
-                  "web/src/App.tsx", "android/core/hub/src/main/kotlin/A.kt", "android/feature/agents/src/main/kotlin/A.kt",
-                  "android/app/src/main/kotlin/A.kt"):
+                  "web/src/App.tsx"):
             self.assertTrue(in_scope(c, f), f)
-        for f in ("server/internal/modules/voice/voice.go", "web/src/modules/lark/page.ts", "android/module/voice/src/A.kt",
+        for f in ("server/internal/modules/voice/voice.go", "web/src/modules/lark/page.ts",
                   "docs/a.md"):
             self.assertFalse(in_scope(c, f), f)
 
     def test_a_panel_file_that_imports_a_module_is_reported(self):
-        # Without selecting by tier these would be green: a panel file in web, in Android, and a headless web file.
+        # Without selecting by tier these would be green: a panel file in web and a headless web file.
         bad_web = 'import { Page } from "../../modules/health/page";\n'
         found = scan(texts={"web/src/views/shell/chat/ChatView.tsx": bad_web,
                             "web/src/lib/model-config.ts": bad_web,
-                            "android/feature/agents/src/main/kotlin/A.kt": "import persona.module.voice.VoiceModule\n",
-                            "android/app/src/main/java/persona/android/Modules.kt": "import persona.module.voice.VoiceModule\n",
                             "web/src/modules/lark/page.ts": bad_web,  # a module may reach its own files
                             "web/src/views/chat/ok.tsx": 'import { x } from "../../lib/model-config";\n'})
         self.assertEqual(sorted(l.split(":")[0] for l in found),
-                         ["android/feature/agents/src/main/kotlin/A.kt", "web/src/lib/model-config.ts", "web/src/views/shell/chat/ChatView.tsx"])
+                         ["web/src/lib/model-config.ts", "web/src/views/shell/chat/ChatView.tsx"])
 
     # The rules themselves, on sample text.
     def test_go_rule(self):
@@ -181,12 +167,6 @@ class CoreReferencesNoModuleTests(unittest.TestCase):
             self.assertEqual(web_violations("web/src/views/a.ts", line + "\n"), [], line)
         self.assertEqual(web_violations("web/src/views/a.test.tsx", bad[0]), [])  # tests may reach a module's files
 
-    def test_kotlin_rule(self):
-        line = "import persona.module.voice.VoiceModule\n"
-        self.assertEqual(len(kotlin_violations("android/core/hub/src/main/A.kt", line)), 1)
-        self.assertEqual(kotlin_violations("android/app/src/main/java/persona/android/Modules.kt", line), [])
-        self.assertEqual(kotlin_violations("android/core/hub/src/main/A.kt", "import persona.android.Foo\n"), [])
-
     def test_baseline_rule(self):
         import tempfile
         with tempfile.TemporaryDirectory() as d:
@@ -195,7 +175,7 @@ class CoreReferencesNoModuleTests(unittest.TestCase):
                 (root / rel).parent.mkdir(parents=True, exist_ok=True)
                 (root / rel).write_text("{}\n" if kind == "json" else "# none\n")
             self.assertEqual(baseline_problems(root), [])
-            (root / BASELINES["android"][0]).write_text("# none\n:core:x -> :module:voice\n")
+            (root / BASELINES["server"][0]).write_text("# none\n:core:x -> :module:voice\n")
             (root / BASELINES["web"][0]).write_text('{"web/src/a.ts": 1}\n')
             self.assertEqual(len(baseline_problems(root)), 2)
 

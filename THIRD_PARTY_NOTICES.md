@@ -17,12 +17,8 @@ The build collects their full license texts in a generated
 
 ## Brand marks
 
-The Harmony phone resources named `machine_os_*.svg` reuse the operating-system marks from the iOS brand catalog and the Apple mark from Simple Icons 15.0.0. Simple Icons provides the SVG paths under CC0. The marks remain subject to their owners’ brand terms.
-
 `apple/Persona/Resources/Assets.xcassets/Brands` and `apple/PersonaWatch/Assets.xcassets/Brands` hold other products' marks
-(`web/src/views/inbox/lark.svg` is a copy of `brand-lark` for the web inbox, and
-`android/core/designsystem/src/main/res/drawable/brand_lark.xml`, `brand_github.xml`, `brand_claude.xml`, `brand_openai.xml` and `brand_trae.xml`
-the same marks as Android vector drawables),
+(`web/src/views/inbox/lark.svg` is a copy of `brand-lark` for the web inbox),
 shown next to the service Persona connects to. The marks are trademarks of their owners; using them here does not imply
 endorsement. They are drawn as published: not recolored (the one-color OS marks take the distribution's color), not
 redrawn.
@@ -31,7 +27,7 @@ redrawn.
 | --- | --- | --- | --- |
 | `brand-claude` | Claude (Anthropic) | Simple Icons `claude.svg` (CC0 for the file) | Anthropic's brand guidelines |
 | `brand-openai` | OpenAI Blossom | github.com/openai/openai-cookbook, `chatgpt-blossom-black.svg` (viewBox cropped to the mark) | openai.com/brand |
-| `brand-trae` | TRAE, the agent mark on iOS / Mac and Android (#6390) | Simple Icons `trae.svg` (CC0 for the file; viewBox cropped to the mark); upstream trae.ai | TRAE's trademark |
+| `brand-trae` | TRAE, the agent mark on iOS / Mac (#6390) | Simple Icons `trae.svg` (CC0 for the file; viewBox cropped to the mark); upstream trae.ai | TRAE's trademark |
 | `brand-lark` | 飞书 / Lark | github.com/larksuite/lark-samples, `public/svg/icon.svg` (viewBox cropped to the mark) | Lark user agreement; no public logo guidelines found |
 | `brand-google` | Google G | developers.google.com/identity/branding-guidelines, `signin-assets.zip` (the G matted from the light and dark buttons) | Google Sign-In branding guidelines |
 | `brand-gmail` | Gmail | gstatic.com Google product icon `gmail_2020q4_512dp.png` | Google brand terms |
@@ -61,10 +57,6 @@ redrawn.
 | `web/src/ui/brands/github.svg` | GitHub mark in the web client | Same file as `brand-github` | GitHub's logo usage terms |
 | `web/src/ui/brands/telegram.svg` | Telegram in the web client | Same file as `brand-telegram` | Telegram's trademark |
 | `os-*` | Ubuntu, Debian, Fedora, Red Hat, CentOS, Rocky Linux, AlmaLinux, Arch Linux, Alpine Linux, openSUSE, NixOS, Linux (Tux) | Simple Icons (CC0 for the files) | Debian CC-BY-SA-3.0, NixOS CC-BY-4.0, Rocky Linux CC-BY-SA-4.0; the others under each project's trademark policy |
-
-The HarmonyOS conversation uses the same Primer GitHub mark for links and the Figma, Google Drive, Linear and Notion marks from [Simple Icons 16.38.1](https://github.com/simple-icons/simple-icons/tree/16.38.1/icons) (CC0 for the files) as `reference_*.svg`. The marks identify links to their respective services. Its `agent_brand_*.svg` files are the same files as the web client's Claude, Codex, Gemini and OpenCode agent marks above.
-
-The HarmonyOS device directory identifies the signing-in browser with the single-color Google Chrome, Firefox and Safari marks from Simple Icons 16.38.1 (`googlechrome.svg`, `firefoxbrowser.svg`, `safari.svg`; CC0 for the files), used under each owner's trademark terms. Microsoft Edge is no longer in Simple Icons and is shown with a generic glyph.
 
 The Apple, Android and Windows system glyphs come from [Bootstrap Icons 1.13.1](https://github.com/twbs/icons/tree/v1.13.1). The Linux distribution marks are shared with the iOS app. The HAP includes attribution and the Bootstrap Icons license in `rawfile/device-mark-notices.txt`.
 
@@ -149,12 +141,9 @@ OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 
 ## JetBrains Mono
 
-The terminal font (`apple/Persona/Resources/Fonts/JetBrainsMono-*.ttf`, v2.304, unmodified). Android carries it too
-(`android/feature/terminal/src/main/res/font/jetbrains_mono.ttf`, the same file as the regular weight, and
-`android/core/designsystem/src/main/res/font/jetbrains_mono.ttf`), and the website its Latin subset as WOFF2
+The terminal font (`apple/Persona/Resources/Fonts/JetBrainsMono-*.ttf`, v2.304, unmodified). The website carries its Latin subset as WOFF2
 (`site/public/fonts/jetbrains-mono-latin-400-normal.woff2`, `site/public/fonts/jetbrains-mono-latin-600-normal.woff2`);
-each keeps the license beside it (`android/feature/terminal/OFL.txt`,
-`android/core/designsystem/src/main/assets/licenses/OFL-jetbrainsmono.txt`, `site/public/fonts/OFL-JetBrainsMono.txt`).
+each keeps the license beside it (`site/public/fonts/OFL-JetBrainsMono.txt`).
 
 https://github.com/JetBrains/JetBrainsMono
 
@@ -252,39 +241,30 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 
-## Barlow, Manrope, Sora, Unbounded and Noto Serif CJK
+## Unbounded and Noto Serif CJK
 
 Fonts under the same SIL Open Font License 1.1 as JetBrains Mono (its full text is above). Each keeps its license file
 beside it.
 
 | Font | Files | Copyright | License file |
 | --- | --- | --- | --- |
-| Barlow Semi Condensed | `android/core/designsystem/src/main/res/font/barlow_sc_regular.ttf`, `barlow_sc_medium.ttf`, `barlow_sc_semibold.ttf` | Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow) | `android/core/designsystem/src/main/assets/licenses/OFL-barlow.txt` |
-| Manrope | `android/core/designsystem/src/main/res/font/manrope.ttf` | Copyright 2018 The Manrope Project Authors (https://github.com/googlefonts/manrope) | `android/core/designsystem/src/main/assets/licenses/OFL-manrope.txt` |
-| Sora | `android/core/designsystem/src/main/res/font/sora.ttf` | Copyright 2019 The Sora Project Authors (https://github.com/sora-xor/sora-font) | `android/core/designsystem/src/main/assets/licenses/OFL-sora.txt` |
 | Unbounded (the website) | `site/public/fonts/unbounded-latin-800-normal.woff2` | Copyright 2022 The Unbounded Project Authors (https://github.com/googlefonts/unbounded) | `site/public/fonts/OFL-Unbounded.txt` |
 | Noto Serif CJK SC Bold (the website's headlines, a subset made by `scripts/assets/make_site_assets.py`) | `site/public/fonts/persona-serif.woff` | Copyright 2017-2022 Adobe (http://www.adobe.com/), with Reserved Font Name 'Source' (https://github.com/notofonts/noto-cjk) | `site/public/fonts/OFL-NotoSerifCJK.txt` |
 
-## KaTeX, Mermaid and Phosphor Icons
+## KaTeX and Mermaid
 
 The apps draw formulas and diagrams offline with copies of KaTeX 0.16.22 (`katex.min.js`, `katex.min.css`) and Mermaid
-12.3.0 (`mermaid.min.js`) in `apple/Persona/Resources/Render`, `android/core/designsystem/src/main/assets/render`, and
-`harmony/entry/src/main/resources/rawfile/render` (the same files), each with its license beside it (`KaTeX-LICENSE.txt`,
+12.3.0 (`mermaid.min.js`) in `apple/Persona/Resources/Render`, each with its license beside it (`KaTeX-LICENSE.txt`,
 `mermaid-LICENSE.txt`). The web client takes the npm packages instead (see "Web client").
 
 `mermaid.min.js` is Mermaid's own bundle and carries its dependencies, among them DOMPurify, used under Apache-2.0, and
 elkjs, used under EPL-2.0 (source at https://github.com/kieler/elkjs). The web client's generated notices list the same
 packages with their license texts.
 
-The Android app's icons (`android/core/designsystem/src/main/kotlin/persona/core/designsystem/icons/PhIcons.kt`) are
-generated from Phosphor Icons by `scripts/assets/gen_phosphor_icons.py`; the license is in
-`android/core/designsystem/src/main/assets/licenses/MIT-phosphor-icons.txt`.
-
 | Component | Source | Copyright |
 | --- | --- | --- |
 | KaTeX | https://github.com/KaTeX/KaTeX | Copyright (c) 2013-2020 Khan Academy and other contributors |
 | Mermaid | https://github.com/mermaid-js/mermaid | Copyright (c) 2014 - 2022 Knut Sveidqvist |
-| Phosphor Icons | https://github.com/phosphor-icons/core | Copyright (c) 2023 Phosphor Icons |
 
 All three under the MIT License:
 
@@ -360,92 +340,6 @@ follow the `GlueHandler` and `SSHWrapperHandler` of swift-nio-ssh's `NIOSSHClien
 
 Copyright (c) Apple Inc. and the SwiftNIO / Swift project authors. Licensed under the Apache License, Version 2.0
 (https://www.apache.org/licenses/LICENSE-2.0); each package's LICENSE.txt and NOTICE.txt apply.
-
-## JSch
-
-The Android app's SSH tunnel to the hub (`android/core/hub/src/main/kotlin/persona/core/hub/tunnel/`,
-docs/operations/network.md) uses JSch (https://github.com/mwiede/jsch, `com.github.mwiede:jsch`), which carries JZlib
-(`com.jcraft.jsch.jzlib`) and jBCrypt (`com.jcraft.jsch.jbcrypt`) inside it. Authors' email addresses are left out of
-the license texts.
-
-JSch:
-
-```text
-Copyright (c) 2002-2015 Atsuhiko Yamanaka, JCraft,Inc.
-All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-  1. Redistributions of source code must retain the above copyright notice,
-     this list of conditions and the following disclaimer.
-
-  2. Redistributions in binary form must reproduce the above copyright
-     notice, this list of conditions and the following disclaimer in
-     the documentation and/or other materials provided with the distribution.
-
-  3. The names of the authors may not be used to endorse or promote products
-     derived from this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED ``AS IS'' AND ANY EXPRESSED OR IMPLIED WARRANTIES,
-INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL JCRAFT,
-INC. OR ANY CONTRIBUTORS TO THIS SOFTWARE BE LIABLE FOR ANY DIRECT, INDIRECT,
-INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA,
-OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
-EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-JZlib:
-
-```text
-Copyright (c) 2000-2011 ymnk, JCraft,Inc. All rights reserved.
-
-Redistribution and use in source and binary forms, with or without
-modification, are permitted provided that the following conditions are met:
-
-  1. Redistributions of source code must retain the above copyright notice,
-     this list of conditions and the following disclaimer.
-
-  2. Redistributions in binary form must reproduce the above copyright
-     notice, this list of conditions and the following disclaimer in
-     the documentation and/or other materials provided with the distribution.
-
-  3. The names of the authors may not be used to endorse or promote products
-     derived from this software without specific prior written permission.
-
-THIS SOFTWARE IS PROVIDED ``AS IS'' AND ANY EXPRESSED OR IMPLIED WARRANTIES,
-INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND
-FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL JCRAFT,
-INC. OR ANY CONTRIBUTORS TO THIS SOFTWARE BE LIABLE FOR ANY DIRECT, INDIRECT,
-INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
-LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA,
-OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
-LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
-NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE,
-EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
-```
-
-jBCrypt:
-
-```text
-Copyright (c) 2006 Damien Miller
-
-Permission to use, copy, modify, and distribute this software for any
-purpose with or without fee is hereby granted, provided that the above
-copyright notice and this permission notice appear in all copies.
-
-THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
-WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
-MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
-ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
-WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
-ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
-OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
-```
 
 ## MarkdownUI and its dependencies
 

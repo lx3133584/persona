@@ -274,7 +274,7 @@ describe("Login", () => {
     expect(input(t("password.connection_password")).type).toBe("password");
   });
 
-  it("lists the three current platform paths in Help and shares the Apple/Android paths with the QR hint (D1)", async () => {
+  it("lists Web and Apple paths in Help (D1)", async () => {
     act(() => root.render(<Login onDone={() => {}} />));
     const helpToggle = host.querySelector<HTMLButtonElement>('button[aria-controls="login-help"]')!;
     act(() => helpToggle.click());
@@ -282,7 +282,7 @@ describe("Login", () => {
     expect(help.hidden).toBe(false);
     expect(help.textContent).toContain(t("login.path_web_devices"));
     expect(help.textContent).toContain(t("login.path_apple_devices"));
-    expect(help.textContent).toContain(t("login.path_android_devices"));
+    expect(help.textContent).not.toContain("Android");
     expect(help.textContent).toContain(t("login.platform_apple"));
     // the hub is explained in the first Help sentence, not only in the collapsed disclosure (round-2 finding 5)
     expect(help.textContent).toContain(t("login.help_intro"));

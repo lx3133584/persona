@@ -3,7 +3,7 @@
 
 The ordinary project remains unchanged. The full offline project keeps the real
 Persona host and every PersonaTests source/selector, but excludes UI-test and
-unreferenced Watch/Share/Vision/About targets instead of compiling them again.
+unreferenced Watch/Share/About targets instead of compiling them again.
 Only explicitly focused lanes narrow test sources to their executed suites and
 reviewed shared helpers; command-line -only-testing flags alone cannot do that.
 """
@@ -19,11 +19,10 @@ SCHEME = "PersonaOfflineUnitTests"
 PROFILES = ("full", "focused", "ipad-diagnostic", "terminal-feed")
 EXCLUDED = {
     "PersonaWatch", "PersonaWatchWidgets", "PersonaShare",
-    "PersonaVision", "PersonaVisionWidgets", "PersonaVisionNotify", "PersonaVisionShare", "PersonaVisionUITests",
     "PersonaUITests", "AboutVersionAccessibilityHost", "AboutVersionAccessibilityUITests",
 }
 CANONICAL_SCHEMES = {
-    "Persona", SCHEME, "AboutVersionVisualTests", "AboutVersionAccessibilityHost", "PersonaWatch", "PersonaVision",
+    "Persona", SCHEME, "AboutVersionVisualTests", "AboutVersionAccessibilityHost", "PersonaWatch",
 }
 PACKAGES = {
     "MarkdownUI": {"url": "https://github.com/gonzalezreal/swift-markdown-ui", "from": "2.4.1"},
@@ -55,7 +54,7 @@ SOURCES = {
     ],
     "PersonaTests": [
         {"path": "PersonaTests", "excludes": ["*.json", "*.py"]},
-        {"path": "../android/refract/about/AboutVersionRow.swift"},
+        {"path": "AboutVersionSupport/AboutVersionRow.swift"},
     ],
     "PersonaWidgets": [
         *({"path": path} for path in (
@@ -237,8 +236,8 @@ def filtered(project, profile="full", source_root=None):
         raise ValueError("the canonical project schemes changed; regenerate and review the offline graph")
     if set(project["targets"]) - set(project["schemes"]) != {
         "PersonaTests", "PersonaWidgets", "PersonaNotify", "PersonaWatchWidgets",
-        "PersonaVisionWidgets", "PersonaVisionNotify", "PersonaVisionShare", "PersonaShare", "PersonaUITests",
-        "AboutVersionAccessibilityUITests", "PersonaVisionUITests",
+        "PersonaShare", "PersonaUITests",
+        "AboutVersionAccessibilityUITests",
     }:
         raise ValueError("the canonical project targets changed; regenerate and review the offline graph")
     validate_canonical_graph(project)

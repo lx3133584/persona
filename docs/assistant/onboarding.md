@@ -36,7 +36,7 @@ Terminology rules (enforced by the copy guard tests in section 8.1):
 
 | Step | What users must do today | Where they get stuck | Evidence |
 | --- | --- | --- | --- |
-| Get the app | iOS is TestFlight-only and requires iOS 26+; Android requires sideloading an APK; the website links the public TestFlight beta and its demo mode (#3842; it used to say "Write to us if you'd like to try it") | The first step excludes most people | `site/public/index.html`, README "Platforms" |
+| Get the app | iOS is TestFlight-only and requires iOS 26+; the website links the public TestFlight beta and its demo mode (#3842; it used to say "Write to us if you'd like to try it") | The first step excludes most people | `site/public/index.html`, README "Platforms" |
 | Install hub | `install.sh --hub` only installs a binary; it does not create Postgres, install a service, or start it. It ends with the English instruction `personad hub run … then personad hub pair` | Starting in an empty directory exits immediately: `database_url is empty (run scripts/deploy/deploy.sh …)`, pointing to a repository script the user does not have | `scripts/deploy/install.sh:421`, `server/internal/db/db.go:37` |
 | First pairing code | All four platforms' first screens say "Run `personad hub pair`"; the web login page also teaches `jq -r .token ~/.persona/hub.json` | Users without a terminal stop here. `/admin` can generate a code, but setting its password locally requires a one-time setup code from the logs | `web/src/views/Login.tsx:45-48`, `server/internal/hub/admin_setupcode.go:51-52,75-79` |
 | Address in the QR code | The default `public_url` is `http://<full-hostname>:18660` | Phones often cannot resolve the hostname; changing the port does not update it either | `server/internal/hub/config.go:215` |
@@ -220,8 +220,6 @@ For the step 4 notice, check readiness both before saving and after refetching: 
 
 **C. Has neither**: one screen, "Where to get a model." Sort built-in presets by request language (Chinese lists providers available directly in China first; other languages list Anthropic first). Give each a one-sentence explanation and "Sign up" (open `signup_url` in the in-app browser); on return, proceed to B. Leave out direct-API presets (Grok): signing up there gives no main chat. Beside it, offer "Try demo first." No affiliate links; recommendations and order are decision 11.
 
-Android implementation (#4297; details in `docs/android/android.md`, "Onboarding: model, devices, computers"): when hub has `builtin_presets`, use the same three steps as web, including the direct-API exception above. Differences: "Where to get a key" opens `signup_url` in the system browser (Settings has no in-app browser); while readiness is pending, a Claude-compatible preset's switch area says "Checking…" and saving waits for the result. Old hubs retain "Enter manually / Add from extension"; connection tests and fetching model lists exist only in the custom-gateway form.
-
 #### Built-in presets
 
 - Add an embedded presets_builtin.json under `server/internal/assistant/`, using `assistantwire.LauncherPreset` (`assistantwire/models.go:61-75`), `plugin: "builtin"`, and IDs `builtin/<vendor>`. Add two optional fields: `signup_url`, `name_zh` (or an i18n key).
@@ -261,8 +259,6 @@ Differences and additions in the implementation (#4253, `assistant/schedule_read
 **After setup**: when "Try a message" succeeds, main chat shows a locally written welcome (no model cost) and three small tappable tasks, chosen from connected capabilities: "Find the largest folders on this computer," "What's on my calendar today?" (request phone calendar permission only on tap), and "Help me connect email."
 
 Web implementation (#3847; details in `docs/web/web.md`, "What the main chat still needs") differs as follows: the message that failed stays in the chat as a failed bubble with Retry and Delete, as in the apps (#1122), and the card's Retry retries it. `add_computer` opens the Machines page's add flow in place when hub has `machines_add`; old hubs show an explanatory dialog with "Open admin UI" (hub's `/admin/machines`). `confirm_computer` opens that pending computer's confirmation UI in place (#4037). The zero-computer Overview empty state is separate work in #3729.
-
-Android implementation (#4032; details in `docs/android/android.md`, "What the main chat is still missing") differs as follows: failed-send cards appear only when starting main chat is rejected (409 `no_machine` / `machine_pending` / `claude_missing` / `launcher_missing` / `not_logged_in` / `auth_failed`). The message remains "Not sent," with a card pinned below, the step's button, and "Retry" (refetch readiness first; if still incomplete, open that step without resending). These messages previously stayed queued forever; after hub rejects them, creation is no longer retried. Before item 16 in 7.2 merges, `add_computer` shows an explanation pointing to web **Machines › Add computer** (from #4297 it opens the in-app add-computer page, and `confirm_computer` opens that computer's confirmation; see "Android implementation" after 5.3 below). "Try a message" uses `?probe=1`, like web, without opening a real main-chat turn. The full-page checklist after first pairing has no navigation; `connect_model` / `edit_provider` opens a "How to connect a model" explanation (no "Connect model" or "Use an API key" buttons, only "Got it"); `confirm_computer` has no button. Only "Skip unfinished items" sends `dismiss`; "Done" does not.
 
 #### "Chat only" mode (P1, a separate issue, decision 9)
 
@@ -626,7 +622,6 @@ When Claude Code is installed after the hub, rerunning `hub setup` adds this mac
 | 2 | Database on machines without Docker: bundled Postgres binary or embedded-postgres | New dependency, package size (tens of MB), data-directory management during upgrades | Require Docker Desktop / OrbStack or local Postgres |
 | 3 | Combine Mac app (`PersonaMac`) and Persona Link into one download | Product form | Two apps, with the difference explained on the first screen |
 | 4 | Make the Docker image (ghcr) public | Public release policy | NAS users need `docker login` |
-| 5 | Public signed Android APK download page, or Google Play | Signing key, store registration fee | Hub-hosted APK (`hub pair --android`) |
 | 6 | One-click cloud-server templates | Cloud marketplace account registration | Run the same one-line command on a cloud server |
 | 7 | Away-from-home direct connection: publisher-operated relay tunnels | New traffic costs and operations | LAN works; use VPN or IPv6 away from home |
 | 8 | New-install TLS binds only LAN IPv4 (recommended), or opens all addresses at `:18662` | On machines with public IPv6, all-address binding directly exposes the port publicly (device tokens and rate limits provide protection, `docs/operations/network.md`) | Follow the recommendation: LAN only; ask "Use away from home too?" at the end of onboarding |

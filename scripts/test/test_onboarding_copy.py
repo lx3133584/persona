@@ -6,7 +6,7 @@
 The setup card, the main conversation's coded errors, the login page, adding a computer, the first steps of the model
 wizard and the empty states must not ask a beginner to know hub.json, a token ("pairing code" is fine), jq, personad, TLS, a
 node, herdr, a launcher, localhost or a ~/. path. SCOPES lists where those words are read, in every language the
-client has: the web's i18n catalogs, Android's string resources, the hub's catalogs (the words it sends for the codes
+client has: the web's i18n catalogs, the hub's catalogs (the words it sends for the codes
 and the readiness). Apple scopes resolve source keys through the shared String Catalog, independent of its development
 language; the existing Chinese beginner-copy baseline stays unchanged. Text in an Advanced / Details section may name
 these concepts: ALLOW, with a reason. What is known to be wrong and
@@ -19,7 +19,6 @@ import os
 import re
 import sys
 import unittest
-import xml.etree.ElementTree as ET
 from functools import lru_cache
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -54,9 +53,8 @@ def banned_words(text):
 
 
 class Scope:
-    """Where beginner words live: kind json (a catalog per language, {lang} in the path), android (the values,
-    values-zh, values-ja resources of a module, file glob under them) or swift (source keys resolved to catalog values).
-    keys: a regex on the key (json / android) or a selector (swift: "struct <Name>" or a regex the line must match);
+    """Where beginner words live: kind json (a catalog per language, {lang} in the path), or swift (source keys resolved to catalog values).
+    keys: a regex on the key (json) or a selector (swift: "struct <Name>" or a regex the line must match);
     None is all of it."""
 
     def __init__(self, sid, kind, path, keys=None, langs=("zh-Hans", "en", "ja")):
@@ -105,13 +103,6 @@ SCOPES = [
     Scope("server/assistant-models_probe", "json", SERVER + "assistant-models_probe.json"),
     # The assistant_offline refusal's text.
     Scope("server/hub-assistant_link", "json", SERVER + "hub-assistant_link.json"),
-    # Android: the first screen and pairing, the checklist, the empty states.
-    Scope("android/settings-pairing", "android", "android/feature/settings/src/main/res/{dir}/strings_connect.xml",
-          r"settings_pairing_"),
-    Scope("android/settings-ready", "android", "android/feature/settings/src/main/res/{dir}/strings_core.xml", r"settings_ready_"),
-    Scope("android/agents-empty", "android", "android/feature/agents/src/main/res/{dir}/strings*.xml", r"agents_empty_"),
-    Scope("android/machines-empty", "android", "android/feature/machines/src/main/res/{dir}/strings*.xml", r"machines_empty"),
-    Scope("android/inbox-empty", "android", "android/feature/inbox/src/main/res/{dir}/strings*.xml", r"inbox_empty"),
     # iOS / macOS: preserve the Chinese baseline, resolving English source keys through the catalog.
     Scope("apple/welcome", "swift", "apple/Persona/Views/Settings/SettingsView.swift", "struct WelcomeView", langs=("zh-Hans",)),
     Scope("apple/agents-empty", "swift", "apple/Persona/Views/Chats/ChatsView.swift", r"\bempty[A-Z]\w*\s*=", langs=("zh-Hans",)),
@@ -153,24 +144,12 @@ ALLOW.update({
 PENDING = {
 }
 
-ANDROID_DIRS = {"zh-Hans": "values-zh", "en": "values", "ja": "values-ja"}
 
 
 def _json_strings(path):
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     return [(k, v) for k, v in data.items() if isinstance(v, str)]
-
-
-def _android_strings(path):
-    out = []
-    for e in ET.parse(path).getroot():
-        name = e.get("name") or ""
-        if e.tag == "string":
-            out.append((name, "".join(e.itertext())))
-        elif e.tag in ("plurals", "string-array"):
-            out += [(name, "".join(item.itertext())) for item in e if item.tag == "item"]
-    return out
 
 
 def _swift_lines(path, selector):
@@ -220,9 +199,6 @@ def scope_strings(scope):
             for path in sorted(glob.glob(os.path.join(ROOT, scope.path.format(lang=lang)))):
                 out += [(lang, path, k, v) for k, v in _json_strings(path)
                         if scope.keys is None or re.search(scope.keys, k)]
-        elif scope.kind == "android":
-            for path in sorted(glob.glob(os.path.join(ROOT, scope.path.format(dir=ANDROID_DIRS[lang])))):
-                out += [(lang, path, k, v) for k, v in _android_strings(path) if scope.keys is None or re.search(scope.keys, k)]
         else:
             path = os.path.join(ROOT, scope.path)
             if os.path.exists(path):

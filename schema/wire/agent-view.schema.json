@@ -6,9 +6,7 @@
   "x-out": {
     "go": "server/internal/agentviewwire/agent_view_gen.go",
     "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/AgentViewWire.swift",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/AgentViewWire.kt",
     "ts": "web/src/lib/agent-view-wire.ts",
-    "arkts": "harmony/entry/src/main/ets/models/AgentViewWire.ets",
     "rust": "native/app-core/crates/persona-core/src/agent_view_wire.rs"
   },
   "$defs": {

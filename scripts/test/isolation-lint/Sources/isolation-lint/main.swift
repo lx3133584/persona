@@ -85,10 +85,7 @@ func main() throws -> Int32 {
     swift.sort(); specs.sort(); manifests.sort()
 
     var project = ProjectMap()
-    var environment = ProcessInfo.processInfo.environment
-    // project.yml's optional include (apple/meta-wearables.yml) adds a package and Info.plist keys, no sources or
-    // Swift settings; XcodeGen needs the variable to have a value.
-    if environment["PERSONA_META_WEARABLES"] == nil { environment["PERSONA_META_WEARABLES"] = "NO" }
+    let environment = ProcessInfo.processInfo.environment
     for spec in specs {
         let json = try run("xcodegen", ["dump", "--spec", rootURL.appendingPathComponent(spec).path, "--type", "json"], environment: environment)
         try project.addXcodeGen(json: json, directory: (spec as NSString).deletingLastPathComponent)

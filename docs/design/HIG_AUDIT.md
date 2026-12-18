@@ -286,14 +286,6 @@ Each block lists: Severity, Platform, Location, Violates, Problem, Evidence, Fix
 - **Evidence**: `.scaledFrame(width: Theme.Size.badge, height: Theme.Size.badge) ... .opacity(shown ? 1 : 0)`.
 - **Fix**: wrap the glyph in a 24pt frame with `contentShape(.circle)` applied after it, keeping the 18pt circle visible. Only if the Mac app is touched.
 
-#### HIG-025 visionOS reuses the 44pt tap-target token
-- **Severity**: P2. **Platform**: visionOS.
-- **Location**: `apple/Shared/Design/Theme.swift:507`, `apple/Persona/DesignSystem/TextSize.swift:116`, `apple/Persona/DesignSystem/ComposerButtons.swift:75`, `apple/Persona/DesignSystem/ViewerChrome.swift:14`, `apple/Persona/DesignSystem/Styling.swift:170`.
-- **Violates**: [Buttons][btn]: visionOS hit region at least 60x60 pt.
-- **Problem**: `tapTarget` is a constant 44 with no visionOS branch and `apple/Vision` overrides nothing. `docs/apple/vision.md` says placement still needs verification.
-- **Evidence**: `static let tapTarget: CGFloat = 44`.
-- **Fix**: make the token 60 under `#if os(visionOS)` and check dependent layouts. Document it in `docs/apple/vision.md`.
-
 #### HIG-026 Composer attachment chip and menu rows use fixed heights
 - **Severity**: P2. **Platform**: iOS (Beautiful style).
 - **Location**: `apple/Packages/BeautifulUI/Sources/BeautifulUI/Components/PromptBar.swift:566`, `apple/Packages/BeautifulUI/Sources/BeautifulUI/Components/PromptBar.swift:580`, `apple/Packages/BeautifulUI/Sources/BeautifulUI/Components/PromptBar.swift:666`, `apple/Packages/BeautifulUI/Sources/BeautifulUI/Components/PromptBar.swift:714`.
@@ -683,7 +675,7 @@ Each block lists: Severity, Platform, Location, Violates, Problem, Evidence, Fix
 
 #### HIG-074 Camera purpose string shows a CLI command
 - **Severity**: P2. **Platform**: iOS, macOS, visionOS.
-- **Location**: `apple/Persona/Resources/Info.plist:57`, the retired native Mac Info.plist, `apple/Vision/Resources/Info.plist:48`, `apple/project.yml:177`, `apple/project.yml:273`, `apple/project.yml:361`.
+- **Location**: `apple/Persona/Resources/Info.plist:57`, the retired native Mac Info.plist, the retired Vision target, `apple/project.yml:177`, `apple/project.yml:273`, `apple/project.yml:361`.
 - **Violates**: [Privacy][priv]: clear purpose string; [Writing][writing]: avoid jargon.
 - **Problem**: the camera usage text includes a backticked shell command. The strings are declared in `project.yml` as well as the plists, so editing only one drifts. Whether Mac and Vision need their other usage strings was not checked.
 - **Evidence**: `Persona uses the camera to scan the pairing QR code printed by ...`.

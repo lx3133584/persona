@@ -209,8 +209,8 @@ final class StarterDraft {
     }
 }
 
-/// The composer's Take Photo and the modules' composer actions (Glasses Photo), in a conversation and a new one alike: the
-/// system camera over the page, a module's sheet (the glasses' viewfinder); each picture taken goes to `add`.
+/// The composer's Take Photo and the modules' composer actions, in a conversation and a new one alike: the
+/// system camera over the page, a module's sheet; each picture taken goes to `add`.
 struct ComposerCaptureSheets: ViewModifier {
     @Binding var camera: Bool
     /// The module composer action whose sheet is up (`Modules.registry.composerActions`).

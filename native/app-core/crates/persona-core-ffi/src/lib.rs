@@ -1,11 +1,4 @@
-//! The core's entry points (docs/plans/plan-rust-core.md, "The boundary: a few entry points and bytes"): C functions
-//! that Swift calls directly (`include/persona_core.h`) and JNI functions that Kotlin declares as `external fun`
-//! (`jni`). Both carry bincode-encoded wire types. A panic never crosses the boundary: each entry point catches it and
-//! returns its failure value.
-
-#[cfg(not(feature = "release-android"))]
-mod answer_shadow;
-mod jni;
+//! The C entry points for Swift take bincode-encoded values and catch panics.
 
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -238,7 +231,7 @@ pub unsafe extern "C" fn persona_core_drain(
     length: usize,
 ) -> PersonaCoreBytes {
     let Some(runtime) = runtime(core) else {
-        // Android treats a closed handle as no patch. Preserve an empty encoded patch for a live, unchanged chat.
+        // Preserve an empty encoded patch for a live, unchanged chat.
         return PersonaCoreBytes::empty();
     };
     let Ok(chat) = std::str::from_utf8(unsafe { slice(chat, length) }) else {

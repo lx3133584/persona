@@ -476,10 +476,7 @@ jobs:
           from windows_release import check_windows_artifacts
           assets=[{'name':item['name'],'path':item['path']} for item in plan['artifacts']]
           check_windows_artifacts(assets,plan['version'])
-          from tag_release import check_android_index
-          check_android_index(assets,plan['version'])
           assert any(item['name'].endswith('.verification.json') for item in assets)
-          assert any(item['name'].endswith('.apk') for item in assets)
           assert {path.name for path in Path('release/downloads').iterdir()} == {item['name'] for item in assets}
           if plan['channel']=='beta':
               assert (Path('release/downloads')/'beta.yml').is_file()
@@ -497,7 +494,7 @@ jobs:
             test -f "$path"
             name="$(basename "$path")"
             case "$name" in
-              latest.json|SHA256SUMS|VERSION|android.json|appcast.xml|appcast-beta.xml)
+              latest.json|SHA256SUMS|VERSION|appcast.xml|appcast-beta.xml)
                 # Update indexes go last: a hub or app must never see metadata whose referenced downloads are absent.
                 continue
                 ;;
@@ -512,7 +509,7 @@ jobs:
             test "$remote" = "sha256:$expected"
             printf 'verified %s %s\n' "$name" "$expected"
           done
-          for name in VERSION SHA256SUMS android.json latest.json; do
+          for name in VERSION SHA256SUMS latest.json; do
             path="release/downloads/$name"
             test -f "$path" || continue
             gh release upload "$TAG" "$path" --repo "$REPOSITORY" --clobber
@@ -567,7 +564,7 @@ jobs:
           from pathlib import Path
           plan=json.loads(Path('release/plan.json').read_text())
           receipt={'commit':os.environ['COMMIT'],'assets':[]}
-          for name in ('latest.json','android.json'):
+          for name in ('latest.json',):
               path=Path('release/downloads')/name
               if path.is_file():
                   receipt['assets'].append({'path':str(path),'name':name,'sha256':hashlib.sha256(path.read_bytes()).hexdigest()})

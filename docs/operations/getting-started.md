@@ -51,7 +51,6 @@ If you have an always-on computer, put the hub on it. A laptop works as the hub 
 | iPhone (iOS 18.6 or later) | [TestFlight public beta](https://testflight.apple.com/join/vsjfy3hE): install TestFlight from the App Store first, then tap this link. The App is called Persona Side |
 | Apple Watch | Installs along with the iPhone version |
 | Web | Nothing to install: once the hub is set up, open the hub's address in a browser (explained below). On a computer you can also install it as an app ([web.md](../web/web.md), "On computers") |
-| Android | No public package yet; build it yourself ([android.md](../android/android.md)) |
 | Desktop app | Electron around the hub-hosted web UI ([desktop.md](../desktop/desktop.md)); no local node is required just to chat or use Agents on another computer. A computer whose Agents Persona should reach also needs the separately installed Persona Link ("Connect a computer" below) |
 
 ## Install the hub: paste one command
@@ -118,7 +117,7 @@ It prints a new QR code and a pairing link, just like the end of the install. If
 | A new or reset phone, or the App was deleted and installed again | If another phone or tablet is still connected, let the new one in from there with **Connect a new device** in device settings (previous section). Otherwise get a new code on the hub machine and scan it from the App's first screen |
 | A browser on a computer was signed out | Sign it in again from a connected phone, as in the previous section |
 | The hub was installed again, or moved to another machine | Get a new code on the machine the hub runs on now, and scan it in the App with **Settings › Pair Again**. If the App still lists the old hub too, remove it in **Settings › hub** |
-| A computer was removed from the machine list | Add it again as in "Connect a computer" below, on the web or in the apps: **Machines › Add computer** on the web and Android, **Resources › Add Computer** on iPhone |
+| A computer was removed from the machine list | Add it again as in "Connect a computer" below, on the web or in the apps: **Machines › Add computer** on the web, **Resources › Add Computer** on iPhone |
 
 ## Connect a computer
 
@@ -141,7 +140,7 @@ So only send the pairing link to your own computers; don't paste it in a group c
 
 Closing that screen is fine: the computer's card in the machine list shows an orange notice, and you can confirm or remove it there.
 
-**Add Computer** is available in the iPhone and Android apps too, under **Resources › Add Computer** on iPhone and **Machines › Add Computer** on Android; the same steps and confirmation apply. The web flow above works in a browser as well.
+**Add Computer** is available in the iPhone app too, under **Resources › Add Computer** on iPhone; the same steps and confirmation apply. The web flow above works in a browser as well.
 
 ## Connect a model
 
@@ -158,7 +157,7 @@ Pick a path based on what you have:
 The list currently has: Anthropic official, DeepSeek, Kimi (Moonshot AI), Zhipu GLM, Alibaba Cloud Model Studio (Qwen), MiniMax, and Grok (xAI); Kimi and MiniMax also have international editions.
 The ones marked as directly available in mainland China can be opened with a Chinese phone number and payment method; Anthropic official, Grok and the two international editions need an overseas account and payment method. If none fit, choose **Custom compatible gateway** at the end of the list.
 
-**Settings › Model Providers** on iPhone and Android has the same "pick a vendor, just paste the key" wizard as the web.
+**Settings › Model Providers** on iPhone has the same "pick a vendor, just paste the key" wizard as the web.
 ## What the cards above the main chat mean
 
 In the web version's main chat, when something isn't connected yet, a card appears above the input box saying which step is missing, with a button. The send button also changes to text like **Add a computer first** or **Connect a model first**; clicking it takes you straight to that step.
@@ -176,14 +175,14 @@ What you typed stays in the input box, to send once things are connected. When t
 
 If it fails only after sending, the card appears under that message, worded the same as in the table. Open **Details** to see the raw error; screenshot that when asking someone for help.
 
-The same cards appear in the iPhone and Android apps' main chat, with the same action buttons.
+The same cards appear in the iPhone app' main chat, with the same action buttons.
 
 ## What isn't possible yet, and what still needs the terminal
 
 - Installing the hub means pasting one command in that computer's terminal, once.
 - A new pairing code for a phone, when no other phone or tablet is still connected, takes one command in the hub machine's terminal ("Pair again").
 - A Mac as the hub needs Docker Desktop or OrbStack first.
-- Persona Link on the Mac, the Mac App, the Android App and the Windows programs have no packages yet; you build them yourself.
+- Persona Link on the Mac, the Mac App and the Windows programs have no packages yet; you build them yourself.
 - Installing Claude Code on a computer and signing in to Claude Code each have to be done once in that computer's terminal.
 - With only an API key and no computer, the main chat doesn't work; you must connect a computer that has Claude Code.
 - The NAS install package needs a GitHub login to download.
@@ -205,6 +204,6 @@ For people comfortable with the command line. The commands and files behind each
 
 ### Sign in to a browser with your phone
 
-On the browser's sign-in page, open **Scan a code with Persona on your phone**. In Persona on your phone, open the scanner: on iPhone or iPad, open **Settings › Scan to sign in on the web**; on Android, open **Settings › Advanced › Devices** and choose **Scan browser sign-in code**, then scan the code. The phone shows the browser's name, which network the request came from, and that the browser gets full access. Tap **Allow sign-in** only if you are signing in to that browser yourself, right now. The phone then shows a two-digit number: type it in the browser, and the browser signs in with its own credential, which you can revoke any time on Web in **Settings › Devices**.
+On the browser's sign-in page, open **Scan a code with Persona on your phone**. In Persona on iPhone or iPad, open **Settings › Scan to sign in on the web**, then scan the code. The phone shows the browser's name, which network the request came from, and that the browser gets full access. Tap **Allow sign-in** only if you are signing in to that browser yourself, right now. The phone then shows a two-digit number: type it in the browser, and the browser signs in with its own credential, which you can revoke any time on Web in **Settings › Devices**.
 
-Never tell anyone that number. A wrong number cancels the sign-in; refresh the code to start again. A code lasts five minutes. The browser's name is whatever the browser called itself, so a request from the internet gets a warning on the phone. It needs a recent Persona app: an older iPhone app has no such item, and an older Android app asks you to update it. Pairing links and password sign-in still work as before. The protocol is in [protocol.md](../protocol/protocol.md) ("Browser QR sign-in").
+Never tell anyone that number. A wrong number cancels the sign-in; refresh the code to start again. A code lasts five minutes. The browser's name is whatever the browser called itself, so a request from the internet gets a warning on the phone. It needs a recent Persona app: an older iPhone app has no such item. Pairing links and password sign-in still work as before. The protocol is in [protocol.md](../protocol/protocol.md) ("Browser QR sign-in").

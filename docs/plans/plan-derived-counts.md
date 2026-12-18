@@ -220,7 +220,7 @@ and only those, since 51 open PRs touch it; the contract lives in docs/protocol/
   `{lane, case, surface, value}`; scripts/test/counts_agreement.py compares the lanes, reading a fallback lane's marked
   case as its known difference, not a failure. The scheduled main verification runs it
   (`docs/operations/main-verification.md`). A live mock-hub check stays optional: it needs new tooling, since
-  `scripts/app/android.sh shots` writes images, not drawn numbers.
+  the former Android check writes images, not drawn numbers.
 
 ## 4. Steps
 
@@ -421,7 +421,7 @@ and the Inbox plan's step A4, which brings the Kotlin domain kit after the clien
 outside the window: counted from the view, not by the fallback), a hidden case (a directory-hidden session's card: left
 out by the view, counted by the fallback) and a switcher case (a Persona conversation's card counts with a view and
 without), AgentsNeedsYouFixtureTest (the marked case at today's value, the view-path case at the fixture's) and the
-surfaces replay pass; `scripts/app/android.sh shots` in three styles, light and dark, shows today's numbers where the
+surfaces replay pass; the former Android check in three styles, light and dark, shows today's numbers where the
 list is complete and no hide rule matches a waiting session. *Revised 2026-11-22 in #10613:* it also waits for the
 Inbox step that brings the domain kit its reducer is built on.
 

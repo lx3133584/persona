@@ -23,8 +23,6 @@ def _sample_item(item_id="sample-item", **overrides):
             "server": {"status": "shipped", "note": "Endpoint shipped on hub."},
             "web": {"status": "shipped", "note": "Web UI shipped."},
             "ios": {"status": "gap", "note": "Not implemented on iOS."},
-            "android": {"status": "gap", "note": "Not implemented on Android."},
-            "harmony": {"status": "gap", "note": "Not implemented on Harmony."},
         },
         "exit_bar": "All mobile clients implement and test the sample endpoint.",
         "evidence": {
@@ -129,7 +127,7 @@ class TrackingValidationTests(unittest.TestCase):
         self.assertEqual([], tracking.check_files(root=self.root))
         rendered = doc_path.read_text(encoding="utf-8")
         self.assertIn("**Desktop**: Desktop Electron shell adds native menu integration.", rendered)
-        self.assertIn("| [sample-item](#sample-item) | `P1` | `feature` | `shipped` | `shipped` | `gap` | `gap` | `gap` |", rendered)
+        self.assertIn("| [sample-item](#sample-item) | `P1` | `feature` | `shipped` | `shipped` | `gap` |", rendered)
 
         # Hand-editing the generated Markdown causes --check to fail until regenerated.
         doc_path.write_text(rendered + "\n<!-- hand edit -->\n", encoding="utf-8")

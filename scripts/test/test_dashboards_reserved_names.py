@@ -18,7 +18,6 @@ from pathlib import Path
 import re
 import unicodedata
 import unittest
-import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 LANGUAGES = ("en", "zh-Hans", "ja")
@@ -32,14 +31,6 @@ HUB_ONLY_KEYS = ("reserved_persona", "reserved_dashboards")
 
 WEB_LOCALES = "web/src/i18n/locales"
 APPLE_CATALOG = "apple/Shared/Localization/Localizable.xcstrings"
-ANDROID_ROOT = "android"
-# Android resource folders per language; the default `values` is English.
-ANDROID_FOLDERS = {
-    "en": ("values",),
-    "zh-Hans": ("values-zh", "values-zh-rCN", "values-b+zh+Hans"),
-    "ja": ("values-ja", "values-ja-rJP"),
-}
-
 # Web: `<namespace>.<key>` in web/src/i18n/locales/<lang>/<namespace>.json.
 WEB_PLACES = (
     "shellswitch.assistant",  # Assistant: the main conversation's side of the narrow screen's top switch
@@ -77,25 +68,6 @@ APPLE_PLACES = (
     "Settings",  # Settings: the sidebar foot's button and a tab
     "Needs You [State Names]",  # Needs you: the Agents list's section the sidebar's "N need you" jumps to
 )
-
-# Android: string resource names under android/**/src/main/res/values*/.
-ANDROID_PLACES = (
-    "app_tab_assistant",  # Assistant: the rail's and bottom bar's assistant destination
-    "app_tab_agents",  # Agents: the rail's and bottom bar's Agents destination
-    "agents_sidebar_heading",  # Agents: the Agents list's heading in the merged sidebar
-    "assistant_main_conversation",  # Main conversation: the drawer's first row
-    "assistant_origin_inbox",  # Inbox: a drawer place
-    "assistant_todos",  # To-dos: a drawer place
-    "assistant_info_schedule",  # Scheduled tasks: a drawer place
-    "assistant_info_knowledge",  # Knowledge: a drawer place
-    "assistant_health",  # Health: a drawer place
-    "assistant_starred_title",  # Starred messages: a drawer place
-    "inbox_lark_messages_title",  # Messages: the Lark chats, a drawer place
-    "app_machines",  # Computers: a drawer place
-    "assistant_open_settings",  # Settings: the drawer foot's button
-    "designsystem_status_needs_you",  # Needs you: the Agents list's group and the sidebar's jump chip
-)
-
 
 def fold(text):
     """The hub's comparison form: NFKC, case folded, trimmed, NFKC again."""
@@ -159,49 +131,9 @@ def apple_text(lang, key):
     return []
 
 
-ANDROID_ESCAPE = re.compile(r"\\(u[0-9a-fA-F]{4}|.)")
-
-
-def android_unescape(raw):
-    text = raw.strip()
-    if len(text) >= 2 and text[0] == text[-1] == '"':
-        text = text[1:-1]
-
-    def one(m):
-        c = m.group(1)
-        if c.startswith("u") and len(c) == 5:
-            return chr(int(c[1:], 16))
-        return {"n": "\n", "t": "\t"}.get(c, c)
-
-    return ANDROID_ESCAPE.sub(one, text)
-
-
-_android = {}
-
-
-def android_strings(lang):
-    """{name: [text, ...]} of every module's string resources in `lang` (a name some modules share has several)."""
-    if lang not in _android:
-        found = {}
-        for folder in ANDROID_FOLDERS[lang]:
-            for path in sorted((ROOT / ANDROID_ROOT).glob(f"**/src/main/res/{folder}/*.xml")):
-                if "build" in path.relative_to(ROOT).parts:
-                    continue
-                for el in ET.parse(path).getroot():
-                    if el.tag == "string" and el.get("name"):
-                        found.setdefault(el.get("name"), []).append(android_unescape("".join(el.itertext())))
-        _android[lang] = found
-    return _android[lang]
-
-
-def android_text(lang, key):
-    return android_strings(lang).get(key, [])
-
-
 CLIENTS = (
     ("web", WEB_PLACES, web_text, f"{WEB_LOCALES}/<lang>/<namespace>.json"),
     ("Apple", APPLE_PLACES, apple_text, APPLE_CATALOG),
-    ("Android", ANDROID_PLACES, android_text, f"{ANDROID_ROOT}/**/src/main/res/values*/"),
 )
 
 

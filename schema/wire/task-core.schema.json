@@ -6,9 +6,7 @@
   "x-out": {
     "go": "server/internal/assistantwire/task_core_gen.go",
     "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/TaskCoreWire.swift",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/TaskCoreWire.kt",
-    "ts": "web/src/lib/task-core-wire.ts",
-    "arkts": "harmony/entry/src/main/ets/models/TaskCoreWire.ets"
+    "ts": "web/src/lib/task-core-wire.ts"
   },
   "x-guard": ["rust"],
   "x-decode": "strict",

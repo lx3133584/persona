@@ -8,7 +8,7 @@ and those disagree, they win.
 
 Persona is a self-hosted personal SuperAgent, and an Agent product for everyone, not only for software developers. A Go
 server (`personad`) runs as the **hub** on an always-on machine and holds all state; the iPhone, Apple Watch, Vision Pro,
-Android, HarmonyOS, desktop and web clients talk only to it, and each of your computers runs a **node** where coding Agents
+desktop and web clients talk only to it, and each of your computers runs a **node** where coding Agents
 run. **Assistant** is for everyday people; **Agents** is for people who work directly with Claude Code and other Agents.
 Before any design decision, ask who it serves. See [the architecture](docs/server/architecture.md) and
 [the design principles](docs/design/PRINCIPLES.md).
@@ -22,8 +22,6 @@ Before any design decision, ask who it serves. See [the architecture](docs/serve
   - the hub and nodes: [`docs/server/server.md`](docs/server/server.md)
   - the web app: [`docs/web/web.md`](docs/web/web.md) (needs Node.js and Go)
   - iPhone, Watch and Vision Pro: [`docs/apple/ios.md`](docs/apple/ios.md) (Xcode 26.0 or later)
-  - Android: [`docs/android/android.md`](docs/android/android.md)
-  - HarmonyOS: [`harmony/README.md`](harmony/README.md)
   - desktop: [`docs/desktop/desktop.md`](docs/desktop/desktop.md)
   - extensions and Agent runtimes: [`docs/extensions/extensions.md`](docs/extensions/extensions.md),
     [`docs/integrations/runtimes.md`](docs/integrations/runtimes.md)
@@ -60,8 +58,7 @@ care; the panel and modules do not.
   `core`; the clients' headless directories named one by one (a test proves none imports a UI framework); the foundation
   interfaces (module API, module switch, composition roots, guards, hub feature flags). Rules: the label + reason below, the
   owners' review, and no module references.
-- **Panel** (the default panel: the clients' interface code, such as `web/src` outside `modules/`, `android/app`,
-  `android/feature/*`, `apple/Persona`). Rule: no module references. No label, no generated owner.
+- **Panel** (the default panel: the clients' interface code, such as `web/src` outside `modules/`, `apple/Persona`). Rule: no module references. No label, no generated owner.
 - **Modules** (their own directories): free.
 
 A change that touches only tests inside a core path (`*_test.go`, `*.test.ts(x)`, test source sets, `testdata`) is not a core
@@ -92,7 +89,6 @@ CI scripts run the same locally and on hosted runners:
 scripts/ci/server.sh    # Go hub and node
 scripts/ci/web.sh       # web app
 scripts/ci/apple.sh     # iPhone, Watch, Vision Pro
-scripts/ci/android.sh   # Android
 scripts/ci/scripts.sh   # Python scripts, docs and repository guards
 ```
 

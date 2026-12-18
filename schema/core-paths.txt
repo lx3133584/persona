@@ -19,15 +19,13 @@
 # Lines (`#` starts a comment):
 #   classified <tier> <kind> <root>...
 #                                 every file under the roots whose unit schema/module-classification.txt classifies `core`
-#                                 gets the tier (kind: go, web, gradle, apple, harmony); a unit it classifies as a module id is a
+#                                 gets the tier (kind: go, web, apple); a unit it classifies as a module id is a
 #                                 module. The classification file is the one list of units, so it is not repeated here.
 #                                 The server is tier core; the clients' interface code is tier panel unless a
 #                                 line below lifts it.
 #                                   go      server/ and sdk/go/: a file with no classified directory above it (go.mod,
 #                                           migrations) is core
 #                                   web     web/src/
-#                                   harmony harmony/entry/src/main/ets/
-#                                   gradle  android/: a file belongs to the project with the longest matching directory
 #                                   apple   apple/: a file belongs to the nearest classified directory
 #   core <path>                   a foundation path named explicitly so it is visible at a glance: a file, a directory
 #                                 (and all below it) or a glob with `*`. Tier core. A test-only change in it does not count.
@@ -38,30 +36,17 @@
 # Test-only changes do not count as a core change; tests may be added freely. A file is test-only when it is
 #   Go     *_test.go, or anything under testdata/
 #   web    *.test.ts, *.test.tsx, *.test.js, *.test.mjs, *.spec.*, anything under __tests__/
-#   Android  a source set of tests under a project: a directory named test, androidTest, testFixtures or *Test(s)
-#            (src/test, src/androidTest, src/testFixtures, src/integrationTest, ... or beside src/)
 #   Apple  a path with a directory named *Tests (PersonaTests, PersonaUITests), or a file *Tests.swift / *Test.swift
 # unless a `guard` line names the path. Fixtures a test reads sit in these places too (testdata/, test directories).
 
 classified core go server sdk/go
 classified panel web web/src
-classified panel gradle android
 classified panel apple apple
-classified panel harmony harmony/entry/src/main/ets
 
 # --- The clients' headless code (tier core): wire types, hub client, data models, no UI import -----------------------
 # Decided directory by directory (#14916). A directory with any UI import, or one whose job is drawing, stays in the panel.
 headless native/app-core
 headless native/terminal-vt
-headless android/core/hub
-headless android/core/data
-headless android/core/contracts
-headless android/core/domain
-headless android/core/inbox
-headless android/core/rustcore
-headless android/core/rustcore-android
-headless android/core/terminal-vt
-headless android/core/terminal-vt-android
 headless apple/Packages/PersonaWire
 headless apple/Packages/PersonaAgentSwitch
 headless apple/Packages/PersonaCore
@@ -112,7 +97,6 @@ core server/internal/assistant/kernel
 core server/internal/moduleswitch
 core server/internal/modules/all
 core web/src/core/module-*
-core android/core/moduleapi
 core apple/Packages/PersonaModuleAPI
 core apple/Persona/App/Modules.swift
 core apple/modules.yml
@@ -133,7 +117,6 @@ guard server/internal/archguard
 guard web/src/core/module-boundary.lint.test.ts
 guard web/eslint.modules.config.mjs
 guard web/shell-imports.baseline.json
-guard android/module-guard-baseline.txt
 guard scripts/test/test_module_*.py
 guard scripts/test/module_classification.py
 guard scripts/test/test_apple_module_refs.py

@@ -16,7 +16,6 @@ var Features = []string{
 	"assistant_readiness",      // GET /api/v1/assistant/readiness, …/readiness/dismiss, warm's readiness (docs/assistant/onboarding.md 5.1)
 	"browser_qr_login",         // browser sign-in requests approved by an existing full device
 	"browser_qr_match",         // browser sign-in: the approving device shows a number the browser types (POST …/browser-login/confirm)
-	"android_update",           // authenticated Android release metadata and APK downloads
 	"error_codes",              // stable HTTP error codes and optional delivery information
 	"client_hello",             // client platform, version and capabilities
 	"heartbeat",                // per-connection heartbeat negotiation

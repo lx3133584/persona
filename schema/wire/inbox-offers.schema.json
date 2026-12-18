@@ -7,7 +7,7 @@
     "go": "server/internal/assistantwire/inbox_offers_gen.go",
     "ts": "web/src/lib/inbox-offers-wire.ts"
   },
-  "x-guard": ["swift", "kotlin"],
+  "x-guard": ["swift"],
   "$defs": {
     "InboxOffered": {
       "description": "Whether the item offers an action now. Absent means a manager from before #19151, never false.",

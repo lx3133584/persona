@@ -25,7 +25,6 @@ export function Assistant() {
 const SUPPORT: { key: string; tone: Tone }[] = [
   { key: "web", tone: "green" },
   { key: "apple", tone: "green" },
-  { key: "android", tone: "orange" },
   { key: "watch", tone: "gray" },
 ];
 

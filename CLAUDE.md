@@ -21,7 +21,7 @@ GitHub issue and explicit approval from administrator `chyroc` in that issue bef
 The PR must link the approved issue. No Agent or delegated task may bypass this requirement, even to fix a failing check.
 
 Persona is a self-hosted personal SuperAgent. A Go server, `personad`, runs as the **hub** on an always-on machine and holds all state;
-the clients (iPhone, Apple Watch, Mac, Vision Pro, Android and the web) talk only to the hub. Each of your computers runs a **node**
+the clients (iPhone, Apple Watch, Mac, and the web) talk only to the hub. Each of your computers runs a **node**
 (connected to the hub through Persona Link), where coding Agents (Claude Code, Codex, pi, opencode and other runtimes) run in an engine
 (herdr, Orca, Tern or Paseo); any client can watch them live, answer their questions and approve plans and tools.
 The assistant's main chat (the **Persona** tab) hands work to those Agents and draws on the knowledge base (`~/.persona/data`), the Inbox,
@@ -80,7 +80,7 @@ This is a public open-source repository; everyone and every Agent maintains it t
 - **The README is bilingual**: `README.md` and `README.zh-CN.md` carry the same content and change in the same PR; their images come from
   `scripts/assets/make_readme_assets.py` in both languages.
 - **User-facing text always goes through localization resources** (`docs/protocol/i18n.md`): Apple `apple/Shared/Localization/Localizable.xcstrings`,
-  web `web/src/i18n/locales/`, Android `res/values*/strings.xml`, hub `server/internal/i18n/locales/`. Every new string ships in `en`,
+  web `web/src/i18n/locales/`, hub `server/internal/i18n/locales/`. Every new string ships in `en`,
   `zh-Hans` and `ja` together; the checks catch gaps. Apple: write `String(localized:)` / `Text`, run `scripts/i18n/apple_l10n.py sync <DerivedData>`
   after a build, then fill in en and ja. Apple tests run in zh-Hans.
 - Chinese stays only as data that must match something real (hub or third-party output, prompts sent to a model, fixtures), marked
@@ -130,7 +130,7 @@ This is a public open-source repository; everyone and every Agent maintains it t
 Before changing any UI or interaction, read `docs/design/AGENT_CHECKLIST.md` and the parts of `docs/design/PRINCIPLES.md` and
 `docs/design/DESIGN_SYSTEM.md` your change touches. Read `docs/apple/performance.md` before changing `apple/` code.
 The checklist holds the cross-client interaction rules and the iOS design-system token, component, style and check rules.
-- **New standalone business and secondary settings pages land in an audited `page_roots` directory** (the canonical Web home is `web/src/pages/`, registered in `spec/ui-governance/page-exemptions.json`): they skip per-page control guessing but are locked to the public `core/ui-contracts` import boundary. Entries into the conversation or root shell must use the unified slot contract in `spec/ui-governance/slots.json` and start hidden; see [Core UI governance](docs/architecture/core-ui-governance.md#directory-level-roots-page_roots). The PICO Space Pro headset (`android/spacepro/`, a standalone spatial APK rather than a phone `feature`/`module`) is a temporary broad `android` `page_root` whose 22 explicit excludes (11 registered window hosts, the conversation/composer, top-level Settings and host control builders, plus 5 protected-name sources) stay governed; its directory map and registration rules live in [`android/spacepro/CLAUDE.md`](android/spacepro/CLAUDE.md) (the `AGENTS.md` symlink).
+- **New standalone business and secondary settings pages land in an audited `page_roots` directory** (the canonical Web home is `web/src/pages/`, registered in `spec/ui-governance/page-exemptions.json`): they skip per-page control guessing but are locked to the public `core/ui-contracts` import boundary. Entries into the conversation or root shell must use the unified slot contract in `spec/ui-governance/slots.json` and start hidden; see [Core UI governance](docs/architecture/core-ui-governance.md#directory-level-roots-page_roots).
 
 ## Development workflow
 
@@ -140,7 +140,7 @@ The complete claim, build and verification rules are in that doc; `docs/operatio
 
 ## Build and verify
 
-Run the checks for every affected area. Portable entries are `scripts/ci/server.sh`, `scripts/ci/web.sh`, `scripts/ci/android.sh`,
+Run the checks for every affected area. Portable entries are `scripts/ci/server.sh`, `scripts/ci/web.sh`,
 `scripts/ci/apple.sh`, `scripts/ci/scripts.sh`, `scripts/ci/runtimes.sh`; every change also runs `python3 scripts/privacy_check.py`.
 Docs changes run the path, section, wire and Go-path tests. Exact commands and release gates are in
 [development-workflow.md](docs/operations/development-workflow.md#build-and-verify).
@@ -152,7 +152,7 @@ The cross-module shortlist is [common.md](docs/lessons/common.md#most-common-pit
 
 ## Design system (iOS)
 
-The token table, component and style rules, tests and Android UI checks are in
+The token table, component and style rules, and tests are in
 [AGENT_CHECKLIST.md](docs/design/AGENT_CHECKLIST.md#design-system-ios). The cross-client contract is [DESIGN_SYSTEM.md](docs/design/DESIGN_SYSTEM.md).
 
 ## Layout

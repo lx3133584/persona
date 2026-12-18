@@ -76,8 +76,6 @@ def parse(text):
 
 _TEST_FILE = re.compile(r"(_test\.go|\.test\.[cm]?[jt]sx?|\.spec\.[^./]+|(Tests?|Spec)\.(swift|kt))\Z")
 _TEST_DIR = re.compile(r"(^|/)(testdata|__tests__)/")
-# An Android source set of tests: src/test, src/androidTest, src/testFixtures, src/integrationTest, src/*Test...
-_ANDROID_TEST_SET = re.compile(r"(test|testFixtures|[A-Za-z]*Tests?|[A-Za-z]*TestFixtures)\Z")
 
 
 def is_test_only(path):
@@ -85,8 +83,6 @@ def is_test_only(path):
     parts = path.split("/")
     if _TEST_FILE.search(parts[-1]) or _TEST_DIR.search(path):
         return True
-    if parts[0] == "android" and any(_ANDROID_TEST_SET.fullmatch(d) for d in parts[1:-1]):
-        return True  # a source set of tests, wherever the project keeps its source sets (not only under src/)
     return parts[0] == "apple" and any(re.search(r"Tests?\Z", d) for d in parts[:-1])
 
 
@@ -95,9 +91,6 @@ class Core:
         self.root = root
         self.classified, self.explicit = parse((root / "schema" / "core-paths.txt").read_text(encoding="utf-8"))
         _, self.rules = mc.parse((root / "schema" / "module-classification.txt").read_text(encoding="utf-8"))
-        self.projects = sorted(
-            mc.gradle_projects((root / "android" / "settings.gradle.kts").read_text(encoding="utf-8")),
-            key=lambda p: -len(p))
         self._class = lru_cache(maxsize=None)(self._class_of_dir)
 
     def _class_of_dir(self, kind, d):
@@ -115,7 +108,7 @@ class Core:
 
     def classification(self, path):
         """"core", a module id, or None for a file the classification does not cover."""
-        for kind in ("go", "web", "harmony"):
+        for kind in ("go", "web"):
             if self._under(kind, path):
                 d = path.rsplit("/", 1)[0] if "/" in path else ""
                 while d:
@@ -124,12 +117,6 @@ class Core:
                         return c
                     d = d.rsplit("/", 1)[0] if "/" in d else ""
                 return mc.CORE  # a file no classified directory sits above: server/go.mod, migrations
-        if self._under("gradle", path):
-            for p in self.projects:
-                d = "android/" + p.strip(":").replace(":", "/")
-                if path.startswith(d + "/"):
-                    return self._class("gradle", p)
-            return None
         if self._under("apple", path):
             d = path.rsplit("/", 1)[0]
             while "/" in d:
@@ -202,8 +189,6 @@ def table(files):
             key = ("Server", "/".join(parts[:2 if len(parts) > 2 else 1]) + ("/" if len(parts) > 2 else ""))
         elif parts[0] == "web":
             key = ("Web", "/".join(parts[:3]) + "/" if len(parts) > 3 else f)
-        elif parts[0] == "android":
-            key = ("Android", "/".join(parts[:3]) + "/" if len(parts) > 3 else f)
         elif parts[0] == "apple":
             key = ("Apple", "/".join(parts[:3]) + "/" if len(parts) > 3 else f)
         else:
@@ -218,8 +203,7 @@ def tier_counts(files):
     for f in files:
         t = c.tier(f)
         if t in ("core", "panel"):
-            area = {"server": "server", "sdk": "server", "web": "web", "android": "android", "apple": "apple",
-                    "harmony": "harmony"}.get(f.split("/")[0], "other")
+            area = {"server": "server", "sdk": "server", "web": "web", "apple": "apple"}.get(f.split("/")[0], "other")
             out[(t, area)] = out.get((t, area), 0) + 1
     return out
 

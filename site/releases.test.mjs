@@ -58,12 +58,8 @@ test("versions compare by semver, a prerelease before its release", () => {
 test("files are classified by name, with GitHub's checksum kept", () => {
   const data = slimReleases([release("v0.3.0", { assets: full("v0.3.0", "0.3.0") })]);
   const byName = Object.fromEntries(data.releases[0].assets.map((a) => [a.name, a]));
-  assert.deepEqual(byName["Persona-0.3.0-android.apk"], {
-    name: "Persona-0.3.0-android.apk", size: 21111552, url: `${DL}v0.3.0/Persona-0.3.0-android.apk`,
-    kind: "app", platform: "android", sha256: "a".repeat(64),
-  });
-  assert.equal(byName["Persona-0.3.0-harmony.hap"].platform, "harmony");
-  assert.equal(byName["Persona-0.3.0-harmony.hap"].kind, "app");
+  assert.equal(byName["Persona-0.3.0-android.apk"], undefined);
+  assert.equal(byName["Persona-0.3.0-harmony.hap"], undefined);
   assert.equal(byName["Persona-0.3.0-darwin-arm64.tar.gz"].arch, "arm64");
   assert.equal(byName["Persona-0.3.0-windows-amd64.zip"].kind, "computer");
   assert.equal(byName["Persona-0.3.0-web.tar.gz"].kind, "web");
@@ -77,27 +73,27 @@ test("files are classified by name, with GitHub's checksum kept", () => {
 test("a file is dropped unless its address is exactly GitHub's download for this repository, tag and name", () => {
   const tag = "v0.3.0";
   const hostile = [
-    { ...asset(tag, "a.apk"), browser_download_url: "https://evil.example/nwverse/persona/releases/download/v0.3.0/a.apk" },
-    { ...asset(tag, "a.apk"), browser_download_url: `${DL}v0.2.0/a.apk` },
-    { ...asset(tag, "b.apk"), browser_download_url: `${DL}v0.3.0/a.apk` },
-    { ...asset(tag, "a.apk"), browser_download_url: `https://github.com/other/persona/releases/download/v0.3.0/a.apk` },
-    { ...asset(tag, "a.apk"), browser_download_url: `${DL}v0.3.0/a.apk?x=1` },
-    asset(tag, "../x.apk"),
+    { ...asset(tag, "a.zip"), browser_download_url: "https://evil.example/nwverse/persona/releases/download/v0.3.0/a.zip" },
+    { ...asset(tag, "a.zip"), browser_download_url: `${DL}v0.2.0/a.zip` },
+    { ...asset(tag, "b.zip"), browser_download_url: `${DL}v0.3.0/a.zip` },
+    { ...asset(tag, "a.zip"), browser_download_url: `https://github.com/other/persona/releases/download/v0.3.0/a.zip` },
+    { ...asset(tag, "a.zip"), browser_download_url: `${DL}v0.3.0/a.zip?x=1` },
+    asset(tag, "../x.zip"),
     asset(tag, "<script>.apk"),
-    asset(tag, "a.apk", -1),
-    asset(tag, "a.apk", 1.5),
-    asset(tag, "a.apk", 10, { state: "starter" }),
+    asset(tag, "a.zip", -1),
+    asset(tag, "a.zip", 1.5),
+    asset(tag, "a.zip", 10, { state: "starter" }),
     null,
   ];
-  const data = slimReleases([release(tag, { assets: [...hostile, asset(tag, "ok.apk")] })]);
-  assert.deepEqual(data.releases[0].assets.map((a) => a.name), ["ok.apk"]);
+  const data = slimReleases([release(tag, { assets: [...hostile, asset(tag, "ok.zip")] })]);
+  assert.deepEqual(data.releases[0].assets.map((a) => a.name), ["ok.zip"]);
 });
 
 test("the notes become counts and a few feature titles, without handles, links or PR numbers", () => {
   const body = [
     "## What's Changed",
-    "* feat(android): a new board home by @someone in https://github.com/nwverse/persona/pull/1",
-    "* feat(android): second android feature by @someone in https://github.com/nwverse/persona/pull/2",
+    "* feat(ios): a new board home by @someone in https://github.com/nwverse/persona/pull/1",
+    "* feat(ios): second iOS feature by @someone in https://github.com/nwverse/persona/pull/2",
     "* feat(web): select skills from the mention menu (#5473) by @x-y in https://github.com/nwverse/persona/pull/3",
     "* fix(ios): keep the list in place by @a in https://github.com/nwverse/persona/pull/4",
     "* fix: thanks @helper, see https://example.com/x by @a in https://github.com/nwverse/persona/pull/5",
@@ -113,7 +109,7 @@ test("the notes become counts and a few feature titles, without handles, links o
   const s = summarizeNotes(body);
   assert.deepEqual(s.counts, { features: 6, fixes: 2, other: 2 });
   assert.deepEqual(s.highlights, [
-    { scope: "android", title: "A new board home" },
+    { scope: "ios", title: "A new board home" },
     { scope: "web", title: "Select skills from the mention menu" },
     { scope: "assistant", title: "Bbold/b idea" },
     { scope: "kb", title: "One more" },
@@ -169,7 +165,7 @@ test("/releases/data.json falls back to visible fixes after filtering feature no
   ].join("\n");
   const edge = fakeEdge(() => Response.json([
     release("v0.3.0", { body }),
-    release("v0.2.0", { body: body + "\n* feat(android): open the new board" }),
+    release("v0.2.0", { body: body + "\n* feat(ios): open the new board" }),
   ]));
   t.after(edge.restore);
   const response = await get();
@@ -179,7 +175,7 @@ test("/releases/data.json falls back to visible fixes after filtering feature no
   assert.deepEqual(fallback.counts, { features: 1, fixes: 2, other: 0 });
   assert.deepEqual(fallback.highlights, [{ scope: "web", title: "Keep history after reconnect" }]);
   const withFeature = data.releases.find((item) => item.tag === "v0.2.0");
-  assert.deepEqual(withFeature.highlights, [{ scope: "android", title: "Open the new board" }]);
+  assert.deepEqual(withFeature.highlights, [{ scope: "ios", title: "Open the new board" }]);
 });
 
 test("a stale copy outlives GitHub, marked; with no copy the route answers 503", async (t) => {
@@ -360,9 +356,6 @@ test("each device gets the latest stable file, or the newest stable release that
   assert.equal(mac.tag, "v0.3.0", "v0.4.0 is still uploading; a prerelease is never offered");
   assert.equal(mac.current, false);
   assert.equal(mac.asset.name, "Persona-0.3.0-darwin-arm64.tar.gz");
-  assert.equal(downloadFor(data, "android", "").asset.name, "Persona-0.3.0-android.apk");
-  assert.equal(downloadFor(data, "harmony", "").asset.name, "Persona-0.3.0-harmony.hap");
-  assert.equal(areaLabel("harmony"), "鸿蒙");
   assert.equal(downloadFor(data, "web", "").asset.kind, "web");
   assert.equal(downloadFor(data, "linux", "riscv64"), null);
 
@@ -402,7 +395,6 @@ test("the Windows desktop installer is a Windows computer download, for stable a
   assert.deepEqual(classifyAsset("Persona-0.13.0-windows-amd64.zip", "0.13.0"), { kind: "computer", platform: "windows", arch: "amd64" });
   assert.deepEqual(classifyAsset("Persona-0.13.0-darwin-arm64.tar.gz", "0.13.0"), { kind: "computer", platform: "macos", arch: "arm64" });
   assert.deepEqual(classifyAsset("Persona-0.13.0-linux-amd64.tar.gz", "0.13.0"), { kind: "computer", platform: "linux", arch: "amd64" });
-  assert.deepEqual(classifyAsset("Persona-0.13.0-android.apk", "0.13.0"), { kind: "app", platform: "android" });
 });
 
 test("the Windows card and the /releases/ page offer the installer, never its blockmap or evidence", () => {
@@ -418,9 +410,9 @@ test("the Windows card and the /releases/ page offer the installer, never its bl
   const beta = data.releases.find((r) => r.tag === "v0.13.0-beta.4");
   for (const r of [stable, beta]) {
     for (const a of r.assets) assert.ok(isDirectDownload(a), a.name);
-    // What the history row lists as packages (page.js historyItem): only app and computer.
-    const main = r.assets.filter((a) => a.kind === "app" || a.kind === "computer").map((a) => a.name);
-    assert.ok(main.every((n) => n.endsWith(".exe") || n.endsWith(".apk")), main.join());
+    // What the history row lists as packages (page.js historyItem): only computer installers.
+    const main = r.assets.filter((a) => a.kind === "computer").map((a) => a.name);
+    assert.ok(main.every((n) => n.endsWith(".exe")), main.join());
     assert.ok(!main.some((n) => n.endsWith(".blockmap") || n === "windows-desktop-release.json"), main.join());
   }
   assert.deepEqual(beta.assets.filter((a) => a.kind === "computer").map((a) => [a.name, a.platform, a.arch]), [
@@ -476,15 +468,15 @@ test("the visitor's system is read from the browser", () => {
   assert.deepEqual(detectPlatform({ userAgent: mac, maxTouchPoints: 0 }), { platform: "macos", arch: "arm64" });
   assert.equal(detectPlatform({ userAgent: mac, maxTouchPoints: 5 }).platform, "ios", "an iPad asking for the desktop site");
   assert.equal(detectPlatform({ userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X)" }).platform, "ios");
-  assert.equal(detectPlatform({ userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9)" }).platform, "android");
+  assert.equal(detectPlatform({ userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9)" }).platform, "web");
   for (const ua of [
     "Mozilla/5.0 (Phone; HarmonyOS 7.0; API 26)",
     "Mozilla/5.0 (Linux; HarmonyOS NEXT; ALN-AL00)",
     "Mozilla/5.0 (Linux; Android 12; HarmonyOS; ALN-AL00) AppleWebKit/537.36 ArkWeb/4.1.6.1",
     "Mozilla/5.0 (OpenHarmony 7.0)",
     "Mozilla/5.0 (Phone; OpenHarmony 5.0) AppleWebKit/537.36 Chrome/114.0.0.0 Safari/537.36 ArkWeb/4.1.6.1 Mobile",
-  ]) assert.equal(detectPlatform({ userAgent: ua }).platform, "harmony", ua);
-  assert.equal(detectPlatform({ userAgentData: { platform: "HarmonyOS" } }).platform, "harmony");
+  ]) assert.equal(detectPlatform({ userAgent: ua }).platform, "web", ua);
+  assert.equal(detectPlatform({ userAgentData: { platform: "HarmonyOS" } }).platform, "web");
   assert.deepEqual(detectPlatform({ userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" }), { platform: "windows", arch: "amd64" });
   assert.deepEqual(detectPlatform({ userAgent: "Mozilla/5.0 (X11; Linux aarch64)" }), { platform: "linux", arch: "arm64" });
   assert.deepEqual(detectPlatform({ userAgent: "Mozilla/5.0 (X11; CrOS x86_64 14541.0.0)" }), { platform: null, arch: "" });
@@ -535,7 +527,6 @@ test("device, guide, component, architecture and area copy is language-aware", (
   assert.deepEqual(EN_DEVICES.map((device) => device.id), DEVICES.map((device) => device.id));
   assert.equal(deviceFor("web"), DEVICES.find((device) => device.id === "web"));
   assert.equal(deviceFor("web", "en").name, "Web app");
-  assert.equal(deviceFor("harmony", "en").name, "HarmonyOS");
   assert.equal(deviceFor("ios", "en").sub, "Public TestFlight beta · Requires iOS 26");
   assert.equal(webGuideFor(), WEB_GUIDE);
   assert.equal(webGuideFor("en"), EN_WEB_GUIDE);
@@ -553,7 +544,6 @@ test("device, guide, component, architecture and area copy is language-aware", (
   assert.equal(areaLabel("assistant"), "助手");
   assert.equal(areaLabel("WEB", "en"), "Web");
   assert.equal(areaLabel("knowledge", "en"), "Knowledge base");
-  assert.equal(areaLabel("harmony", "en"), "HarmonyOS");
   assert.equal(areaLabel("unknown", "en"), "");
 });
 
@@ -573,10 +563,6 @@ test("the page text catalogs have matching keys and preserve Chinese phrasing", 
   assert.equal(PAGE_TEXT.zh.fullNotes(1), "GitHub 上的完整说明和另外 1 个文件");
   assert.equal(PAGE_TEXT.zh.fullNotes(0), "GitHub 上的完整说明");
   assert.equal(PAGE_TEXT.zh.showEarlier(2), "显示更早的 2 个版本");
-  assert.equal(PAGE_TEXT.zh.downloadHAP, "下载 HAP");
-  assert.equal(PAGE_TEXT.zh.buildFromSource, "从源码构建");
-  assert.equal(PAGE_TEXT.en.downloadHAP, "Download HAP");
-  assert.equal(PAGE_TEXT.en.buildFromSource, "Build from source");
   assert.equal(PAGE_TEXT.en.fullNotes(1), "Full release notes and 1 more file on GitHub");
   assert.equal(PAGE_TEXT.en.fullNotes(2), "Full release notes and 2 more files on GitHub");
   assert.equal(PAGE_TEXT.en.fullNotes(0), "Full release notes on GitHub");
@@ -600,8 +586,8 @@ test("the page draws data as text and never links packages through this site", a
 test("the home page offers every device's download, through the same model and never through this site", async () => {
   const home = await readFile(new URL("./public/index.html", import.meta.url), "utf8");
   const section = /<section class="block" id="download"[\s\S]*?<\/section>/.exec(home)[0];
-  for (const id of ["ios", "android", "harmony", "macos", "windows", "linux", "web"]) assert.match(section, new RegExp(`data-id="${id}"`));
-  for (const id of ["android", "harmony", "macos", "windows", "linux", "web"]) assert.match(section, new RegExp(`href="/releases/#dev-${id}"`), id);
+  for (const id of ["ios", "macos", "windows", "linux", "web"]) assert.match(section, new RegExp(`data-id="${id}"`));
+  for (const id of ["macos", "windows", "linux", "web"]) assert.match(section, new RegExp(`href="/releases/#dev-${id}"`), id);
   assert.doesNotMatch(section, /\/dl\//);
   assert.match(home, /import \{[^}]*downloadFor[^}]*\} from "\/releases\/model\.js"/);
   assert.match(home, /<a href="#download">下载<\/a>/);
@@ -613,10 +599,7 @@ test("the home page offers every device's download, through the same model and n
   assert.doesNotMatch(webTile, /网页包|去下载|download/);
   assert.match(webTile, /扫码登录/);
 
-  // HarmonyOS tile in both zh and en home pages highlights HarmonyOS 7 / API 26 / .hap / AppGallery
-  assert.match(section, /data-id="harmony"[\s\S]*HarmonyOS 7 \/ API 26[\s\S]*\.hap[\s\S]*AppGallery/);
   const enHome = await readFile(new URL("./public/en/index.html", import.meta.url), "utf8");
   const enSection = /<section class="block" id="download"[\s\S]*?<\/section>/.exec(enHome)[0];
-  for (const id of ["ios", "android", "harmony", "macos", "windows", "linux", "web"]) assert.match(enSection, new RegExp(`data-id="${id}"`));
-  assert.match(enSection, /data-id="harmony"[\s\S]*HarmonyOS 7 \/ API 26[\s\S]*\.hap[\s\S]*AppGallery/);
+  for (const id of ["ios", "macos", "windows", "linux", "web"]) assert.match(enSection, new RegExp(`data-id="${id}"`));
 });

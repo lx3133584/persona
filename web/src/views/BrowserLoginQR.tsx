@@ -91,7 +91,6 @@ export function BrowserLoginQRView({
         ? t("login.qr_retry")
         : tRich("login.qr_hint", {
             apple: <strong className="font-medium text-ink">{t("login.path_apple_scan_signin")}</strong>,
-            android: <strong className="font-medium text-ink">{t("login.path_android_devices")}</strong>,
           });
   return <section className="rounded-card bg-surface p-4 text-center shadow-card" aria-labelledby="login-qr-title">
     <h2 id="login-qr-title" className="text-card-title font-semibold text-ink">{qrLabel}</h2>

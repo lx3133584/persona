@@ -22,7 +22,7 @@ const OLD = ["等你", "在等你", "在做", "工作中", "待查看", "做完"
 const OTHER_MEANING = new Set([
   "lib-inbox.tier_action", "todos.section_waiting", "chat-navrail.mark_needs_you",
   "chat-navrail.filter_needs_you", "chat-sessionoverview.status_needs_you", "conversation-topics.todo_needs_you",
-  "sidebar.subagents_need_you", "spatial.agents_state_needs_you", "tasks-core.filter_needs_you", "tasks-core.phase_needs_you",
+  "sidebar.subagents_need_you", "tasks-core.filter_needs_you", "tasks-core.phase_needs_you",
   "tasks-core.section_ask",
 ]);
 

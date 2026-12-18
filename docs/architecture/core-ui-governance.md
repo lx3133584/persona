@@ -203,19 +203,12 @@ SSH secondary settings body remain root-covered: they add no optional entry or f
 own. The root holds **22 explicit excludes** in total.
 
 The exact `exclude` list and rationale are the source of truth in
-[`page-exemptions.json`](../../spec/ui-governance/page-exemptions.json). The contributor-facing directory map
-and control-registration steps live in [`android/spacepro/CLAUDE.md`](../../android/spacepro/CLAUDE.md) (its
-`AGENTS.md` is a relative symlink to `CLAUDE.md`) and the
-[PICO Space Pro guide](../android/pico-space-pro.md#code-layout-and-core-ui-governance). Once the headset
-surfaces stabilize, new shared shell controls should be folded into `slots.json` and the root narrowed or
-removed.
+[`page-exemptions.json`](../../spec/ui-governance/page-exemptions.json).
 
 Each client carries a short `CLAUDE.md` with its local structure and registration rules, plus an `AGENTS.md`
 symlink to it; [`scripts/test/test_agents_md.py`](../../scripts/test/test_agents_md.py) enforces the relative
 symlink convention and keeps nested guides concise. The client indexes are
-[`web/CLAUDE.md`](../../web/CLAUDE.md), [`apple/CLAUDE.md`](../../apple/CLAUDE.md),
-[`android/CLAUDE.md`](../../android/CLAUDE.md) and
-[`android/spacepro/CLAUDE.md`](../../android/spacepro/CLAUDE.md). The registration contract is identical on
+[`web/CLAUDE.md`](../../web/CLAUDE.md) and [`apple/CLAUDE.md`](../../apple/CLAUDE.md). The registration contract is identical on
 every end: a stable ID in `slots.json`, the exact host path with its `containers`/`bindings`, reuse an existing
 placement before adding a slot, and start the new scope hidden with progressive disclosure.
 
@@ -423,11 +416,6 @@ diff guard cannot prove, and they are deliberately not merged into one suite:
   `test_shell_boundaries.py` check SwiftUI and Mac Loom shell module and import boundaries with the shared native
   lexer and slot catalog. [`scripts/test/test_apple_shell_boundaries.py`](../../scripts/test/test_apple_shell_boundaries.py)
   bridges that suite into the Python scripts lane.
-- **HarmonyOS:** the node:test parity and placement suites under [`harmony/tests/`](../../harmony/tests/)
-  (`assistant-governance-parity.test.mjs`, `conversation-placement-live-rows.test.mjs`,
-  `message-placement-routing.test.mjs`, `secondary-placements.test.mjs`) run through
-  [`scripts/ci/harmony-native.sh`](../../scripts/ci/harmony-native.sh) and pin governance parity, live rows and
-  placement routing.
 
 A change may need to update both the unified catalog or guards and the platform suite that pins the same boundary.
 Neither layer replaces reviewer follow-through on indirect dispatch and runtime conditions.

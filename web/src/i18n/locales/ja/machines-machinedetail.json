@@ -71,7 +71,6 @@
   "renamed": "「{name}」に変更しました",
   "screen": "画面を見る",
   "screen_hint": "この Mac の画面をリアルタイムで開く（画面共有）",
-  "screen_spatial_hint": "このMacのリアルタイム画面を空間ウィンドウで開く",
   "files": "ファイル",
   "machine_switch_link_intro": "SSHで接続しています。Persona Linkにすると、このコンピューターはほかのネットワークからでも自分で Persona サーバーに接続します。",
   "machine_switch_link_action": "Persona Linkに切り替え…",

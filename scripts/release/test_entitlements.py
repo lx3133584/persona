@@ -32,9 +32,6 @@ class AppsAskForTimeSensitive(unittest.TestCase):
     def test_the_iphone_app(self):
         self.assertIs(self.entitlements("Persona/Resources/Persona.entitlements").get(ents.TIME_SENSITIVE), True)
 
-    def test_the_vision_app(self):
-        self.assertIs(self.entitlements("Vision/Resources/PersonaVision.entitlements").get(ents.TIME_SENSITIVE), True)
-
 
 class MacApp(unittest.TestCase):
     """A Mac app (what a .pkg holds) for `check`, its target asking for time-sensitive notifications."""

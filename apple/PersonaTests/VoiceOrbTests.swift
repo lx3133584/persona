@@ -4,20 +4,11 @@ import Testing
 @testable import Persona
 
 /// The voice orb (`VoiceOrb`, docs/assistant/voice.md「Design system」): its motion is a pure function of phase, time and level
-/// (`VoiceOrbPose`), held here to the tokens: Android's pace, a still frame with Reduce Motion, and inside its box.
+/// (`VoiceOrbPose`), held here to the tokens: breathing and speaking pace, a still frame with Reduce Motion, and inside its box.
 @MainActor struct VoiceOrbTests {
-    /// The breath and the beat are Android's (`VoiceComponents.kt` in `:module:voice`), so the two apps' orbs move alike.
-    @Test func paceMatchesAndroid() throws {
-        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        let kotlin = try String(contentsOf: root.appending(path: "android/module/voice/src/main/kotlin/persona/module/voice/VoiceComponents.kt"),
-                                encoding: .utf8)
-        func millis(_ name: String) throws -> Double {
-            let re = try NSRegularExpression(pattern: "\(name) = ([0-9]+)")
-            let m = try #require(re.firstMatch(in: kotlin, range: NSRange(kotlin.startIndex..., in: kotlin)))
-            return try #require(Double(kotlin[Range(m.range(at: 1), in: kotlin)!]))
-        }
-        #expect(try millis("ListeningBreath") == (Theme.Motion.voiceBreath * 1000).rounded())
-        #expect(try millis("SpeakingBeat") == (Theme.Motion.voiceBeat * 1000).rounded())
+    @Test func breathingAndSpeakingPace() {
+        #expect((Theme.Motion.voiceBreath * 1000).rounded() == 1600)
+        #expect((Theme.Motion.voiceBeat * 1000).rounded() == 420)
     }
 
     /// Only a call that is on moves; the rest are still whatever the clock says.

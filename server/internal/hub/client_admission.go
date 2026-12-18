@@ -58,7 +58,6 @@ func (h *Hub) recoveryRequest(r *http.Request) bool {
 	_, pattern := h.apiMux.Handler(r)
 	switch pattern {
 	case "POST /api/v1/auth/tokens",
-		"GET /api/v1/app/android/latest", "GET /api/v1/app/android/apk",
 		"GET /api/v1/hub/recovery", "POST /api/v1/hub/recovery/bundles/{id}/inspect", "POST /api/v1/hub/recovery/bundles/{id}/verify",
 		"GET /api/v1/hub/update", "GET /api/v1/hub/update/history", "GET /api/v1/hub/update/backup-scope", "GET /api/v1/hub/update/backups",
 		"GET /api/v1/hub/update/backups/{id}/entries", "POST /api/v1/hub/update/backups/{id}/apply":

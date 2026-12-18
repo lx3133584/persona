@@ -133,7 +133,7 @@ func (h *Hub) registerAPIRoutes(api *http.ServeMux) {
 	register(h.usageRoutesRelayed, h.transferRoutesRelayed, h.inboxRoutesRelayed, h.extensionRoutesRelayed, h.contentSearchRouteRelayed)
 	api.HandleFunc("GET /api/v1/ws", h.serveWS)
 	register(h.tokenRoutes, h.readOnlySessionRoutes, h.portRoutes, h.previewRoutes, h.pairRoutes)
-	register(h.managerRoutes, h.linkRoutes, h.publicRoutes, h.androidAppRoutes, h.peerRoutes, h.runtimeCLIRoutes)
+	register(h.managerRoutes, h.linkRoutes, h.publicRoutes, h.peerRoutes, h.runtimeCLIRoutes)
 	register(h.componentRoutes)
 }
 

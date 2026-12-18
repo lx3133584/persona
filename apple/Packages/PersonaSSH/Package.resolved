@@ -11,15 +11,6 @@
       }
     },
     {
-      "identity" : "meta-wearables-dat-ios",
-      "kind" : "remoteSourceControl",
-      "location" : "https://github.com/facebook/meta-wearables-dat-ios",
-      "state" : {
-        "revision" : "2c772e03e6a2e74282ac6564c2424acf6e58d8f0",
-        "version" : "1.1.0"
-      }
-    },
-    {
       "identity" : "networkimage",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/gonzalezreal/NetworkImage",

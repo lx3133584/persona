@@ -389,16 +389,10 @@ class RepositoryTests(unittest.TestCase):
             for mode, h in (("light", light), ("dark", dark)):
                 self.assertEqual(self.catalog.values[f"common.{mode}.diff.{name}"], color(h, float(alpha)), f"{name} {mode}")
 
-    KOTLIN = gen.ROOT / "android/core/designsystem/src/main/kotlin/persona/core/designsystem/Tokens.kt"
-
-    def test_committed_kotlin_matches_the_generator(self):
-        self.assertEqual(self.KOTLIN.read_text(), gen.render_kotlin(self.catalog, "persona.core.designsystem"),
-                         f"Tokens.kt is stale: run python3 scripts/assets/gen_tokens.py --kotlin {self.KOTLIN.relative_to(gen.ROOT).as_posix()}")
-
     def test_repository_tokens_pass_the_check(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
-            code = gen.main(["--check", "--kotlin", str(self.KOTLIN)])
+            code = gen.main(["--check"])
         self.assertEqual(code, 0, output.getvalue())
 
     # iOS values the JSON doesn't carry, as (iOS, JSON); None is a missing side. Spacing is aligned (T2); motion and type have
@@ -483,16 +477,6 @@ class RepositoryTests(unittest.TestCase):
         self.assertEqual(len(expected), 9)
         self.assertEqual(expected, tokens)
 
-    def test_android_glass_reading_sizes_use_font_units(self):
-        # Android's intentional reading-size difference (#5780) does not enter the shared iOS levels above.
-        self.assertEqual(self.catalog.values["type.body.size"], {"value": 17, "unit": "px"})
-        self.assertEqual(self.catalog.values["typeGlass.body.size"], {"value": 16, "unit": "px"})
-        self.assertEqual(self.catalog.values["typeGlass.secondary.size"], {"value": 14, "unit": "px"})
-        block = gen.render_kotlin(self.catalog, "persona.core.designsystem").split("object TypeGlass {", 1)[1]
-        self.assertIn("val size: TextUnit = 16.sp", block)
-        self.assertIn("val size: TextUnit = 14.sp", block)
-        for path, expected in (("typeGlass.body.size", "1rem"), ("typeGlass.secondary.size", "0.875rem")):
-            self.assertEqual(gen.css_value(self.catalog.tokens[path]["$type"], self.catalog.values[path], path), expected)
 
     def test_ios_motion_matches(self):
         # The shared motions (phase 1 R3) as Theme.Motion writes them; the rest of Theme.Motion belongs to single components

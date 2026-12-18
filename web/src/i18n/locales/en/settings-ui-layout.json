@@ -215,8 +215,6 @@
   "item_agents_row_move_direction_desc": "File this agent session under a project direction.",
   "item_agents_row_mute": "Mute",
   "item_agents_row_mute_desc": "Mute or unmute notifications for this agent.",
-  "item_agents_row_open_spatial": "Open in Spatial Window",
-  "item_agents_row_open_spatial_desc": "Open this agent in a dedicated spatial window.",
   "item_agents_row_open_split": "Open in Split",
   "item_agents_row_open_split_desc": "Open this agent alongside other sessions in Split Overview.",
   "item_agents_row_pin": "Pin",

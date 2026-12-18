@@ -74,7 +74,7 @@ class ReleasePRTests(unittest.TestCase):
             artifacts = root / "artifacts"
             artifacts.mkdir()
             (artifacts / "latest.json").write_text('{"version":"0.9.1-beta.3"}')
-            (artifacts / "Persona-test.apk").write_bytes(b"signed fixture")
+            (artifacts / "Persona-test.zip").write_bytes(b"signed fixture")
             plan = root / "release.json"
             release.write_plan(plan, "nwverse/persona", "beta", "0.9.1-beta.3", COMMIT, 12, COMMIT, build=202611191200)
             data = release.verify_artifacts(plan, "nwverse/persona", "beta", COMMIT, (artifacts,))
@@ -142,13 +142,13 @@ class ReleasePRTests(unittest.TestCase):
             data = release.bind_cli_web(plan_path, downloads)
             self.assertEqual(len(data["artifacts"]), 7)
             release.verify_artifacts(plan_path, "nwverse/persona", "beta", COMMIT)
-            android = root / "android"
-            android.mkdir()
-            (android / "Persona-test.apk").write_bytes(b"signed fixture")
-            (android / "android.json").write_text('{"version":"0.9.1-beta.3"}')
-            data = release.verify_artifacts(plan_path, "nwverse/persona", "beta", COMMIT, (android,))
+            desktop = root / "desktop"
+            desktop.mkdir()
+            (desktop / "Persona-test.zip").write_bytes(b"signed fixture")
+            (desktop / "desktop.json").write_text('{"version":"0.9.1-beta.3"}')
+            data = release.verify_artifacts(plan_path, "nwverse/persona", "beta", COMMIT, (desktop,))
             self.assertEqual(len(data["artifacts"]), 9)
-            self.assertIn("android.json", {item["name"] for item in data["artifacts"]})
+            self.assertIn("desktop.json", {item["name"] for item in data["artifacts"]})
             # A platform job sees the CLI/Web install.sh in its download directory as well as in the plan. Presenting
             # the same bytes again is idempotent, not an ownership conflict; changed bytes still fail closed.
             repeated = root / "repeated"
@@ -179,15 +179,15 @@ class ReleasePRTests(unittest.TestCase):
             self.assertEqual(release.schedule_version("nwverse/persona", "release", "v0.9.1", COMMIT, OTHER, ["fix: repair a bug"]), "0.9.2")
             self.assertEqual(release.schedule_version("nwverse/persona", "release", "v0.9.1", COMMIT, OTHER, ["feat(ui): a feature"]), "0.10.0")
             for subject in ("Add phone-approved encrypted secret storage from local files (#13059)",
-                            "Android: add starred messages support and Starred sidebar page (#12925)",
+                            "Web: add starred messages support and Starred sidebar page (#12925)",
                             "iOS: saved prompts in the / list and the assistant's Saved Prompts page (#9436) (#10581)",
                             "Watch: support a new complication",
                             "feature(iPhone): share a recording"):
                 with self.subTest(minor_subject=subject):
                     self.assertTrue(release.feature_subject(subject))
                     self.assertEqual(release.stable_version("v0.9.1", ["fix: repair a bug", subject]), "0.10.0")
-            for subject in ("fix(android): repair a retry", "test: add an Android fixture",
-                            "docs: document the new iOS feature", "Android: fix an offline border",
+            for subject in ("fix(web): repair a retry", "test: add a desktop fixture",
+                            "docs: document the new iOS feature", "Web: fix an offline border",
                             "iOS: remove the unused page", "Web: refactor the settings view",
                             "refactor: add no behavior", "Co-authored-by: Example <me@example.com>"):
                 with self.subTest(patch_subject=subject):
@@ -436,11 +436,11 @@ class ReleasePRTests(unittest.TestCase):
             release.bind_cli_web(plan_path, downloads)
             extra = root / "extra"
             extra.mkdir()
-            (extra / "Persona-0.9.2-android.apk").write_bytes(b"apk-bytes")
-            (extra / "android.json").write_text('{"version":"0.9.2"}', encoding="utf-8")
+            (extra / "Persona-0.9.2-desktop.zip").write_bytes(b"zip-bytes")
+            (extra / "desktop.json").write_text('{"version":"0.9.2"}', encoding="utf-8")
             release.verify_artifacts(plan_path, "nwverse/persona", "release", COMMIT, (extra,), merge_commit=OTHER)
             # Materialize extra files into downloads as verify job does.
-            for name in ("Persona-0.9.2-android.apk", "android.json"):
+            for name in ("Persona-0.9.2-desktop.zip", "desktop.json"):
                 (downloads / name).write_bytes((extra / name).read_bytes())
             # Refresh plan paths to downloads/.
             plan_data = json.loads(plan_path.read_text(encoding="utf-8"))

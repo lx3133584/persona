@@ -285,7 +285,7 @@ class CheckFastGuardSuitesTests(ScriptsRepoTestCase):
         self.assertIn("scripts/diag/stream-scroll/run-ios.sh", scripts)
         project = ["apple/project.yml", "apple/app-entitlements.yml", "apple/watch-and-share.yml",
                    "apple/lean-dev-build.yml", "apple/siri-calls.yml"]
-        others = ["apple/homekit-entitlements.yml", "scripts/app/android.sh", "native/app-core/scripts/build-apple.sh"]
+        others = ["apple/homekit-entitlements.yml", "native/app-core/scripts/build-apple.sh"]
         plans = self.plans(scripts + project + others)
         for path, lines in plans.items():
             with self.subTest(path=path):
@@ -294,8 +294,7 @@ class CheckFastGuardSuitesTests(ScriptsRepoTestCase):
 
     def test_token_inputs_run_the_token_suite(self):
         self.commit_on_top("scripts/assets/test_gen_tokens.py", FAILING, "base")
-        for path in ("spec/tokens/dimension.json", "apple/Shared/Design/Theme.swift",
-                     "android/core/designsystem/src/main/kotlin/persona/core/designsystem/Tokens.kt"):
+        for path in ("spec/tokens/dimension.json", "apple/Shared/Design/Theme.swift"):
             with self.subTest(path=path):
                 self.write(path, "changed\n")
                 code, out = self.check_fast(path=self.toolchain_without_node_and_go())
@@ -305,8 +304,7 @@ class CheckFastGuardSuitesTests(ScriptsRepoTestCase):
 
     def test_icon_inputs_run_the_icon_suite(self):
         self.commit_on_top("scripts/assets/test_gen_icon_meanings.py", FAILING, "base")
-        for path in ("spec/icons/meanings.json", "apple/Shared/Design/Icons.swift",
-                     "android/core/designsystem/src/main/kotlin/persona/core/designsystem/icons/PersonaIcons.kt"):
+        for path in ("spec/icons/meanings.json", "apple/Shared/Design/Icons.swift"):
             with self.subTest(path=path):
                 self.write(path, "changed\n")
                 code, out = self.check_fast(path=self.toolchain_without_node_and_go())

@@ -56,7 +56,7 @@ but can enter the computer's network through a proxy), or you don't want the com
 
 ## Install the node service
 
-Where to get a pairing link: from **Machines › Add Computer** in the signed-in web app or the iPhone and Android apps. It provides a full copyable command or link for the selected OS;
+Where to get a pairing link: from **Machines › Add Computer** in the signed-in web app or the iPhone app. It provides a full copyable command or link for the selected OS;
 after the computer connects, confirm **This is my computer** on the same screen ("[Connecting a computer](#connecting-a-computer-mac-example)" below). The admin interface and command-line steps on the hub machine are in that section's "Advanced" subsection.
 
 **Linux** (one command, the "node" role in `scripts/deploy/install.sh`):
@@ -313,7 +313,7 @@ HTTP forwarding headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `Via`, or 
 Admin pages and `/api/v1/admin/` return 404 for HTTP-forwarded requests, including requests with an admin cookie. Open `/admin` directly on the hub machine to manage it. Browser users can sign in using the existing phone-approved QR flow, or enable **Client password login** under the local admin page's **Devices** section. Password login issues the existing durable device credential, kept by the browser until sign-out, site storage removal, or revocation in Devices; it is separate from the admin password. Public health discovery stays available without the local version/build/features details.
 
 When the hub doesn't serve TLS itself and is mounted under a reverse proxy's subpath (`public_url` is `https://<domain>/<prefix>`, the proxy has a public-CA certificate and strips the prefix before forwarding to the hub's plaintext port),
-the phone App and web already work ([network.md](network.md), "Reverse-proxy subpaths (Android)"), and active-mode Persona Link works too (#2573):
+the phone App and web already work ([network.md](network.md)), and active-mode Persona Link works too (#2573):
 
 ```text
 persona-link ── WSS https://<domain>/<prefix>/api/v1/link ──▶ reverse proxy (TLS, public CA) ── strip /<prefix>, plaintext ──▶ hub listen port

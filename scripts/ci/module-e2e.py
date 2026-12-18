@@ -90,7 +90,7 @@ SERVER = {
                    ["POST", "/api/v1/assistant/health/water/reminder", {}]],
     },
     "glasses": {},
-    # The knowledge pages Android gates: client-only since #16266 (a full build announces it, Persona Core alone does not,
+    # The knowledge pages: client-only since #16266 (a full build announces it, Persona Core alone does not,
     # modapi.FullEditionClientModules). Switching it off switches the history import off too (modapi.ImpliedOff), so
     # its row checks that module.knowledge-history follows it.
     "knowledge-ui": {"features": ["module.knowledge-history"]},

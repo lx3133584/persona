@@ -1,6 +1,4 @@
 name: Persona
-# Meta glasses (docs/apple/meta-glasses.md): the Wearables SDK, its keys and the glasses' Bluetooth and network strings are
-# merged in only when config.json app.meta_wearables.enabled is true (PERSONA_META_WEARABLES=YES, set by env).
 include:
   # The default entitlements path lives apart from this file so later includes can select generated opt-in copies.
   # XcodeGen derives CODE_SIGN_ENTITLEMENTS from the selected target entitlements path, not a target build setting.
@@ -23,10 +21,6 @@ include:
     enable: ${PERSONA_HEALTH_BACKGROUND_DELIVERY}
   - path: homekit-entitlements.yml
     enable: ${PERSONA_HOMEKIT}
-  - path: meta-wearables.yml
-    enable: ${PERSONA_META_WEARABLES}
-  - path: meta-wearables-applinks.yml
-    enable: ${PERSONA_META_UNIVERSAL_LINK}
   # "Call Persona using Persona" through SiriKit (docs/apple/siri.md「Calling Persona」): the Intents extension,
   # Siri entitlement and PersonaSiriCalls flag, merged in only when config.json app.siri_calls is true
   # (PERSONA_SIRI_CALLS=YES, set by env). NSSiriUsageDescription stays in targets.Persona.info.properties below.
@@ -43,7 +37,6 @@ options:
   deploymentTarget:
     iOS: "18.6"
     watchOS: "10.0"
-    visionOS: "26.0"
   # The String Catalogs' source language: the Chinese text is the key (docs/apple/ios.md「Interface language」). The Info.plists say
   # CFBundleDevelopmentRegion en, so a language the app does not have falls back to English (docs/protocol/i18n.md).
   developmentLanguage: en
@@ -54,17 +47,16 @@ packages:
     from: 2.4.1
   BeautifulUI:
     path: Packages/BeautifulUI
-  # The SSH tunnel to the hub (docs/operations/network.md「Connecting to hub through SSH」): the iOS and Vision apps, not the watch.
+  # The SSH tunnel to the hub (docs/operations/network.md「Connecting to hub through SSH」): the iOS app, not the watch.
   PersonaSSH:
     path: Packages/PersonaSSH
-  # The logic that needs no UI, its tests run with `swift test` (#2095, docs/operations/testing.md「PersonaKit」): the iOS and
-  # Vision apps, not the watch or widgets.
+  # The logic that needs no UI, its tests run with `swift test` (#2095, docs/operations/testing.md「PersonaKit」): the iOS app.
   PersonaKit:
     path: Packages/PersonaKit
   # JSONValue, the JSON date codec and the generated extension wire types (#7895): every app target, the watch and the extensions too.
   PersonaWire:
     path: Packages/PersonaWire
-  # The shared Rust core: the iOS app and its tests only. No Shared/ source imports it, so watch, widgets, Vision and
+  # The shared Rust core: the iOS app and its tests only. No Shared/ source imports it, so watch, widgets and
   # Persona Link never link the XCFramework.
   PersonaCore:
     path: Packages/PersonaCore
@@ -72,37 +64,33 @@ packages:
   PersonaTerminalVT:
     path: Packages/PersonaTerminalVT
   # The live screen's video channel (#3954, docs/extensions/computer-use.md「Live screen video (#3954)」): its wire codec, shared
-  # with Persona Link's helper. The iOS app only; Vision compiles the same sources and skips it with
-  # `#if os(iOS) && canImport`, and the watch and widgets never see it.
+  # with Persona Link's helper. The iOS app only.
   PersonaScreenKit:
     path: Packages/PersonaScreenKit
   # The live screen's pixel scroll record (#7775, docs/extensions/computer-use.md「Pixel scrolling (#7775)」), shared with
-  # Persona Link's Persona Input helper. The iOS app only, as PersonaScreenKit: Vision compiles the same sources and skips
-  # it with `#if canImport`.
+  # Persona Link's Persona Input helper. The iOS app only, as PersonaScreenKit.
   PersonaInputKit:
     path: Packages/PersonaInputKit
-  # The module contract and registry (#13432, docs/apple/ios.md「Modules」): the iOS and Vision apps, which compile the
+  # The module contract and registry (#13432, docs/apple/ios.md「Modules」): the iOS app compiles the
   # module list (Persona/App/Modules.swift). Nothing in Shared/ imports it, so the watch, widgets and extensions never link it.
   PersonaModuleAPI:
     path: Packages/PersonaModuleAPI
   # Bidirectional sidebar navigation sync and Cron schedule validation (#23392, #18026): the iOS app and its tests only.
-  # Vision compiles the same sources and skips it with `#if os(iOS) && canImport(PersonaNavigationSchedules)`.
   PersonaNavigationSchedules:
     path: Packages/PersonaNavigationSchedules
   # Unified assistant integrations projection and editor store (#23381, docs/apple/integrations.md): the iOS app and its
-  # tests only. Vision compiles the same Settings sources and guards it with `#if os(iOS) && canImport`.
+  # tests only.
   PersonaIntegrations:
     path: Packages/PersonaIntegrations
   # Running terminal Agent switch between Claude Code and Codex (#23393, Refs #5302): the iOS app and its tests.
-  # Vision compiles the same Persona sources and guards usage with `#if canImport(PersonaAgentSwitch)`.
   PersonaAgentSwitch:
     path: Packages/PersonaAgentSwitch
   # Headless Core Tasks and Personal To-dos data/store layer (#23388, Refs #19908): the iOS app and its tests only.
-  # Nothing in Shared/ imports it, so watch, widgets, Vision and extensions never link it.
+  # Nothing in Shared/ imports it, so watch, widgets and extensions never link it.
   TasksKernel:
     path: Packages/TasksKernel
   # The composer's glow while a reply is generating (Settings › Appearance › Glow While Replying, `ComposerGlow`): the iOS
-  # app only. Vision compiles the same sources and skips it with `#if os(iOS) && canImport`.
+  # app only.
   MarqueeGlow:
     url: https://github.com/szupzj18/MarqueeGlow
     exactVersion: 0.1.0 # pinned: a new release is taken on purpose, not by the next package resolve
@@ -316,98 +304,6 @@ targets:
         # never embed PersonaCallIntents, sign com.apple.developer.siri, or prompt for Siri authorization.
         NSSiriUsageDescription: "Persona uses Siri so you can call Persona by saying “Call Persona using Persona”. Siri passes the call to Persona, which calls the assistant on your hub; Persona shares nothing else with Siri."
         NSSpeechRecognitionUsageDescription: "Persona turns your voice into text when you use the mic button, for example to dictate a message for Persona, and on an urgent call you answer, to hear what you decide. It does this on your iPhone when it can."
-  # The native visionOS app (docs/apple/vision.md): the iOS app's logic and content views, compiled for visionOS (UIKit, so
-  # most of it as is), inside a visionOS shell (Vision/): an ornament for the tabs, a window per conversation, the
-  # Needs You ornament. iPhone-only parts (Live Activity, the watch, haptics) are behind `#if os(iOS)` / `os(visionOS)`.
-  PersonaVision:
-    type: application
-    platform: visionOS
-    sources:
-      - path: Vision
-        excludes: ["**/*.md"]
-      - path: Shared
-      - path: Persona
-        excludes: ["**/*.md", "Resources/Info.plist", "Resources/InfoPlist.xcstrings", "Resources/Persona.entitlements"]
-      # The persona's pictures as the Live Activity keeps them (FleetFaces, FleetLookStore): AppModel reads them.
-      - path: LiveActivity/FleetPersona.swift
-      - path: LiveActivity/FleetIslandViews.swift
-    dependencies:
-      - package: PersonaWire
-      - target: PersonaVisionShare
-      - target: PersonaVisionNotify
-      - target: PersonaVisionWidgets
-      - package: MarkdownUI
-      - package: BeautifulUI
-      - package: PersonaSSH
-      - package: PersonaKit
-      - package: PersonaModuleAPI
-    entitlements:
-      path: Vision/Resources/PersonaVision.entitlements
-      properties:
-        aps-environment: development
-        # Time-sensitive pushes break through Focus on Apple Vision Pro too (the iPhone's #1572, the Mac's #1655); the
-        # bundle id is the iPhone's, so asc_signing.py's USERNOTIFICATIONS_TIMESENSITIVE covers it.
-        com.apple.developer.usernotifications.time-sensitive: true
-        com.apple.security.application-groups: ["$(PERSONA_APP_GROUP)"]
-        keychain-access-groups: ["$(AppIdentifierPrefix)$(PERSONA_BUNDLE_ID)", "$(AppIdentifierPrefix)$(PERSONA_BUNDLE_ID).push"]
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(PERSONA_BUNDLE_ID)
-        PRODUCT_MODULE_NAME: Persona
-        PRODUCT_NAME: Persona
-        TARGETED_DEVICE_FAMILY: "7"
-        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon-Vision
-        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
-        CODE_SIGN_STYLE: Automatic
-        GENERATE_INFOPLIST_FILE: NO
-        ENABLE_USER_SCRIPT_SANDBOXING: NO
-    # Release only, as the iPhone app's.
-    postBuildScripts:
-      - name: Stamp the commit
-        basedOnDependencyAnalysis: false
-        inputFiles: ["$(TARGET_BUILD_DIR)/$(INFOPLIST_PATH)"]
-        script: |
-          [ "$CONFIGURATION" = Release ] || [ "$PERSONA_STAMP_COMMIT" = YES ] || exit 0
-          sha=$(git -C "$SRCROOT/.." rev-parse --short=8 HEAD 2>/dev/null || echo unknown)
-          git -C "$SRCROOT/.." diff --quiet HEAD -- 2>/dev/null || sha="$sha+"
-          plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
-          /usr/libexec/PlistBuddy -c "Set :PersonaCommit $sha" "$plist" 2>/dev/null || /usr/libexec/PlistBuddy -c "Add :PersonaCommit string $sha" "$plist"
-    info:
-      path: Vision/Resources/Info.plist
-      properties:
-        CFBundleName: Persona
-        CFBundleDisplayName: Persona
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDevelopmentRegion: en
-        CFBundleURLTypes:
-          - CFBundleURLName: $(PRODUCT_BUNDLE_IDENTIFIER)
-            CFBundleURLSchemes: [persona, jarvis]
-        ITSAppUsesNonExemptEncryption: false
-        PersonaPushRelay: $(PERSONA_PUSH_RELAY)
-        PersonaGettingStartedURL: $(PERSONA_GETTING_STARTED_URL)
-        PersonaPushKeychainGroup: $(DEVELOPMENT_TEAM).$(PERSONA_BUNDLE_ID).push
-        LSApplicationCategoryType: public.app-category.productivity
-        PersonaAppGroup: $(PERSONA_APP_GROUP)
-        UIApplicationSupportsIndirectInputEvents: true
-        # Several windows: one per conversation opened on its own (VisionScenes).
-        UIApplicationSceneManifest:
-          UIApplicationSupportsMultipleScenes: true
-          UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
-        UIBackgroundModes: [remote-notification, audio]
-        NSAppTransportSecurity:
-          NSAllowsArbitraryLoads: true
-        NSCameraUsageDescription: "Persona uses the camera to scan the pairing QR code printed by `personad hub pair`, for example when you first connect to your hub."
-        NSFaceIDUsageDescription: "Persona asks for Optic ID before it types a Mac's remembered password on that Mac's lock screen, when you tap One-Tap Unlock on the Mac's page."
-        NSContactsUsageDescription: "Persona can look up your contacts when you ask, for example to find a colleague's phone number or email before drafting a message."
-        NSCalendarsFullAccessUsageDescription: "Persona can read and add calendar events when you ask, for example to check whether you are free on Friday afternoon or to book a meeting."
-        NSCalendarsWriteOnlyAccessUsageDescription: "Persona adds events to your calendar when you ask it to, for example to save a meeting it scheduled for you."
-        NSRemindersFullAccessUsageDescription: "Persona can read and create reminders when you ask, for example to add “review the PR” to your Today list."
-        NSLocationWhenInUseUsageDescription: "Persona shares your current location only when you ask, for example to find what time it is where you are or which office you are in."
-        NSPhotoLibraryUsageDescription: "Persona can look at recent photos when you ask, for example to read a screenshot you took or describe a whiteboard photo."
-        NSPhotoLibraryAddUsageDescription: "Persona saves images it produces to your library when you ask, for example a chart it generated."
-        NSMicrophoneUsageDescription: "Persona records audio when you start a recording or dictate a message, for example a meeting or a spoken note. Recordings are transcribed on your device and only the text is saved to the knowledge base on your hub; the audio stays on your device."
-        NSSpeechRecognitionUsageDescription: "Persona turns your voice into text when you hold the mic button, for example to dictate a message for Persona."
   # Draws the Fleet Live Activity. The app starts it and reports its tokens; the hub pushes its content.
   PersonaWidgets:
     type: app-extension
@@ -536,61 +432,6 @@ targets:
         GENERATE_INFOPLIST_FILE: NO
         SKIP_INSTALL: YES
         APPLICATION_EXTENSION_API_ONLY: YES
-  # Share › Persona on Apple Vision Pro: the iPhone's share extension (PersonaShare) as it is, built for visionOS. Same
-  # code, Info.plist and bundle id (the Vision app has the iPhone's bundle id, so its extension does too).
-  PersonaVisionShare:
-    type: app-extension
-    dependencies:
-      - package: PersonaWire
-    platform: visionOS
-    sources:
-      - path: PersonaShare
-        excludes: ["*.plist", "*.entitlements"]
-      - path: Shared
-    entitlements:
-      path: PersonaShare/PersonaVisionShare.entitlements
-      properties:
-        keychain-access-groups: ["$(AppIdentifierPrefix)$(PERSONA_BUNDLE_ID)"]
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(PERSONA_BUNDLE_ID).share
-        PRODUCT_MODULE_NAME: PersonaShare
-        PRODUCT_NAME: PersonaShare
-        INFOPLIST_FILE: PersonaShare/Info.plist
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NATIVE_MIGRATION_STORAGE_ONLY SHARE_EXTENSION"
-        CODE_SIGN_STYLE: Automatic
-        GENERATE_INFOPLIST_FILE: NO
-        SKIP_INSTALL: YES
-        APPLICATION_EXTENSION_API_ONLY: YES
-  # PersonaNotify on Apple Vision Pro (#1981): opens pushes that came through the relay before they are shown. Same code,
-  # Info.plist and bundle id as the iPhone's (the Vision app has the iPhone's bundle id, so its extension does too).
-  PersonaVisionNotify:
-    type: app-extension
-    dependencies:
-      - package: PersonaWire
-    platform: visionOS
-    sources:
-      - path: PersonaNotify
-        excludes: ["*.plist", "*.entitlements"]
-      - path: Shared/PushCrypto.swift
-      - path: Shared/NativeStateMigration.swift
-      - path: Shared/ExtensionNotificationActions.swift
-    entitlements:
-      path: PersonaNotify/PersonaVisionNotify.entitlements
-      properties:
-        keychain-access-groups: ["$(AppIdentifierPrefix)$(PERSONA_BUNDLE_ID).push"]
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(PERSONA_BUNDLE_ID).notify
-        PRODUCT_MODULE_NAME: PersonaNotify
-        PRODUCT_NAME: PersonaNotify
-        INFOPLIST_FILE: PersonaNotify/Info.plist
-        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) NATIVE_MIGRATION_STORAGE_ONLY"
-        CODE_SIGN_STYLE: Automatic
-        GENERATE_INFOPLIST_FILE: NO
-        SKIP_INSTALL: YES
-        APPLICATION_EXTENSION_API_ONLY: YES
   PersonaWatch:
     type: application
     platform: watchOS
@@ -642,51 +483,6 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
         GENERATE_INFOPLIST_FILE: NO
-  PersonaVisionWidgets:
-    type: app-extension
-    dependencies:
-      - package: PersonaWire
-    platform: visionOS
-    sources:
-      - path: PersonaVisionWidgets
-      - path: Shared/NativeStateMigration.swift
-      - path: Shared/HubNaming.swift
-      - path: Shared/ExtensionUIContext.swift
-      - path: Shared/ExtensionSystemAPI.swift
-      - path: Shared/ExtensionSystemLink.swift
-      - path: Shared/ExtensionSurfaceStore.swift
-      - path: Shared/ExtensionSurfaceClient.swift
-      - path: Shared/RequestClientMetadata.swift
-      - path: Shared/ExtensionSurfaceEntities.swift
-      - path: Shared/ExtensionSurfaceView.swift
-      - path: Shared/ExtensionSystemWidget.swift
-      - path: Shared/Design/ExtensionSurfaceTokens.swift
-      - path: Shared/Localization
-    entitlements:
-      path: PersonaVisionWidgets/PersonaVisionWidgets.entitlements
-      properties:
-        com.apple.security.application-groups: ["$(PERSONA_APP_GROUP)"]
-    info:
-      path: PersonaVisionWidgets/Info.plist
-      properties:
-        CFBundleName: PersonaWidgets
-        CFBundleDisplayName: Persona
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        CFBundleDevelopmentRegion: en
-        PersonaAppGroup: $(PERSONA_APP_GROUP)
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.widgetkit-extension
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(PERSONA_BUNDLE_ID).liveactivity
-        PRODUCT_MODULE_NAME: PersonaWidgets
-        PRODUCT_NAME: PersonaWidgets
-        CODE_SIGN_STYLE: Automatic
-        GENERATE_INFOPLIST_FILE: NO
-        SKIP_INSTALL: YES
-        APPLICATION_EXTENSION_API_ONLY: YES
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
   PersonaWatchWidgets:
     type: app-extension
     dependencies:
@@ -753,9 +549,8 @@ targets:
       # Includes DirectionClearTests.swift. XcodeGen adds Swift sources recursively.
       - path: PersonaTests
         excludes: ["*.json", "*.py"] # Static checks and TokenBaseline.json are read from the source tree, not the bundle
-      # The same shared source as #9694's Android consumer, compiled only into this iOS test bundle (#11069).
       # Persona's production target, route and handwritten About row do not include it.
-      - path: ../android/refract/about/AboutVersionRow.swift
+      - path: AboutVersionSupport/AboutVersionRow.swift
     dependencies:
       - package: PersonaWire
       - package: PersonaModuleAPI
@@ -803,7 +598,7 @@ targets:
     sources:
       - path: AboutVersionAccessibilityHost
       - path: PersonaTests/AboutVersionRefractSupport.swift
-      - path: ../android/refract/about/AboutVersionRow.swift
+      - path: AboutVersionSupport/AboutVersionRow.swift
       - path: Shared/Localization/Localizable.xcstrings
     settings:
       base:
@@ -828,19 +623,6 @@ targets:
         TEST_TARGET_NAME: AboutVersionAccessibilityHost
   # UI tests drive the real app in the simulator against the configured hub (scripts/app/ui-test.sh); not in the
   # default test run, which must work offline.
-  PersonaVisionUITests:
-    type: bundle.ui-testing
-    platform: visionOS
-    sources:
-      - path: PersonaVisionUITests
-    dependencies:
-      - target: PersonaVision
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: $(PERSONA_BUNDLE_ID).visionuitests
-        SWIFT_DEFAULT_ACTOR_ISOLATION: nonisolated
-        GENERATE_INFOPLIST_FILE: YES
-        TEST_TARGET_NAME: PersonaVision
   PersonaUITests:
     type: bundle.ui-testing
     platform: iOS
@@ -911,14 +693,3 @@ schemes:
         PersonaWatch: all
     run:
       config: Debug
-  PersonaVision:
-    build:
-      targets:
-        PersonaVision: all
-        PersonaVisionUITests: [test]
-    run:
-      config: Debug
-    test:
-      targets: [PersonaVisionUITests]
-      language: en
-      region: US

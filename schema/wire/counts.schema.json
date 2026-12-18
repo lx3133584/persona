@@ -6,10 +6,9 @@
   "x-out": {
     "ts": "web/src/lib/counts-wire.ts",
     "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/CountsWire.swift",
-    "go": "server/internal/assistantwire/counts_gen.go",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/CountsWire.kt"
+    "go": "server/internal/assistantwire/counts_gen.go"
   },
-  "x-guard": ["arkts", "rust"],
+  "x-guard": ["rust"],
   "x-guard-keys": ["agents_needs_you", "todos_needs_you", "persona_cards"],
   "$defs": {
     "CountsView": {

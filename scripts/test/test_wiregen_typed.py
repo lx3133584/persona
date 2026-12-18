@@ -44,12 +44,8 @@ def generate(language, defs=None):
                                     defects=DEFECTS))
     if language == "ts":
         return GEN.gen_ts(defs, header=header, defects=DEFECTS)
-    if language == "arkts":
-        return GEN.gen_arkts(defs, header=header, defects=DEFECTS)
     if language == "swift":
         return GEN.gen_swift(defs, header=header, prefix="", defects=DEFECTS)
-    if language == "kotlin":
-        return GEN.gen_kotlin(defs, header=header, prefix="", package="persona.test", defects=DEFECTS)
     if language == "rust":
         return GEN.gen_rust(defs, header=header, defects=DEFECTS)
     raise ValueError(language)
@@ -79,11 +75,9 @@ class Model(unittest.TestCase):
         self.assertRegex(go, r'Compatible\s+Compatibility\s+`json:"compatible"`')
         self.assertRegex(go, r'Previous\s+Compatibility\s+`json:"previous,omitzero"`')
         self.assertIn("compatible: boolean | null;", generate("ts", defs))
-        self.assertIn("compatible: boolean | null;", generate("arkts", defs))
         swift = generate("swift", defs)
         self.assertIn("try c.decode(Bool?.self, forKey: .compatible)", swift)
         self.assertIn("try c.encode(self.compatible, forKey: .compatible)", swift)
-        self.assertIn("val compatible: Boolean?,", generate("kotlin", defs))
         self.assertIn("pub compatible: Option<bool>,", generate("rust", defs))
 
     def test_the_fixture_loads_each_keyword(self):
@@ -246,7 +240,7 @@ class Languages(unittest.TestCase):
     """What each keyword turns into, language by language (2.1, 2.3, 2.4, 2.5 of the typed core plan)."""
 
     def test_outputs_have_no_extra_terminal_blank_line(self):
-        for language in ("go", "ts", "arkts", "swift", "kotlin", "rust"):
+        for language in ("go", "ts", "swift", "rust"):
             with self.subTest(language):
                 generated = generate(language)
                 self.assertTrue(generated.endswith("\n"))
@@ -301,19 +295,13 @@ class Languages(unittest.TestCase):
         self.assertRegex(go, r'Keep\s+Replace\s+`json:"keep,omitzero"`')
         self.assertIn('"errors"', go)
 
-    def test_typescript_and_arkts(self):
-        for flavor in ("ts", "arkts"):
+    def test_typescript(self):
+        for flavor in ("ts",):
             with self.subTest(flavor):
                 ts = generate(flavor)
                 self.assertIn('export type Phase = "needs_you" | "working" | "done" | "error" | "idle" | "unknown";', ts)
                 self.assertNotIn('"unknown" | (string & {})', ts)
-                if flavor == "arkts":
-                    self.assertIn("export type Legacy = string;", ts)
-                    self.assertIn('export const LEGACIES: readonly string[] = ["a", "b"];', ts)
-                    self.assertNotIn("as const", ts)
-                    self.assertNotIn("(string & {})", ts)
-                else:
-                    self.assertIn('export type Legacy = "a" | "b" | (string & {});', ts)  # open: as before
+                self.assertIn('export type Legacy = "a" | "b" | (string & {});', ts)  # open: as before
                 self.assertIn("export function parsePhase(raw: string): Phase | UnknownPhase {", ts)
                 self.assertIn('hook("Phase", raw);', ts)
                 self.assertIn("export class TypedWireDefects {", ts)
@@ -321,7 +309,7 @@ class Languages(unittest.TestCase):
                 self.assertIn("export function sessionID(raw: string): SessionID {", ts)
                 self.assertIn("counts: ViewCounts;", ts)
                 self.assertIn("loose?: Record<string, number>;", ts)
-                self.assertIn(f"export type ToolInput = {'Object' if flavor == 'arkts' else 'unknown'};", ts)
+                self.assertIn("export type ToolInput = unknown;", ts)
                 self.assertIn("related?: SessionID[];", ts)
                 # x-text: a plain alias, so string literals still type-check; x-tristate: an optional boolean
                 self.assertIn("export type Label = string;", ts)
@@ -331,7 +319,6 @@ class Languages(unittest.TestCase):
                 self.assertIn("keep?: boolean;", ts)
                 self.assertNotIn("Replace =", ts)
         self.assertIn('export type SessionID = string & { readonly __brand: "SessionID" };', generate("ts"))
-        self.assertIn("export type SessionID = string;", generate("arkts"))  # ArkTS has no intersection types
 
     def test_swift(self):
         swift = generate("swift")
@@ -361,30 +348,6 @@ class Languages(unittest.TestCase):
         self.assertIn("            case .later: later = newValue", swift)
         self.assertIn("            case .unknown: 0", swift)
         self.assertIn("            case .unknown: break", swift)
-
-    def test_kotlin(self):
-        kotlin = generate("kotlin")
-        self.assertIn("sealed interface Phase {", kotlin)
-        self.assertIn('data object NeedsYou : Phase { override val raw: String = "needs_you" }', kotlin)
-        self.assertIn('data object UnknownValue : Phase { override val raw: String = "unknown" }', kotlin)
-        self.assertIn("data class Unknown(override val raw: String) : Phase", kotlin)
-        self.assertIn("object PhaseSerializer : KSerializer<Phase> {", kotlin)
-        self.assertIn('TypedWireDefects.unknownEnum?.invoke("Phase", raw)', kotlin)
-        self.assertIn("import kotlinx.serialization.descriptors.PrimitiveKind", kotlin)
-        self.assertIn("@JvmInline\nvalue class SessionID(val raw: String) {", kotlin)
-        self.assertIn("typealias ToolInput = JsonElement", kotlin)
-        self.assertIn("@JvmInline\nvalue class Label(val raw: String) {", kotlin)
-        self.assertIn('val label: Label = Label(""),', kotlin)
-        self.assertIn("val replace: Boolean? = null,", kotlin)
-        self.assertNotIn("class Replace", kotlin)
-        self.assertIn("val counts: ViewCounts,", kotlin)  # strict: no default
-        self.assertIn("val phase: Phase,", kotlin)
-        self.assertIn('val phase: Phase = Phase.Unknown(""),', kotlin)  # lenient
-        self.assertIn('val id: SessionID = SessionID(""),', kotlin)
-        self.assertIn('    const val A = "a"', kotlin)  # the open enum as before
-        self.assertIn("    operator fun get(key: Section): Int = when (key) {", kotlin)
-        self.assertIn("        Section.Later -> later", kotlin)
-        self.assertIn("        is Section.Unknown -> 0", kotlin)
 
     def test_rust(self):
         rust = generate("rust")
@@ -457,13 +420,9 @@ class SharedIDs(unittest.TestCase):
         self.assertIn('import type { MachineID, SessionID } from "./ids-wire";', ts)
         self.assertIn("  machine: MachineID;", ts)
         self.assertNotIn("export type MachineID", ts)
-        self.assertIn('import type { MachineID, SessionID } from "./ids-wire";', GEN.gen_arkts(defs, header=["// t"], modules=modules))
         swift = GEN.gen_swift(defs, header=["// t"], prefix="")
         self.assertIn("public var machine: MachineID", swift)
         self.assertNotIn("struct MachineID", swift)
-        kotlin = GEN.gen_kotlin(defs, header=["// t"], prefix="", package="persona.test")
-        self.assertIn('val machine: MachineID = MachineID(""),', kotlin)
-        self.assertNotIn("value class MachineID", kotlin)
         go = GEN.gofmt(GEN.gen_go(defs, header=["// t"], package="user", package_doc="", registry="userDefs",
                                   packages={"ids.schema.json": ("example.com/server/internal/wireids", "wireids")}))
         self.assertIn('"example.com/server/internal/wireids"', go)
@@ -502,7 +461,6 @@ class ComposedWireObjects(unittest.TestCase):
         self.assertIn('import type { Peer } from "./peer-wire";', ts)
         self.assertIn("export interface Read {\n  kind: string;\n  peer?: Peer | null;", ts)
         self.assertIn("public var peer: Peer?", GEN.gen_swift(defs, prefix=""))
-        self.assertIn("val peer: Peer?", GEN.gen_kotlin(defs, prefix=""))
 
 
 class TypedExcept(unittest.TestCase):
@@ -723,7 +681,6 @@ class Compiles(unittest.TestCase):
             self.skipTest("no TypeScript compiler (web/node_modules or PERSONA_TSC)")
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "typed.ts").write_text(generate("ts"))
-            (Path(tmp) / "typed_arkts.ts").write_text(generate("arkts"))  # the ArkTS flavour is TypeScript too
             (Path(tmp) / "use.ts").write_text(
                 'import { parsePhase, sessionID, type Label, type Phase, type SessionID, type Signal, type View } from "./typed";\n'
                 'const label: Label = "firing";\n'
@@ -742,7 +699,7 @@ class Compiles(unittest.TestCase):
                 '}\n'
                 'export { known, id, raw, phaseWord, signal };\n')
             code, out = run([node, tsc, "--noEmit", "--strict", "--target", "es2022", "--module", "esnext",
-                             "--moduleResolution", "bundler", "typed.ts", "typed_arkts.ts", "use.ts"], tmp)
+                             "--moduleResolution", "bundler", "typed.ts", "use.ts"], tmp)
             self.assertEqual(code, 0, out)
 
     def test_swift_parses(self):

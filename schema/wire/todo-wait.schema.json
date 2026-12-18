@@ -6,9 +6,7 @@
   "x-out": {
     "go": "server/internal/assistantwire/todo_wait_gen.go",
     "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/TodoWaitWire.swift",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/TodoWaitWire.kt",
-    "ts": "web/src/lib/todo-wait-wire.ts",
-    "arkts": "harmony/entry/src/main/ets/models/TodoWaitWire.ets"
+    "ts": "web/src/lib/todo-wait-wire.ts"
   },
   "x-guard": ["rust"],
   "$defs": {

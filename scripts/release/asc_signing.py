@@ -50,15 +50,11 @@ SHARE = APP + ".share"  # the share extension sending to Persona's main conversa
 # with app.siri_calls on, which also signs the app with the Siri entitlement (SIRIKIT on its App ID).
 SIRI_CALLS = persona_config.opted_in(CONFIG, "app.siri_calls")
 CALL_INTENTS = persona_config.call_intents_bundle_id(CONFIG)
-# Meta glasses (app.meta_wearables, docs/apple/meta-glasses.md): the app signs the Wi-Fi hotspot entitlements the
-# Wearables SDK streams with, and Associated Domains when the Meta AI app calls back through an https Universal Link.
-META = (["HOT_SPOT", "ACCESS_WIFI_INFORMATION"] if persona_config.opted_in(CONFIG, "app.meta_wearables.enabled") else []) \
-    + (["ASSOCIATED_DOMAINS"] if persona_config.meta_link_host(CONFIG) else [])
 # bundle identifier -> (App ID name, profile name, capabilities)
 PROFILES = persona_config.provisioning_profiles(CONFIG)
 TARGETS = {
     APP: ("Persona", PROFILES[APP], ["PUSH_NOTIFICATIONS", "USERNOTIFICATIONS_TIMESENSITIVE", "HEALTHKIT", "APP_GROUPS"]
-          + (["SIRIKIT"] if SIRI_CALLS else []) + META),
+          + (["SIRIKIT"] if SIRI_CALLS else [])),
     WATCH: ("Persona Watch", PROFILES[WATCH], ["APP_GROUPS"]),
     WATCH_WIDGETS: ("Persona Watch Widgets", PROFILES[WATCH_WIDGETS], ["APP_GROUPS"]),
     LIVE: ("Persona Live Activity", PROFILES[LIVE], ["APP_GROUPS"]),

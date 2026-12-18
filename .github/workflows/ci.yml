@@ -7,7 +7,7 @@ on:
         type: boolean
         default: true
       lanes:
-        description: 'When full is false: all, auto (diff against origin/main), or comma-separated server,web,android,apple,core,runtimes,desktop,scripts'
+        description: 'When full is false: all, auto (diff against origin/main), or comma-separated server,web,apple,core,runtimes,desktop,scripts'
         type: string
         default: auto
       base:
@@ -33,7 +33,6 @@ jobs:
       base: ${{ steps.base.outputs.base }}
       server: ${{ steps.paths.outputs.server }}
       web: ${{ steps.paths.outputs.web }}
-      android: ${{ steps.paths.outputs.android }}
       apple: ${{ steps.paths.outputs.apple }}
       core: ${{ steps.paths.outputs.core }}
       runtimes: ${{ steps.paths.outputs.runtimes }}
@@ -93,12 +92,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.web == 'true'
     uses: ./.github/workflows/web-test.yml
-  android:
-    needs: changes
-    if: needs.changes.outputs.android == 'true'
-    uses: ./.github/workflows/android-test.yml
-    with:
-      commit: ${{ github.sha }}
   apple:
     name: iOS and Watch
     needs: changes
@@ -125,7 +118,7 @@ jobs:
   # An unselected manual lane is never represented as a passed platform test.
   required:
     name: CI required
-    needs: [changes, guards, server, web, android, apple, core, runtimes, desktop, scripts]
+    needs: [changes, guards, server, web, apple, core, runtimes, desktop, scripts]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 12

@@ -2200,7 +2200,6 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     const agentsRowEntries = [
       "core/agents.row-seen",
       "core/agents.row-attach",
-      "core/agents.row-open-spatial",
       "core/agents.row-open-split",
       "core/agents.row-pin",
       "core/agents.row-rename",
@@ -2342,13 +2341,13 @@ describe("InterfaceLayoutPage runtime behavior", () => {
     expect(host.querySelector('[data-default-hidden-badge="core/files.preview-reload"]')).not.toBeNull();
     expect(host.querySelector('[data-default-hidden-badge="core/agents.directory-search"]')).toBeNull();
 
-    // Switch preview to Agents scene -> all 5 regions render real controls (11 / 17 / 10 / 5 / 5), zero empty shells!
+    // Switch preview to Agents scene -> all 5 regions render real controls (11 / 16 / 10 / 5 / 5), zero empty shells!
     await act(async () => {
       host.querySelector<HTMLButtonElement>('[data-scene-btn="agents"]')!.click();
     });
     await flush();
     expect(host.querySelectorAll('[data-uil-slot="core/agents.directory-actions"] [data-ui-placement]')).toHaveLength(11);
-    expect(host.querySelectorAll('[data-uil-slot="core/agents.row-menu"] [data-ui-placement]')).toHaveLength(17);
+    expect(host.querySelectorAll('[data-uil-slot="core/agents.row-menu"] [data-ui-placement]')).toHaveLength(16);
     expect(host.querySelectorAll('[data-uil-slot="core/agents.worktree-actions"] [data-ui-placement]')).toHaveLength(10);
     expect(host.querySelectorAll('[data-uil-slot="core/agents.history-actions"] [data-ui-placement]')).toHaveLength(5);
     expect(host.querySelectorAll('[data-uil-slot="core/agents.workspace-board-toolbar"] [data-ui-placement]')).toHaveLength(5);

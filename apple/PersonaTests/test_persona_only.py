@@ -116,63 +116,14 @@ def widget_source_for_platform(platform):
 
 
 class PersonaOnlyTests(unittest.TestCase):
-    def test_vision_widgets_embed_read_only_bundle_with_shared_storage(self):
-        targets = yaml.safe_load(source("project.yml"))["targets"]
-        self.assertIn("PersonaVisionWidgets", targets)
-        app = targets["PersonaVision"]
-        widget = targets["PersonaVisionWidgets"]
-        self.assertIn({"target": "PersonaVisionWidgets"}, app["dependencies"])
-        self.assertEqual(widget["platform"], "visionOS")
-        self.assertEqual(widget["type"], "app-extension")
-        settings = widget["settings"]["base"]
-        self.assertEqual(settings["PRODUCT_BUNDLE_IDENTIFIER"], "$(PERSONA_BUNDLE_ID).liveactivity")
-        self.assertEqual(settings["PRODUCT_MODULE_NAME"], "PersonaWidgets")
-        self.assertEqual(settings["PRODUCT_NAME"], "PersonaWidgets")
-        self.assertIn("WIDGET_EXTENSION", settings["SWIFT_ACTIVE_COMPILATION_CONDITIONS"])
-        self.assertNotIn("TARGETED_DEVICE_FAMILY", settings)
-        # The watch widgets' shared sources, less the watch face's own (the Milk Frog, All-Day Recording), which visionOS does not draw.
-        shared = {item["path"] for item in targets["PersonaWatchWidgets"]["sources"] if item["path"].startswith("Shared/")}
-        watch_pet = {"Shared/WatchPetSnapshot.swift", "Shared/Recording/AllDaySnapshot.swift", "Shared/Design/WatchFaceTokens.swift",
-                     # The phone's Record complication allowance belongs to the watch face too, not visionOS widgets.
-                     "Shared/Recording/PhoneRecordingAllowance.swift"}
-        self.assertTrue(watch_pet.issubset(shared))
-        # The water and protein complications (#13275) are the watch face's too: visionOS has no complications.
-        watch_intake = {"Shared/WatchIntake.swift", "Shared/WatchIntakeConfiguration.swift", "Shared/WatchIntakeComplicationView.swift",
-                        "Shared/StatusPalette.swift", "Shared/Design/Palette.swift", "Shared/Design/HealthIntakePalette.swift"}
-        self.assertTrue(watch_intake.issubset(shared))
-        vision_sources = {item["path"] for item in widget["sources"]}
-        self.assertTrue(watch_pet.isdisjoint(vision_sources))
-        self.assertTrue(watch_intake.isdisjoint(vision_sources))
-        self.assertEqual(vision_sources, (shared - watch_pet - watch_intake) | {"PersonaVisionWidgets"})
-        for target in (app, widget):
-            self.assertEqual(target["entitlements"]["properties"]["com.apple.security.application-groups"], ["$(PERSONA_APP_GROUP)"])
-            self.assertEqual(target["info"]["properties"]["PersonaAppGroup"], "$(PERSONA_APP_GROUP)")
-            entitlements = plistlib.loads((APPLE / target["entitlements"]["path"]).read_bytes())
-            self.assertEqual(entitlements["com.apple.security.application-groups"], ["$(PERSONA_APP_GROUP)"])
-            info = plistlib.loads((APPLE / target["info"]["path"]).read_bytes())
-            self.assertEqual(info["PersonaAppGroup"], "$(PERSONA_APP_GROUP)")
-        info = widget["info"]["properties"]
-        self.assertEqual(info["NSExtension"]["NSExtensionPointIdentifier"], "com.apple.widgetkit-extension")
-        bundle = source("PersonaVisionWidgets/PersonaVisionWidgetsBundle.swift")
-        self.assertIn("LanguageStore.shared.follow(LanguageStore.shared.groupResolved)", bundle)
-        self.assertIn("var body: some Widget { ExtensionSystemWidget() }", bundle)
-        self.assertNotIn("ActivityConfiguration", bundle)
-        self.assertNotIn("ControlWidget", bundle)
-
-    def test_vision_widgets_use_only_visionos_26_families(self):
-        vision = widget_source_for_platform("visionOS")
-        self.assertIn("struct ExtensionSystemWidget: Widget", vision)
-        self.assertIn("[.systemSmall, .systemMedium, .systemLarge]", vision)
-        self.assertNotRegex(vision, r"\.accessory(?:Circular|Inline|Rectangular)")
+    def test_ios_and_watch_widget_families(self):
         for platform in ("iOS", "watchOS"):
             supported = widget_source_for_platform(platform)
             self.assertIn(".accessoryCircular", supported)
             self.assertIn(".accessoryInline", supported)
         self.assertNotIn(".systemSmall", widget_source_for_platform("watchOS"))
 
-    def test_vision_widget_sync_and_invalidation_are_enabled(self):
-        # visionOS syncs and invalidates extension widgets as iOS and watchOS do. Shared/ builds for all three and
-        # Persona/ for iOS and visionOS, so this code takes no platform branch at all (#13399): none may leave visionOS out.
+    def test_shared_widget_sync_and_invalidation_are_enabled(self):
         sync = source("Shared/ExtensionSurfaceSync.swift")
         self.assertNotRegex(sync, r"#(?:if|elseif)[^\n]*\bos\(")
         self.assertEqual(sync.count("WidgetCenter.shared.reloadTimelines(ofKind: ExtensionSystemWidget.kind)"), 2)
@@ -183,9 +134,6 @@ class PersonaOnlyTests(unittest.TestCase):
         model = source("Persona/App/AppModel.swift")
         self.assertIn("ExtensionWidgetReconciliation.invalidate(", model)
         self.assertNotRegex(model, r"#if os\(iOS\)\s+ExtensionWidgetReconciliation.invalidate")
-        vision = widget_source_for_platform("visionOS")
-        self.assertIn('Open Persona to sync extension capabilities.', vision)
-        self.assertNotIn('Open Persona on iPhone to sync extension capabilities.', vision)
         catalog = json.loads(source("Shared/Localization/Localizable.xcstrings"))
         localizations = catalog["strings"]["Open Persona to sync extension capabilities."]["localizations"]
         self.assertTrue({"en", "zh-Hans", "ja"}.issubset(localizations))
@@ -240,7 +188,7 @@ class PersonaOnlyTests(unittest.TestCase):
     def test_project_uses_only_persona_targets_and_schemes(self):
         project = yaml.safe_load(source("project.yml"))
         self.assertEqual(project["name"], "Persona")
-        canonical_schemes = {"Persona", "PersonaWatch", "PersonaVision"}
+        canonical_schemes = {"Persona", "PersonaWatch"}
         self.assertEqual(set(project["schemes"]), {*canonical_schemes, *TEST_ONLY_SCHEME_EXCEPTIONS})
         targets = project["targets"]
         for name, target in targets.items():
@@ -256,10 +204,10 @@ class PersonaOnlyTests(unittest.TestCase):
                 self.assertTrue(is_allowed_product_name(name, TEST_ONLY_SCHEME_EXCEPTIONS))
                 self.assertTrue(set(scheme["build"]["targets"]).issubset(targets))
         modules = {
-            "Persona": "Persona", "PersonaVision": "Persona", "PersonaWatch": "Persona",
-            "PersonaWidgets": "PersonaWidgets", "PersonaNotify": "PersonaNotify", "PersonaVisionNotify": "PersonaNotify",
-            "PersonaShare": "PersonaShare", "PersonaVisionShare": "PersonaShare",
-            "PersonaWatchWidgets": "PersonaWatchWidgets", "PersonaVisionWidgets": "PersonaWidgets",
+            "Persona": "Persona", "PersonaWatch": "Persona",
+            "PersonaWidgets": "PersonaWidgets", "PersonaNotify": "PersonaNotify",
+            "PersonaShare": "PersonaShare",
+            "PersonaWatchWidgets": "PersonaWatchWidgets",
         }
         for target, module in modules.items():
             self.assertEqual(targets[target]["settings"]["base"]["PRODUCT_MODULE_NAME"], module)
@@ -308,7 +256,7 @@ class PersonaOnlyTests(unittest.TestCase):
 
     def test_plists_have_unique_keys_and_exact_compatible_url_schemes(self):
         registered = set()
-        expected = {"Persona/Resources/Info.plist", "Vision/Resources/Info.plist", "PersonaWatch/Info.plist",
+        expected = {"Persona/Resources/Info.plist", "PersonaWatch/Info.plist",
                     "PersonaLink/App/Info.plist"}  # Persona Link opens pairing links (persona://link?…)
         for path in apple_files():
             if path.suffix not in {".plist", ".entitlements"}:
@@ -328,7 +276,7 @@ class PersonaOnlyTests(unittest.TestCase):
                     registered.add(relative)
         self.assertEqual(registered, expected)
         project = yaml.safe_load(source("project.yml"))
-        for target in ["Persona", "PersonaVision"]:
+        for target in ["Persona"]:
             settings = project["targets"][target]
             properties = settings["info"]["properties"]
             self.assertEqual(len(properties["CFBundleURLTypes"]), 1)
@@ -423,17 +371,16 @@ class PersonaOnlyTests(unittest.TestCase):
         }:
             self.assertIn(key, catalog)
 
-        for path in ["Persona/Resources/InfoPlist.xcstrings", "Vision/Resources/InfoPlist.xcstrings"]:
+        for path in ["Persona/Resources/InfoPlist.xcstrings"]:
             strings = json.loads(source(path))["strings"]
             for key, entry in strings.items():
                 for language, localization in entry.get("localizations", {}).items():
                     value = localization.get("stringUnit", {}).get("value", "")
                     self.assertNotIn("Claude", value, f"{path} {key} {language}")
-        for path in ["Persona/Resources/Info.plist", "Vision/Resources/Info.plist"]:
+        for path in ["Persona/Resources/Info.plist"]:
             self.assertNotIn("Claude", source(path), path)
         project = yaml.safe_load(source("project.yml"))["targets"]
-        for target, plist_path in [("Persona", "Persona/Resources/Info.plist"),
-                                   ("PersonaVision", "Vision/Resources/Info.plist")]:
+        for target, plist_path in [("Persona", "Persona/Resources/Info.plist")]:
             properties = project[target]["info"]["properties"]
             plist = plistlib.loads(source(plist_path).encode("utf-8"))
             for key, value in properties.items():

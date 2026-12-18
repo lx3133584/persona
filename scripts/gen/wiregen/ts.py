@@ -48,9 +48,8 @@ def ts_calls(calls: list[Call]) -> list[str]:
 
 
 def gen_ts(defs: dict[str, Def], calls: list[Call] | None = None, header: list[str] | None = None, *,
-           defects: str = "ExtensionWire", flavor: str = "ts", modules: dict[str, str] | None = None) -> str:
-    """TypeScript, or with flavor "arkts" the subset HarmonyOS's ArkTS accepts (an ID is a plain string alias there:
-    ArkTS has no intersection types to brand it with). defects names the class whose unknownEnum hook closed enums
+           defects: str = "ExtensionWire", modules: dict[str, str] | None = None) -> str:
+    """Generate TypeScript. defects names the class whose unknownEnum hook closed enums
     with x-unknown "count" call. modules: the module each shared file's IDs (Def.external) are imported from."""
     out = [*(header or DEFAULT_HEADER), ""]
     out += external_imports(defs, modules)
@@ -60,7 +59,7 @@ def gen_ts(defs: dict[str, Def], calls: list[Call] | None = None, header: list[s
                 f"export class {defects}Defects {{",
                 "  static unknownEnum: ((enumName: string, raw: string) => void) | null = null;", "}", ""]
 
-    any_type = "Object" if flavor == "arkts" else "unknown"
+    any_type = "unknown"
 
     def ttype(t: TypeRef) -> str:
         k = t.kind
@@ -121,10 +120,10 @@ def gen_ts(defs: dict[str, Def], calls: list[Call] | None = None, header: list[s
             out += [f"  const unknown: Unknown{d.name} = {{ unknown: raw }};", "  return unknown;", "}", ""]
         elif d.kind == "id":
             out += doc(d.doc or f"An ID: {d.name}.")
-            brand = f' & {{ readonly __brand: "{d.name}" }}' if flavor == "ts" else ""
+            brand = f' & {{ readonly __brand: "{d.name}" }}'
             out += [f"export type {d.name} = string{brand};", f"/** A {d.name} from its raw string. */",
                     f"export function {lower_camel_id(d.name)}(raw: string): {d.name} {{",
-                    f"  return raw{'' if flavor != 'ts' else f' as {d.name}'};", "}", ""]
+                    f"  return raw as {d.name};", "}", ""]
         elif d.kind == "text":
             # A plain alias, not a brand: callers keep passing string literals.
             out += doc(" ".join(x for x in (d.doc or f"A label: {d.name}.", "Free text, not a closed set.") if x))
@@ -134,14 +133,9 @@ def gen_ts(defs: dict[str, Def], calls: list[Call] | None = None, header: list[s
             out += [f"export type {d.name} = {any_type};", ""]
         elif d.kind == "enum":
             out += doc(d.doc)
-            if flavor == "arkts":
-                out.append(f"export type {d.name} = string;")
-                out.append(f"export const {upper_snake(plural(d.name))}: readonly string[] = "
-                           f"[{', '.join(json.dumps(v) for v in d.values)}];")
-            else:
-                out.append(f"export type {d.name} = {' | '.join(json.dumps(v) for v in d.values)} | (string & {{}});")
-                out.append(f"export const {upper_snake(plural(d.name))} = [{', '.join(json.dumps(v) for v in d.values)}] "
-                           "as const;")
+            out.append(f"export type {d.name} = {' | '.join(json.dumps(v) for v in d.values)} | (string & {{}});")
+            out.append(f"export const {upper_snake(plural(d.name))} = [{', '.join(json.dumps(v) for v in d.values)}] "
+                       "as const;")
             out.append("")
         elif d.kind == "any":
             typ = " | ".join(ttype(t) for t in d.json_types) if d.json_types else any_type
@@ -171,10 +165,7 @@ def gen_ts(defs: dict[str, Def], calls: list[Call] | None = None, header: list[s
             for i, v in enumerate(d.variants):
                 out.append(f"  | {v}{';' if i == len(d.variants) - 1 else ''}")
             tags = ", ".join(json.dumps(defs[v].tag) for v in d.variants)
-            if flavor == "arkts":
-                out += [f"export const {upper_snake(d.name)}_{upper_snake(plural(d.discriminator))}: readonly string[] = [{tags}];"]
-            else:
-                out += [f"export const {upper_snake(d.name)}_{upper_snake(plural(d.discriminator))} = [{tags}] as const;"]
+            out += [f"export const {upper_snake(d.name)}_{upper_snake(plural(d.discriminator))} = [{tags}] as const;"]
             if any(defs[v].since for v in d.variants):
                 out.append(f"export const {upper_snake(d.name)}_SINCE: Record<string, number> = {{ "
                            + ", ".join(f"{defs[v].tag}: {defs[v].since}" for v in d.variants) + " };")

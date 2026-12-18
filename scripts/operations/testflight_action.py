@@ -36,7 +36,7 @@ def discard_generated_project(worktree, unexpected):
         return False
     expected = {
         "project.pbxproj", "project.xcworkspace/contents.xcworkspacedata",
-        "xcshareddata/xcschemes/Persona.xcscheme", "xcshareddata/xcschemes/PersonaVision.xcscheme",
+        "xcshareddata/xcschemes/Persona.xcscheme",
         "xcshareddata/xcschemes/PersonaWatch.xcscheme",
     }
     expected_dirs = {

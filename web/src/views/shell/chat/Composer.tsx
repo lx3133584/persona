@@ -532,10 +532,10 @@ function ComposerBody({
     }
   }, [draftKey, editingPrompt, closeConfirmation, ime.reset]);
 
-  // not on a touch screen alone or in headset spatial mode: there autoFocus ambushes the user with a floating virtual
+  // not on a touch screen alone: there autoFocus ambushes the user with a floating virtual
   // keyboard over the conversation just opened. Nor when the person already went to another field or a dialog by then.
   useEffect(() => {
-    if (editingPrompt || !autoFocus || !hasFinePointer() || document.documentElement.classList.contains("is-spatial")) return;
+    if (editingPrompt || !autoFocus || !hasFinePointer()) return;
     const timer = setTimeout(() => {
       const el = input.current;
       if (el && !focusTaken(document.activeElement, el.element)) el.focus({ preventScroll: true });

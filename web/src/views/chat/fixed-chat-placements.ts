@@ -26,7 +26,6 @@ export const headerActionsPlacementBinding = {
   entries: {
     "core/conversation.team": { key: "team", defaultVisibility: "hidden", shipped: "pinned" },
     "core/conversation.screen": { key: "screen", defaultVisibility: "hidden", shipped: "pinned" },
-    "core/conversation.open-spatial": { key: "open-spatial", defaultVisibility: "hidden", shipped: "pinned" },
     "core/conversation.terminal-switch": { key: "terminal-switch", defaultVisibility: "hidden", shipped: "pinned" },
     "core/conversation.takeover-button": { key: "takeover-button", defaultVisibility: "hidden", shipped: "pinned" },
     "core/conversation.space-actions": { key: "space-actions", defaultVisibility: "hidden", shipped: "pinned" },

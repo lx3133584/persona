@@ -287,7 +287,7 @@ rows for `AssistantTrayActivityUITests` on iPhone and Mac. No new endpoint, task
 
 The approved simplified Assistant presentation places a task's **only card in the Progress tray**, not in the conversation.
 Planning, running, blocked progress, PR references and acceptance update that same task row in place. Tapping the row opens
-the existing task details. On iOS and Android the dispatch answer is one hand-off card per Agent a dispatch started or a task took over (#5110; iOS `DispatchHandoffCard`: title, New / Already Active / Resumed, when that Agent last moved and its state, ↗). A card with an Agent opens that Agent's page. The web draws the same cards, which open that Agent in the side panel or as its page, as Settings says ("Hand-off cards (web)" below). Historical plan/task/receipt/review/report cards use the same lightweight entry or are omitted from the chat; receipts, reviews and reports are not drawn at all since #8237 (Android: #8312; "Receipts" below). Persona's hand-offs, message cards and the hub's notice lines stay in the conversation (`docs/plans/android-ios-alignment/chats.md` C13).
+the existing task details. On iOS and Android the dispatch answer is one hand-off card per Agent a dispatch started or a task took over (#5110; iOS `DispatchHandoffCard`: title, New / Already Active / Resumed, when that Agent last moved and its state, ↗). A card with an Agent opens that Agent's page. The web draws the same cards, which open that Agent in the side panel or as its page, as Settings says ("Hand-off cards (web)" below). Historical plan/task/receipt/review/report cards use the same lightweight entry or are omitted from the chat; receipts, reviews and reports are not drawn at all since #8237 (Android: #8312; "Receipts" below). Persona's hand-offs, message cards and the hub's notice lines stay in the conversation.
 
 **Pending** holds plans that still require Start and acceptance decisions, alongside ordinary questions/approvals. Drafts sent
 on the user's behalf are a separate group and require their own explicit Send; Approve all never sends drafts or chooses an
@@ -884,7 +884,7 @@ brief began as manual or legacy work. The web, iOS and Android draw `tasks[i].br
 the to-do's `brief` and `lineage` on its page (the criteria stay in the page's one list, the ledger's; a finished task adds the
 dropped ones and `also_done` under it) (`docs/web/web.md`, "Pages": **A task's brief**). Web, iOS and Android task pages all expose the
 lineage's previous / next cards and cancellation reason (#5732). Android task-detail briefs and receipts remain later work
-(`docs/android/android.md`, "Unified main-chat entry").
+.
 
 **How the estimate learns.** Persona groups work by its existing task kind, read-only mode, role and tier. It looks
 at the newest 256 accepted samples of that kind in the past 90 days, within one manager. It uses the most specific
@@ -1084,7 +1084,6 @@ Direction leads supervise their own newly dispatched tasks, and main supervises 
 - **Pushes**: its turns are held from the pushes as any supervision round is (a normal finish is not pushed; a failed turn is). It counts as an assistant conversation everywhere else: not triaged, not in the dock's agents, no badge; a round of it shows as "assistant answering" on the Live Activity, as a supervision round in the main chat does.
 - **Its reviews say so**: the `review` entry of a review the legacy background supervisor wrote carries `by: "background"` (`reviewFeedBody.By`, #5084); ordinary planning-chat, leader and main-chat reviews have no `by`. Such a review took no turn of the chat that planned the task, so a client may keep the entry in that chat as the only record of it there. Historical sampled judge reviews remain readable but no new ones are written (#5732).
 - **In the clients today**: it has `origin: "task"` with no `origin_ref`, so the apps list it where they list the scheduled tasks' conversations, titled "Background supervisor" (zh 后台督办, ja バックグラウンド監督). The web (#5082, `docs/web/web.md` "Background supervisor") marks the conversation built in with a menu that only copies its id, has the switch in Settings › Assistant, lists the model purpose after Main chat in Model settings, and drew each `review` entry marked `by: "background"` as one line in the main chat until #8237 (a review is no line in the chat since: the task's row says how it went). So do the Apple apps for the setting and the model (#5083, `docs/apple/ios.md` "Background supervisor"): the switch in Settings › Assistant, the model use in Settings › Models, and no Archive, Pin or End on the conversation's row; and Android, as the next entry says. Its Fresh rounds still show in that one row in file order: every round hangs from the first turn, and the transcript reader keeps a marked round in view instead of taking it for a rewind (`docs/protocol/protocol.md` "Continuity of items").
-- **On Android** (#5084, `docs/android/android.md` "The background supervisor (#5084)"): the same rule, in that app's drawer: it has no group of its own for scheduled tasks' conversations, they are under All chats with every other conversation Persona opened itself, and so is this one; never under Directions or Pinned, named by the app and without Pin, Archive or End chat. Settings › Assistant has the switch for `main_supervises_own_tasks` and a row for the `assistant.supervise` model, which Settings › Model configuration lists too. A `review` entry marked `by: "background"` is one line in the conversation that opens the task; in Brief and Board the others stay in the background record as before, and Glass draws every review (`docs/plans/android-ios-alignment/chats.md` C13).
 
 ### Task leaders (#3656)
 
@@ -1256,7 +1255,7 @@ call; nothing is turned on for the owner without the tap.
   one line under the plan card, the to-do's decision and the question card, with what Always creates, Always and Not
   Now, and after Always where the rule is listed and removed. Apple lists them on the assistant's profile and in
   Settings (#7002), and Android lists them the same way (#9247); after Always, those apps say where that list is.
-  Android draws the suggestion line too (#5802, `docs/android/android.md` "Rule suggestions, held
+  Android draws the suggestion line too (#5802 "Rule suggestions, held
   decisions, recommended setup and purpose descriptions"). No event is sent for a plan when its suggestion is
   answered, so the Apple apps take the line off the plans they hold themselves (`TasksStore.ruleSuggestionSettled`).
 - **Two taps on Always at once** make one rule: the grant is stored only if no standing authorization covers the
@@ -1276,7 +1275,7 @@ authorizations changed meanwhile; read again and retry. 503: storage unavailable
 Clients (#5802): the web draws the line under the plan card, the decision's row and the passed-up question, with
 what Always stores, the two actions and the result in the same place (`docs/web/web.md` "Suggested rules"); the Apple
 apps (`docs/apple/ios.md` "Suggested standing rule and held decisions") and the Android app
-(`docs/android/android.md` "Rule suggestions, held decisions, recommended setup and purpose descriptions") draw it too.
+ draw it too.
 
 #### Asks go to the supervisor first (#3589)
 
@@ -2113,7 +2112,7 @@ Agents started manually in Agents have no to-do, or a to-do with empty `origin`,
 | 2 ✅ | hub: migrations (`todos.origin` / `plan_id`, `task_plans`, `assistant_feed`), `task_plan` tool and prompts, start / dismiss plan APIs, feed APIs and pushes, completion / answer / routing hooks, tasks in snapshots |
 | 3 ✅ | iOS: models and `FakeHub`, feed merging, plan cards, task cards, dock, question cards, receipts, `@` and routing, task-details sheet, task board |
 | 4 ✅ | Instant result cards, main-chat Today card, day sections and collapsing, `tasks.trust` Settings page (message-card task links are separate work) |
-| 5 | Web ✅ (`docs/web/web.md`, "Unified main-chat entry (#930)"); Watch ✅ (questions carry `task_title`, displaying "Task · xx" in Needs you; working / waiting counts already exist in Live Activities and Watch and include task Agents); Android ✅ (`docs/android/android.md`, "Unified main-chat entry (#930)") |
+| 5 | Web ✅ (`docs/web/web.md`, "Unified main-chat entry (#930)"); Watch ✅ (questions carry `task_title`, displaying "Task · xx" in Needs you; working / waiting counts already exist in Live Activities and Watch and include task Agents); Android ✅ |
 
 ## Decisions (2026-11-03)
 

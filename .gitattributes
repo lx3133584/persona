@@ -1,6 +1,4 @@
 # Retained third-party notices keep their exact upstream bytes and checksums.
-harmony/native/ssh/licenses/** -text -whitespace
-harmony/entry/src/main/resources/rawfile/native-ssh-licenses.html -text -whitespace
 native/app-core/licenses/** -text -whitespace
 
 # Bash reads the native build scripts, and the Ghostty patches apply with --fuzz=0 to LF sources: keep them LF in
@@ -43,19 +41,12 @@ apple/Packages/PersonaWire/Sources/PersonaWire/ExtensionWire.swift linguist-gene
 apple/Packages/PersonaWire/Sources/PersonaWire/RecentsWire.swift linguist-generated=true
 apple/Packages/PersonaWire/Sources/PersonaWire/TodoViewWire.swift linguist-generated=true
 apple/Packages/PersonaIntegrations/Sources/PersonaIntegrations/CapabilitiesCatalogWire.swift linguist-generated=true
-android/core/contracts/src/main/kotlin/persona/core/contracts/generated/CountsWire.kt linguist-generated=true
-android/core/contracts/src/main/kotlin/persona/core/contracts/generated/ExtensionWire.kt linguist-generated=true
-android/core/contracts/src/main/kotlin/persona/core/contracts/generated/HubUpgradeWire.kt linguist-generated=true
-android/core/contracts/src/main/kotlin/persona/core/contracts/generated/TodoViewWire.kt linguist-generated=true
 server/internal/assistantwire/counts_gen.go linguist-generated=true
 server/internal/assistantwire/capabilities_catalog_gen.go linguist-generated=true
 server/internal/assistantwire/todo_view_gen.go linguist-generated=true
 # persona-core-typegen (cargo run -p persona-core-typegen in native/app-core)
-android/core/rustcore/src/main/kotlin/persona/core/rustcore/wire/** linguist-generated=true
-android/core/rustcore/src/main/kotlin/com/novi/** linguist-generated=true
 apple/Packages/PersonaCore/Sources/PersonaCoreWire/** linguist-generated=true
 apple/Packages/PersonaCore/Sources/Serde/** linguist-generated=true
-harmony/entry/src/main/ets/core/rustcore/Wire.ts linguist-generated=true
 # scripts/gen/deno_adapter.sh
 server/internal/extension/denohost/adapter.mjs linguist-generated=true
 # scripts/gen/page_runtime.mjs
@@ -75,10 +66,4 @@ integrations/antigravity/lib/sign-in.js linguist-generated=true
 integrations/antigravity/lib/start-gate.js linguist-generated=true
 integrations/antigravity/lib/summary-db.js linguist-generated=true
 integrations/antigravity/lib/usage.js linguist-generated=true
-# scripts/assets/gen_tokens.py --kotlin <this path>, from the repository root (as scripts/ci/android.sh checks it)
-android/core/designsystem/src/main/kotlin/persona/core/designsystem/Tokens.kt linguist-generated=true
-# scripts/assets/gen_icon_meanings.py (PhIcons.kt stays unmarked: its generator needs a Phosphor Icons checkout)
-android/core/designsystem/src/main/kotlin/persona/core/designsystem/icons/PersonaIcons.kt linguist-generated=true
-# scripts/mock/make_demo_data.py, then android/core/demo/tools/export_data.py for Android's copy
 apple/Persona/Resources/Demo.json linguist-generated=true
-android/core/demo/src/main/assets/demo/Demo.json linguist-generated=true

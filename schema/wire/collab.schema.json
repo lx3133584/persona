@@ -4,8 +4,7 @@
   "title": "Multi-agent group collaboration and organization architecture",
   "description": "Phase 1 domain and wire contracts for Persona multi-agent group collaboration in the Messages tab (collab source) and the independent hierarchical organization / OKR graph (#18605).",
   "x-out": {
-    "go": "server/internal/collabwire/collab_gen.go",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/CollabWire.kt"
+    "go": "server/internal/collabwire/collab_gen.go"
   },
   "$defs": {
     "GroupID": {

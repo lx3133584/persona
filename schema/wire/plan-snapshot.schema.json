@@ -8,7 +8,7 @@
     "ts": "web/src/lib/plan-snapshot-wire.ts",
     "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/PlanSnapshotWire.swift"
   },
-  "x-guard": ["kotlin", "arkts", "rust"],
+  "x-guard": ["rust"],
   "$defs": {
     "PlanSnapshotItemID": {
       "type": "string",

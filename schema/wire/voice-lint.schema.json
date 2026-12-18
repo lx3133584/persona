@@ -6,9 +6,7 @@
   "x-out": {
     "go": "server/internal/proto/voice_lint_gen.go",
     "ts": "web/src/lib/voice-lint-wire.ts",
-    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/VoiceLintWire.swift",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/VoiceLintWire.kt",
-    "arkts": "harmony/entry/src/main/ets/models/VoiceLintWire.ets"
+    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/VoiceLintWire.swift"
   },
   "$defs": {
     "OutboundVoiceGateMode": {

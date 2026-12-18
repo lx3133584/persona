@@ -29,8 +29,7 @@ HARMONY = "harmony/entry/src/main/ets/core/"
 HARMONY_CHAT = HARMONY + "ConversationPlacements.ts"
 HARMONY_SECONDARY = HARMONY + "SecondaryPlacements.ts"
 SOURCES = {BEHAVIOR, WEB, WEB_LEGACY, WEB_SIDEBAR, NAV_PREFS,
-           APPLE_HEADER, APPLE_ACTIONS, APPLE_PROCESS, APPLE_SECONDARY, *APPLE_READERS.values(),
-           ANDROID_HEADER, ANDROID_ACTIONS, ANDROID_SECONDARY, HARMONY_CHAT, HARMONY_SECONDARY}
+           APPLE_HEADER, APPLE_ACTIONS, APPLE_PROCESS, APPLE_SECONDARY, *APPLE_READERS.values()}
 VISIBILITIES = ("hidden", "more", "pinned")
 STRING = r'''["']([^"']+)["']'''
 VALUE = r'''(?:["'][\w./-]+["']|\w+)'''
@@ -598,8 +597,6 @@ SCOPES = {
     **{("web", size): lambda files, host, size: web_runtime(files, size) for size in SIZES},
     **{("ios", size): apple_registry for size in SIZES},
     ("macos", "regular"): apple_registry,
-    **{("android", size): lambda files, host, size: android_registry(files) for size in SIZES},
-    **{("harmony", size): lambda files, host, size: harmony_registry(files, size) for size in SIZES},
 }
 
 

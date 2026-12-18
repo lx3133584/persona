@@ -85,14 +85,13 @@ class PathTests(unittest.TestCase):
         selected = paths.select(["docs/operations/testing.md"])
         self.assertTrue(selected["scripts"])
         self.assertFalse(selected["apple"])
-        self.assertFalse(selected["android"])
         self.assertFalse(selected["web"])
         self.assertFalse(selected["server"])
         self.assertTrue(paths.select(["docs/assistant/prompts.md"])["server"])
         self.assertTrue(paths.select(["docs/protocol/protocol.md"])["server"])
 
     def test_platform_files_and_shared_inputs(self):
-        for platform, filename in [("server", "server/internal/hub/hub.go"), ("web", "web/src/App.tsx"), ("android", "android/app/build.gradle.kts"), ("apple", "apple/Shared/Hub.swift"), ("runtimes", "sdk/ts/src/index.ts")]:
+        for platform, filename in [("server", "server/internal/hub/hub.go"), ("web", "web/src/App.tsx"), ("apple", "apple/Shared/Hub.swift"), ("runtimes", "sdk/ts/src/index.ts")]:
             self.assertTrue(paths.select([filename])[platform])
         self.assertTrue(paths.select(["scripts/mock/inbox_events.json"])["web"])
         self.assertTrue(paths.select(["schema/extension/example.json"])["apple"])
@@ -118,15 +117,9 @@ class PathTests(unittest.TestCase):
         # The trusted Deno adapter and the extension page tests bundle sdk/ts/src (#4221); the rest of sdk/ts is not.
         self.assertTrue(paths.select(["sdk/ts/src/wire.ts"])["server"])
         self.assertTrue(paths.select(["sdk/ts/src/wire.ts"])["runtimes"])
-        # The shared Rust core: its own lane, and Android, whose tests load it.
+        # The shared Rust core: its own lane.
         for filename in ["native/app-core/crates/persona-core/src/lib.rs", "spec/fixtures/continuity/append_and_gaps.json",
                          "spec/fixtures/sync-driver/lifecycle.json", "scripts/ci/core.sh"]:
-            self.assertTrue(paths.select([filename])["core"], filename)
-        self.assertTrue(paths.select(["native/app-core/Cargo.lock"])["android"])
-        # The generated ArkTS codec and its host tests run in the same lane as the core they encode for (#7450).
-        for filename in ["harmony/entry/src/main/ets/core/rustcore/Wire.ts", "harmony/entry/src/main/ets/core/PersonaCore.ts",
-                         "harmony/entry/src/main/cpp/types/libpersona_core/index.d.ts", "harmony/tests/rustcore-wire.test.mjs",
-                         "harmony/tests/core-host/replay.test.mjs"]:
             self.assertTrue(paths.select([filename])["core"], filename)
         self.assertFalse(paths.select(["web/src/App.tsx"])["core"])
         self.assertFalse(paths.select(["sdk/ts/README.md"])["server"])
@@ -173,16 +166,15 @@ class PathTests(unittest.TestCase):
         self.assertTrue(all(paths.select_lanes([], all_platforms=True).values()))
 
     def test_unrelated_client_screens_do_not_start_server(self):
-        for filename in ("android/feature/settings/Screen.kt", "android/app/build.gradle.kts", "apple/Mac/Screen.swift"):
+        for filename in ("apple/Mac/Screen.swift",):
             self.assertFalse(paths.select([filename])["server"], filename)
-        for filename in ("android/core/contracts/Message.kt", "apple/Shared/Models.swift", "apple/Persona/Views/Interactions/InteractionViews.swift"):
+        for filename in ("apple/Shared/Models.swift", "apple/Persona/Views/Interactions/InteractionViews.swift"):
             self.assertTrue(paths.select([filename])["server"], filename)
 
     def test_shard_implementation_changes_select_their_lane(self):
         self.assertTrue(paths.select(["scripts/ci/server-shards.py"])["server"])
         # server.sh composes every Go step's GOFLAGS with this helper (#10614).
         self.assertTrue(paths.select(["scripts/test/go_trimpath.sh"])["server"])
-        self.assertTrue(paths.select(["scripts/ci/android-shards.py"])["android"])
 
     def test_the_callkit_guards_select_the_apple_lane(self):
         # The Apple lane runs both against real builds (#9290).
@@ -197,11 +189,11 @@ class PathTests(unittest.TestCase):
     def test_cross_client_tracking_yaml_selects_scripts_only_while_spec_fixtures_keep_platform_lanes(self):
         tracking_only = paths.select(["spec/cross-client-tracking.yaml"])
         self.assertTrue(tracking_only["scripts"])
-        for lane in ("server", "web", "android", "apple", "core", "runtimes", "desktop", "image"):
+        for lane in ("server", "web", "apple", "core", "runtimes", "desktop", "image"):
             self.assertFalse(tracking_only[lane], lane)
 
         fixture = paths.select(["spec/fixtures/input-clip/cases.json"])
-        for lane in ("server", "android", "apple", "runtimes", "scripts", "image"):
+        for lane in ("server", "apple", "runtimes", "scripts", "image"):
             self.assertTrue(fixture[lane], lane)
 
         self.assertTrue(all(paths.select(["spec/cross-client-tracking.yaml"], all_platforms=True).values()))
@@ -277,10 +269,10 @@ class PullRequestBaseTests(unittest.TestCase):
         select = next(step["run"] for step in steps if step.get("id") == "paths")
         metadata = next(step["run"] for step in steps if "Core label" in step.get("name", ""))
         self.git("checkout", "-q", "main")
-        for name in ("scripts/ci/android-shards.py", "scripts/privacy_check.py", "config.example.json",
+        for name in ("scripts/ci/paths.py", "scripts/privacy_check.py", "config.example.json",
                      "scripts/hooks/core-change-check.py", "scripts/test/core_paths.py",
                      "scripts/test/module_classification.py", "schema/core-paths.txt",
-                     "schema/module-classification.txt", "android/settings.gradle.kts"):
+                     "schema/module-classification.txt"):
             target = self.repo / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / name, target)
@@ -449,18 +441,6 @@ class ManualWorkflowTests(unittest.TestCase):
                 elif workflow.name == 'pr-fast-guards.yml':
                     self.assertEqual(triggers, {'pull_request': {'types': [
                         'opened', 'synchronize', 'reopened', 'edited', 'labeled']}})
-                elif workflow.name == 'harmony-native.yml':
-                    self.assertEqual(set(triggers), {'workflow_dispatch', 'pull_request'})
-                    self.assertEqual(set(triggers['pull_request']), {'types'})
-                    self.assertCountEqual(triggers['pull_request']['types'],
-                                          ['opened', 'labeled', 'synchronize', 'reopened'])
-                    jobs = yaml.load(workflow.read_text(), Loader=yaml.BaseLoader)['jobs']
-                    self.assertTrue(jobs)
-                    for job_name, job in jobs.items():
-                        with self.subTest(job=job_name):
-                            self.assertIn("github.event_name == 'workflow_dispatch'", job.get('if', ''))
-                            self.assertIn("contains(github.event.pull_request.labels.*.name, 'harmony-native')",
-                                          job.get('if', ''))
                 else:
                     self.assertIn('workflow_dispatch', triggers)
                     automatic = {event: value for event, value in triggers.items()
@@ -475,7 +455,7 @@ class ManualWorkflowTests(unittest.TestCase):
         self.assertIn('CI_FULL: ${{ inputs.full }}', selection)
         self.assertIn('if [ "$CI_FULL" = true ]; then', selection)
         self.assertIn('python3 scripts/ci/paths.py --all', selection)
-        for name in ('server', 'web', 'android', 'apple', 'core', 'runtimes', 'desktop', 'scripts'):
+        for name in ('server', 'web', 'apple', 'core', 'runtimes', 'desktop', 'scripts'):
             block = re.split(r'\n  [a-z_]+:\n', ci.split('\n  ' + name + ':\n', 1)[1], maxsplit=1)[0]
             self.assertIn('needs: changes', block)
             self.assertIn('needs.changes.outputs.', block)
@@ -488,7 +468,7 @@ class ManualWorkflowTests(unittest.TestCase):
     def test_a_guard_failure_never_skips_a_platform_lane(self):
         root = Path(__file__).resolve().parents[2]
         jobs = yaml.load((root / '.github/workflows/ci.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
-        platforms = ('server', 'web', 'android', 'apple', 'core', 'runtimes', 'desktop', 'scripts')
+        platforms = ('server', 'web', 'apple', 'core', 'runtimes', 'desktop', 'scripts')
         # Display names other tools and people look for stay as they were; the old combined job is split in two.
         self.assertEqual({name: jobs[name].get('name') for name in ('changes', 'guards', 'apple', 'required')},
                          {'changes': 'Manual path selection', 'guards': 'Manual repository guards',
@@ -766,7 +746,7 @@ raise SystemExit(2)
 
 class RequiredTests(unittest.TestCase):
     def needs(self):
-        outputs = {name: "false" for name in ("server", "web", "android", "apple", "core", "runtimes", "desktop", "scripts")}
+        outputs = {name: "false" for name in ("server", "web", "apple", "core", "runtimes", "desktop", "scripts")}
         outputs["scripts"] = "true"
         needs = {name: {"result": "skipped"} for name in outputs}
         needs["scripts"] = {"result": "success"}
@@ -827,7 +807,7 @@ class DesktopWorkflowTests(unittest.TestCase):
         ci = (root / '.github/workflows/ci.yml').read_text()
         self.assertIn('uses: ./.github/workflows/desktop-test.yml', ci)
         self.assertIn('desktop: ${{ steps.paths.outputs.desktop }}', ci)
-        self.assertIn('needs: [changes, guards, server, web, android, apple, core, runtimes, desktop, scripts]', ci)
+        self.assertIn('needs: [changes, guards, server, web, apple, core, runtimes, desktop, scripts]', ci)
         workflow = yaml.load((root / '.github/workflows/desktop-test.yml').read_text(), Loader=yaml.BaseLoader)
         self.assertEqual(set(workflow['jobs']), {'linux', 'macos', 'windows', 'update'})
         self.assertEqual(workflow['on']['workflow_call'], '')
@@ -848,7 +828,7 @@ class DesktopWorkflowTests(unittest.TestCase):
             self.assertIn(fuse, production)
         self.assertIn('arch: [universal]', production)
         self.assertIn('target: nsis', production)
-        for platform in ('server', 'web', 'android', 'apple', 'core', 'runtimes', 'desktop', 'scripts'):
+        for platform in ('server', 'web', 'apple', 'core', 'runtimes', 'desktop', 'scripts'):
             self.assertIn(f'"{platform}"', (root / 'scripts/ci/required.py').read_text())
 
 
@@ -863,20 +843,16 @@ class AppleWorkflowTests(unittest.TestCase):
         self.assertIn('      lane: ios', ios)
         self.assertNotIn('apple_macos', workflow)
         gate = workflow.split('\n  required:\n', 1)[1]
-        self.assertIn('needs: [changes, guards, server, web, android, apple, core, runtimes, desktop, scripts]', gate)
+        self.assertIn('needs: [changes, guards, server, web, apple, core, runtimes, desktop, scripts]', gate)
         self.assertNotIn('apple_macos', gate)
         self.assertNotIn('continue-on-error:', workflow)
 
     def test_reusable_lane_uses_quoted_environment_not_script_interpolation(self):
         root = Path(__file__).resolve().parents[2]
         workflow = (root / '.github/workflows/apple-test.yml').read_text()
-        self.assertIn('options: [ios, ios18, ios-terminal, ios-build, ios-core-only, packages, ios-focused, ios-regressions, ios-model-picker, ios-ipad-diagnostic, vision]', workflow)
+        self.assertIn('options: [ios, ios18, ios-terminal, ios-build, ios-core-only, packages, ios-focused, ios-regressions, ios-model-picker, ios-ipad-diagnostic]', workflow)
         self.assertIn("if: github.event_name == 'workflow_dispatch' && (inputs.lane == 'ios18' || inputs.lane == 'ios-terminal')", workflow)
-        # The PersonaVision smoke (#19557) runs only when its lane is picked: never in the main job, nor for CI's ios lane.
-        self.assertIn("\n  apple:\n    if: inputs.lane != 'ios18' && inputs.lane != 'ios-terminal' && inputs.lane != 'ios-build' && inputs.lane != 'ios-core-only' && inputs.lane != 'vision'\n", workflow)
-        vision = workflow.split('\n  vision:\n', 1)[1].split('\n  ios-core-only:\n', 1)[0]
-        self.assertIn("    if: inputs.lane == 'vision'\n", vision)
-        self.assertIn('run: scripts/ci/apple.sh vision', vision)
+        self.assertIn("\n  apple:\n    if: inputs.lane != 'ios18' && inputs.lane != 'ios-terminal' && inputs.lane != 'ios-build' && inputs.lane != 'ios-core-only'\n", workflow)
         floor = workflow.split('\n  ios18:\n', 1)[1]
         for required in ('runs-on: macos-15', '/Applications/Xcode_26.3.app/Contents/Developer',
                          'run: scripts/ci/apple.sh ios18', 'run: scripts/ci/apple.sh ios-terminal', 'timeout-minutes: 150'):
@@ -892,16 +868,6 @@ class AppleWorkflowTests(unittest.TestCase):
                                'iOS HTML card tests (separate batch)',
                                'iOS bounded HTML security tests (separate batch)'):
             self.assertIn(required_batch, script)
-
-    def test_resolved_variant_is_staged_only_in_the_disposable_source(self):
-        root = Path(__file__).resolve().parents[2]
-        script = (root / 'scripts/ci/apple.sh').read_text()
-        for required in ('scripts/ci/apple_resolved.py',
-                         '--tracked "$CI_ROOT/apple/Packages/PersonaSSH/Package.resolved"',
-                         '--staged "$SOURCE/apple/Packages/PersonaSSH/Package.resolved"',
-                         '--meta "$PERSONA_META_WEARABLES"'):
-            self.assertIn(required, script)
-
 
 class PostgresCleanupTests(unittest.TestCase):
     def test_server_fixture_removes_its_volume_on_success_and_failure(self):

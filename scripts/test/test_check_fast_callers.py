@@ -82,20 +82,15 @@ class CheckFastCallerTests(ScriptsRepoTestCase):
 
 
     def test_a_suite_a_dedicated_check_runs_schedules_that_check(self):
-        # test_external_service_refs.py imports compatibility_identifiers.py and runs as its own check; four of the
-        # scripts/app/test_android_* suites run in the android check, the others as suites.
+        # test_external_service_refs.py imports compatibility_identifiers.py and runs as its own check.
         self.commit_on_top("scripts/test/compatibility_identifiers.py", "NAMES = []\n", "base")
         self.commit_on_top("scripts/test/test_external_service_refs.py",
                            "from compatibility_identifiers import NAMES\n" + PASSING, "base")
-        self.commit_on_top("scripts/app/test_android_new_tool.py", PASSING, "base")
         self.write("scripts/test/compatibility_identifiers.py", "NAMES = ['x']\n")
-        self.write("scripts/app/android_new_tool.py", "# changed\n")
         code, out = self.check_fast("--dry-run", "--base", "base")
         self.assertEqual(0, code, out)
         self.assertIn("queued: external service refs", out)
         self.assertNotIn("queued: scripts/test/test_external_service_refs.py", out)
-        self.assertIn("queued: scripts/app/test_android_new_tool.py", out)
-        self.assertIn("queued: android i18n", out)
 
 
     def test_a_ci_lane_or_watcher_file_runs_the_slot_callers_test(self):
@@ -144,10 +139,9 @@ class CheckFastCallerTests(ScriptsRepoTestCase):
         # test_check_fast_inputs.py runs check-fast.sh with heavy_slot.py, so a change to any of them, or to the table
         # check-fast.sh plans from, runs them. So does a change to a helper they copy into their throwaway
         # repositories (CHECK_FAST_FILES), which no name or import leads to.
-        # android.sh's own suite does not run for check-fast.sh.
         everything = ("test_check_fast.py", "test_check_fast_guards.py", "test_check_fast_inputs.py",
                     "test_check_fast_base.py", "test_check_fast_reports.py", "test_check_fast_callers.py")
-        for suite in (*everything, "test_heavy_slot.py", "test_android_sh.py"):
+        for suite in (*everything, "test_heavy_slot.py"):
             self.commit_on_top(f"scripts/test/{suite}", FAILING, "base")
         self.commit_on_top("scripts/heavy_slot.py", "", "base")
         self.commit_on_top("scripts/check-fast.sh", "#!/bin/bash\n", "base")
@@ -159,8 +153,7 @@ class CheckFastCallerTests(ScriptsRepoTestCase):
             "scripts/ci/check_fast_compare.py": everything,  # a failure's rerun and the merge base's verdict (#12733)
             "scripts/test/go_test_partitioned.py": everything,  # every Go group runs through it (#12765)
             "scripts/test/go_partitions.py": everything,  # what it splits
-            # test_android_sh.py runs android.sh with it (#11250).
-            "scripts/heavy_slot.py": ("test_heavy_slot.py", "test_check_fast_inputs.py", "test_android_sh.py"),
+            "scripts/heavy_slot.py": ("test_heavy_slot.py", "test_check_fast_inputs.py"),
         }
         for path, suites in cases.items():
             with self.subTest(path=path):
@@ -171,8 +164,6 @@ class CheckFastCallerTests(ScriptsRepoTestCase):
                 self.assertEqual(1, code, out)
                 for suite in suites:
                     self.assertIn(f"FAIL     scripts/test/{suite}", out)
-                if "test_android_sh.py" not in suites:
-                    self.assertNotIn("test_android_sh.py", out)
                 self.assertNotIn("scripts/tools/test_other.py", out)
 
 

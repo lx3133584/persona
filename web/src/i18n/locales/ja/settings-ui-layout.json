@@ -212,8 +212,6 @@
   "item_agents_row_move_direction_desc": "このエージェントをプロジェクトディレクションに整理。",
   "item_agents_row_mute": "ミュート",
   "item_agents_row_mute_desc": "このエージェントの通知をミュートまたは解除。",
-  "item_agents_row_open_spatial": "空間ウィンドウで開く",
-  "item_agents_row_open_spatial_desc": "このエージェントを専用の空間ウィンドウで開く。",
   "item_agents_row_open_split": "分割表示で開く",
   "item_agents_row_open_split_desc": "分割ビューで他のセッションと並べて開く。",
   "item_agents_row_pin": "ピン留め",

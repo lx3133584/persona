@@ -19,12 +19,6 @@ items:
       ios:
         status: gap
         note: Existing quiet mode can consume the projected display group. No separate native switch.
-      android:
-        status: gap
-        note: The preference is set on Web. Independent native selection remains open.
-      harmony:
-        status: gap
-        note: The preference is set on Web. Independent native selection remains open.
     exit_bar: Confirm opt-in use, owner takeovers and rollback on each client before wider rollout.
     evidence:
       issues: [34961]
@@ -51,12 +45,6 @@ items:
       ios:
         status: gap
         note: Sends the action without files; no document picker yet.
-      android:
-        status: gap
-        note: Sends the action without files; no document picker yet.
-      harmony:
-        status: experiment
-        note: "Native multipart upload coordinator, file-picker integration, and action streaming contract landed with Host/HAP verification (#29546, #34080); awaiting server deployment."
     exit_bar: Verify and ship server and Web; add the native document pickers and the native stream path.
     evidence:
       issues: [29546]
@@ -64,8 +52,6 @@ items:
         - server/internal/extmgr/extension_uploads.go
         - web/src/lib/extension-upload.ts
         - docs/extensions/extensions.md
-        - harmony/entry/src/main/ets/core/ExtensionPageUploads.ts
-        - harmony/entry/src/main/ets/components/ExtensionPage.ets
   - id: extension-side-panel
     title: Extension side panel pages
     priority: P2
@@ -85,12 +71,6 @@ items:
       ios:
         status: gap
         note: Ignores the placement; no side panel host for extension pages yet.
-      android:
-        status: gap
-        note: Ignores the placement; no side panel host for extension pages yet.
-      harmony:
-        status: experiment
-        note: "Side-panel placement coordinator, state model, and ArkUI host landed for wide and compact layouts with Host/HAP verification (#29519, #34080); awaiting server deployment."
     exit_bar: Verify and ship server and Web; decide the iPad and Android tablet presentation.
     evidence:
       issues: [29519]
@@ -98,8 +78,6 @@ items:
         - server/internal/extension/ui.go
         - web/src/views/extensions/ExtensionSidePanel.tsx
         - docs/extensions/extensions.md
-        - harmony/entry/src/main/ets/core/ExtensionSidePanel.ts
-        - harmony/entry/src/main/ets/components/ExtensionSidePanelHost.ets
   - id: scheduled-run-outcomes
     title: Distinguish scheduled run receipts from execution outcomes
     priority: P1
@@ -124,17 +102,6 @@ items:
           and Inbox history separate confirmed completion from receipt, running, unconfirmed/unknown, failed, skipped,
           and legacy states, and keep execution or explicitly labeled source chats openable in en, zh-Hans and ja;
           verified with iOS Simulator unit/UI tests and light, dark, and `.xxxLarge` captures (pending live hub rollout).
-      android:
-        status: experiment
-        note: >-
-          Decodes `run_states` with legacy `runs` fallback, closed-set `ScheduledRunPhase` with explicit unknown-phase
-          handling, and `last_phase` / `last_phase_at`. Proactive overview, run history and task editor separate
-          confirmed completion from receipt, running, unconfirmed and legacy states, and keep execution or labeled
-          source chats openable in en, zh and ja; verified with MockWebServer, Compose/Robolectric tests and 360dp
-          light/dark captures (pending live hub rollout).
-      harmony:
-        status: experiment
-        note: "Decodes additive execution phases, outcome history, and receipt-vs-outcome summaries without auto-resending uncertain runs (#34027); verified with Host/HAP tests."
     exit_bar: Verify receipt, delayed completion, failure, uncertainty and chat navigation with mixed client versions.
     evidence:
       issues: [30116, 30117, 31559, 31885]
@@ -143,12 +110,6 @@ items:
         - server/internal/assistant/schedule/schedule_lifecycle_test.go
         - server/internal/assistantwire/schedule_phase.go
         - docs/protocol/protocol.md
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/AssistantManagement.kt
-        - android/core/hub/src/main/kotlin/persona/core/hub/HttpAssistantManagement.kt
-        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/ProactiveModel.kt
-        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/ProactiveText.kt
-        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/ProactiveComponents.kt
-        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/TaskEditor.kt
         - apple/Shared/APIClient.swift
         - apple/Shared/AssistantNotifications.swift
         - apple/Persona/Views/Assistant/AssistantProfileView.swift
@@ -158,7 +119,6 @@ items:
         - apple/Persona/Features/Overview/OverviewSectionsView.swift
         - apple/Persona/Views/Inbox/InboxHistoryRows.swift
         - apple/Persona/Views/Inbox/InboxHistoryList.swift
-        - harmony/entry/src/main/ets/core/ScheduledRunOutcomes.ts
   - id: scheduled-task-tags
     title: Scheduled task tags and tag filtering
     priority: P2
@@ -178,12 +138,6 @@ items:
       ios:
         status: gap
         note: Native decoding, editing, badges and filters not implemented; no native build validation.
-      android:
-        status: gap
-        note: Native editing, badges and filters not implemented; no native build validation.
-      harmony:
-        status: experiment
-        note: Native tag editing, badges and local exact-match filtering. Missing labels are supported.
     exit_bar: Verify and ship server, Web and HarmonyOS. Implement and verify tag controls on iOS and Android.
     evidence:
       issues: [28758]
@@ -192,9 +146,6 @@ items:
         - server/internal/toolcli/schedule_tags.go
         - web/src/views/assistant/Routines.tsx
         - web/src/views/assistant/TaskEditor.tsx
-        - harmony/entry/src/main/ets/components/ScheduleTags.ets
-        - harmony/entry/src/main/ets/models/ManagementModel.ets
-        - harmony/tests/scheduled-task-tags.test.mjs
         - docs/protocol/protocol.md
   - id: progressive-context-inspector
     title: Progressive context inspector
@@ -216,12 +167,6 @@ items:
       ios:
         status: gap
         note: Progressive context inspection is not implemented.
-      android:
-        status: gap
-        note: Progressive context inspection is not implemented.
-      harmony:
-        status: experiment
-        note: Inspect loaded context from the usage meter, preview bounded text and jump to a visible chat row.
     exit_bar: Verify Web and HarmonyOS. Add runtime attribution and inspection on iOS and Android.
     evidence:
       issues: [28760, 31280]
@@ -229,10 +174,6 @@ items:
         - web/src/lib/context-inspector.ts
         - web/src/views/chat/ContextInspector.tsx
         - web/src/views/chat/SessionInsightsPopover.tsx
-        - harmony/entry/src/main/ets/core/ContextInspector.ts
-        - harmony/entry/src/main/ets/components/ContextInspectorSheet.ets
-        - harmony/entry/src/main/ets/components/Conversation.ets
-        - harmony/tests/context-inspector.test.mjs
   - id: persona-chat-total
     title: Server-owned View All Chats total
     priority: P2
@@ -252,24 +193,12 @@ items:
       ios:
         status: gap
         note: Trailing secondary-color count and optional decoder remain unimplemented; Xcode unavailable locally. Tracked by issue 26180.
-      android:
-        status: gap
-        note: Consume the same field when the drawer has View All Chats. Tracked by issue 26180.
-      harmony:
-        status: experiment
-        note: The drawer, menu and both All Chats headings use the manager total, including zero. Older hubs omit the count.
     exit_bar: Verify and ship Hub and Web; implement and verify native decoding and rendering.
     evidence:
       issues: [26180]
       paths:
         - server/internal/assistant/sidebar/sidebar.go
         - server/internal/assistantwire/sidebar.go
-        - harmony/entry/src/main/ets/models/ClientModel.ets
-        - harmony/entry/src/main/ets/pages/Index.ets
-        - harmony/entry/src/main/ets/components/AutoConversationsSheet.ets
-        - harmony/entry/src/main/ets/components/PhoneAllChats.ets
-        - harmony/tests/client-operations.test.mjs
-        - harmony/tests/assistant-recent-chats.test.mjs
         - web/src/views/shell/navigation/Sidebar.tsx
         - web/src/views/assistant/History.tsx
         - docs/protocol/protocol.md
@@ -292,12 +221,6 @@ items:
       ios:
         status: gap
         note: Existing decoder ignores the new field; secondary-label rendering is not implemented in this change. Tracked by issue 28999.
-      android:
-        status: gap
-        note: Existing decoder ignores the new field; secondary-label rendering is not implemented in this change. Tracked by issue 28999.
-      harmony:
-        status: experiment
-        note: Cards, reset timelines, the foldable inspector and the tightest quota summary show the optional label. Older responses keep the previous layout.
     exit_bar: Verify and ship the server and Web change; add native secondary-label rendering or record a product decision.
     evidence:
       issues: [28999, 30829]
@@ -306,15 +229,6 @@ items:
         - server/internal/node/usagewindows_codex.go
         - integrations/antigravity/src/usage.ts
         - web/src/views/UsagePopover.tsx
-        - harmony/entry/src/main/ets/core/SubscriptionQuota.ts
-        - harmony/entry/src/main/ets/components/FoldInspectorPanel.ets
-        - harmony/entry/src/main/ets/models/ResourcesModel.ets
-        - harmony/entry/src/main/ets/models/MachineSubscriptionUsage.ets
-        - harmony/entry/src/main/ets/components/MachineSubscriptionCards.ets
-        - harmony/entry/src/main/ets/core/ResourcesCore.ts
-        - harmony/entry/src/main/ets/components/ResourcesPage.ets
-        - harmony/tests/subscription-usage.test.mjs
-        - harmony/tests/overview-resources.test.mjs
         - docs/server/usage-windows.md
   - id: quiet-relay-deliver-now
     title: Deliver kept quiet conversation messages now
@@ -335,12 +249,6 @@ items:
       ios:
         status: experiment
         note: PersonaKit parses quiet and deferred relay labels; the iOS queue strip offers guarded single-flight Deliver now over relays/deliver with conversation-scoped admission/error feedback and en/zh-Hans/ja copy. Verified with PersonaKit tests, Xcode unit/UI tests, Apple guards, and light/dark/xxxLarge screenshots.
-      android:
-        status: gap
-        note: Add the queue-strip action using the shared relays/deliver endpoint; tracked by issue 28393.
-      harmony:
-        status: experiment
-        note: Owners can deliver quiet and deferred messages from the queue. The client reports admission and waits for the Hub to update the rows.
     exit_bar: Verify and ship the server and Web action, then add native queue-strip parity or record a product decision.
     evidence:
       issues: [28393, 30926, 31884]
@@ -349,9 +257,6 @@ items:
         - server/internal/assistant/keptwatch/deliver.go
         - web/src/views/shell/chat/QueuePanel.tsx
         - docs/assistant/quiet-relay-delivery.md
-        - harmony/entry/src/main/ets/components/ComposerTopStrip.ets
-        - harmony/entry/src/main/ets/models/RelayDelivery.ets
-        - harmony/tests/composer-queue-craft.test.mjs
         - apple/Packages/PersonaKit/Sources/PersonaKit/QueuedRelay.swift
         - apple/Packages/PersonaKit/Tests/PersonaKitTests/QueuedRelayTests.swift
         - apple/Shared/APIClient.swift
@@ -379,12 +284,6 @@ items:
       ios:
         status: experiment
         note: Agent Follow-Up exposes the switch and sparse write; localized catalog check passes. Xcode build, simulator screenshots and Watch visual verification remain on a macOS host.
-      android:
-        status: experiment
-        note: Assistant governance exposes the switch with en/zh-Hans/ja resources; translation check passes. JDK 21/Gradle compilation and visual verification remain.
-      harmony:
-        status: experiment
-        note: "Native default-off switch wired in PhoneAgentSettingsPage and Settings V2 registry alongside shared server settings (#26458, #34037); awaiting hub deployment."
     exit_bar: Deploy the server setting, verify App/Web/Android controls in light and dark, and either add the Harmony control or record its product decision.
     evidence:
       issues: [26458]
@@ -393,9 +292,6 @@ items:
         - server/internal/assistant/profile.go
         - web/src/views/settings-v2/AutomationPage.tsx
         - apple/Persona/Views/Assistant/AgentFollowUp.swift
-        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/settings/AssistantGovernanceSections.kt
-        - harmony/entry/src/main/ets/core/AutomationGovernanceGuards.ts
-        - harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets
   - id: task-dependencies-and-one-todo-home
     title: Task dependencies by title, and one home for every to-do
     priority: P1
@@ -416,12 +312,6 @@ items:
       ios:
         status: gap
         note: Blocked by <title> on list rows, Blocked by and Blocks sections with links on the task page, an Add Blocker sheet with a task picker, and to-do links opening in Tasks while Personal To-dos is off (#26928). Pending release.
-      android:
-        status: gap
-        note: Android shows to-dos through the legacy list; prerequisites by title and the routing rule come with the Tasks split.
-      harmony:
-        status: experiment
-        note: "CoreTasksView is the single default to-do home (#32403) and renders Blocked by and Blocks sections by prerequisite title and status with a task blocker picker via TasksKernel (#34120); verified in Host/HAP and HarmonyOS 7 emulator suites (#34223)."
     exit_bar: Every client shows a task's prerequisites by title with a link, lets the owner add one by picking a task, and opens every to-do where its list shows it.
     evidence:
       issues: [26743, 26774, 26775, 26928]
@@ -431,8 +321,6 @@ items:
         - web/src/views/tasks/TaskBlockers.tsx
         - apple/Persona/Features/TasksKernel/CoreTaskBlockers.swift
         - server/internal/assistant/todo_pieces.go
-        - harmony/entry/src/main/ets/core/TasksKernel.ts
-        - harmony/entry/src/main/ets/components/CoreTasksView.ets
   - id: automatic-memory-organization
     title: Automatic memory organization status, history, and undo
     priority: P2
@@ -453,12 +341,6 @@ items:
       ios:
         status: gap
         note: Apple Memory settings use the shared contract. Native visual acceptance and release are pending.
-      android:
-        status: gap
-        note: The Assistant profile's Memory settings show the shared status and history. Pending release.
-      harmony:
-        status: experiment
-        note: "Memory settings show automatic organization toggle, shared status, earlier runs, before/after diffs, source links, and undo; verified on HarmonyOS 7 Phone and Foldable emulators in light and dark modes (#26247, #34223, #34240), pending hub rollout."
     exit_bar: Ship the shared status and undo contract with compatible clients, and verify the Memory entry, source visibility, and safe undo on each supported client.
     evidence:
       issues: [26247]
@@ -467,9 +349,6 @@ items:
         - schema/wire/memory-dream.schema.json
         - web/src/views/settings/MemoryDreams.tsx
         - apple/Persona/Views/Settings/MemoryDreamHistory.swift
-        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/settings/MemoryDreamFeedback.kt
-        - harmony/entry/src/main/ets/components/MemoryDreamHistoryPanel.ets
-        - harmony/entry/src/ohosTest/ets/test/Wave56VisualAcceptance.test.ets
   - id: agent-communication-grants
     title: Owner-confirmed scoped Agent communication
     priority: P1
@@ -489,12 +368,6 @@ items:
       ios:
         status: experiment
         note: Standing Authorizations exposes the default-off Agent communication switch with owner approval polling on the selected manager. Settings, task details, and Agent session overview show exact active scope and owner-confirmed revocation; deployed transport acceptance remains pending.
-      android:
-        status: gap
-        note: Existing permission card can confirm a scope; dedicated switch and scoped grant panel are pending.
-      harmony:
-        status: experiment
-        note: Settings exposes the default-off switch and owner approval. Task details and Agent session information show grants for that task or exact machine and session, with confirmed revocation on the selected manager. Device and deployed acceptance remain pending.
     exit_bar: Owner accepts the scoped workflow after deployment and mobile settings and revocation surfaces match the server contract.
     evidence:
       issues: [22464, 29288, 31885]
@@ -511,17 +384,6 @@ items:
         - apple/Persona/Views/Chat/SessionOverviewSheet.swift
         - apple/PersonaTests/AgentCommunicationTests.swift
         - apple/PersonaUITests/AgentCommunicationUITests.swift
-        - harmony/entry/src/main/ets/core/AgentCommunication.ts
-        - harmony/entry/src/main/ets/components/AgentCommunicationScopesCard.ets
-        - harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets
-        - harmony/entry/src/main/ets/components/SettingsV2Subpages.ets
-        - harmony/entry/src/main/ets/components/CoreTasksView.ets
-        - harmony/entry/src/main/ets/components/PhoneTodoDetailForm.ets
-        - harmony/entry/src/main/ets/components/AgentListPage.ets
-        - harmony/entry/src/main/ets/components/SessionTools.ets
-        - harmony/entry/src/main/ets/components/PhoneSessionHeading.ets
-        - harmony/tests/wave43b-autonomy-comms-held.test.mjs
-        - harmony/tests/wave44b-comms-discovery-1pw.test.mjs
   - id: assistant-view-v15
     title: UI v15 visual answers contract
     priority: P2
@@ -545,12 +407,6 @@ items:
       ios:
         status: shipped
         note: Renders reactive visibility, annotated graph steps, and sortable styled tables. Advertises UI v15 and displays read-only question evidence, with plain-text fallback on Watch.
-      android:
-        status: shipped
-        note: Compose renders conditional visibility, graph annotations and steps, sortable styled tables, and read-only question evidence. Android advertises UI v15.
-      harmony:
-        status: shipped
-        note: Advertises UI v15 and renders bound visibility, styled sortable tables, native graphs, and read-only question context.
     exit_bar: Each renderer supports the optional fields and verifies the fallback with older hubs before advertising UI v15.
     evidence:
       issues: [24593]
@@ -583,15 +439,6 @@ items:
         note: >-
           iPhone and iPad pages and cards advertise v17 and draw mixed series, independent axes and units,
           reference lines and bands, and gaps with accessible touch readouts. Legacy charts keep their renderer.
-      android:
-        status: shipped
-        note: >-
-          Advertises UI v17 and renders reference lines and bands, mixed bar/line/area series, independent left and
-          right axes and units, and missing-point gaps with dash readouts and touch inspection. Legacy single-axis
-          charts keep JChart unchanged.
-      harmony:
-        status: shipped
-        note: "Native Canvas renderer draws mixed bar/line/area series, dual axes, reference lines/bands, missing-point gaps, and touch readouts while advertising UI v17 with older-hub fallback (#34072); verified on HarmonyOS 7 Phone and Foldable emulators in light and dark modes (#34223, #34240)."
     exit_bar: Each renderer draws the optional chart fields and verifies the fallback with older hubs before advertising UI v17.
     evidence:
       issues: [30085]
@@ -600,8 +447,6 @@ items:
         - sdk/go/wire/viewcheck17.go
         - server/internal/extension/ui_v17.go
         - docs/protocol/rolling-upgrade-compatibility.md
-        - harmony/entry/src/main/ets/core/AssistantChartV17.ts
-        - harmony/entry/src/main/ets/components/AssistantChartV17View.ets
   - id: labeled-task-deliverables
     title: Multiple labeled links on task conclusion and decision cards
     priority: P1
@@ -621,12 +466,6 @@ items:
       ios:
         status: gap
         note: Draft handwritten models and shared link rows; code and unit tests only, not run on macOS; runtime evidence is an accepted delivery gap.
-      android:
-        status: gap
-        note: Draft models and shared link actions cover task asks, stored briefings, decision queues and escalated cards; focused contract, projection, Compose action and chat compilation tests pass on the merged tree, with no device or deployed acceptance.
-      harmony:
-        status: experiment
-        note: "CardLinks and CardLinksView render multiple labeled deliverable links across CoreTasksView, AssistantCards, InteractionDecisionForm, DelegateNotes, TodoDecisionsSection, and VerifyDrawerSheet (#24259); verified on HarmonyOS 7 Phone and Foldable emulators in light and dark modes (#34223, #34240), pending deployed hub acceptance."
     exit_bar: Task-review and escalated cards retain every labeled destination, pass compatibility and remove-implementation regression checks, and receive native plus deployed visual acceptance.
     evidence:
       issues: [22595, 24259]
@@ -635,8 +474,6 @@ items:
         - server/internal/assistant/card_links.go
         - web/src/views/assistant/EvidenceLink.tsx
         - apple/Persona/Views/Interactions/DelegateViews.swift
-        - harmony/entry/src/main/ets/core/CardLinks.ts
-        - harmony/entry/src/main/ets/components/CardLinksView.ets
   - id: settings-v2
     title: Settings v2 general availability
     priority: P2
@@ -659,12 +496,6 @@ items:
       ios:
         status: shipped
         note: Opens SettingsV2Home and its native destinations directly, including Repositories and Skills. The Labs layout switch has been removed. visionOS retains its platform-specific Settings home.
-      android:
-        status: shipped
-        note: The native home opens directly with Preferences, Intelligence, Capabilities, and System, with cross-category search and Repositories and Skills entries.
-      harmony:
-        status: shipped
-        note: Opens SettingsV2View directly, including when unpaired or in demo mode. The Labs layout switch has been removed, and Repositories and Skills have native pages.
     exit_bar: All five surfaces ship Settings v2, with direct client entry, the retired Labs switch, and the mixed-version Manager contract intact.
     evidence:
       issues: [27231, 24134, 24260, 24941, 25438]
@@ -686,18 +517,6 @@ items:
         - apple/Persona/Views/Settings/SettingsView.swift
         - apple/Persona/Views/Settings/SkillsModel.swift
         - apple/Persona/Views/Settings/SkillsSettingsView.swift
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsHomePage.kt
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsHomeGroups.kt
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsNavigation.kt
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/SettingsSearch.kt
-        - android/feature/settings/src/test/kotlin/persona/feature/settings/SettingsHomeGroupsTest.kt
-        - harmony/entry/src/main/ets/pages/Index.ets
-        - harmony/entry/src/main/ets/components/SettingsPage.ets
-        - harmony/entry/src/main/ets/core/SettingsV2Registry.ts
-        - harmony/entry/src/main/ets/components/SettingsV2View.ets
-        - harmony/entry/src/main/ets/components/SettingsV2Subpages.ets
-        - harmony/entry/src/main/ets/components/LabsSettingsPage.ets
-        - harmony/entry/src/main/ets/components/PhoneAgentSettingsPage.ets
 
   - id: tasks-kernel
     title: Core Tasks, personal to-dos, and task workspace split
@@ -736,27 +555,6 @@ items:
           item links route single-home to Core Tasks while explicit calendar links can still offer setup (#24893). Older
           hubs lacking `tasks_contracts_v1` show read-only upgrade guidance, and unknown capabilities strictly forbid blind
           writes. The native Task Workspace direction board and reorganization use the module contracts (#27130).
-      android:
-        status: shipped
-        note: >-
-          Defaults directly to Core Tasks via per-manager `tasks_contracts_v1` / `tasks_write_routes_v1` / `tasks_search_v1`
-          discovery with no `tasks_kernel` Labs switch or legacy `TodosScreen` fallback (#27128).
-          When `module.personal-todos` is active on the target manager, the sidebar and task surface expose both Core Tasks
-          and Personal To-dos (list with server due buckets, Day/Week/Month calendar, Someday/Restore, checklist, delegation
-          to Core Tasks, and AI handoff); when `module.personal-todos` is off, Personal To-dos is hidden and all to-dos route
-          single-home to Core Tasks. Unsupported older hubs show a read-only upgrade notice and unknown capabilities forbid
-          blind writes. Core Tasks details render timeline, actions, and blocker/dependent relationships by task title.
-      harmony:
-        status: shipped
-        note: >-
-          Core Tasks uses the selected Manager's `tasks_contracts_v1` for reads and `tasks_write_routes_v1` for writes.
-          The Labs switch is retired (#32390). Tasks has every to-do until the Manager announces `module.personal-todos`.
-          The Personal To-dos tab uses manager-scoped `/api/v1/modules/personal-todos`
-          for items, due groups, Someday, restore, calendar and delegation to a Core Task. The client also supports the
-          handoff offers and receipts contract (#27129). Older Managers without the read contract retain standard `/todos` (#25612).
-          Core Tasks includes `CoreTaskIdle` and localized idle reasons, "Waiting on you for" and "Decisions made",
-          Agent handoff, read-only criterion expiry and observations, progress `entry_count`, and `directDetailOnly` routing.
-          Task dependencies show linked task titles and follow the single-home routing rule (#26775).
     exit_bar: Server and Web pass the GA fixtures for fresh installs, unseeded upgrades and mixed Manager versions. Legacy API clients remain supported through Phase 5.
     evidence:
       issues: [19908, 23118, 23382, 24893, 25201, 26775, 27128, 27129, 27130, 27236, 31885, 32390]
@@ -780,22 +578,6 @@ items:
         - apple/Persona/Features/TasksKernel/PersonalTodosView.swift
         - apple/Persona/Features/TasksKernel/TodosSplit.swift
         - apple/Persona/Features/NavigationSchedules/SidebarNavigationController.swift
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/CoreTasksApi.kt
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/PersonalTodosApi.kt
-        - android/core/domain/src/main/kotlin/persona/core/domain/tasks/CoreTasksStore.kt
-        - android/core/domain/src/main/kotlin/persona/core/domain/tasks/PersonalTodosStore.kt
-        - android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/TasksKernelRouting.kt
-        - android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/TasksKernelHost.kt
-        - android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTasksScreen.kt
-        - android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/CoreTaskDetailScreen.kt
-        - android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/PersonalTodosScreen.kt
-        - android/feature/agents/src/main/kotlin/persona/feature/agents/taskskernel/PersonalTodoDetailScreen.kt
-        - harmony/entry/src/main/ets/core/TasksKernel.ts
-        - harmony/entry/src/main/ets/core/PersonalTodos.ts
-        - harmony/entry/src/main/ets/core/TodoScopeFilter.ts
-        - harmony/entry/src/main/ets/models/TodoWorkspace.ets
-        - harmony/entry/src/main/ets/components/CoreTasksView.ets
-        - harmony/entry/src/main/ets/components/TodoWorkspacePage.ets
         - docs/assistant/todos.md
 
   - id: todos-v2
@@ -825,12 +607,6 @@ items:
       ios:
         status: n/a
         note: "Intentionally skipped on iOS Release builds (`TodosV1.released = false`): iOS skips graduating the transitional single-bucket `todos_v2` projection and moves directly to the split `tasks-kernel` architecture (Core Tasks `/tasks` + Personal To-dos `/todos`, tracked under `tasks-kernel` / #19908)."
-      android:
-        status: shipped
-        note: Consumes server-authoritative `todo_view` via `TodoViewProjection` when advertised, with legacy fallback for older hubs. Labs and Notifications expose all six task attention preferences without a workflow switch.
-      harmony:
-        status: shipped
-        note: "`TodoViewWire.ets`, `TodoHubView.ets` and `TodoWorkspacePage.ets` consume authoritative `todo_view` projections with old-hub fallback. Labs exposes all six task attention preferences independently of the legacy grouping preference."
     exit_bar: Server, Web, Android, and Harmony consume authoritative `todo_view` projections matching shared `spec/fixtures/todo-view/` fixtures; iOS intentionally bypasses `todos_v2` Release graduation and converges directly via `tasks-kernel` (#19908).
     evidence:
       issues: [14538, 18023, 19908, 27236]
@@ -841,12 +617,6 @@ items:
         - web/src/lib/todo-view-wire.ts
         - apple/Persona/Features/Todos/Data/TodoFeatures.swift
         - docs/apple/ios.md
-        - android/core/domain/src/main/kotlin/persona/core/domain/tasks/TodoViewProjection.kt
-        - harmony/entry/src/main/ets/core/LabsSettings.ts
-        - harmony/entry/src/main/ets/components/LabsSettingsPage.ets
-        - harmony/entry/src/main/ets/models/TodoHubView.ets
-        - harmony/entry/src/main/ets/models/TodoViewWire.ets
-        - harmony/entry/src/main/ets/components/TodoWorkspacePage.ets
 
   - id: integrations-v2
     title: Per-assistant isolated integration config and revision-checked writes
@@ -881,12 +651,6 @@ items:
       ios:
         status: shipped
         note: "`PersonaIntegrations` (`IntegrationsClient`, `IntegrationsStore`) and `Features/Integrations/` ship the unified GA Settings › Integrations entry without a Labs switch, consuming per-assistant `integrations_projection_v1` with server counts, capability-composed details, `expected_revision` channel routing and full extension configuration editors with 409 `settings_moved` draft preservation and merge recovery, and seamless legacy domain fallback."
-      android:
-        status: gap
-        note: Settings has a unified Integrations entry. Extension and channel configuration still lack full `expected_revision` locking and projection parity.
-      harmony:
-        status: shipped
-        note: "`IntegrationsV2.ts` and `IntegrationsV2Page.ets` use the selected assistant’s capabilities catalog or the `integrations_projection_v1` fallback. `ManagementModel.ets` uses `expected_revision` with draft-preserving conflict recovery."
     exit_bar: Native clients scope integration reads and writes to the assistant, preserve drafts on `expected_revision` conflicts, and consume the Server projection contract.
     evidence:
       issues: [14802, 22476, 18024, 28451]
@@ -905,12 +669,6 @@ items:
         - apple/Persona/Features/Integrations/IntegrationDetailView.swift
         - apple/Persona/Features/Integrations/IntegrationEditorSheet.swift
         - apple/Persona/Views/Settings/ChannelsModel.swift
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/LabsState.kt
-        - harmony/entry/src/main/ets/core/IntegrationsV2.ts
-        - harmony/entry/src/main/ets/components/IntegrationsV2Page.ets
-        - harmony/entry/src/main/ets/models/ManagementModel.ets
-        - harmony/entry/src/main/ets/components/LabsSettingsPage.ets
-        - harmony/entry/src/main/ets/components/SettingsPage.ets
 
   - id: counts-view
     title: Authoritative server `counts_view` consumption across primary navigation
@@ -931,12 +689,6 @@ items:
       ios:
         status: shipped
         note: "iPhone and iPad read `agents_needs_you` and `persona_cards` for primary navigation, and `todos_needs_you` for the drawer and sidebar. The Inbox keeps its existing source. The app icon and assistant switcher withhold totals that require a missing Inbox field. Agent list headings, widgets, watch, and Siri are outside this rollout."
-      android:
-        status: shipped
-        note: "`CountsViewRepository` and `ShellCounts` consume server `counts_view` snapshots across primary navigation surfaces with old-hub fallback."
-      harmony:
-        status: shipped
-        note: "`CountsView.ts` and `ClientModel.ets` advertise `counts_view` and consume per-manager `counts` snapshots across primary navigation and summary counters with legacy fallback. The home Needs you dock and the widgets draw the same `agents_needs_you` and `persona_cards` numbers (issue 31053)."
     exit_bar: Primary navigation reads authoritative snapshots for the available count IDs. The iOS fallback requires an old-hub hello, and composite counts require every input.
     evidence:
       issues: [15397, 18022]
@@ -946,10 +698,6 @@ items:
         - apple/Packages/PersonaWire/Sources/PersonaWire/CountsViewStore.swift
         - apple/Persona/App/NavigationCounts.swift
         - apple/PersonaTests/NavigationCountsTests.swift
-        - android/core/data/src/main/kotlin/persona/core/data/CountsViewRepository.kt
-        - android/app/src/main/java/persona/android/ui/ShellCounts.kt
-        - harmony/entry/src/main/ets/core/CountsView.ts
-        - harmony/entry/src/main/ets/models/ClientModel.ets
         - docs/protocol/counts.md
 
   - id: question-reads-sync
@@ -971,12 +719,6 @@ items:
       ios:
         status: shipped
         note: Chat loads Hub marks on a foreground opening and reports completed answers through the paired Hub client when sufficiently visible or selected in question navigation. Session `/seen` remains independent, and HTTP 404 or 405 keeps receipts local.
-      android:
-        status: shipped
-        note: "Chat loads Hub marks on foreground opening via `GET`/`POST /api/v1/sessions/{mid}/{sid}/question-reads` through `HttpChatActions` (with multi-hub suffix stripping), marks completed answers read at >= 50% visibility (or >= 50% of viewport for tall answers) while active or on jump-to-answer, deduplicates locally, batches <= 200 with retry, isolates sessions, and degrades to local-only on HTTP 404 or 405."
-      harmony:
-        status: shipped
-        note: "`QuestionReads.ts`, `ClientModel.ets`, and `Conversation.ets` read and advance per-question read state through the server `question-reads` API alongside session `/seen`."
     exit_bar: Viewing a question on iOS, Android, or Harmony updates `question-reads` on the hub and clears the matching unread marker on Web (and the reverse) across reconnects.
     evidence:
       issues: [18592, 23394, 31597]
@@ -990,17 +732,6 @@ items:
         - apple/Persona/Views/Chat/ChatView.swift
         - apple/PersonaTests/ChatQuestionReadsTests.swift
         - apple/PersonaTests/ChatQuestionReadLayoutTests.swift
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/ChatActions.kt
-        - android/core/hub/src/main/kotlin/persona/core/hub/HttpChatActions.kt
-        - android/app/src/main/java/persona/android/di/GroupTranslation.kt
-        - android/app/src/main/java/persona/android/di/MergedServices.kt
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/QuestionReads.kt
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/ChatQuestionReads.kt
-        - android/feature/chat/src/test/kotlin/persona/feature/chat/QuestionReadsTest.kt
-        - android/feature/chat/src/test/kotlin/persona/feature/chat/ChatScreenQuestionReadsUiTest.kt
-        - harmony/entry/src/main/ets/core/QuestionReads.ts
-        - harmony/entry/src/main/ets/models/ClientModel.ets
-        - harmony/entry/src/main/ets/components/Conversation.ets
 
   - id: archived-agent-deeplink-search
     title: Cold-start deep links, archive origin metadata, and `include_archived=1` search
@@ -1022,12 +753,6 @@ items:
       ios:
         status: shipped
         note: Resolves cold-start archive links, including short IDs, with archive-aware exact lookup and an older-hub `/info` fallback. Unified Agents search includes archived matches, and the archive list, transcript, and Session Overview show localized archive provenance.
-      android:
-        status: shipped
-        note: Resolves cold-start archived Agent deep links (including short IDs) via `include_archived=1` with an older-hub `/info` fallback, queries unified Agents search with `include_archived=1` across single- and multi-hub setups, and displays localized archive origin metadata with transcript Restore in `AgentArchivesScreen`, `ChatScreen`, and `SessionOverviewSheet`.
-      harmony:
-        status: shipped
-        note: "`AssistantSearch.ts`, `ClientModel.ets`, `AgentWorkspace.ets`, and `Conversation.ets` resolve cold-start archived deep links via `include_archived=1` (with `/info` fallback), render archive origin metadata, and include archived matches in unified search."
     exit_bar: Cold-start deep links to archived Agents open directly with origin metadata, and unified search returns archived matches via `include_archived=1` on iOS, Android, and Harmony.
     evidence:
       issues: [19902, 31537]
@@ -1041,16 +766,6 @@ items:
         - apple/Persona/App/HubPageRouting.swift
         - apple/Persona/Views/Assistant/AssistantFullSearch.swift
         - apple/Persona/Views/Chats/ArchivedAgentsView.swift
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/ArchiveSource.kt
-        - android/core/hub/src/main/kotlin/persona/core/hub/HttpChatActions.kt
-        - android/core/hub/src/main/kotlin/persona/core/hub/HubChatTransport.kt
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/ChildSessionCards.kt
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/SessionOverviewSheet.kt
-        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/AssistantFullSearch.kt
-        - android/feature/agents/src/main/kotlin/persona/feature/agents/AgentArchivesScreen.kt
-        - harmony/entry/src/main/ets/core/AssistantSearch.ts
-        - harmony/entry/src/main/ets/models/AgentWorkspace.ets
-        - harmony/entry/src/main/ets/models/ClientModel.ets
 
   - id: remote-file-conflict-edit-zip
     title: Conflict-safe remote text editing and multi-item/directory ZIP download
@@ -1071,12 +786,6 @@ items:
       ios:
         status: shipped
         note: "`DevModels.swift`, `FolderEdits.swift`, and `FolderTransfers.swift` implement `/files/write` conflict-safe editing and `/files/zip` downloads."
-      android:
-        status: shipped
-        note: "`HubSessionFiles.kt`, `FileTextEditor.kt`, `FileCopyAndZip.kt`, `FileDownload.kt`, and `FilesScreen.kt` implement revision/SHA-256-checked `/files/write` with 409 conflict recovery plus cancellable `/files/copy`, `/files/zip`, `/files/operations/{oid}`, and multi-item/directory ZIP downloads."
-      harmony:
-        status: shipped
-        note: "`RemoteFileEdit.ts`, `FileEditSheet.ets`, `SessionWorkspace.ets`, and `SessionTools.ets` enforce `expected_mtime`/`expected_sha256`-checked `/files/write` with conflict recovery and cancellable `/files/zip` multi-item/directory archive downloads."
     exit_bar: Android and Harmony support `expected_mtime`/`expected_sha256`-verified remote text editing with conflict recovery and `/files/zip` directory/multi-item downloads.
     evidence:
       issues: [5947, 31467, 31509]
@@ -1088,17 +797,6 @@ items:
         - apple/Shared/DevModels.swift
         - apple/Persona/Views/Session/FolderEdits.swift
         - apple/Persona/Views/Session/FolderTransfers.swift
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/SessionFiles.kt
-        - android/core/hub/src/main/kotlin/persona/core/hub/HubSessionFiles.kt
-        - android/feature/files/src/main/kotlin/persona/feature/files/FileTextEditor.kt
-        - android/feature/files/src/main/kotlin/persona/feature/files/FileCopyAndZip.kt
-        - android/feature/files/src/main/kotlin/persona/feature/files/FileDownload.kt
-        - android/feature/files/src/main/kotlin/persona/feature/files/FileEdits.kt
-        - android/feature/files/src/main/kotlin/persona/feature/files/FilesScreen.kt
-        - harmony/entry/src/main/ets/core/RemoteFileEdit.ts
-        - harmony/entry/src/main/ets/components/FileEditSheet.ets
-        - harmony/entry/src/main/ets/models/SessionWorkspace.ets
-        - harmony/entry/src/main/ets/components/SessionTools.ets
 
   - id: agent-engine-switch
     title: Running terminal Agent switch between Claude Code and Codex
@@ -1119,12 +817,6 @@ items:
       ios:
         status: shipped
         note: "`PersonaAgentSwitch`, `AgentSwitchCoordinator.swift`, `AgentSwitchViews.swift`, `AppModel+AgentSwitch.swift`, `EngineSwitchTimeline.swift`, and `EngineSwitchDividerView.swift` implement Claude Code ↔ Codex switching, outbox `apply_switch: true` handoff, `engine_history` multi-leg stitching with handoff dividers, and parked-leg redirection."
-      android:
-        status: shipped
-        note: Persists `apply_switch` in the outbox (`HttpMessageTransport.kt`) and stitches prior legs in `EarlierEngineHistory.kt`.
-      harmony:
-        status: shipped
-        note: "`EngineSwitch.ts`, `HubRepository.ets`, and `Conversation.ets` implement Claude Code ↔ Codex handoff (`apply_switch: true`), `Session.engine_history` transcript stitching, and earlier-leg redirection."
     exit_bar: iOS and Harmony can trigger Claude Code ↔ Codex switches with `apply_switch` and render/redirect `Session.engine_history` legs matching Web and Android.
     evidence:
       issues: [5302, 23393]
@@ -1137,11 +829,6 @@ items:
         - apple/Persona/App/AppModel+AgentSwitch.swift
         - apple/Persona/Views/Chat/EngineSwitchTimeline.swift
         - apple/Persona/Views/Chat/EngineSwitchDividerView.swift
-        - android/core/hub/src/main/kotlin/persona/core/hub/HttpMessageTransport.kt
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/EarlierEngineHistory.kt
-        - harmony/entry/src/main/ets/core/EngineSwitch.ts
-        - harmony/entry/src/main/ets/models/HubRepository.ets
-        - harmony/entry/src/main/ets/components/Conversation.ets
         - docs/integrations/claude-integration.md
 
   - id: scheduled-cron-editor
@@ -1163,12 +850,6 @@ items:
       ios:
         status: shipped
         note: "`PersonaNavigationSchedules`, `CronScheduleEditorModel.swift`, `CronScheduleEditorView.swift`, `AssistantRoutinesModel.swift`, and `AssistantProactiveViews.swift` provide visual Cron presets (daily, weekdays, weekly, monthly, clock steps), custom 5-field Cron editing with localized validation, debounced `/api/v1/assistant/tasks/cron` previews, `task_cron` hub feature gating, elapsed interval compatibility, and lossless complex-expression preservation."
-      android:
-        status: shipped
-        note: "`CronSchedule.kt` and `CronScheduleSection.kt` ship visual and custom Cron editing with validation and complex-expression preservation."
-      harmony:
-        status: shipped
-        note: "`CronSchedule.ts`, `CronScheduleEditor.ets`, `ScheduleTemplates.ts`, and `SettingsPage.ets` provide visual presets, custom 5-field Cron editing with server `/tasks/cron` validation, and lossless preservation of complex Cron expressions."
     exit_bar: iOS and Harmony provide visual and custom Cron editors with client-side validation and lossless round-trip preservation of arbitrary server-valid Cron expressions.
     evidence:
       issues: [18026, 23392]
@@ -1184,11 +865,6 @@ items:
         - apple/Persona/Views/Settings/AssistantRoutinesModel.swift
         - apple/Persona/Views/Settings/AssistantProactiveViews.swift
         - apple/PersonaTests/CronScheduleEditorTests.swift
-        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/CronSchedule.kt
-        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/proactive/CronScheduleSection.kt
-        - harmony/entry/src/main/ets/core/CronSchedule.ts
-        - harmony/entry/src/main/ets/components/CronScheduleEditor.ets
-        - harmony/entry/src/main/ets/core/ScheduleTemplates.ts
 
   - id: sidebar-navigation-sync
     title: Cross-device bidirectional `/api/v1/navigation` sidebar arrangement sync
@@ -1209,12 +885,6 @@ items:
       ios:
         status: shipped
         note: "`PersonaNavigationSchedules`, `SidebarNavigationController.swift`, `SidebarPagesSettingsView.swift`, `AssistantSidebar.swift`, `HubPageVisibility.swift`, and `LiveConnection.swift` implement bidirectional `GET`/`PUT /api/v1/navigation` sync, drag-to-reorder and shown/hidden/default visibility editing, live `navigation` WebSocket updates, and old-hub 404/405 fallback while keeping Settings fixed and Assistant/Agents primary."
-      android:
-        status: shipped
-        note: "`SidebarNavigationRepository.kt` and `SidebarPagesSettingsPage.kt` implement bidirectional `/api/v1/navigation` sync and live updates."
-      harmony:
-        status: shipped
-        note: "`SidebarNavigation.ts`, `NavigationOrderSheet.ets`, and `ClientModel.ets` implement bidirectional `GET`/`PUT /api/v1/navigation` sync with live WebSocket updates while keeping Settings fixed and preserving unknown fields."
     exit_bar: iOS and Harmony support full bidirectional `GET`/`PUT /api/v1/navigation` sync with live WebSocket updates, matching Web and Android canonical page keys.
     evidence:
       issues: [18026, 23392]
@@ -1229,11 +899,6 @@ items:
         - apple/Persona/Features/NavigationSchedules/SidebarNavigationController.swift
         - apple/Persona/Features/NavigationSchedules/SidebarPagesSettingsView.swift
         - apple/PersonaTests/SidebarNavigationSyncTests.swift
-        - android/core/data/src/main/kotlin/persona/core/data/SidebarNavigationRepository.kt
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/SidebarPagesSettingsPage.kt
-        - harmony/entry/src/main/ets/core/SidebarNavigation.ts
-        - harmony/entry/src/main/ets/components/NavigationOrderSheet.ets
-        - harmony/entry/src/main/ets/models/ClientModel.ets
 
   - id: inbox-folders
     title: Inbox folder browsing, filtering, moving, and manual-classification precedence
@@ -1254,12 +919,6 @@ items:
       ios:
         status: shipped
         note: "`PersonaWire` (`InboxFolders.swift`, `InboxFoldersWire.swift`), `InboxModels.swift`, `InboxFoldersModel.swift`, `InboxFoldersViews.swift`, `InboxProjection.swift`, and `InboxView.swift` ship `/api/v1/inbox/folders` and `/api/v1/inbox/{id}/folder` APIs, folder breadcrumb/child/Unfiled browsing, row folder badges, Move-to-Folder picker (path, manual Unfiled, Let AI decide), Folder Settings, and 404/405 old-hub degradation."
-      android:
-        status: gap
-        note: "`InboxEntries.kt` lacks Inbox folder browsing, filtering, and move-to-folder controls."
-      harmony:
-        status: shipped
-        note: "`InboxFolders.ts`, `InboxWorkspace.ets`, and `InboxWorkspacePage.ets` support `/api/v1/inbox/folders` tree browsing, folder filtering, Move-to-Folder / Unfile / AI re-classify actions honoring `folder_by` manual precedence, and Folder Settings."
     exit_bar: iOS, Android, and Harmony support listing Inbox folders, filtering by folder, moving items between folders, and reflecting manual-classification precedence.
     evidence:
       issues: [18027, 23577]
@@ -1274,10 +933,6 @@ items:
         - apple/Persona/Views/Inbox/InboxFoldersViews.swift
         - apple/Persona/Views/Inbox/InboxView.swift
         - apple/PersonaTests/InboxFoldersModelTests.swift
-        - android/feature/inbox/src/main/kotlin/persona/feature/inbox/InboxEntries.kt
-        - harmony/entry/src/main/ets/core/InboxFolders.ts
-        - harmony/entry/src/main/ets/models/InboxWorkspace.ets
-        - harmony/entry/src/main/ets/components/InboxWorkspacePage.ets
         - docs/assistant/inbox.md
 
   - id: rust-core-continuity
@@ -1299,12 +954,6 @@ items:
       ios:
         status: gap
         note: "`ProductionContinuityShadow.swift` links `PersonaCore` in `#if DEBUG && os(iOS)` shadow mode only; Release builds remain on Swift continuity code."
-      android:
-        status: gap
-        note: "`RustContinuityAdapter.kt` exists and runs in DEBUG/tests, but Release `ContinuityAdapters.kt` hardcodes `KotlinContinuityAdapter`."
-      harmony:
-        status: shipped
-        note: "`CoreContinuityDriver.ts`, `NativeCore.ets`, `PersonaCore.ts`, and `TranscriptModel.ets` drive production chat continuity, gap-fill recovery, `ListOp` item deltas, and snapshot continuity through `native/app-core` (`libpersona_core_ohos.so`), alongside `CoreProjections.ts` and `AgentListAdapter.ts`."
     exit_bar: iOS, Android, and Harmony Release builds drive production chat continuity and recovery through `native/app-core` with zero shadow parity regressions.
     evidence:
       issues: [6793]
@@ -1312,14 +961,6 @@ items:
         - native/app-core/Cargo.toml
         - apple/Persona/App/ProductionContinuityShadow.swift
         - apple/Packages/PersonaCore/Sources/PersonaCore/CoreContinuityShadow.swift
-        - android/core/data/src/release/kotlin/persona/core/data/ContinuityAdapters.kt
-        - android/core/data/src/main/kotlin/persona/core/data/RustContinuityAdapter.kt
-        - harmony/entry/src/main/ets/core/CoreContinuityDriver.ts
-        - harmony/entry/src/main/ets/core/CoreProjections.ts
-        - harmony/entry/src/main/ets/core/PersonaCore.ts
-        - harmony/entry/src/main/ets/core/AgentListAdapter.ts
-        - harmony/entry/src/main/ets/platform/NativeCore.ets
-        - harmony/entry/src/main/ets/models/TranscriptModel.ets
         - docs/plans/plan-rust-core.md
 
   - id: extension-client-platforms
@@ -1341,12 +982,6 @@ items:
       ios:
         status: shipped
         note: "`ExtensionClientSupport.swift`, `ExtensionMarketModel.swift`, `ExtensionMarketViews.swift`, `ExtensionsModel.swift`, and `ExtensionsViews.swift` decode declared `clients` in canonical `ExtensionPlatform` order, render localized platform badges in marketplace and installed rows/details/previews, and display the unsupported-device notice while preserving all install and management actions."
-      android:
-        status: shipped
-        note: "`ExtensionClientSupport.kt`, `ExtensionMarketScreen.kt`, `ExtensionsScreen.kt`, `ExtensionUiState.kt`, `ExtensionUiScreen.kt`, and `HttpExtensionManagement.kt` decode declared `clients` in canonical `ExtensionPlatform.ALL` order, render localized platform badges and unsupported-device notices across marketplace/preview/installed views, and display the hub's `404 unsupported_client` notice on direct extension pages while preserving all install and management actions."
-      harmony:
-        status: n/a
-        note: The extension platform contract does not declare Harmony as a separate renderer.
     desktop_note: The desktop shell uses the Web platform. The contract accepts mac for native Mac renderer requests.
     exit_bar: Native clients display platform support while preserving their existing install and management actions.
     evidence:
@@ -1362,16 +997,6 @@ items:
         - apple/Persona/Views/Settings/ExtensionsModel.swift
         - apple/Persona/Views/Settings/ExtensionsViews.swift
         - apple/PersonaTests/ExtensionClientSupportTests.swift
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/ExtensionMarkets.kt
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/HubExtension.kt
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/ExtensionUi.kt
-        - android/core/hub/src/main/kotlin/persona/core/hub/HttpExtensionManagement.kt
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionClientSupport.kt
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionMarketScreen.kt
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionsScreen.kt
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionUiState.kt
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionUiScreen.kt
-        - android/feature/settings/src/test/kotlin/persona/feature/settings/ExtensionClientSupportTest.kt
         - docs/extensions/extensions.md
 
   - id: extension-compose-handoff
@@ -1393,12 +1018,6 @@ items:
       ios:
         status: shipped
         note: Validates `persona://compose` action links and opens the owning assistant's main composer or new-conversation composer with an unsent draft.
-      android:
-        status: shipped
-        note: "`ExtensionCompose.kt` routes `persona://compose` links into the owning assistant's composer draft without auto-sending."
-      harmony:
-        status: shipped
-        note: "`ExtensionLinks.ts`, `ExtensionUI.ets`, and `Index.ets` validate `persona://compose?prompt=...&text=...` URLs and populate the owning assistant's editable composer draft without auto-sending."
     exit_bar: Each client validates `persona://compose` action URLs and prefills the owning assistant's editable composer draft without sending.
     evidence:
       issues: [16714]
@@ -1409,10 +1028,6 @@ items:
         - apple/Packages/PersonaWire/Sources/PersonaWire/ExtensionComposeLink.swift
         - apple/Persona/App/ExtensionSystemPresentation.swift
         - apple/PersonaTests/ExtensionComposeHandoffTests.swift
-        - android/app/src/main/java/persona/android/ui/ExtensionCompose.kt
-        - harmony/entry/src/main/ets/core/ExtensionLinks.ts
-        - harmony/entry/src/main/ets/models/ExtensionUI.ets
-        - harmony/entry/src/main/ets/pages/Index.ets
         - docs/extensions/extensions.md
 
   - id: new-agent-pin-default-model
@@ -1434,12 +1049,6 @@ items:
       ios:
         status: shipped
         note: "`LauncherModelPicker.swift` keeps concrete `isDefault` models selectable with a Current Default badge alongside follow-default (`picked == \"\"`) and preserves their concrete ID in `LauncherModelChoice.sent`."
-      android:
-        status: gap
-        note: "`NewAgentViewModel.kt` strips `entry.isDefault` selections back to empty string instead of pinning the concrete model ID."
-      harmony:
-        status: shipped
-        note: "`AgentLaunchChoices.ets` and `AgentStartPicker.ets` keep concrete default model IDs selectable alongside follow-default so pinned New Agent starts send the explicit `model` ID and do not drift."
     exit_bar: iOS, Android, and Harmony distinguish follow-default from explicitly pinning the current default model ID and send the concrete `model` ID on `session.start`.
     evidence:
       issues: [18912]
@@ -1447,8 +1056,6 @@ items:
         - web/src/lib/launcher-models.ts
         - web/src/views/NewAgent.tsx
         - apple/Persona/Views/NewChat/LauncherModelPicker.swift
-        - android/feature/agents/src/main/kotlin/persona/feature/agents/NewAgentViewModel.kt
-        - harmony/entry/src/main/ets/models/AgentLaunchChoices.ets
 
   - id: reply-language-translate-button
     title: No Translate button under a reply already in the interface language
@@ -1470,12 +1077,6 @@ items:
       ios:
         status: shipped
         note: "`ReplyLanguage.offersTranslation` and `ReplyTranslations.menuAction` in `Views/Chat/ReplyUsage.swift`; Translate in the long-press bar."
-      android:
-        status: shipped
-        note: "`Item.textLang`, `ReplyLanguage.offersTranslation`, `HttpTranslationTransport` streaming `/api/v1/translate/message`, `ReplyTranslationManager`, and `MessageActionBar`/`MessageMenu` hide the inline Translate button when `text_lang` matches the interface language family, offer Translate in the reply menu instead, bring the button back while translating/showing, and replay the shared fixture (#21713)."
-      harmony:
-        status: shipped
-        note: "`ReplyTranslation.ts` (`offersReplyTranslation`), `ClientModel.ets`, and `Conversation.ets` read `text_lang`, hide the inline Translate button when matching the interface language family, keep Translate in the reply menu, and pass the shared fixture."
     exit_bar: Android and Harmony hide the button for a reply in the interface language, keep Translate in the reply's menu, and pass the shared fixture.
     evidence:
       issues: [21695, 21713]
@@ -1484,12 +1085,6 @@ items:
         - server/internal/node/text_lang.go
         - web/src/lib/reply-translation.ts
         - apple/Persona/Views/Chat/ReplyUsage.swift
-        - android/core/domain/src/main/kotlin/persona/core/domain/translate/ReplyLanguage.kt
-        - android/core/domain/src/test/kotlin/persona/core/domain/translate/ReplyLanguageFixtureTest.kt
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/ReplyTranslationManager.kt
-        - harmony/entry/src/main/ets/core/ReplyTranslation.ts
-        - harmony/entry/src/main/ets/components/Conversation.ets
-        - harmony/tests/reply-translation-protocol.test.mjs
         - spec/fixtures/reply-language/cases.json
 
   - id: main-accept-all-verifications
@@ -1511,12 +1106,6 @@ items:
       ios:
         status: shipped
         note: Accept All in the main conversation's To Verify tray, with confirmation, result counts and a fallback on older hubs.
-      android:
-        status: gap
-        note: Tray has no Accept all; owners verify one by one.
-      harmony:
-        status: shipped
-        note: "`AcceptVerifications.ts`, `AssistantFeed.ets`, and `Conversation.ets` offer confirmed Accept all in the main conversation's verification tray calling `POST /api/v1/todos/accept-verifications`."
     exit_bar: iOS, Android and HarmonyOS offer Accept all in the main conversation's verification tray against the same hub route.
     evidence:
       issues: [21863, 26839]
@@ -1527,9 +1116,6 @@ items:
         - apple/Persona/Views/Assistant/Tasks/AcceptAllVerifications.swift
         - apple/Persona/Views/Assistant/Tasks/AssistantActionBar.swift
         - apple/PersonaTests/AcceptAllVerificationsTests.swift
-        - harmony/entry/src/main/ets/core/AcceptVerifications.ts
-        - harmony/entry/src/main/ets/models/AssistantFeed.ets
-        - harmony/entry/src/main/ets/components/Conversation.ets
         - docs/assistant/todos.md
 
   - id: assistant-watches
@@ -1552,12 +1138,6 @@ items:
       ios:
         status: shipped
         note: Watching for You page under Assistant Profile › On Its Own and a row on Scheduled Tasks (`AssistantWatchesView`).
-      android:
-        status: shipped
-        note: "`ExternalWatch.kt`, `HttpAssistantManagement.kt`, and `AssistantWatchesScreen.kt` add the Watching for you screen under Settings › Assistant and Scheduled tasks with pinned per-manager routing and `assistant_watches` reloads."
-      harmony:
-        status: shipped
-        note: "`AssistantWatches.ts`, `AssistantWatchesModel.ets`, and `AssistantWatchesPage.ets` add the Watching for you screen under Settings › Assistant and next to Scheduled Tasks with sticky per-manager routing and `assistant_watches` reloads."
     exit_bar: Android and HarmonyOS list, pause, resume and delete watches against the same hub routes with the same plain-language labels.
     evidence:
       issues: [21594, 22694, 22696]
@@ -1568,15 +1148,6 @@ items:
         - apple/Persona/Views/Assistant/AssistantWatches.swift
         - apple/Persona/Views/Assistant/AssistantWatchesView.swift
         - docs/apple/ios.md
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/ExternalWatch.kt
-        - android/core/hub/src/main/kotlin/persona/core/hub/HttpAssistantManagement.kt
-        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/watches/AssistantWatchesModel.kt
-        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/watches/AssistantWatchesScreen.kt
-        - android/feature/assistant/src/test/kotlin/persona/feature/assistant/watches/AssistantWatchesTest.kt
-        - harmony/entry/src/main/ets/core/AssistantWatches.ts
-        - harmony/entry/src/main/ets/models/AssistantWatchesModel.ets
-        - harmony/entry/src/main/ets/components/AssistantWatchesPage.ets
-        - harmony/tests/wave31a-watching-for-you.test.mjs
 
   - id: file-archive-preview
     title: Read-only archive directory tree and single-entry preview (`file_archive`)
@@ -1598,12 +1169,6 @@ items:
       ios:
         status: shipped
         note: "`ArchivePreview.swift`, `ArchiveFileView.swift`, and `FileViewer.swift` gate archive browsing on `file_archive`, render the collapsible directory tree off the main actor with encrypted/symlink/too-large markers and search filter, open individual entries in existing previewers with single-entry and whole-archive download/share, localize plain-language errors in en/zh-Hans/ja, and fall back to download-only on older hubs/nodes."
-      android:
-        status: shipped
-        note: "`ArchivePreview.kt`, `ArchiveView.kt`, `ArchiveEntryView.kt`, `FilesState.kt`, `FilesScreen.kt`, and `HubSessionFiles.kt` gate archive browsing on `file_archive`, build and filter the collapsible directory tree off the main thread with encrypted/symlink/too-large badges, open single entries in existing viewers with single-entry and whole-archive download/share and temp-cache cleanup, map errors into plain en/zh-Hans/ja copy, and fall back to whole-archive download on older hubs or `409 node_outdated` (#24132)."
-      harmony:
-        status: shipped
-        note: "`ArchivePreviewView` (backed by `FileArchive.ts`, `SessionWorkspace`, `SessionTools`, and `RemoteDocumentPage`) renders a filterable collapsible directory tree, single-entry preview (`RichFileContentView` / `previewDocument`) and download, plain-language localized errors, and whole-archive download fallback when `file_archive` is absent or the node returns `409 node_outdated` (#24113)."
     exit_bar: All clients render an archive directory tree and preview/download individual entries against the `file_archive` hub routes with download-only fallback on older hubs/nodes.
     evidence:
       issues: [23801, 24113, 24132]
@@ -1619,21 +1184,6 @@ items:
         - apple/Persona/Views/Chat/ArchiveFileView.swift
         - apple/Persona/Views/Chat/FileViewer.swift
         - apple/PersonaTests/ArchivePreviewTests.swift
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/SessionFiles.kt
-        - android/core/hub/src/main/kotlin/persona/core/hub/HubSessionFiles.kt
-        - android/app/src/main/java/persona/android/di/GroupTranslation.kt
-        - android/app/src/main/java/persona/android/di/MergedServices.kt
-        - android/feature/files/src/main/kotlin/persona/feature/files/ArchivePreview.kt
-        - android/feature/files/src/main/kotlin/persona/feature/files/ArchiveView.kt
-        - android/feature/files/src/main/kotlin/persona/feature/files/ArchiveEntryView.kt
-        - android/feature/files/src/test/kotlin/persona/feature/files/ArchivePreviewTest.kt
-        - android/feature/files/src/test/kotlin/persona/feature/files/ArchiveViewUiTest.kt
-        - harmony/entry/src/main/ets/core/FileArchive.ts
-        - harmony/entry/src/main/ets/components/ArchivePreviewView.ets
-        - harmony/entry/src/main/ets/components/RemoteDocumentPage.ets
-        - harmony/entry/src/main/ets/components/SessionTools.ets
-        - harmony/entry/src/main/ets/models/SessionWorkspace.ets
-        - harmony/tests/archive-preview.test.mjs
         - docs/protocol/protocol.md
         - docs/web/web.md
         - docs/apple/ios.md
@@ -1660,12 +1210,6 @@ items:
       ios:
         status: shipped
         note: "Native Terminal entry and My terminals UI (`HomeTerminal.swift`, `HomeTerminalView.swift`, `MyTerminalsStrip`, `TerminalsView.swift`, `NodeActions.swift`, #25055, Refs #24425): `pane_home_space` / `abilities.home_space`-gated entries in Sidebar, More tab, Agents menu, and Machine detail; reopen-by-default via `HomeTerminalRecents` (`reuse: true`) and `+` new shell (`reuse: false`); localized My terminals workspace/session naming and dedicated strip while keeping ordinary `~` workspaces intact; clear localized status for older hubs/nodes, offline computers, and unsupported engines."
-      android:
-        status: gap
-        note: "No Terminal page or My terminals yet; the native follow-up is #24425."
-      harmony:
-        status: shipped
-        note: "`HomeTerminal.ts`, `HomeTerminalPage.ets`, `TerminalsSheet.ets`, `SpacesSheet.ets`, `DevicePage.ets`, and `Index.ets` (#25611, Refs #24425) gate Terminal entry on `pane_home_space` / `abilities.home_space === true`, reopen/create home shells (`POST /api/v1/machines/{mid}/panes`), localize My terminals labels, handle tab rename/close with plain-shell checks and saved commands, put chat shell code blocks into terminal, and report `409 node_outdated`, offline, and missing-engine errors cleanly."
     exit_bar: Every client opens and comes back to a shell in the home space against the hub's `pane_home_space`, shows it as My terminals, and handles an older hub or node without asking it for a shell.
     evidence:
       issues: [24419, 24420, 24421, 24422, 24423, 24425]
@@ -1686,9 +1230,6 @@ items:
         - apple/Persona/Views/Chats/TerminalsView.swift
         - apple/Persona/Views/Chats/NodeActions.swift
         - apple/PersonaTests/HomeTerminalTests.swift
-        - harmony/entry/src/main/ets/core/HomeTerminal.ts
-        - harmony/entry/src/main/ets/components/HomeTerminalPage.ets
-        - harmony/entry/src/main/ets/components/TerminalsSheet.ets
         - docs/integrations/terminal.md
         - docs/web/web.md
 
@@ -1712,12 +1253,6 @@ items:
       ios:
         status: shipped
         note: "`ChatStore.buildRows` leaves withdrawn items out; `WithdrawnMessages.swift` puts the device's own withdrawn message back into its composer."
-      android:
-        status: shipped
-        note: "`Item.withdrawn` decoding, `WithdrawnMessages.kt`, `ChatLines.kt`, `OutboxMessageSender.kt`, `MessageSendReceiptState.kt`, `Rewind.kt`, and `WithdrawnMessagesController.kt` (#24370) keep withdrawn items in the store while hiding withdrawn text and sibling `#` image items from rendered lines/Thinking/header Working state, settle pending outbox/send receipts by `client_msg_id`, restore the sending device's newest withdrawn text/images/attachments/contexts once without overwriting new typing, and skip withdrawn prompts in edit-last/rewind."
-      harmony:
-        status: shipped
-        note: "`WithdrawnMessages.ts`, `ClientModel.ets`, `SessionRevision.ets`, and `Conversation.ets` (#25609) filter `withdrawn: true` items from transcript rows and awaiting-reply state, settle pending outbox/feedback `client_msg_id`, restore clean user text, multi-image attachments, and `sourceContext` once on the sending device, and exclude withdrawn prompts from edit-last/rewind recall."
     exit_bar: On every client, a message Claude Code took back is not drawn as sent, the sending device gets the words back once, and no client shows the turn as working.
     evidence:
       issues: [24231, 24370]
@@ -1726,11 +1261,6 @@ items:
         - server/internal/transcript/withdrawn.go
         - web/src/lib/own-sends.ts
         - apple/Persona/App/WithdrawnMessages.swift
-        - android/core/domain/src/main/kotlin/persona/core/domain/WithdrawnMessages.kt
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/WithdrawnMessagesController.kt
-        - harmony/entry/src/main/ets/core/WithdrawnMessages.ts
-        - harmony/entry/src/main/ets/models/ClientModel.ets
-        - harmony/entry/src/main/ets/components/Conversation.ets
 
   - id: card-reply-plan-b
     title: A card's answer drawn as a quiet line under its card
@@ -1751,12 +1281,6 @@ items:
       ios:
         status: shipped
         note: "`CardReplyPlace.swift` places each answer against its card; `CardReplyNote.swift` and `UserBubble` draw the quiet line or one-line receipt."
-      android:
-        status: shipped
-        note: "`CardReplyNote.kt` places and draws the answer the same way on Glass, Brief and Board."
-      harmony:
-        status: shipped
-        note: "`CardReplyPlace.ts`, `CardReplyNote.ets`, `ClientModel.ets`, and `Conversation.ets` (#25609) extract trailing `<persona-action>` replies, render immediate-preceding-line replies as quiet notes under feed cards or inline `<persona-view>` cards and one-line receipts elsewhere with tap-to-open and jump-to-card, while preserving bubbles for outbox/failed/editing/media items."
     exit_bar: Every client draws a card's answer as one line under its card or a one-line receipt, keeps outbox states and attachments, and leaves ordinary messages unchanged.
     evidence:
       issues: [24844, 24998]
@@ -1765,9 +1289,6 @@ items:
         - web/src/views/chat/CardReplyNote.tsx
         - apple/Persona/Views/Chat/CardReplyPlace.swift
         - apple/Persona/Views/Chat/CardReplyNote.swift
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/CardReplyNote.kt
-        - harmony/entry/src/main/ets/core/CardReplyPlace.ts
-        - harmony/entry/src/main/ets/components/CardReplyNote.ets
         - docs/assistant/assistant-views.md
 
   - id: sent-quote-bar
@@ -1789,12 +1310,6 @@ items:
       ios:
         status: shipped
         note: "`MessageComments.split` splits the blocks; `QuoteViews.swift` draws them at the top of the bubble."
-      android:
-        status: shipped
-        note: "`SentQuotes.kt` splits the blocks and draws the bar in `MergedUserBubble` on Glass, Brief and Board."
-      harmony:
-        status: shipped
-        note: "`SentQuotes.ts`, `QuoteBarView.ets`, and `Conversation.ets` (#25609) split leading `> ` quote blocks into collapsible top bars (caching per message and resetting expansion across `messageId` reuse), count only typed words for `BubbleFold`, and render quote-only sends without an empty prose bubble."
     exit_bar: Every client draws a sent message's leading quote as a compact bar that opens in place and shows the typed words in full under it.
     evidence:
       issues: [24874]
@@ -1802,9 +1317,6 @@ items:
         - web/src/lib/drafts.ts
         - web/src/views/chat/Quote.tsx
         - apple/Persona/Views/Chat/MessageComments.swift
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/SentQuotes.kt
-        - harmony/entry/src/main/ets/core/SentQuotes.ts
-        - harmony/entry/src/main/ets/components/QuoteBarView.ets
 
   - id: machine-remove
     title: Remove paired computers from full devices (`machine_remove`)
@@ -1825,12 +1337,6 @@ items:
       ios:
         status: shipped
         note: "`RemovalRules.machine`, `AppModel.removeMachine`, and `MachineRemoveSection` remove paired computers from `MachineDetailView` behind `machine_remove` and `kind != \"hub\"`, with destructive confirmation, `409 link_switch_in_progress` localized errors, and restart-required notices."
-      android:
-        status: shipped
-        note: "`MachineManagement.remove`, `MachineActionsViewModel.remove`, and `RemoveMachineDialog` remove paired computers across Glass, Brief, and Board with feature and `kind != \"hub\"` gating."
-      harmony:
-        status: shipped
-        note: "`RemovalRules.ts`, `RemovalActions.ets`, `MachineDirectory.ets`, `DevicePage.ets`, `HubRepository.ets`, and `Index.ets` (#25611) gate Remove computer on `machine_remove` and `kind != \"hub\"`, require destructive confirmation, call `DELETE /api/v1/machines/{id}`, surface localized hub refusals and restart-required notices, and clear stale machine selections."
     exit_bar: Every full client offers Remove computer when `machine_remove` is advertised, requires destructive confirmation, surfaces localized hub refusals, and refreshes its computer list immediately.
     evidence:
       issues: [15257, 24997]
@@ -1839,10 +1345,6 @@ items:
         - apple/Shared/Removal.swift
         - apple/Persona/Views/Machines/MachineRemovalView.swift
         - apple/Persona/Views/Machines/MachineDetailView.swift
-        - android/feature/machines/src/main/kotlin/persona/feature/machines/MachineManagementSections.kt
-        - android/feature/machines/src/main/kotlin/persona/feature/machines/MachineActions.kt
-        - harmony/entry/src/main/ets/core/RemovalRules.ts
-        - harmony/entry/src/main/ets/components/RemovalActions.ets
         - docs/protocol/protocol.md
 
   - id: assistant-conversation-delete
@@ -1864,12 +1366,6 @@ items:
       ios:
         status: shipped
         note: "`RemovalRules.conversation`, `AppModel.deleteAssistantConversation`, and `ConversationDeleteView` permanently delete eligible chats from the Assistant sidebar, conversation menus, and Archived sheet while dropping `deleted: true` tombstones and falling back to routed main."
-      android:
-        status: shipped
-        note: "`HttpAssistantManagement.deleteConversation`, `ConversationDelete.kt`, and `ConversationHistory.kt` delete eligible open and archived chats across Glass, Brief, and Board while protecting main, background supervisor, and busy chats."
-      harmony:
-        status: shipped
-        note: "`RemovalRules.ts`, `RemovalActions.ets`, `AssistantDetailPage.ets`, `ArchivedConversationsSheet.ets`, `HubRepository.ets`, `ClientModel.ets`, and `Index.ets` (#25611) gate permanent Delete on `assistant_conversation_delete`, guard main, `background_supervisor`, `leaders`, and busy states, drop `deleted: true` tombstones across active and archived lists, call `DELETE /api/v1/assistant/conversations/{id}`, and switch safely back to main when the open chat is deleted."
     exit_bar: "Every client deletes eligible non-main and archived assistant chats behind `assistant_conversation_delete`, drops `deleted: true` tombstones everywhere, and switches safely back to main when the open chat is deleted."
     evidence:
       issues: [6172, 15257, 24997]
@@ -1881,10 +1377,6 @@ items:
         - apple/Persona/Views/Assistant/AssistantSidebar.swift
         - apple/Persona/Views/Assistant/AssistantTopBar.swift
         - apple/Persona/Views/Assistant/ArchivedConversationsView.swift
-        - android/feature/assistant/src/main/kotlin/persona/feature/assistant/ConversationDelete.kt
-        - harmony/entry/src/main/ets/core/RemovalRules.ts
-        - harmony/entry/src/main/ets/components/RemovalActions.ets
-        - harmony/entry/src/main/ets/components/ArchivedConversationsSheet.ets
         - docs/protocol/protocol.md
 
   - id: extension-hosted-connectors
@@ -1906,12 +1398,6 @@ items:
       ios:
         status: shipped
         note: "Integrations uses the hub projection when available. Legacy lists group connectors under installed extensions by `extension_id` with a connector-ID fallback, and extension actions open This iPhone or This iPad settings for the exact phone link."
-      android:
-        status: shipped
-        note: "`HubConnector.extensionId` decodes `extension_id`; `IntegrationsState.kt` groups a connector under the extension it names (id and `contributes` fallback); `ExtensionUiScreen.kt` and `NativeExtensionStreamPage.kt` open Settings › Connectors › This Phone for the exact `persona://settings/connectors/phone` (`ExtensionViewText.isPhoneSettings`)."
-      harmony:
-        status: shipped
-        note: "`IntegrationsV2.ts`, `IntegrationsV2Page.ets`, `ExtensionLinks.ts`, `ExtensionUI.ets`, `ExtensionPage.ets`, and `Index.ets` (#25611) group connectors under installed extensions by `extension_id` (with `contributes.connectors` fallback and deduplicated counts), and route exact `persona://settings/connectors/phone` extension `open_url` actions to HarmonyOS phone settings."
     exit_bar: Every client that lists connectors from `GET /api/v1/connectors` groups them by `extension_id`, and the Android app opens its phone settings page for the exact link.
     evidence:
       issues: [24928, 25439, 28917]
@@ -1927,11 +1413,6 @@ items:
         - apple/Persona/Views/Settings/ExtensionComponents.swift
         - apple/Persona/App/ExtensionSystemPresentation.swift
         - apple/Packages/PersonaIntegrations/Sources/PersonaIntegrations/IntegrationsClient.swift
-        - harmony/entry/src/main/ets/core/IntegrationsV2.ts
-        - harmony/entry/src/main/ets/components/IntegrationsV2Page.ets
-        - harmony/entry/src/main/ets/core/ExtensionLinks.ts
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/IntegrationsState.kt
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/ExtensionUiScreen.kt
         - docs/extensions/extensions.md
   - id: model-names-and-reply-model
     title: Friendly model names, the answering model on each reply, and switches that are no message
@@ -1953,12 +1434,6 @@ items:
       ios:
         status: shipped
         note: "Shared `ModelNames` formatter pinned to `spec/fixtures/model-names/names.json`, picked-model composer pill and picker rows, reply answering-model label with detail copy sheet and mismatch warning, `model_switch` marker on the next reply, preserved compatible effort, and Session info model chain (#31884)."
-      android:
-        status: gap
-        note: "Tracked in #26575."
-      harmony:
-        status: experiment
-        note: "Shared model names, picked and answering models, switch and fallback attribution, effort, context usage and session details (#26576)."
     exit_bar: Every client passes the shared model-names fixture, names the picked model on its composer, labels each reply with the model that answered (loud when it differs from the pick), and draws a switch as a marker on the next reply.
     evidence:
       issues: [26534, 26575, 26576, 31884]
@@ -1972,11 +1447,6 @@ items:
         - apple/PersonaTests/ModelNamesFixtureTests.swift
         - apple/PersonaTests/ReplyModelTests.swift
         - apple/PersonaUITests/ReplyModelUITests.swift
-        - harmony/entry/src/main/ets/core/ModelDisplay.ts
-        - harmony/entry/src/main/ets/core/ReplyModels.ts
-        - harmony/entry/src/main/ets/components/ReplyModelLabel.ets
-        - harmony/entry/src/main/ets/components/AssistantModelSheet.ets
-        - harmony/tests/reply-model.test.mjs
         - spec/fixtures/model-names/names.json
         - server/internal/modelname/modelname.go
         - server/internal/transcript/user_text.go
@@ -2004,12 +1474,6 @@ items:
       ios:
         status: shipped
         note: PersonaWire types and compatibility fixtures for the existing decoder and Settings grouping.
-      android:
-        status: shipped
-        note: Generated contract and compatibility fixtures for the existing decoder and Settings grouping.
-      harmony:
-        status: n/a
-        note: This change introduces no Harmony client reader for the opt-in catalog.
     exit_bar: The shared fixture reads through the legacy selectors and the generated types preserve verified, incompatible and unknown reset targets.
     evidence:
       issues: [29747, 29753]
@@ -2037,12 +1501,6 @@ items:
       ios:
         status: shipped
         note: Generated PersonaWire contract for the new commands.
-      android:
-        status: shipped
-        note: Generated Kotlin contract for the new commands.
-      harmony:
-        status: n/a
-        note: No Harmony reader uses this catalog yet.
     exit_bar: A real Postgres run covers an interrupted transaction, concurrent revisions, compatibility skips and a Manager-bound undo.
     evidence:
       issues: [29747, 29754, 29755]
@@ -2077,12 +1535,6 @@ items:
       ios:
         status: shipped
         note: "Settings › Model configuration › Switch all models (single-source or 2–3 source balanced-pool mode when advertised, source health/quota, off-by-default options including tiers_mode under Agent presets, cross-agent switch with segments check, preview with folded conversations and separated pinned skips, apply with 409 reload, and single-step Undo handling expired/outdated receipts)."
-      android:
-        status: shipped
-        note: Settings › Model configuration has a Switch all models page (single-source or balanced-pool mode with 2-3 sources when advertised, model, thinking level, options off by default including tiers_mode under Agent presets in single-source mode, preview, apply) and Undo on its result; a 409 reloads the catalog, and an expired or outdated receipt is said and takes Undo away. Sources say their health and quota, the preview folds out the conversations that will follow with pick source and time, and the cross-agent switch sits under the options.
-      harmony:
-        status: n/a
-        note: No Harmony reader uses the model catalog yet.
     exit_bar: A real Postgres run covers a preview, an apply with overrides, scheduled tasks and presets, an Undo, a stale revision and follow_defaults staying off by default.
     evidence:
       issues: [30020, 29747, 29754]
@@ -2111,12 +1563,6 @@ items:
       ios:
         status: shipped
         note: "`apple/Persona/Views/Chat/AssistantModelSheet.swift` (pin switch gated on `assistant_model_pick_pin`, sending `{\"pinned\"}` alone and keeping pin across model picks) and `apple/Persona/Views/Settings/ModelSwitchAllView.swift` (direction lead pins, pinned counts, pre-preview will-skip line, separated pinned skips in preview)."
-      android:
-        status: shipped
-        note: "`android/feature/chat/.../ChatModelPill.kt` (pin switch) and `android/feature/settings/.../ModelSwitchAllPage.kt` (direction pins, pinned counts, will-skip line, pinned skips in the preview)."
-      harmony:
-        status: n/a
-        note: No Harmony reader uses the model catalog yet.
     exit_bar: A real Postgres run pins a conversation and a lead, previews and applies follow_defaults with both skipped, keeps their picks, undoes, and unpins.
     evidence:
       issues: [30020]
@@ -2145,12 +1591,6 @@ items:
       ios:
         status: shipped
         note: "`AgentSharingSheet`, `AgentSharingModel`, `AssistantTopBar`, `ChatView`, `AgentActionMenu`, and Settings › Hub › Sharing links (`SharingSiteSettingsView`) (#26838, #26899). Neither Persona conversations (#29040, #31232) nor Agent sessions (#30772) render a standalone top-bar Share button; Persona opens Share as the title menu's first item (`assistant-share`), and Agent sessions open Share from the `⋯` menu (`agent-share`)."
-      android:
-        status: shipped
-        note: "`AgentShareSheet`, `AgentShareModel`, `SharePreviewMarkdown`, `ChatChrome`, `AssistantMenu`, `AgentsScreen`, and Settings › Hub › Sharing links (`SharingSiteSettingsScreen`) (#26554, #31548). Share defaults to the Persona title menu's first item and the `⋯` / More menu (`core/conversation.share` default `more`) unless explicitly pinned in Interface Layout; developer items fold into one Developer submenu."
-      harmony:
-        status: experiment
-        note: "One sheet checks links, catalog and sharing address on open. Settings and the sheet offer address setup. Both Persona conversations and Agent sessions default `core/conversation.share` to More (`⋯`) unless explicitly pinned (#30772, #31232). See #26769 for default and private sharing addresses."
     exit_bar: Every client opens one Share sheet from the conversation menu that lists missing prerequisites with their fixes, sets the sharing address, shows links with Stop sharing, and previews Markdown losslessly.
     evidence:
       issues: [26515, 26554, 26555, 26838, 30772, 31232]
@@ -2162,11 +1602,6 @@ items:
         - docs/server/agent-sharing.md
         - apple/Persona/Features/AgentSharing/AgentSharingSheet.swift
         - apple/Persona/Views/Settings/SharingSiteSettingsView.swift
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/AgentShareSheet.kt
-        - harmony/entry/src/main/ets/components/AgentSharingSheet.ets
-        - harmony/entry/src/main/ets/components/SharingAddress.ets
-        - harmony/entry/src/main/ets/core/AgentSharing.ts
-        - harmony/tests/share-opening.test.mjs
   - id: share-default-hub-address
     title: Default conversation sharing to the hub's own public address
     priority: P1
@@ -2188,12 +1623,6 @@ items:
       ios:
         status: shipped
         note: "Accepts same-origin share links (`AgentSharePublicURLValidator`), reads `default_origin`/`private_network`/`source`, guides private-network hubs with one-click Use this address, and makes separate sharing address optional with Use hub address revert in Settings › Hub › Sharing links (#26838, #26899)."
-      android:
-        status: shipped
-        note: "Accepts same-origin HTTP(S) share links, reads `default_origin`/`private_network`/`source`, guides private-network hubs with one-click Use this address and `site_private_address` mapping in `AgentShareSheet`, and presents optional separate sharing address with one-click Use hub address revert in Settings › Hub › Sharing links (#26768)."
-      harmony:
-        status: experiment
-        note: "Same-origin links work for both chat types. Share and Settings show the public address, distinguish private networks from an unavailable viewer, and offer an eligible current address or a return to the Hub default (#26769)."
     exit_bar: Every client accepts same-origin share links, shares out of the box when the hub has a public address, treats a separate sharing address as optional, and explains private-network hubs with a one-click fix where available.
     evidence:
       issues: [26752, 26768, 26769, 26838]
@@ -2206,13 +1635,6 @@ items:
         - docs/server/agent-sharing.md
         - apple/Persona/Features/AgentSharing/AgentSharingTypes.swift
         - apple/Persona/Views/Settings/SharingSiteSettingsView.swift
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/AgentShareModel.kt
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/AgentShareSheet.kt
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/SharingSiteSettingsScreen.kt
-        - harmony/entry/src/main/ets/core/AgentSharing.ts
-        - harmony/entry/src/main/ets/components/AgentSharingSheet.ets
-        - harmony/entry/src/main/ets/components/SharingAddress.ets
-        - harmony/tests/share-opening.test.mjs
   - id: question-option-previews
     title: Question option previews from Claude Code's AskUserQuestion
     priority: P2
@@ -2232,12 +1654,6 @@ items:
       ios:
         status: gap
         note: Ignores the field; the question card shows labels and descriptions only.
-      android:
-        status: gap
-        note: Ignores the field; the question card shows labels and descriptions only.
-      harmony:
-        status: experiment
-        note: "HarmonyOS shows each preview in a separate foldable monospace block in question forms, the stepper and delegated replies from live events or history. The queue and XiaoYi leave illustrated choices to the full card (#30859)."
     exit_bar: Every client shows an option's preview under it, lines kept and folded when long, without making the preview an answer control.
     evidence:
       issues: [27102, 30859]
@@ -2246,21 +1662,6 @@ items:
         - server/internal/agentexec/t3code/t3codebridge_questions.go
         - web/src/views/chat/Interactions.tsx
         - docs/protocol/protocol.md
-        - harmony/entry/src/main/ets/models/InteractionDecision.ets
-        - harmony/entry/src/main/ets/components/QuestionOptionPreview.ets
-        - harmony/entry/src/main/ets/components/InteractionDecisionForm.ets
-        - harmony/entry/src/main/ets/components/BeautifulUI.ets
-        - harmony/entry/src/main/ets/components/DelegateViews.ets
-        - harmony/entry/src/main/ets/core/XiaoYiInteractiveCardState.ts
-        - harmony/entry/src/main/ets/core/DelegateDecisions.ts
-        - harmony/tests/wave27b-secrets-diff-delegate.test.mjs
-        - harmony/entry/src/main/ets/components/Conversation.ets
-        - harmony/entry/src/main/ets/components/InteractionHistoryPage.ets
-        - harmony/entry/src/main/ets/models/InteractionHistory.ets
-        - harmony/tests/interaction-history.test.mjs
-        - harmony/tests/interaction-decision.test.mjs
-        - harmony/tests/agent-decision-queue.test.mjs
-        - harmony/tests/wave34c-xiaoyi2-lockscreen-liveform.test.mjs
   - id: published-pages-in-place-versions
     title: Upload a new version of a published page at the same link
     priority: P2
@@ -2280,12 +1681,6 @@ items:
       ios:
         status: shipped
         note: UploadArtifactModel carries the selected artifact through preview and publication.
-      android:
-        status: n/a
-        note: Android has no Published Pages management screen.
-      harmony:
-        status: shipped
-        note: WebPublishPage reuses the owner's active page and supports a new version through file or paste.
     exit_bar: An update shows an owner version, keeps its original link and allows a restore while the page is active.
     evidence:
       issues: [26440, 26444, 26825]
@@ -2294,9 +1689,6 @@ items:
         - server/internal/hub/artifacts_test.go
         - web/src/views/artifacts/PublishedPages.tsx
         - apple/Persona/Views/WebPublishing/UploadArtifactModel.swift
-        - harmony/entry/src/main/ets/components/WebPublishPage.ets
-        - harmony/entry/src/main/ets/core/WebPublish.ts
-        - harmony/tests/web-publish-versions.test.mjs
   - id: published-pages-owner-device-enrollment
     title: Published pages enroll the owner's device on a single-owner hub and explain approval on other hubs
     priority: P2
@@ -2315,12 +1707,6 @@ items:
       ios:
         status: gap
         note: "Published pages shows the hub's localized message; the availability probe hides the entry while the config call is refused."
-      android:
-        status: n/a
-        note: Android has no Published pages screen.
-      harmony:
-        status: shipped
-        note: "mapWebPublishConflict maps 403 owner_enrollment_required to localized explanation copy and Retry across all locales in WebPublishPage (#27909, #34037)."
     exit_bar: Every client with a Published pages screen explains `owner_enrollment_required` with who can allow the device and a Retry, in its own localized text.
     evidence:
       issues: [27892, 27909]
@@ -2330,9 +1716,6 @@ items:
         - web/src/views/artifacts/PublishedPages.tsx
         - web/src/views/artifacts/ArtifactSignIn.tsx
         - docs/server/web-publishing.md
-        - harmony/entry/src/main/ets/core/WebPublish.ts
-        - harmony/entry/src/main/ets/components/WebPublishPage.ets
-        - harmony/tests/wave47-automation-guards-enrollment.test.mjs
   - id: meeting-bot-attendance-switch
     title: Switch Persona between Participant and Listener on a live meeting-bot recording
     priority: P2
@@ -2352,12 +1735,6 @@ items:
       ios:
         status: shipped
         note: "`KBRecordingMetaSection` Persona row with a menu picker while switchable; `HubMeetingAttendance` follows `meeting_live`, reconnects and foreground (#28480)."
-      android:
-        status: gap
-        note: No role row or switch on a meeting-bot recording yet (#28521).
-      harmony:
-        status: experiment
-        note: "Recording facts show the meeting bot's role. MeetingAttendance follows room changes, switches while speaking is available, and rolls back refusals (#28522)."
     exit_bar: Every client that opens a meeting-bot recording shows Persona's role and offers the switch exactly while the meeting runs and the hub reports `can_speak`.
     evidence:
       issues: [27480, 28480, 28521, 28522]
@@ -2366,10 +1743,6 @@ items:
         - web/src/modules/recording/RecordingConversation.tsx
         - apple/Persona/Recording/HubMeetingAttendance.swift
         - apple/Persona/Views/Knowledge/KBRecordingDetailSections.swift
-        - harmony/entry/src/main/ets/models/MeetingAttendance.ets
-        - harmony/entry/src/main/ets/components/MeetingAttendanceRow.ets
-        - harmony/entry/src/main/ets/components/KnowledgeWorkspacePage.ets
-        - harmony/tests/meeting-attendance.test.mjs
   - id: cursor-agent-acp-runtime
     title: First-class Cursor CLI runtime via cursor-agent ACP
     priority: P1
@@ -2390,12 +1763,6 @@ items:
       ios:
         status: experiment
         note: Queue capability gating, Discovered Tools screen and Cursor launcher/permission/model settings; real Xcode 27.2 simulator build and queue/discovered-tools unit tests pass.
-      android:
-        status: experiment
-        note: Wire capabilities, ChatQueueStrip gating, DiscoveredTools screen and permission/model settings; Robolectric/Compose tests run in GitHub Actions because no Android SDK exists on the Linux build box.
-      harmony:
-        status: experiment
-        note: "Cursor ACP queue/permission handling, blocked launcher fleet health, and safe Switch-all model contract landed in SettingsPage and ComposerTopStrip (#34046) with Host/HAP tests."
     exit_bar: Land on main and pass upstream CI on every platform; device-level Android/iOS acceptance and usage/quota metering remain follow-up work.
     evidence:
       issues: [199, 20082]
@@ -2403,10 +1770,7 @@ items:
         - server/internal/agentexec/cursor/cursoracp_bridge.go
         - server/internal/agentexec/cursor/cursoracp_protocol.go
         - server/internal/agentexec/cursor/cursoracp_route.go
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/Models.kt
         - apple/Shared/Models.swift
-        - harmony/entry/src/main/ets/core/LauncherFleetHealth.ts
-        - harmony/tests/wave48-cursor-acp-model-health.test.mjs
   - id: accept-landing-guards
     title: Deterministic goal-vs-delivery and structured-handoff acceptance guards
     priority: P2
@@ -2426,12 +1790,6 @@ items:
       ios:
         status: gap
         note: No native switch yet; the shared server setting and `persona_settings` remain available, and unknown settings are ignored by existing clients.
-      android:
-        status: gap
-        note: No native switch yet; same shared-server availability as iOS.
-      harmony:
-        status: experiment
-        note: "Native default-off acceptance guard switches wired in PhoneAgentSettingsPage and AutomationGovernanceGuards with en/zh-Hans/ja copy (#30002, #34037); awaiting hub deployment."
     exit_bar: Merge the server+Web PR, deploy the hub, enable the switches, then add native Apple/Android/Harmony rows or record a product decision for shared-settings-only delivery.
     evidence:
       issues: [30002]
@@ -2444,7 +1802,6 @@ items:
         - web/src/views/settings-v2/AutomationPage.tsx
         - web/src/views/settings/AssistantSettings.tsx
         - docs/operations/config.md
-        - harmony/entry/src/main/ets/core/AutomationGovernanceGuards.ts
   - id: collaboration-role-contract
     title: Configurable collaboration-role policy and runtime read-only contract
     priority: P2
@@ -2466,12 +1823,6 @@ items:
       ios:
         status: experiment
         note: Role editor and list carry fallback strategy, delegation, read-only and permission controls with en/zh-Hans/ja strings; chat uses one role activity card, keeps dispatch attempts in the work fold and drops a spawned child's duplicate handoff row. Simulator builds and persona tests verified.
-      android:
-        status: experiment
-        note: "`ModelProfiles.kt` and `ModelRoles.kt` carry `delegation_mode`/`readonly` and a role save sends all three policy fields canonically; `CollaborationRolesState.kt`, `CollaborationRolesScreen.kt` and `CollaborationRoleBinding.kt` add fallback strategy, delegation, a read-only switch that locks Plan with the runtime hint, the role permission, the non-blocking fallback-diversity hint and restrained read-only / always / ordered tags; `CollaborationCalls.kt`, `ChatLines.kt`, `ChildSessionCards.kt` and `ChatContent.kt` keep only a successful `task_spawn` standalone, fold `task_plan`/`agent_start` attempts (including failed retries) into the work summary, and resolve role names through recorded name → catalog → handle; en / zh-Hans / ja strings are complete."
-      harmony:
-        status: experiment
-        note: The native role editor and list expose fallback strategy, delegation, read-only and role permission with en/zh-Hans/ja strings; chat keeps dispatch attempts in the work fold and resolves role labels through the shared fallback order. Host tests and the API 26 HAP build are the evidence.
     exit_bar: Server, Web, HarmonyOS, iOS and Android ship with the same role controls and chat presentation.
     evidence:
       issues: [30331, 30391, 30392, 30395]
@@ -2489,12 +1840,6 @@ items:
         - apple/Persona/Views/Settings/CollaborationRoleDraft.swift
         - apple/Persona/Views/Settings/CollaborationRolesViews.swift
         - apple/Persona/Views/Chat/SubagentCard.swift
-        - harmony/entry/src/main/ets/core/CollaborationRoles.ts
-        - harmony/entry/src/main/ets/core/CollaborationTranscript.ts
-        - harmony/entry/src/main/ets/components/CollaborationRolesSection.ets
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/api/ModelProfiles.kt
-        - android/feature/settings/src/main/kotlin/persona/feature/settings/CollaborationRolesState.kt
-        - android/core/domain/src/main/kotlin/persona/core/domain/lines/CollaborationCalls.kt
         - docs/assistant/model-profiles.md
   - id: assistant-direction-mentions
     title: Mention directions from the Assistant composer
@@ -2515,12 +1860,6 @@ items:
       ios:
         status: shipped
         note: "MentionMenu keeps direction mentions distinct from links to the same Agent (#29161)."
-      android:
-        status: gap
-        note: "ComposerMentions still needs a separate direction choice and context identity (#29051)."
-      harmony:
-        status: experiment
-        note: "Assistant mentions reuse the current directory, preserve separate Agent references and open readable history targets (#29051)."
     exit_bar: All chat clients can reference another direction with an optional image while keeping the current chat as the recipient.
     evidence:
       issues: [29051, 29064, 29161]
@@ -2528,11 +1867,6 @@ items:
         - web/src/views/chat/AssistantComposerPanel.tsx
         - web/src/views/chat/MentionDirections.test.tsx
         - apple/Persona/Views/Chat/MentionMenu.swift
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/ComposerMentions.kt
-        - harmony/entry/src/main/ets/core/MentionMenu.ts
-        - harmony/entry/src/main/ets/models/MentionMenuModel.ets
-        - harmony/entry/src/main/ets/components/MentionReferences.ets
-        - harmony/tests/direction-mentions.test.mjs
   - id: assistant-conversation-pins
     title: Pin Assistant chats independently of direction supervision
     priority: P2
@@ -2552,12 +1886,6 @@ items:
       ios:
         status: shipped
         note: "iOS and iPadOS separate the sidebar and Forward sections and keep pinned chats ordinary in the Home widget (#31365)."
-      android:
-        status: shipped
-        note: "The drawer and Forward use Assistant pins independently of Agent session pins and refresh on `assistant_settings` (#31372)."
-      harmony:
-        status: shipped
-        note: "HarmonyOS separates directions and pins in the drawer and Spaces, and restores cached pins without write access (#31350)."
     desktop_note: "Standalone macOS shipped separate Directions and Pinned sections in the Loom sidebar (#31365). Electron follows Web (#31358)."
     exit_bar: Pins sync within one manager without changing supervision. Existing leaders stay directions on upgrade, and a failed conversion never falls back to ending a direction.
     evidence:
@@ -2568,8 +1896,6 @@ items:
         - web/src/views/SidebarConversationPins.test.tsx
         - apple/PersonaTests/ConversationPinsTests.swift
         - apple/Mac/Tests/PersonaMacLoomTests/ConversationSidebarTests.swift
-        - android/core/data/src/test/kotlin/persona/core/data/AssistantConversationPinsTest.kt
-        - harmony/tests/conversation-pins.test.mjs
   - id: new-conversation-call
     title: Call Persona from the new-conversation screen
     priority: P2
@@ -2589,12 +1915,6 @@ items:
       ios:
         status: shipped
         note: "The composer's phone icon opens the conversation with an empty prompt and calls it: a system call on the iPhone, the voice chat in the app on the iPad. Refused at the tap while another voice chat in the app is on; Opening and Still opening, and a 2-minute limit; the iPad's dial given up when the starter leaves the screen; Siri's Ask Persona takes the same one-start hold before it opens the main conversation."
-      android:
-        status: gap
-        note: "NewChatPage has no call button and voice speaks protocol 1 (#31272, #31058)."
-      harmony:
-        status: experiment
-        note: "Call-first starter dialer starts voice calls from the new-conversation screen and preserves slow handoffs over 20s via StarterCallCoordinator and ConversationVoiceHost (#31273, #34101); awaiting live hub audio acceptance."
     exit_bar: Every client calls from the new-conversation screen and the call connects in a listed conversation, also when its start takes over 20 seconds.
     evidence:
       issues: [31254, 31271, 31272, 31273]
@@ -2606,8 +1926,6 @@ items:
         - web/src/modules/voice/dialing.ts
         - web/src/views/shell/overlays/PersonaAssistant.tsx
         - docs/assistant/voice.md
-        - harmony/entry/src/main/ets/core/StarterCallCoordinator.ts
-        - harmony/entry/src/main/ets/components/ConversationVoiceHost.ets
   - id: lark-bot-token-source
     title: Lark bot tokens from an extension instead of the App Secret
     priority: P2
@@ -2628,12 +1946,6 @@ items:
       ios:
         status: gap
         note: "No token source choice; has_secret stays true in extension mode, so the bot still shows as set up."
-      android:
-        status: gap
-        note: "No token source choice; has_secret stays true in extension mode, so the bot still shows as set up (#31924)."
-      harmony:
-        status: experiment
-        note: "Lark bot token source selection, extension-backed setup detection, and turn-off warnings landed in LarkBotTokenSource and SettingsPage (#31925, #34056); awaiting hub deployment."
     exit_bar: Every client shows and switches the token source, and a bot on an extension counts as set up everywhere.
     evidence:
       issues: [31910, 31924, 31925, 32121]
@@ -2642,7 +1954,6 @@ items:
         - server/internal/extmgr/token_providers.go
         - web/src/views/settings/integrations/FeishuBotTokenSource.tsx
         - docs/extensions/lark-token-providers.md
-        - harmony/entry/src/main/ets/core/LarkBotTokenSource.ts
   - id: meetings-booking
     title: Join and book online meetings at any provider, one meeting or a whole series
     priority: P2
@@ -2662,12 +1973,6 @@ items:
       ios:
         status: gap
         note: "Follows in a separate task."
-      android:
-        status: gap
-        note: "Not started (#33038)."
-      harmony:
-        status: gap
-        note: "Generated MeetingsWire.ets, MeetingsBooking domain contract, MeetingsBookingModel state layer, 4-locale strings, and read-only Recordings summary section landed (#33039); interactive join/book/skip/cancel buttons await Core UI Governance placement binding or standalone page audit."
     exit_bar: Every client offers upcoming meetings, joining now, booking one meeting or a series, and the bookings list against the generic API.
     evidence:
       issues: [33037, 33038, 33039]
@@ -2676,10 +1981,6 @@ items:
         - server/internal/meetings/bookings.go
         - server/internal/meetingwire/provider.go
         - server/internal/modules/lark/meetingbot/meeting_provider.go
-        - harmony/entry/src/main/ets/models/MeetingsWire.ets
-        - harmony/entry/src/main/ets/core/MeetingsBooking.ts
-        - harmony/entry/src/main/ets/models/MeetingsBookingModel.ets
-        - harmony/entry/src/main/ets/components/MeetingsBookingSection.ets
   - id: meetings-auto-join-rules
     title: Owner rules that make the assistant join meetings automatically
     priority: P2
@@ -2699,12 +2000,6 @@ items:
       ios:
         status: gap
         note: "Not started."
-      android:
-        status: gap
-        note: "Not started (#34164)."
-      harmony:
-        status: gap
-        note: "Not started (#34165)."
     exit_bar: Every client sets the rules and skips a match against the generic API.
     evidence:
       issues: [34154, 34164, 34165]
@@ -2731,12 +2026,6 @@ items:
       ios:
         status: experiment
         note: "Feishu meeting row in Quick Start with picker (upcoming calendar meetings, Allow / grant_pending with grant_link, meeting number/link, optional SecretField password), Let Persona Join, status card (joining / joined / waiting / failed with hub retryable and action + Record on This Device Instead), 15s polling, lost-state check, relaunch persistence without password, and Recording Elsewhere naming device lark as Feishu meeting bot; en, zh-Hans and ja strings (#32149)."
-      android:
-        status: gap
-        note: "No Feishu meeting choice yet (#32151)."
-      harmony:
-        status: experiment
-        note: "Feishu meeting join by number or calendar event with capability gating and state tracking landed in LarkMeetingJoin, LarkMeetingJoinModel, and SettingsPage (#32152, #34056); awaiting live meeting verification."
     exit_bar: Every client with a Meetings page sends the bot into a picked meeting by number or calendar event, shows each state, and never sends it unasked.
     evidence:
       issues: [32149, 32151, 32152]
@@ -2748,8 +2037,6 @@ items:
         - apple/Persona/Recording/LarkMeetingJoinModel.swift
         - apple/Persona/Recording/LarkMeetingJoinViews.swift
         - docs/protocol/protocol.md
-        - harmony/entry/src/main/ets/core/LarkMeetingJoin.ts
-        - harmony/entry/src/main/ets/models/LarkMeetingJoinModel.ets
 
   - id: live-swarm-board
     title: Read-only Live Swarm Board for Antigravity Swarms
@@ -2770,12 +2057,6 @@ items:
       ios:
         status: gap
         note: "Not yet implemented on Apple clients; planned as a follow-up using the same read-only Swarm Board routes."
-      android:
-        status: shipped
-        note: "Native Compose Live Swarm Board sheet, multi-hub GroupTranslation routing, and top-bar entry across :feature:chat and :feature:assistant; en, zh, and ja resources (#34448)."
-      harmony:
-        status: gap
-        note: "Not yet implemented on HarmonyOS."
     exit_bar: Every client supporting Coding Agent sessions and Assistant conversations exposes the read-only Live Swarm Board with consistent member states and incremental message sync.
     evidence:
       issues: [34448]
@@ -2786,5 +2067,3 @@ items:
         - server/internal/assistant/swarmboard/routes.go
         - web/src/lib/swarm-board.ts
         - web/src/views/chat/SwarmBoardDialog.tsx
-        - android/core/contracts/src/main/kotlin/persona/core/contracts/SwarmBoard.kt
-        - android/feature/chat/src/main/kotlin/persona/feature/chat/SwarmBoardSheet.kt

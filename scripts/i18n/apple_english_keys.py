@@ -20,7 +20,7 @@ import swift_literals
 
 SPEC = re.compile(r"%(?:(\d+)\$)?(#@\w+@|[-+ 0#]*\d*(?:\.\d+)?(?:ll|l|h|hh|z|t|j|q|L)?[@dDiuUxXoOfeEgGcCsSpaA])")
 CJK = swift_literals.CJK
-DIRECTORIES = ['Persona', 'Shared', 'Mac', 'Vision', 'PersonaWatch', 'PersonaWidgets', 'LiveActivity', 'PersonaNotify', 'PersonaShare']
+DIRECTORIES = ['Persona', 'Shared', 'Mac', 'PersonaWatch', 'PersonaWidgets', 'LiveActivity', 'PersonaNotify', 'PersonaShare']
 EXTRA = {
     'HTML 卡片': ('HTML Card', 'HTMLカード'),
     'VNC 小窗开着': ('VNC Floating Window Open', 'VNC小窓を表示中'),

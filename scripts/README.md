@@ -4,8 +4,8 @@ Scripts are grouped by purpose and resolve their own repository root. Build/depl
 
 | Directory | Purpose | Common entry points |
 | --- | --- | --- |
-| `ci/` | Portable hosted-runner checks and path/result aggregation | `ci/server.sh`, `ci/web.sh`, `ci/android.sh`, `ci/apple.sh`, `ci/core.sh`, `ci/scripts.sh`, `ci/runtimes.sh`, `ci/hub-image.sh`; the module e2e gate `ci/module-e2e.py` |
-| `app/` | Apple / Android builds, simulator control and screenshots | `app/sim-boot.sh`, `app/sim.sh`, `app/android.sh`, `app/personactl.py`, `app/mac-link.sh` |
+| `ci/` | Portable hosted-runner checks and path/result aggregation | `ci/server.sh`, `ci/web.sh`, `ci/apple.sh`, `ci/core.sh`, `ci/scripts.sh`, `ci/runtimes.sh`, `ci/hub-image.sh`; the module e2e gate `ci/module-e2e.py` |
+| `app/` | Apple builds, simulator control and screenshots | `app/sim-boot.sh`, `app/sim.sh`, `app/personactl.py`, `app/mac-link.sh` |
 | `deploy/` | Hub / node installation and service definitions | `deploy/deploy.sh`, `deploy/install.sh`, `deploy/link-systemd.sh` |
 | `release/` | App / binary releases, signing and artifact checks | `release/release.sh`, `release/publish.sh`, `release/asc_testflight.py`, `release/entitlements.py` |
 | `migrate/` | One-shot, explicitly approved offline maintenance | `migrate/persona-cutover.py` (plan only by default; never starts a service) |
@@ -29,8 +29,8 @@ Scripts are grouped by purpose and resolve their own repository root. Build/depl
 - `persona_identity.py --service hub|node|link` resolves only a matching canonical service's root. It honors unit resets, ordered drop-ins, XDG paths, HOME-only environment files and unset rules; it never executes configuration or exposes other credentials. `--prepare` creates only the selected directory, with no directory aliases. `--prefix` resolves remote paths using the remote HOME.
 - `privacy_check.py` scans repository/staged content. Git hooks, web builds and CI use it.
 - `host_bash.py` names the bash a Python script starts: plain `bash` on macOS and Linux, Git for Windows' `bin\bash.exe` on Windows (`PERSONA_BASH`, else beside the `git.exe` on PATH, else `%ProgramFiles%\Git`), never WSL's `System32\bash.exe` that a bare `bash` or `shutil.which("bash")` reaches there. Start bash as `host_bash.bash()`; `scripts/test/test_host_bash.py` rejects a bare one ([Windows lessons](../docs/lessons/windows.md)).
-- `heavy_slot.py run --kind xcode|gradle|go|web -- <command>` runs a heavy build in one of a few machine-wide slots of its kind, so parallel worktrees queue instead of thrashing; `sim.sh`, `android.sh` and `check-fast.sh` use it, and `PERSONA_HEAVY_SLOTS=0` turns it off ([heavy build slots](../docs/operations/testing.md#heavy-build-slots)).
-- Existing non-brand shell shortcuts (`sim.sh`, `android.sh`, `deploy.sh`, `release.sh` and others) only forward arguments/environment/stdin/exit status to their grouped implementation. Repository examples use grouped paths. Python tools have only their canonical entry points.
+- `heavy_slot.py run --kind xcode|gradle|go|web -- <command>` runs a heavy build in one of a few machine-wide slots of its kind, so parallel worktrees queue instead of thrashing; `sim.sh` and `check-fast.sh` use it, and `PERSONA_HEAVY_SLOTS=0` turns it off ([heavy build slots](../docs/operations/testing.md#heavy-build-slots)).
+- Existing non-brand shell shortcuts (`sim.sh`, `deploy.sh`, `release.sh` and others) only forward arguments/environment/stdin/exit status to their grouped implementation. Repository examples use grouped paths. Python tools have only their canonical entry points.
 
 ## Verification
 

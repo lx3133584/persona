@@ -118,7 +118,7 @@ class SelectGreenCommitTests(unittest.TestCase):
         ]
         jobs_by_id = {
             301: make_full_green_jobs(),
-            302: make_full_green_jobs(omit_platform="android"),
+            302: make_full_green_jobs(omit_platform="web"),
         }
         self.assertIsNone(selector.select_green_commit(candidates, runs, lambda run_id: jobs_by_id[run_id]))
 

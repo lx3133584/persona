@@ -95,14 +95,11 @@ func TestBetaSettingsPersistAndInvalidateTheOtherChannel(t *testing.T) {
 	if _, err := h.store.Setting(context.Background(), updateSettingsKey, &saved); err != nil || saved.Source != update.ChannelBeta {
 		t.Fatalf("persisted selection: %+v, %v", saved, err)
 	}
-	if got := h.androidUpdateDir(); !strings.HasSuffix(got, "apps/android/beta") {
-		t.Fatalf("Android beta cache: %q", got)
-	}
 	h.upd.release = &update.Published{Manifest: &update.Manifest{Version: "0.7.0-beta.1", Build: 2}}
 	if code, view = call(`{"source":"release"}`); code != http.StatusOK || view.Source != "release" || !strings.HasSuffix(view.UpdateURL, "/releases/latest/download") {
 		t.Fatalf("stable rollback: %d %+v", code, view)
 	}
-	if h.upd.release != nil || h.androidUpdateDir() == "" || strings.HasSuffix(h.androidUpdateDir(), "/beta") {
+	if h.upd.release != nil {
 		t.Fatal("kept beta state after returning to stable")
 	}
 }
@@ -212,53 +209,6 @@ func TestFreshReleaseDoesNotOverwriteSwitchedChannelOrRace(t *testing.T) {
 	if view.State != "idle" {
 		t.Fatalf("state = %q, want idle after stale cross-channel freshRelease", view.State)
 	}
-}
-
-func TestSyncAndroidConcurrentChannelSwitchNoRace(t *testing.T) {
-	h := newTestHub(t)
-	h.version = "0.7.0"
-	h.build = update.Make(h.version, update.Release, "202611171200", "https://github.com/nwverse/persona/releases/latest/download")
-	h.store = &settingsStore{vals: map[string][]byte{}}
-	h.upd.loaded = true
-	h.upd.client = &http.Client{Transport: updateLoopTransport(func(r *http.Request) (*http.Response, error) {
-		return &http.Response{StatusCode: http.StatusNotFound, Body: io.NopCloser(strings.NewReader(""))}, nil
-	})}
-	handler := h.routes()
-
-	start := make(chan struct{})
-	stop := make(chan struct{})
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() {
-		defer wg.Done()
-		<-start
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-				h.upd.syncAndroid(t.Context())
-			}
-		}
-	}()
-	go func() {
-		defer wg.Done()
-		defer close(stop)
-		<-start
-		for i := range 40 {
-			src := update.ChannelBeta
-			if i%2 == 1 {
-				src = "release"
-			}
-			w := securityRequest(handler, http.MethodPut, "/api/v1/hub/update/settings", h.cfg.Token, `{"source":"`+src+`"}`, "127.0.0.1:1", false)
-			if w.Code != http.StatusOK {
-				t.Errorf("switch %d (%s): %d %s", i, src, w.Code, w.Body)
-				return
-			}
-		}
-	}()
-	close(start)
-	wg.Wait()
 }
 
 func TestCheckModeMidCheckRecoveryFailureClearsCheckingState(t *testing.T) {

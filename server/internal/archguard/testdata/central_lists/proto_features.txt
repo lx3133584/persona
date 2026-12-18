@@ -4,7 +4,6 @@
 # (docs/server/architecture.md "Registering a domain's entries"). Delete a line once the test's notice names it; add
 # none.
 "agent_message_hold"
-"android_update"
 "app_ping"
 "assistant_compact"
 "assistant_conversation_delete"

@@ -9,8 +9,6 @@
     "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/SpeechSetupWire.swift"
   },
   "x-guard": [
-    "kotlin",
-    "arkts",
     "rust"
   ],
   "$defs": {

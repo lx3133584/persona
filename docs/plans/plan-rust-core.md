@@ -251,7 +251,7 @@ What never crosses the boundary:
   `changed` wake-up reaches ArkTS through a thread-safe function.
 - **Tests.** `harmony/tests` run in Node on the host and cannot load the device library. The fixtures are replayed in
   `cargo test`, and the ArkTS adapters are tested in Node against a fake core. One on-device suite replays the slice's
-  fixtures through the real library; the slice must show it runs, following `docs/harmony/device-validation.md`.
+  fixtures through the real library; the slice must show it runs, following the retired HarmonyOS guide.
 - **Two Rust libraries.** The SSH core and the app core each carry a copy of std. Merging them is possible later; it is
   not part of this plan.
 
@@ -267,7 +267,7 @@ What never crosses the boundary:
 - **The web app and Go** keep replaying the fixtures of their own implementations, so all implementations of a rule
   are still checked against one source.
 - **A new core lane in `scripts/ci/`** (core.sh) runs `cargo fmt --check`, `clippy -D warnings`, `cargo test --locked`, the
-  codec-drift check and the license inventory check. `scripts/ci/apple.sh`, `scripts/ci/android.sh` and HarmonyOS's
+  codec-drift check and the license inventory check. `scripts/ci/apple.sh`, the former Android check and HarmonyOS's
   build install the pinned toolchain. `docs/operations/testing.md` ("Hosted CI") gains the lane.
 - **Licenses.** Each app ships the notices for the core's Cargo closure, generated from Cargo.lock the way
   `harmony/native/ssh/collect-licenses.py` does.
@@ -614,9 +614,7 @@ Phase 3 lands in several PRs.
     remains separately #8483. The later C ABI, macOS SwiftPM and ArkTS host replays are recorded below; they do not
     execute the real NAPI boundary, transport or a physical device.
   - The draft a click leaves (#9238): a single choice empties its question's Other entry and keeps the key, as iOS's
-    `QuestionForm.pick` does, and Advance and Submit change neither map. The core follows iOS; Android's builder removes the
-    key, so the answer shadow reports `other-state` until its adapter drops emptied entries
-    (`native/app-core/README.md`, "Android answer adapter and shadow (#9143)").
+    `QuestionForm.pick` does, and Advance and Submit change neither map. The core follows iOS.
 
 - **Streaming block boundaries (#8607).**
   - `persona_core::stream_chunks` projects only `StreamChunks.split` and its direct fence recognition. Its 21
@@ -756,7 +754,7 @@ simulator, and from which build (`docs/apple/performance.md`, "Measuring").
 | Memory | resident memory the core adds is reported; opening and closing the same chat 10 times ends within 5 MB of the start | **Measured, simulator:** ten binding create/open/drain/close cycles changed `phys_footprint` by +16,384 B, **within 5 MB**; native chat/list round trips changed resident size by +4,128,768 B, also within 5 MB, but that run is a legacy non-acceptance observation. Total resident memory added by the core in production: **not measured**. Physical: **blocked: no physical device**. [1][2] | **Not measured:** no ten-open/close or resident-memory report; physical: **blocked: no physical device**. [3] | **Not measured:** host tests do not report device memory; physical: **blocked: no physical device**. [4] |
 | Incremental app build with the core unchanged | no Rust rebuild | **Measured, macOS host:** second unchanged-input XCFramework build reported `cached XCFramework is current`, **within limit**; full incremental app-build time not measured. [7] | **Measured, Linux host:** repeated unchanged-core Gradle build was `UP-TO-DATE`, **within limit**. [3] | **Not measured:** no actual API 26 HAP incremental build. [4] |
 | Clean build time added | reported per platform; no fixed limit | **Not measured:** no matched clean with/without-core app build. | **Not measured:** no matched clean with/without-core app build. | **Not measured:** no actual API 26 clean HAP build. A hosted Ubuntu core-lane compile took 11.48 s for the release FFI step, not an app-build increment ([run 43564606776](https://github.com/nwverse/persona/actions/runs/43564606776)). |
-| Contributor setup | `scripts/app/sim.sh`, `scripts/app/android.sh` and HarmonyOS's build still need one command after installing rustup | **Not measured as a complete fresh-contributor run:** `scripts/app/sim.sh` invokes the XCFramework builder before the app build, and the builder installs the pinned toolchain/targets through rustup; the binding PR verified the framework-first build path, not a clean one-command `sim.sh` run. **Setup limit: unverified**; Xcode 26.0 also remains not verified. [7] | **Measured, Linux host:** the Gradle app build invokes `buildAndroidCore`, which installs missing pinned Rust targets. **`scripts/app/android.sh` / one-command contributor setup: not measured / unverified**; SDK, JDK 21 and NDK are prerequisites, and the reviewed Gradle script used Linux NDK host tools. [3][6] | **Not measured:** no actual DevEco/API 26 one-command build was run; **setup limit: unverified**. The API 26 SDK and physical device remain **blocked: no physical device**. [4] |
+| Contributor setup | `scripts/app/sim.sh`, the former Android check and HarmonyOS's build still need one command after installing rustup | **Not measured as a complete fresh-contributor run:** `scripts/app/sim.sh` invokes the XCFramework builder before the app build, and the builder installs the pinned toolchain/targets through rustup; the binding PR verified the framework-first build path, not a clean one-command `sim.sh` run. **Setup limit: unverified**; Xcode 26.0 also remains not verified. [7] | **Measured, Linux host:** the Gradle app build invokes `buildAndroidCore`, which installs missing pinned Rust targets. **the former Android check / one-command contributor setup: not measured / unverified**; SDK, JDK 21 and NDK are prerequisites, and the reviewed Gradle script used Linux NDK host tools. [3][6] | **Not measured:** no actual DevEco/API 26 one-command build was run; **setup limit: unverified**. The API 26 SDK and physical device remain **blocked: no physical device**. [4] |
 
 **Reading the table.** "Measured" records an existing observation, not physical-device or production acceptance;
 host, emulator and simulator values stay in their own categories. Android's package increments are APK/native-library
@@ -797,7 +795,7 @@ and D1 stays. Filling in this table does not itself close #6871 or approve produ
    build `AE3A.240806.043`, 4 KiB kernel, 100 warm-ups + 1,000 samples. Original p50/p99/max: dispatch
    155.520 / 13,100.597 / 61,333.795 µs; frame 745.018 / 17,271.624 / 56,622.362 µs. The same PR reports the
    unchanged-core `UP-TO-DATE` build and Gradle app build, not clean-build, store-download or one-command
-   `scripts/app/android.sh` evidence. Its Gradle build selected the Linux NDK host tools. The separate macOS
+   the former Android check evidence. Its Gradle build selected the Linux NDK host tools. The separate macOS
    physical-device report in [6] used a local NDK host-directory symlink, so it does not establish a general
    fresh-contributor setup.
 4. **[HarmonyOS NAPI binding PR #7174](https://github.com/nwverse/persona/pull/7174)** — merged as `8827b3f885`;

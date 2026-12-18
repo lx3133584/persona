@@ -66,8 +66,6 @@ CHECKS = {
               "group, or of ./... for a server or sdk/go path outside every group, in one job of its own (#12894); a "
               "group with no package that builds for Windows, or that is gone, is left out of the Windows step",
     "sdk-go": "go test ./... in the sdk/go module",
-    "android": "scripts/app/android_i18n_check.py, the slot order, token and motion baselines, and four of their "
-               "unittests (no Gradle)",
     "pr-needs-issue": "node scripts/test/pr_needs_issue_test.mjs",
     "extension-schema": "python3 scripts/test/test_extension_schema.py (it needs gofmt)",
     "sdk-bundle": "python3 scripts/test/test_sdk_bundle.py",
@@ -121,12 +119,9 @@ TABLE = (
         (("server/*",), ("server-build",)),
         # sdk/go is its own module: its tests run there, not server's build.
         (("sdk/go/*",), ("sdk-go",)),
-        (("android/*",), ("android",)),
         ((".github/*",), ("pr-needs-issue",)),
         # CI's extension-schema job: the conformance test, the sdk bundle test and the Go wire round trip.
         (("schema/*",), ("extension-schema", "sdk-bundle", "sdk-go")),
-        # The i18n and token checkers and four of their test_android_* unittests belong to the android check.
-        (("scripts/app/*android*",), ("android",)),
         (("scripts/test/test_external_service_refs.py",), ("external-refs",)),
         (("scripts/gen/sdk_bundle.py", "scripts/test/test_sdk_bundle.py"), ("sdk-bundle",)),
         (("scripts/gen/*extension*", "scripts/gen/wiregen/*", "scripts/test/fixtures/wiregen/*",
@@ -196,21 +191,16 @@ TABLE = (
           "server/internal/archguard/testdata/scaffold/*", "server/internal/archguard/testdata/domain_layers/*",
           "server/internal/agentref/*"), ("scripts/test/test_new_domain_slice.py",)),
     ),
-    # The Android modules where a dropped result is still a warning (#13024): test_android_return_values.py reads their
-    # list in android/build-logic and the call sites it names in the modules' sources.
-    (
-        (("android/*",), ("scripts/test/test_android_return_values.py",)),
-    ),
     # The client domain guard (docs/server/architecture.md "Domain model", 'Client modules') finds the domain modules
-    # by name anywhere under android/ and apple/, and reads every Android and Swift source outside them for opt-ins,
+    # by name anywhere under apple/, and reads every Swift source outside them for opt-ins,
     # SPI imports and visitors; RuleTests reads its planted trees, apple.sh's domain package step and the doc's examples.
     (
-        (("android/*", "apple/*", "scripts/test/fixtures/client_domain/*", "scripts/ci/apple.sh",
+        (("apple/*", "scripts/test/fixtures/client_domain/*", "scripts/ci/apple.sh",
           "docs/server/architecture.md"), ("scripts/test/test_client_domain_modules.py",)),
     ),
     # Most section names test_doc_sections.py checks sit in code comments under its SOURCE_DIRS (about a second).
     (
-        (("server/*", "web/src/*", "web/e2e/*", "scripts/*", "sdk/*", "apple/*", "android/*", "integrations/*",
+        (("server/*", "web/src/*", "web/e2e/*", "scripts/*", "sdk/*", "apple/*", "integrations/*",
           "spec/*", "schema/*"), ("scripts/test/test_doc_sections.py",)),
     ),
     # String Catalogs and Chinese Swift literals.
@@ -239,16 +229,14 @@ TABLE = (
           "native/iphone-bridge/build.sh"), ("scripts/test/test_apple_dev_build.py",)),
         (("native/app-core/scripts/build-apple.sh",), ("scripts/test/test_app_core_apple_build.py",)),
     ),
-    # test_gen_tokens.py checks the token sources against the iOS values and the committed Android Tokens.kt (#4209).
+    # test_gen_tokens.py checks the token sources against the iOS values (#4209).
     (
-        (("spec/tokens/*", "apple/Shared/Design/*",
-          "android/core/designsystem/src/main/kotlin/persona/core/designsystem/Tokens.kt"),
+        (("spec/tokens/*", "apple/Shared/Design/*"),
          ("scripts/assets/test_gen_tokens.py",)),
     ),
-    # test_gen_icon_meanings.py checks spec/icons against Theme.Icon and the Phosphor glyphs, and PersonaIcons.kt.
+    # test_gen_icon_meanings.py checks spec/icons against Theme.Icon.
     (
-        (("spec/icons/*", "apple/Shared/Design/Icons.swift",
-          "android/core/designsystem/src/main/kotlin/persona/core/designsystem/icons/*"),
+        (("spec/icons/*", "apple/Shared/Design/Icons.swift"),
          ("scripts/assets/test_gen_icon_meanings.py",)),
     ),
     # Suites whose names do not match the file they test: test_privacy_check.py and test_check_deno_adapter_sh.py copy
@@ -258,8 +246,7 @@ TABLE = (
     # It copies changed_ratchets.py and the ratchets it imports there too (#7977), with ratchet_base.py, which
     # they and the prompt-language ratchet import (#12785); test_changed_ratchets.py imports them, and the ratchets'
     # own suites load ratchet_base.py through them (test_prompt_language_ratchet.py copies both). test_ci.py and test_check_fast_inputs.py run server.sh and check-fast.sh with go_trimpath.sh, which composes
-    # their GOFLAGS; test_check_fast_inputs.py runs check-fast.sh with heavy_slot.py too, and test_android_sh.py runs
-    # android.sh with it (#11250). check-fast.sh's tests are six files (#11017, #14321): its own name picks
+    # their GOFLAGS; test_check_fast_inputs.py runs check-fast.sh with heavy_slot.py too. check-fast.sh's tests are six files (#11017, #14321): its own name picks
     # test_check_fast.py, and the other five, which import its fixtures, come along. They copy check_fast_compare.py,
     # which names a failure's rerun and compares it with the merge base (#12733), into their temp repositories too,
     # and go_test_partitioned.py with the go_partitions.py it imports, which every Go group runs through (#12765).
@@ -305,7 +292,7 @@ TABLE = (
         (("scripts/ci/migration_enum_baseline.json", "server/internal/db/migrations/*"),
          ("scripts/ci/test_migration_enum_check.py", "scripts/ci/test_migration_contract_check.py")),
         (("scripts/test/go_trimpath.sh",), ("scripts/ci/test_ci.py", "scripts/test/test_check_fast_inputs.py")),
-        (("scripts/heavy_slot.py",), ("scripts/test/test_check_fast_inputs.py", "scripts/test/test_android_sh.py")),
+        (("scripts/heavy_slot.py",), ("scripts/test/test_check_fast_inputs.py",)),
         (("scripts/check-fast.sh", "scripts/test/check-fast.sh", "scripts/test/test_check_fast.py",
           "scripts/ci/affected_drift.py"),
          ("scripts/test/test_check_fast_guards.py", "scripts/test/test_check_fast_inputs.py",

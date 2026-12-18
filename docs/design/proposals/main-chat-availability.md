@@ -111,7 +111,7 @@ work out as today; it no longer receives supervision messages for it.
   each `review` entry marked `by: "background"` (the mark #5084 added) as one line. The model
   purpose `assistant.supervise` stayed out of the catalog `GET /api/v1/model-config` returns (until #5806) and is read
   by its own id beside it.
-- **As built on Android (step B2, #5084)** (`docs/android/android.md` "The background supervisor (#5084)"): that app's
+- **As built on Android (step B2, #5084)**: that app's
   drawer has no group of its own for scheduled tasks' conversations (they are under All chats), so the conversation is
   under All chats with them. The feed's `review` entry did not say who wrote it, so this step adds `by: "background"`
   to the entry of a review the background supervisor wrote (`reviewFeedBody.By`), and the app draws exactly those as one

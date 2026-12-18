@@ -3,7 +3,6 @@ import json
 from pathlib import Path
 import re
 import unittest
-import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -18,11 +17,9 @@ class LarkSyncScopeGuidesTest(unittest.TestCase):
         apple = catalog["strings"]["Knowledge sync permissions [Lark bot setup]"]["localizations"]
         for lang, folder in [("en", "values"), ("zh-Hans", "values-zh"), ("ja", "values-ja")]:
             web = json.loads((ROOT / f"web/src/i18n/locales/{lang}/settings-feishubot.json").read_text())
-            android = ET.parse(ROOT / f"android/feature/settings/src/main/res/{folder}/strings_feishu_bot.xml")
             guides = {
                 "web": web["step_sync_permissions"],
                 "apple": apple[lang]["stringUnit"]["value"],
-                "android": android.find(".//string[@name='settings_feishu_bot_step_sync_permissions']").text,
             }
             for platform, guide in guides.items():
                 with self.subTest(platform=platform, lang=lang):
@@ -33,7 +30,6 @@ class LarkSyncScopeGuidesTest(unittest.TestCase):
         for file, key in [
             ("web/src/views/settings/integrations/FeishuBotControls.tsx", 't("settings-feishubot.step_sync_permissions")'),
             ("apple/Persona/Views/Settings/FeishuBotView.swift", 'step(3, "Knowledge sync permissions [Lark bot setup]")'),
-            ("android/feature/settings/src/main/kotlin/persona/feature/settings/FeishuBotScreen.kt", "R.string.settings_feishu_bot_step_sync_permissions"),
         ]:
             with self.subTest(platform=file):
                 self.assertIn(key, (ROOT / file).read_text())

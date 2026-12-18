@@ -6,16 +6,14 @@
 # Units, one per kind:
 #   go      every Go package directory (a directory with a tracked .go file, testdata left out) under server/ and sdk/go/
 #   apple   every directory apple/<name>, apple/Persona/<name> and apple/Packages/<name>
-#   gradle  every project android/settings.gradle.kts includes
 #   web     every directory under web/src
-#   harmony every directory under harmony/entry/src/main/ets
+#
 # Lines:
 #   module <id>                    declares a module id (#13430 section 2, plus the modules already built)
 #   <kind> <unit> <core|id>        classifies one unit; the most specific line wins
-#   <kind> <unit>/... <id>         the directory and everything below it (go, apple, web, harmony); never core, so a new
+#   <kind> <unit>/... <id>         the directory and everything below it (go, apple, web); never core, so a new
 #                                  directory cannot become core without a line of its own
 #   <kind> <prefix>/* *            each directory under a module root belongs to the module its name says
-#   gradle :module:* *             the same for Gradle projects
 # A line may also name an existing directory deeper than the units (apple/Persona/Views/Mail): it records a module's
 # future home inside a core directory and is stale once that directory is gone.
 # Moving a directory into a module root: delete its line here; the module-root line classifies the new place.
@@ -72,12 +70,19 @@ go server/extensions/second-opinion second-opinion
 go server/extensions/volc/... volc
 go server/extensions/web-publishing web-publishing
 go server/extensions/weekly-review weekly-review
+go server/internal/assistant/directionidle core
+go server/internal/assistant/mcpdiscovery/mcpdiscoverytest core
+go server/internal/assistant/task/rounds core
+go server/internal/assistant/task/rounds/integration core
+go server/internal/botcard/diagramimage core
+go server/internal/hub/taskcaps core
 go server/internal/modules/*/... *
 go server/internal/modules/all core
 go server/internal/modules/all/node core
 go server/internal/modules/computer-use/nodebrowser computer-use
+web web/src/lib/visual-templates core
 web web/src/modules/*/... *
-gradle :module:* *
+
 # --- Go (server/, sdk/go/) ----------------------------------------------------------------------------------------
 go sdk/go core
 go sdk/go/ext core
@@ -875,6 +880,7 @@ go server/internal/node/claudediscovery core
 go server/internal/node/claudemodelpick core
 go server/internal/node/clipshare core
 go server/internal/node/codexapptest core
+go server/internal/node/codexapptest/integration core
 go server/internal/node/codexdesktop core
 go server/internal/node/codexqueue core
 go server/internal/node/codexrewrite core
@@ -1060,6 +1066,7 @@ go server/internal/protectedapps computer-use
 # --- Apple ------------------------------------------------------------------------------------------------------
 apple apple/AboutVersionAccessibilityHost core
 apple apple/AboutVersionAccessibilityUITests core
+apple apple/AboutVersionSupport core
 apple apple/IslandPeer core
 apple apple/LiveActivity core
 apple apple/Mac core
@@ -1076,15 +1083,13 @@ apple apple/PersonaNotify core
 apple apple/PersonaShare core
 apple apple/PersonaTests core
 apple apple/PersonaUITests core
-apple apple/PersonaVisionUITests core
-apple apple/PersonaVisionWidgets core
 apple apple/PersonaWatch core
 apple apple/PersonaWatchWidgets core
 apple apple/PersonaWidgets core
 apple apple/Shared core
 apple apple/simslim core
 apple apple/verify core
-apple apple/Vision core
+
 apple apple/Persona/App core
 apple apple/Persona/Calls voice
 apple apple/Persona/Code code-viewer
@@ -1092,7 +1097,6 @@ apple apple/Persona/Debug core
 apple apple/Persona/DesignSystem core
 apple apple/Persona/DevMode core
 apple apple/Persona/Features core
-apple apple/Persona/Glasses glasses
 apple apple/Persona/Intents core
 apple apple/Persona/Persona core
 apple apple/Persona/PhoneTools core
@@ -1118,57 +1122,7 @@ apple apple/Packages/PersonaTerminalVT core
 apple apple/Packages/PersonaWire core
 apple apple/Packages/TasksKernel core
 apple apple/Packages/TasksKernel/Sources/PersonalTodos personal-todos
-# --- Android (android/settings.gradle.kts) ----------------------------------------------------------------------
-gradle :app core
-gradle :core:chatlist core
-gradle :core:contracts core
-gradle :core:data core
-gradle :core:demo core
-gradle :core:designsystem core
-gradle :core:domain core
-gradle :core:hub core
-gradle :core:inbox core
-gradle :core:moduleapi core
-gradle :core:navigation core
-gradle :core:rustcore core
-gradle :core:rustcore-android core
-gradle :core:terminal core
-gradle :core:terminal-vt core
-gradle :core:terminal-vt-android core
-gradle :feature:agents core
-gradle :feature:assistant core
-gradle :feature:chat core
-gradle :feature:files core
-gradle :feature:inbox core
-gradle :feature:machines core
-gradle :feature:settings core
-gradle :feature:terminal core
-gradle :platform:capsule core
-gradle :platform:notify core
-gradle :platform:phonetools core
-gradle :platform:shortcuts core
-gradle :spacepro core
-# --- HarmonyOS (harmony/entry/src/main/ets) ---------------------------------------------------------------------
-harmony harmony/entry/src/main/ets/components core
-harmony harmony/entry/src/main/ets/core core
-harmony harmony/entry/src/main/ets/core/rustcore core
-harmony harmony/entry/src/main/ets/design core
-harmony harmony/entry/src/main/ets/entryability core
-harmony harmony/entry/src/main/ets/entrybackupability core
-harmony harmony/entry/src/main/ets/formability core
-harmony harmony/entry/src/main/ets/liveview core
-harmony harmony/entry/src/main/ets/models core
-harmony harmony/entry/src/main/ets/pages core
-harmony harmony/entry/src/main/ets/platform core
-harmony harmony/entry/src/main/ets/platform/device voice
-harmony harmony/entry/src/main/ets/push core
-harmony harmony/entry/src/main/ets/shareability core
-harmony harmony/entry/src/main/ets/widget core
-harmony harmony/entry/src/main/ets/widget/pages core
-harmony harmony/entry/src/main/ets/workscheduler core
-harmony harmony/entry/src/main/ets/xiaoyi core
-harmony harmony/entry/src/main/ets/xiaoyi/agent core
-harmony harmony/entry/src/main/ets/xiaoyi/intents core
+
 # --- Web (web/src) ----------------------------------------------------------------------------------------------
 web web/src/admin core
 web web/src/admin/pages core

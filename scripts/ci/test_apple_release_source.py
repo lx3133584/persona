@@ -6,7 +6,6 @@ import tempfile
 import unittest
 
 import apple_release_source
-import apple_resolved
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -36,30 +35,21 @@ class AppleReleaseSourceTests(unittest.TestCase):
     def tearDown(self):
         self.tempdir.cleanup()
 
-    def test_snapshot_stages_meta_specific_lockfile_and_preserves_tracked(self):
+    def test_snapshot_keeps_the_tracked_lockfile(self):
         before = hashlib.sha256(self.original).hexdigest()
         destination = self.root / "release"
-        apple_release_source.snapshot(self.source, destination, "NO")
+        apple_release_source.snapshot(self.source, destination)
         self.assertTrue((destination / "tracked.txt").is_file())
         self.assertFalse((destination / "config.json").exists())
         self.assertFalse((destination / ".ci-cache").exists())
         self.assertEqual(hashlib.sha256(self.original).hexdigest(), before)
-        self.assertEqual(hashlib.sha256((destination / "apple/Packages/PersonaSSH/Package.resolved").read_bytes()).hexdigest(),
-                         "87af0d93e29bd88bf83b64a75336da6ed51bae71a1a8af70999246ee194bc6e4")
-        self.assertEqual(len(json.loads((destination / "apple/Packages/PersonaSSH/Package.resolved").read_text())["pins"]), 12)
-        self.assertEqual((destination / "resolved-variant.txt").read_text().count("tracked_unchanged=yes"), 1)
-
-    def test_snapshot_meta_enabled_retains_the_pristine_superset(self):
-        destination = self.root / "release-meta"
-        apple_release_source.snapshot(self.source, destination, "YES")
         self.assertEqual((destination / "apple/Packages/PersonaSSH/Package.resolved").read_bytes(), self.original)
-        self.assertEqual(len(json.loads((destination / "apple/Packages/PersonaSSH/Package.resolved").read_text())["pins"]), 13)
-
+        self.assertEqual(len(json.loads((destination / "apple/Packages/PersonaSSH/Package.resolved").read_text())["pins"]), 12)
     def test_snapshot_requires_a_new_destination(self):
         destination = self.root / "existing"
         destination.mkdir()
         with self.assertRaisesRegex(ValueError, "new empty directory"):
-            apple_release_source.snapshot(self.source, destination, "NO")
+            apple_release_source.snapshot(self.source, destination)
 
 
 if __name__ == "__main__":

@@ -62,7 +62,7 @@ def key_for_files(files, *values):
 
 def content_key(*values):
     files = [MANIFEST_PATH, *PATCHES]
-    for directory in ("c", "jni", "scripts"):
+    for directory in ("c", "scripts"):
         files.extend(path for path in (ROOT / directory).iterdir() if path.is_file())
     return key_for_files(files, *values)
 

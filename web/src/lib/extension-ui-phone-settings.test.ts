@@ -32,9 +32,9 @@ describe("the phone's own settings link from an extension action", () => {
   });
 
   it.each([
-    ["en", "Open this on your Android phone to change what Persona can do there"],
-    ["ja", "Persona がスマートフォンでできることを変えるには、Android のスマートフォンで開いてください"],
-    ["zh-Hans", "请在安卓手机上打开，管理 Persona 在手机上能做什么"],
+    ["en", "Open this on your phone to change what Persona can do there"],
+    ["ja", "Persona がスマートフォンでできることを変えるには、スマートフォンで開いてください"],
+    ["zh-Hans", "请在手机上打开，管理 Persona 在手机上能做什么"],
   ] as const)("says in %s where the page is instead of opening anything", async (lang, note) => {
     await initI18n(lang);
     expect(phoneSettingsNote()).toBe(note);

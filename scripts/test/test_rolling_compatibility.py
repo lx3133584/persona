@@ -182,17 +182,6 @@ def test_case(work, db_tool, old_bin, new_bin, old_node, new_node, hub_version, 
             command(["npm", "exec", "vitest", "run", "src/lib/compatibility.live.test.ts"], env=client_env, cwd=ROOT / "web", timeout=180)
             assert len(count_file.read_text().splitlines()) == before_client + 1, "web retry executed more than one send"
             print("PASS new web API against real baseline hub", flush=True)
-            if args.android:
-                before_android = len(count_file.read_text().splitlines())
-                gradle_args = shlex.split(os.environ.get("PERSONA_COMPAT_GRADLE_ARGS", ""))
-                android_output = command([str(ROOT / "android/gradlew"), "--no-daemon", "--no-configuration-cache", "--no-build-cache", "--max-workers=1", *gradle_args,
-                         ":core:hub:cleanTest", ":core:hub:test", "--rerun", "--tests", "persona.core.hub.ProtocolCompatibilityLiveTest"],
-                        env=client_env, cwd=ROOT / "android", timeout=600)
-                android_log = case / "android-probe.log"
-                android_log.write_text(android_output)
-                android_log.chmod(0o600)
-                assert len(count_file.read_text().splitlines()) == before_android + 1, "Android replay did not execute exactly one send"
-                print("PASS new Android protocol against real baseline hub", flush=True)
         print(f"PASS real {hub_version} hub + real {manager_version} manager + {node_version} baseline wire-node fixture; frozen client send/retry/receipt/source", flush=True)
         if args.hold:
             print("Fixture remains live; endpoint and token are in the private fixture config, not public output.", flush=True)
@@ -215,7 +204,6 @@ def main():
     parser.add_argument("--clients", action="store_true")
     parser.add_argument("--real-nodes", action="store_true", help="Also run each node binary in a network/PID/home-isolated container")
     parser.add_argument("--node-image", default="debian:bookworm-slim", help="Already available public glibc image; no pull is performed")
-    parser.add_argument("--android", action="store_true")
     parser.add_argument("--hold", type=int, default=0, help="Keep one isolated case live for this many bounded seconds")
     parser.add_argument("--case", choices=["all", "old", "new"], default="all")
     args = parser.parse_args()

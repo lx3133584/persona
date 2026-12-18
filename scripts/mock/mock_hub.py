@@ -11879,7 +11879,7 @@ FLEET_MODES = ("1", "all", "permission", "working", "done", "one", "empty", "off
 
 def set_fleet_mode(mode):
     """GET /mock/fleet?mode=…: switch MOCK_FLEET while running and push the new fleet. Restarting the mock instead
-    changes HUB_ID, and the app's pairing no longer matches (docs/lessons/android.md). `off` restores the default."""
+    changes HUB_ID, and the app's pairing no longer matches. `off` restores the default."""
     global MOCK_FLEET
     if mode not in FLEET_MODES:
         return {"error": "mode is one of " + ", ".join(FLEET_MODES)}, 400
@@ -18358,7 +18358,7 @@ if os.environ.get("MOCK_API_ERRORS") == "1":
            "\"request_id\":\"req_011CUdExampleExample01\"} · Please run /login"),
     ]
 
-# MOCK_CHAT_CONTENT=1: what a conversation draws beyond plain text (docs/android/android.md "Chat content"). A "Images, files and plans"
+# MOCK_CHAT_CONTENT=1: what a conversation draws beyond plain text. A "Images, files and plans"
 # session on the MacBook: photos sent from the phone (<attached_images>, one of them gone), file paths in the messages,
 # a photo-only message, a plan / a question / a sub-agent, and a reply the hub cut ("View full text" loads it). The /orders Codex
 # session gets two file changes (a patch and a new file), so its live work line shows them; a Persona conversation gets a
@@ -19067,7 +19067,7 @@ def port_listening(port):
 
 
 # MOCK_LINKS=1: links in the Persona tab's main conversation and in an inbox item, to open in the link sheet
-# (docs/android/android.md "Terminal and links"): a plain web page, a persona:// link that only navigates, and a javascript: link that is dropped.
+#: a plain web page, a persona:// link that only navigates, and a javascript: link that is dropped.
 # The main conversation also links to /mock/app-handoff, a test page with three ways to open a maps:// URL.
 if os.environ.get("MOCK_LINKS") == "1":
     # Use IPv4-mapped loopback so the chat opens the fixture as a webpage instead of forwarding a machine's dev port.
@@ -19086,7 +19086,7 @@ if os.environ.get("MOCK_LINKS") == "1":
 
 
 # MOCK_LINK_SCHEMES=1: a fresh reply in the first Agent conversation with a link of every kind the link sheet handles
-# (docs/android/android.md "Terminal and links"): a web page written a minute ago (preloaded), mailto: and tel: (asked first, then
+#: a web page written a minute ago (preloaded), mailto: and tel: (asked first, then
 # another app), a persona:// tab link (navigates), persona://pair (ignored in a conversation) and a javascript: link.
 if os.environ.get("MOCK_LINK_SCHEMES") == "1":
     _first = SESSIONS[0]["session_id"]
@@ -22680,7 +22680,7 @@ def mock_files(p, q):
 # --- end of Files & Git ---
 
 
-# --- Files & Git on Android (docs/android/android.md "Files and Git in chat"): a PDF in the tree, a tag in the history, the
+# --- Files & Git on Android: a PDF in the tree, a tag in the history, the
 # folders above the home (the browser can walk up to /), and with MOCK_FILES=1 the tree's files readable too (the
 # big-file set answers …/file first). MOCK_TIME_OFFSET=+08:00: file and commit times carry the machine's own offset,
 # as a real node sends them ("2026-10-31T13:58:40.205893083+08:00"), not Z.
@@ -25372,7 +25372,7 @@ if RESUME_TERMINAL:  # the Mac mini enables no terminal engine: the empty set (#
         if _m["id"] == "mini":
             _m["engine_hosts"], _m["engine_default"] = [], ""
 
-# ---------- MOCK_NEEDS / MOCK_HISTORY: the Persona page (docs/android/android.md "Persona page") ----------
+# ---------- MOCK_NEEDS / MOCK_HISTORY: the Persona page ----------
 # By default five agent requests and several inbox items in "Needs you" wait: the Persona home's "Things that need you now" shows three
 # lines and "N more items in the inbox". MOCK_NEEDS=none: nothing waits (no section); MOCK_NEEDS=two: one request, one inbox item.
 # MOCK_HISTORY=1: a long Persona history (46 more conversations: "Recent" lists 30, then "View all N"), one of them started
@@ -27181,7 +27181,7 @@ def plugins_route(handler, p, body):
     return True
 
 
-# ---------- MOCK_VOICE: the hub's voice plugin (docs/extensions/extensions.md "Voice", docs/android/android.md "Voice chat") ----------
+# ---------- MOCK_VOICE: the hub's voice plugin (docs/extensions/extensions.md "Voice") ----------
 # MOCK_VOICE=1 serves a running voice plugin: /api/v1/plugins, its voices and models, the model configuration of
 # plugin.voice, and a socket that answers start with ready, then talks by a script (captions, a tool, audio). Modes for
 # captures: drop (closes with 1001, a plugin restart, while Persona speaks), bad-model (the model configuration says the
@@ -27228,7 +27228,7 @@ MOCK_HELP = [
     "MOCK_CONNECTOR_PLUGIN=1  设置 › 连接器：一个插件提供的通用连接器「示例笔记」，令牌 example-token 一步登录",
     "PORT=<端口>  监听端口，默认 18760；0 表示自动分配（启动时打印 mock hub on <地址>:<端口>）",
     "MOCK_HUB_ID=<id>  固定 hub_id（默认每次启动随机）：换 MOCK_* 开关重启后，已配对的 App 不用重新配对",
-    "MOCK_VOICE=1|drop|bad-model|missing-model|old-hub|error|off|slow  语音插件和它的 WebSocket（docs/android/android.md「Voice chat」）",
+    "MOCK_VOICE=1|drop|bad-model|missing-model|old-hub|error|off|slow  语音插件和它的 WebSocket",
     "MOCK_NEEDS=none|two  Persona 首页「现在要你处理的事」：什么都没有 / 一个请求加一件收件箱（默认超过三件）",
     "MOCK_HISTORY=1  很长的 Persona 对话历史（最近 30 个 + 查看全部）、一段交接对话、一个置顶，置顶写入会保存",
     "MOCK_MODELS_SECONDS=<秒>  新建 Agent 里列一个启动器的模型要多久（默认 0.8，CLI 起来回答的时间）",
@@ -31486,7 +31486,7 @@ def _plugin_features(on):
 CHANNELS = {
     "app": {"id": "app", "name": "Persona", "kind": "app", "source": "builtin", "installed": True, "enabled": True, "state": "connected",
             "bind": "none", "read_only": True, "description": "Persona 自己的各端：在哪一端说的话都进同一段对话，提问和批准在卡片上原地作答",
-            "surfaces": ["iPhone", "Mac", "Apple Watch", "Android", "网页", "Siri"],
+            "surfaces": ["iPhone", "Mac", "Apple Watch", "网页", "Siri"],
             "capabilities": {"images_in": True, "files_in": True, "voice_in": True, "format": "markdown", "asks": "buttons", "push": True,
                              "typing": True, "progress": True}},
     "feishu": {"id": "feishu", "name": "飞书机器人", "kind": "im", "source": "builtin", "installed": True, "enabled": True, "state": "connected",

@@ -7,11 +7,9 @@
   "x-out": {
     "go": "server/internal/assistantwire/model_switch_all_gen.go",
     "ts": "web/src/lib/model-switch-all-wire.ts",
-    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/ModelSwitchAllWire.swift",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/ModelSwitchAllWire.kt"
+    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/ModelSwitchAllWire.swift"
   },
   "x-guard": [
-    "arkts",
     "rust"
   ],
   "$defs": {

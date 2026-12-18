@@ -1,4 +1,4 @@
-"""The client domain guard: Swift and Kotlin domain modules held to docs/server/architecture.md "Domain model"
+"""The client domain guard: Swift domain modules and synthetic rule fixtures held to docs/server/architecture.md "Domain model"
 ('Client modules').
 
 The rules are client_domain_rules.py's; this runs them.
@@ -9,9 +9,6 @@ The rules are client_domain_rules.py's; this runs them.
   conformances and dropped results in the rest of apple/. scripts/ci/apple.sh runs it
   again after building each domain package with -emit-symbol-graph (PERSONA_DOMAIN_SYMBOL_GRAPHS, the public API
   rules) and after the device build (PERSONA_APP_BUILD_LOGS, the app's unused domain results).
-- AndroidDomain scans every Gradle project android/core/<ctx>/domain, the packages persona.core.<ctx>.adapt and
-  android/core/domainkit, and the unused-result flags in android/build-logic. scripts/ci/android.sh's lint block
-  runs it.
 - RuleTests runs every rule on the planted trees under scripts/test/fixtures/client_domain and asserts the exact
   findings (expected.txt), and that the compliant twins there, the "Domain model" examples included, have none.
 
@@ -19,7 +16,7 @@ With no domain module in the repository the scan classes print "no domain module
 nothing named like one went unfound or misnamed. CI's Scripts tests job runs the whole file before merge; Swift's
 symbol-graph rules run after merge, in the Apple lane.
 
-    python3 -B scripts/test/test_client_domain_modules.py [AppleDomain|AndroidDomain|RuleTests]
+    python3 -B scripts/test/test_client_domain_modules.py [AppleDomain|RuleTests]
     python3 -B scripts/test/test_client_domain_modules.py --swift-packages   # what apple.sh builds, one per line
     python3 -B scripts/test/test_client_domain_modules.py --planted-graphs   # rewrite the planted graphs (needs Swift)
 """
@@ -109,25 +106,6 @@ class AppleDomain(unittest.TestCase):
             shape = shapes[rule].format(name=re.escape(path.split(".")[-1]))
             self.assertTrue(re.search(shape, text),
                             f"KIT_EXCEPTIONS keeps ({rule}, {path}), which {target} no longer needs: drop the line")
-
-
-class AndroidDomain(unittest.TestCase):
-    """The Kotlin domain modules, the kit and the adapt packages under android/core, and what the rest of android/
-    does with them."""
-
-    def test_domain_modules_follow_the_rules(self):
-        scan = rules.scan_android(ROOT)
-        report("AndroidDomain", scan)
-        self.assertEqual([], scan.findings, failure(scan.findings))
-
-    def test_kit_exceptions_are_needed_by_the_kit(self):
-        """An exception the kit no longer needs fails: without it, the kit's sources break its rule."""
-        kit = ROOT / "android" / "core" / "domainkit" / "src" / "main"
-        if not kit.is_dir():
-            print("AndroidDomain: no :core:domainkit yet, so no kit exception to check")
-            return
-        for key in [k for k in rules.KIT_EXCEPTIONS if k[1] == rules.KOTLIN_KIT_NAME]:
-            self.assertIn(key[0], kotlin_kit_rules_without(key, kit), f"{key} is not needed: drop the line")
 
 
 def kotlin_kit_rules_without(key, kit):
@@ -314,25 +292,6 @@ class RuleTests(unittest.TestCase):
                           "tests the domain packages without --disable-testable-imports"], whats)
         bare = rules.swift_testable_findings("#!/bin/bash\n", [])
         self.assertEqual(3, len(bare), bare)
-
-    def test_build_logic_keeps_the_unused_result_errors(self):
-        logic = ROOT / "android/build-logic/convention/src/main/kotlin"
-        names = ("persona/buildlogic/ReturnValues.kt", "persona.android.application.gradle.kts",
-                 "persona.android.library.gradle.kts", "persona.jvm.library.gradle.kts")
-        files = {f"android/build-logic/convention/src/main/kotlin/{n}": (logic / n).read_text(encoding="utf-8")
-                 for n in names}
-        self.assertEqual([], rules.kotlin_build_logic_findings(files))
-        path = "android/build-logic/convention/src/main/kotlin/persona/buildlogic/ReturnValues.kt"
-        lost = dict(files)
-        lost[path] = files[path].replace('"-Xwarning-level=RETURN_VALUE_NOT_USED:error",', "").replace(
-            "private val stillWarnings: Map<String, List<String>> = mapOf(",
-            'private val stillWarnings: Map<String, List<String>> = mapOf(\n    ":core:inbox:domain" to listOf("x"),')
-        jvm = "android/build-logic/convention/src/main/kotlin/persona.jvm.library.gradle.kts"
-        lost[jvm] = files[jvm].replace("configureReturnValueChecks()", "")
-        whats = sorted(f"{f.path.rsplit('/', 1)[1]}: {f.what}" for f in rules.kotlin_build_logic_findings(lost))
-        self.assertEqual(["ReturnValues.kt: keeps :core:inbox:domain's dropped results as warnings",
-                          "ReturnValues.kt: no longer adds -Xwarning-level=RETURN_VALUE_NOT_USED:error",
-                          "persona.jvm.library.gradle.kts: does not call configureReturnValueChecks()"], whats)
 
     def test_kit_exceptions_are_needed_by_the_planted_kit(self):
         kit = next(t for t in rules.swift_targets(PLANTED)[0] if t.role == "kit")

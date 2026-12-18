@@ -154,10 +154,8 @@ describe("BrowserLoginQRView", () => {
       );
     });
     expect(host.querySelector("[data-custom-qr]")?.getAttribute("data-rows")).toBe("10,01");
-    // The QR hint composes the split per-platform keys: Apple's one-tap root-scan path and Android's Devices
-    // path. The Help panel's long Apple link-flow Devices path must not appear in the QR hint.
     expect(host.textContent).toContain(t("login.path_apple_scan_signin"));
-    expect(host.textContent).toContain(t("login.path_android_devices"));
+    expect(host.textContent).not.toContain("Android");
     expect(host.textContent).not.toContain(t("login.path_apple_devices"));
     expect(host.textContent).not.toContain("{apple}");
 
@@ -207,7 +205,7 @@ describe("BrowserLoginQRView", () => {
   });
 
   it.each(["en", "zh-Hans", "ja"] as const)(
-    "renders the split Apple scan path and Android path in %s without the old Devices-step frame",
+    "renders the Apple scan path in %s without the old Devices-step frame",
     async (lang) => {
       await initI18n(lang);
       await act(async () => {
@@ -227,7 +225,7 @@ describe("BrowserLoginQRView", () => {
       });
       // The Apple branch names the new Settings-root scanner shortcut in this locale.
       expect(host.textContent).toContain(t("login.path_apple_scan_signin"));
-      expect(host.textContent).toContain(t("login.path_android_devices"));
+      expect(host.textContent).not.toContain("Android");
       // It must not route iPhone/iPad through the Help link-flow Devices path, and placeholders are filled.
       expect(host.textContent).not.toContain(t("login.path_apple_devices"));
       expect(host.textContent).not.toContain("{apple}");

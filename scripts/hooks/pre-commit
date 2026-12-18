@@ -1,16 +1,15 @@
 #!/bin/bash
 # Refuse a commit that would record private values (scripts/privacy_check.py), or that leaves the design tokens or the
-# icon meanings out of step with spec/ and the iOS values (scripts/assets/gen_tokens.py, gen_icon_meanings.py).
+# icon meanings out of step with spec/ and the iOS values (scripts/assets/gen_tokens.py, test_gen_icon_meanings.py).
 # Install: git config core.hooksPath scripts/hooks
 set -e
 root=$(git rev-parse --show-toplevel)
 python3 "$root/scripts/privacy_check.py" --staged
-if git diff --cached --name-only | grep -qE '^(spec/tokens/|apple/Shared/Design/|scripts/assets/(test_)?gen_tokens\.py$|android/core/designsystem/src/main/kotlin/persona/core/designsystem/Tokens\.kt$)'; then
-  python3 -B "$root/scripts/assets/gen_tokens.py" --check \
-    --kotlin "$root/android/core/designsystem/src/main/kotlin/persona/core/designsystem/Tokens.kt" >/dev/null
+if git diff --cached --name-only | grep -qE '^(spec/tokens/|apple/Shared/Design/|scripts/assets/(test_)?gen_tokens\.py$)'; then
+  python3 -B "$root/scripts/assets/gen_tokens.py" --check >/dev/null
   (cd "$root/scripts/assets" && python3 -B -m unittest -q test_gen_tokens.RepositoryTests)
 fi
-if git diff --cached --name-only | grep -qE '^(spec/icons/|apple/Shared/Design/Icons\.swift$|scripts/assets/(test_)?gen_(icon_meanings|phosphor_icons)\.py$|android/core/designsystem/src/main/kotlin/persona/core/designsystem/icons/)'; then
+if git diff --cached --name-only | grep -qE '^(spec/icons/|apple/Shared/Design/Icons\.swift$|scripts/assets/test_gen_icon_meanings\.py$)'; then
   (cd "$root/scripts/assets" && python3 -B -m unittest -q test_gen_icon_meanings.RepositoryTests)
 fi
 if git diff --cached --name-only | grep -qE '^integrations/antigravity/(src/|lib/|scripts/build\.mjs$|tsconfig\.json$|package\.json$|package-lock\.json$|\.build-manifest\.json$)'; then

@@ -52,11 +52,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 
 # Top-level directories whose paths docs quote. Paths under scripts/ are often written relative to it (deploy/deploy.sh).
-TOP = ("android", "apple", "deploy", "docs", "integrations", "schema", "scripts", "sdk", "server", "site", "spec", "web",
+TOP = ("apple", "deploy", "docs", "integrations", "schema", "scripts", "sdk", "server", "site", "spec", "web",
        "prototypes")
 
 # Module directories whose tracked Markdown (READMEs, integration notes) is checked along with the top-level docs.
-MODULE_DOC_DIRS = ("android", "integrations", "schema", "sdk", "spec")
+MODULE_DOC_DIRS = ("integrations", "schema", "sdk", "spec")
 
 # Go paths docs write relative to server/, the module root (go test ./internal/hub, internal/hub/hub.go).
 SERVER_RELATIVE = ("internal",)
@@ -72,39 +72,15 @@ GENERATED = {
     "apple/PersonaOptIn.entitlements",  # written by persona_config.py xcconfig when an opt-in entitlement is on
     "apple/PersonaSiriCalls.entitlements",  # written by xcodegen with app.siri_calls on (apple/siri-calls.yml), git-ignored
     "apple/Persona.xcodeproj",
-    "android/app/build/outputs/apk/debug/app-debug.apk",
-    "android/spacepro/build/outputs/apk/debug/spacepro-debug.apk",
-    "android/spacepro/build/outputs/apk/release/spacepro-release-unsigned.apk",
-    "android/local.properties",  # each machine's own SDK location (sdk.dir), git-ignored
     "web/dist",
     "web/node_modules/typescript",  # installed by npm ci in web/, git-ignored
     "web/public/pake/THIRD_PARTY_NOTICES.txt",  # written by web/scripts/build-pake.mjs (THIRD_PARTY_NOTICES.md)
     "apple/Persona.xcodeproj",  # the kept compatibility symlink to the generated Persona.xcodeproj
 }
 
-# Only these exact screenshot outputs are generated, and their actual producers must declare the same default.
-GENERATED_SCREENSHOTS = {
-    "android/feature/settings/build/channel-shots":
-        "android/feature/settings/src/test/kotlin/persona/feature/settings/ChannelsShotsTest.kt",
-    "android/feature/chat/build/channel-shots":
-        "android/feature/chat/src/test/kotlin/persona/feature/chat/ChannelSourceShotsTest.kt",
-    "android/feature/settings/build/hub-update-shots":
-        "android/feature/settings/src/test/kotlin/persona/feature/settings/HubUpdateShotsTest.kt",
-    "android/feature/settings/build/translation-shots":
-        "android/feature/settings/src/test/kotlin/persona/feature/settings/TranslationSettingsShotsTest.kt",
-    "android/feature/inbox/build/translation-shots":
-        "android/feature/inbox/src/test/kotlin/persona/feature/inbox/InboxTranslationShotsTest.kt",
-    "android/feature/settings/build/settings-groups-shots":
-        "android/feature/settings/src/test/kotlin/persona/feature/settings/SettingsGroupsShotsTest.kt",
-    "android/feature/settings/build/model-configuration-shots":
-        "android/feature/settings/src/test/kotlin/persona/feature/settings/ModelConfigurationScreenTest.kt",
-    "android/feature/settings/build/settings-reorganized-shots":
-        "android/feature/settings/src/test/kotlin/persona/feature/settings/ReorganizedSettingsPagesTest.kt",
-}
-
 # Quoted on purpose though not at the repository root: paths in another project or in the mock hub's fake file tree.
 ELSEWHERE = {
-    "docs/guide.pdf",  # mock_hub.py's fake browse tree (docs/android/android.md)
+    "docs/guide.pdf",  # mock_hub.py's fake browse tree
     "docs/icon.png",  # a file the mock hub does not have (docs/apple/mac.md)
     "sdk/VERSION",  # written by scripts/gen/sync-sdk.sh into the extension repository (docs/extensions/extensions.md)
     # The Go check's overlay maps this absent path to a test source in /tmp (spec/fixtures/sort/README.md).
@@ -515,23 +491,7 @@ class DocMoves:
         return found
 
 
-def generated_screenshot(path):
-    producer = GENERATED_SCREENSHOTS.get(path)
-    if producer is None:
-        return False
-    source = ROOT / producer
-    if not source.is_file():
-        return False
-    output = "build/" + path.split("/build/", 1)[1]
-    pattern = (r'(?m)^\s*private\s+fun\s+out\(\)(?:\s*:\s*File)?\s*=\s*'
-               r'File\(\s*System\.getProperty\("persona\.shots"\)\s*\?:\s*"'
-               + re.escape(output) + r'"\s*\)')
-    return re.search(pattern, source.read_text(encoding="utf-8")) is not None
-
-
 def exists(path):
-    if path in GENERATED_SCREENSHOTS:
-        return generated_screenshot(path)
     if path in GENERATED or path in ELSEWHERE:
         return True
     if path.split("/", 1)[0] in SERVER_RELATIVE:
@@ -556,32 +516,6 @@ def git_repository(root):
 
 
 class DocPathTests(unittest.TestCase):
-    def test_generated_screenshots_have_matching_source_producers(self):
-        for path in GENERATED_SCREENSHOTS:
-            with self.subTest(path=path):
-                self.assertTrue(generated_screenshot(path))
-                self.assertTrue(exists(path))
-
-    def test_missing_or_changed_producers_and_unknown_outputs_are_rejected(self):
-        path, producer = next(iter(GENERATED_SCREENSHOTS.items()))
-        output = "build/" + path.split("/build/", 1)[1]
-        with tempfile.TemporaryDirectory(prefix="doc-shot-producer-") as directory:
-            root = Path(directory)
-            with patch(__name__ + ".ROOT", root):
-                (root / path).mkdir(parents=True)
-                self.assertFalse(exists(path))
-                source = root / producer
-                source.parent.mkdir(parents=True)
-                source.write_text(f'// private fun out() = File(System.getProperty("persona.shots") ?: "{output}")\n'
-                                  'private fun out() = File(System.getProperty("persona.shots") ?: "build/other-shots")\n', encoding="utf-8")
-                self.assertFalse(exists(path))
-                source.write_text(f'private fun out() = File(System.getProperty("persona.shots") ?: "{output}")\n', encoding="utf-8")
-                self.assertTrue(exists(path))
-                source.unlink()
-                self.assertFalse(exists(path))
-                self.assertFalse(exists(path + "-unknown"))
-                self.assertFalse(exists("android/feature/missing/src/Unknown.kt"))
-
     def test_symbol_after_a_colon_is_not_part_of_the_path(self):
         self.assertEqual(["apple/Shared/Models.swift"], list(quoted_paths("`apple/Shared/Models.swift：Interaction`")))
         self.assertEqual(["server/internal/hub/hub.go"], list(quoted_paths("`server/internal/hub/hub.go:120`")))
@@ -589,8 +523,7 @@ class DocPathTests(unittest.TestCase):
     def test_module_docs_are_checked(self):
         checked = {doc.relative_to(ROOT).as_posix() for doc in doc_files()}
         for doc in ("README.md", "README.zh-CN.md", "spec/README.md", "spec/fixtures/wire/README.md", "spec/tokens/README.md", "sdk/README.md",
-                    "sdk/templates/go/README.md", "schema/extension/README.md", "integrations/pi/README.md",
-                    "android/feature/chat/INTEGRATION.md"):
+                    "sdk/templates/go/README.md", "schema/extension/README.md", "integrations/pi/README.md"):
             self.assertIn(doc, checked)
         self.assertEqual(len(checked), len(doc_files()), "a doc is listed twice")
 
@@ -744,15 +677,15 @@ class DocPathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="doc-nested-") as directory:
             root = Path(directory)
             write_tree(root, {"CLAUDE.md": "# Rules\n", "apple/CLAUDE.md": "# Apple\n",
-                              "android/CLAUDE.md": "# Android\n", "apple/notes.md": "# Notes\n"})
+                              "sdk/CLAUDE.md": "# SDK\n", "apple/notes.md": "# Notes\n"})
             git_repository(root)
             (root / "server").mkdir()
             (root / "server/CLAUDE.md").write_text("# Untracked\n", encoding="utf-8")
             with patch(__name__ + ".ROOT", root):
-                self.assertEqual(["android/CLAUDE.md", "apple/CLAUDE.md"], nested_instructions())
+                self.assertEqual(["apple/CLAUDE.md", "sdk/CLAUDE.md"], nested_instructions())
                 checked = [doc.relative_to(root).as_posix() for doc in doc_files()]
-                # android/CLAUDE.md is a module doc as well and counts once; apple/notes.md is not a doc here.
-                self.assertEqual(["CLAUDE.md", "android/CLAUDE.md", "apple/CLAUDE.md"], checked)
+                # sdk/CLAUDE.md is a module doc as well and counts once; apple/notes.md is not a doc here.
+                self.assertEqual(["CLAUDE.md", "sdk/CLAUDE.md", "apple/CLAUDE.md"], checked)
 
     def test_agent_definitions_and_skills_are_checked(self):
         with tempfile.TemporaryDirectory(prefix="doc-agents-") as directory:

@@ -212,8 +212,6 @@
   "item_agents_row_move_direction_desc": "将该 Agent 归类到指定项目方向下。",
   "item_agents_row_mute": "静音",
   "item_agents_row_mute_desc": "开启或关闭该 Agent 的提醒通知。",
-  "item_agents_row_open_spatial": "在空间窗口打开",
-  "item_agents_row_open_spatial_desc": "在独立空间窗口中打开该 Agent 会话。",
   "item_agents_row_open_split": "在分屏中打开",
   "item_agents_row_open_split_desc": "在分屏总览中与其他会话并排查看。",
   "item_agents_row_pin": "置顶",

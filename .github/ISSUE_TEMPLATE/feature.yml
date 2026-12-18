@@ -46,7 +46,6 @@ body:
       options:
         - label: iOS / iPadOS
         - label: macOS
-        - label: Android
         - label: Web
         - label: Hub / server
         - label: CLI / daemon

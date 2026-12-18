@@ -11,7 +11,6 @@ export const AGENT_ROW_MENU_REGION = uIPlacementRegionID("core/agents.row-menu" 
 
 export const AGENT_ROW_SEEN = "core/agents.row-seen" satisfies WebUIPlacementEntryID;
 export const AGENT_ROW_ATTACH = "core/agents.row-attach" satisfies WebUIPlacementEntryID;
-export const AGENT_ROW_OPEN_SPATIAL = "core/agents.row-open-spatial" satisfies WebUIPlacementEntryID;
 export const AGENT_ROW_OPEN_SPLIT = "core/agents.row-open-split" satisfies WebUIPlacementEntryID;
 export const AGENT_ROW_PIN = "core/agents.row-pin" satisfies WebUIPlacementEntryID;
 export const AGENT_ROW_RENAME = "core/agents.row-rename" satisfies WebUIPlacementEntryID;
@@ -29,7 +28,6 @@ export const AGENT_ROW_DELETE = "core/agents.row-delete" satisfies WebUIPlacemen
 export const AGENT_ROW_MENU_ENTRY_IDS = [
   AGENT_ROW_SEEN,
   AGENT_ROW_ATTACH,
-  AGENT_ROW_OPEN_SPATIAL,
   AGENT_ROW_OPEN_SPLIT,
   AGENT_ROW_PIN,
   AGENT_ROW_RENAME,
@@ -50,7 +48,6 @@ export type AgentRowMenuEntryID = (typeof AGENT_ROW_MENU_ENTRY_IDS)[number];
 export const AGENT_ROW_MENU_DEFAULTS: Readonly<Record<AgentRowMenuEntryID, UIPlacementVisibility>> = {
   [AGENT_ROW_SEEN]: "more",
   [AGENT_ROW_ATTACH]: "more",
-  [AGENT_ROW_OPEN_SPATIAL]: "more",
   [AGENT_ROW_OPEN_SPLIT]: "more",
   [AGENT_ROW_PIN]: "more",
   [AGENT_ROW_RENAME]: "more",
@@ -74,7 +71,6 @@ export const agentRowMenuPlacementBinding = {
 export const AGENT_ROW_MENU_KEY_TO_ID: Readonly<Record<string, AgentRowMenuEntryID>> = {
   seen: AGENT_ROW_SEEN,
   attach: AGENT_ROW_ATTACH,
-  "open-spatial": AGENT_ROW_OPEN_SPATIAL,
   "open-split": AGENT_ROW_OPEN_SPLIT,
   pin: AGENT_ROW_PIN,
   rename: AGENT_ROW_RENAME,

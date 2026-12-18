@@ -18,7 +18,7 @@ import (
 
 // secret_run: commands that need a password only the user knows (a computer's sudo password, or a one-off LAN/CLI
 // credential). The card shows the computer, the purpose and every command verbatim; the user types the password into
-// it in the Persona app (iPhone, Mac, Vision Pro, Android or the web; the watch can only decline), and the target
+// it in the Persona app (iPhone, Mac or the web; the watch can only decline), and the target
 // computer's node runs exactly those commands (proto.MethodSecretRun). The default delivers only to sudo -S stdin;
 // explicit env delivery puts it in every command's PERSONA_SECRET and warns on every card. The Agent gets exit codes
 // and redacted output, never the password (docs/assistant/assistant.md "Password card", #1137, #11945).
@@ -144,7 +144,7 @@ func (c *Component) Run(ctx context.Context, machine, self string, args json.Raw
 
 const (
 	secretRefusedText = "The card was answered where the password cannot be typed in (the Persona app fills it in on the " +
-		"iPhone, Mac, Vision Pro, Android or the web; the watch can only decline), or without the password: nothing ran."
+		"iPhone, Mac or the web; the watch can only decline), or without the password: nothing ran."
 	secretRunUsed = "The password was used once and discarded."
 )
 

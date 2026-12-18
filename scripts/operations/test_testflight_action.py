@@ -92,7 +92,7 @@ class TestFlightActionTests(unittest.TestCase):
             project = root / "apple/Persona.xcodeproj"
             for relative in (
                 "project.pbxproj", "project.xcworkspace/contents.xcworkspacedata",
-                "xcshareddata/xcschemes/Persona.xcscheme", "xcshareddata/xcschemes/PersonaVision.xcscheme",
+                "xcshareddata/xcschemes/Persona.xcscheme",
                 "xcshareddata/xcschemes/PersonaWatch.xcscheme",
             ):
                 (project / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -103,7 +103,7 @@ class TestFlightActionTests(unittest.TestCase):
             self.assertFalse(project.exists())
             for relative in (
                 "project.pbxproj", "project.xcworkspace/contents.xcworkspacedata",
-                "xcshareddata/xcschemes/Persona.xcscheme", "xcshareddata/xcschemes/PersonaVision.xcscheme",
+                "xcshareddata/xcschemes/Persona.xcscheme",
                 "xcshareddata/xcschemes/PersonaWatch.xcscheme",
             ):
                 (project / relative).parent.mkdir(parents=True, exist_ok=True)
@@ -148,7 +148,7 @@ class TestFlightActionTests(unittest.TestCase):
             project = root / "apple/Persona.xcodeproj"
             for relative in (
                 "project.pbxproj", "project.xcworkspace/contents.xcworkspacedata",
-                "xcshareddata/xcschemes/Persona.xcscheme", "xcshareddata/xcschemes/PersonaVision.xcscheme",
+                "xcshareddata/xcschemes/Persona.xcscheme",
                 "xcshareddata/xcschemes/PersonaWatch.xcscheme",
             ):
                 (project / relative).parent.mkdir(parents=True, exist_ok=True)

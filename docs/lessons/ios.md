@@ -71,8 +71,7 @@ archives), and give each value the App cannot work without a release check that 
   Declaring the plist as the script's input only orders the script after the task that writes it; no declaration makes
   an in-place edit free. Without the edit, the built plist kept its time through every unchanged and one-file build.
   The stamp now runs in Release only (an archive builds from clean anyway) or when a build asks for it
-  (`PERSONA_STAMP_COMMIT=YES`). The opt-in overlays that edit the plist the same way (`apple/siri-calls.yml`,
-  `apple/meta-wearables.yml`) still cost a signature per build while they are on.
+  (`PERSONA_STAMP_COMMIT=YES`). The opt-in overlay `apple/siri-calls.yml` still costs a signature per build while it is on.
 - **An XcodeGen include can add to `project.yml` but never take anything out of it.** Dictionaries merge, arrays append,
   and `project.yml`'s own values are merged last, over every include's. A later include's `key:REPLACE` replaces only
   what the includes before it merged. So what a switch must be able to remove lives in an include that is always on
@@ -1759,7 +1758,7 @@ Use an invalidation revision as the task key and handle the flag after completio
   it in `if #available(iOS 26.0, *)` with the older behavior under `else`, or go through
   `apple/Persona/DesignSystem/SystemCompat.swift`. Running it needs the iOS 18.6 simulator runtime (8.86 GB,
   `xcodebuild -downloadPlatform iOS -buildVersion 18.6`; an interrupted download resumes).
-- **A same-named stand-in calls itself on iOS.** visionOS's `apple/Vision/Compat/SwiftUICompat.swift` can reuse the system
+- **A same-named stand-in calls itself on iOS.** The retired visionOS target could reuse the system
   names because visionOS marks those modifiers unavailable. On iOS the system modifier exists, only newer than the target:
   the module's own overload wins, and its `if #available { navigationSubtitle(…) }` calls itself. iOS helpers get their
   own names (`…WhenSupported`).

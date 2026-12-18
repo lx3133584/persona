@@ -11,18 +11,12 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
 RETAINED = {
-    "harmony/native/ssh/licenses/LICENSE": b"first\nsecond\n",
-    "harmony/native/ssh/licenses/nested/LICENSE": b"first\r\nsecond\r\n",
-    "harmony/native/ssh/licenses/nested/mixed.txt": b"first\r\nsecond\n",
     "native/app-core/licenses/LICENSE": b"first\nsecond\n",
     "native/app-core/licenses/nested/LICENSE": b"first\r\nsecond\r\n",
     "native/app-core/licenses/nested/mixed.txt": b"first\r\nsecond\n",
-    "harmony/entry/src/main/resources/rawfile/native-ssh-licenses.html": b"<p>first</p>\n<p>second</p>\n",
 }
 ORDINARY = (
-    "harmony/native/ssh/source.txt",
     "native/app-core/source.txt",
-    "harmony/entry/src/main/resources/rawfile/other.html",
 )
 
 

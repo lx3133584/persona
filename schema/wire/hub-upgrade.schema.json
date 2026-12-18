@@ -5,8 +5,7 @@
   "description": "The upgrade member of Hub update HTTP responses and hub_update events. Device details are restricted to full-access HTTP responses.",
   "x-out": {
     "go": "server/internal/proto/hub_upgrade_gen.go",
-    "ts": "web/src/lib/hub-upgrade-wire.ts",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/HubUpgradeWire.kt"
+    "ts": "web/src/lib/hub-upgrade-wire.ts"
   },
   "x-guard": ["swift"],
   "$defs": {

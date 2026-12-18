@@ -33,7 +33,7 @@ See [protocol.md](../protocol/protocol.md) ("Recording sync") for the API and [k
   `kb_disabled` / `kb_read_only` pause automatic retries without dropping uploads or pending deletions. Fix the manager configuration, then reopen the app to retry; another transcript save cannot enable knowledge. Authentication, permission and unsupported-route failures also pause. Failed reconciliation stops the pass before writes. A DELETE 404 does not confirm deletion: the remote copy stays pending, and the list explains that it has not yet been removed.
   Reconcile on startup and return to the foreground (at most once every 10 minutes). A 410 or an entry in `deleted` during reconciliation means it was deleted elsewhere (such as the web), so delete it locally too. Recordings without any text (no recognized speech) are not uploaded, except a meeting that Persona attends, which is uploaded once when it starts ([meeting-minutes.md](../assistant/meeting-minutes.md) "Attending a meeting").
 
-Phone recordings can use the microphone on glasses or a Bluetooth headset (Bluetooth HFP); see `docs/apple/meta-glasses.md`.
+Phone recordings can use a Bluetooth headset microphone (Bluetooth HFP).
 
 ## Migration sources and boundaries
 

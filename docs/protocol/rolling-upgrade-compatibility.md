@@ -1056,7 +1056,6 @@ The rule fields of `GET`/`PUT /api/v1/assistant/start-defaults` and of the neste
 | systemd / launchd | `jarvisd{,-node}`, `jarvis-link`, `com.jarvis.{hub,node,manager.*}` | `personad{,-node}`, `persona-link`, `com.persona.…` | Prefer the installed service to avoid a double start | Reinstalling with the old installer after a fresh install is outside the rolling-upgrade authorization and is recorded as a separate boundary |
 | Postgres container / volume / role / database | `jarvis-postgres`, `jarvis-pgdata`, `jarvis` | `persona-postgres`, `persona-pgdata`, `persona` | Keep using the configured URL and the existing container/volume; do not initialize a second set of state | Do not rewrite existing URLs; old roles still connect to the same database |
 | Binary download artifacts | `jarvisd-<os>-<arch>.gz`, `jarvis-link-…`, `jarvisd-wechat-…` | `personad-…`, `persona-link-…`, `personad-wechat-…` | Accept the manifest's old artifact names and keep digest verification | A name fallback is allowed only on a GET 404; a digest failure must not downgrade |
-| APK | `jarvis.apk` | `persona.apk` | Download path/file-name aliases | The registered Android package does not change with the display name |
 
 ## Web and Android local-state boundaries
 
@@ -1067,7 +1066,6 @@ The rule fields of `GET`/`PUT /api/v1/assistant/start-defaults` and of the neste
 | Web new-conversation draft | `draft:jarvis-new` | `draft:persona-new` | The Composer actually reads the old key; canonical presence takes precedence | Dual-write; keep the other conversation draft keys |
 | Android pane split preferences | `jarvis-panes`, `split.jarvis` | `persona-panes`, `split.persona` | When the canonical preference/value exists it wins; otherwise read the old one; ordinary pane keys are unchanged | Save under the current key; do not wipe the old AppData |
 | Android queued confirmations | `jarvis.phone.confirm` | `persona.phone.confirm` | The receiver dual-reads the action; the existing data scheme is not restricted further | Keep the live callback and lock-screen authorization restrictions; do not auto-approve |
-| Android update cache | `jarvis-update-*.apk` | `persona-update-*.apk` | Treat both kinds as update packages | Cleanup keeps them (they count as non-clearable AppData); do not change the package/signature identity |
 
 ## Side-session fold (`sessions_side_fold`, #7944)
 
@@ -1318,7 +1316,7 @@ candidate (409). Pass these four JSON values as `app.client_hello`, `app.hello`,
 # Provide the private Postgres admin connection explicitly; the script only creates/drops randomly named fixture databases.
 python3 -I scripts/test/test_rolling_compatibility.py --workspace <private-workspace> --real-nodes
 # New web and Android clients use a real old hub; extra Gradle arguments are configured only through the environment.
-python3 -I scripts/test/test_rolling_compatibility.py --workspace <private-workspace> --clients --android --case old
+python3 -I scripts/test/test_rolling_compatibility.py --workspace <private-workspace> --clients --case old
 ```
 
 The script requires `PERSONA_COMPAT_DATABASE_URL`; `--old-bin` / `--new-bin` can reuse already-built binaries. Real nodes use the cached public Debian image and do not mount the host HOME, sockets or PID namespace, and the image is not pulled. Android's `PERSONA_COMPAT_GRADLE_ARGS` takes local build arguments; each case clears test results before running, so Gradle does not treat the probes for different private endpoints as up-to-date. Diagnostics and credentials are written only to the 0700 private workspace, and a timeout produces an explicit failure result.

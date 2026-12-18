@@ -71,7 +71,6 @@
   "renamed": "Renamed to “{name}”",
   "screen": "View screen",
   "screen_hint": "Open this Mac's live screen (Screen Sharing)",
-  "screen_spatial_hint": "Open this Mac's live screen in a spatial window",
   "files": "Files",
   "machine_switch_link_intro": "Connected over SSH. With Persona Link, this computer connects to the Persona server by itself, also from other networks.",
   "machine_switch_link_action": "Switch to Persona Link…",

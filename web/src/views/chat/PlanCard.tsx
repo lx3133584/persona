@@ -208,13 +208,12 @@ function PlanReveal({ todos, live, onClose, anchor, hover, children }: { todos: 
     trigger.current?.focus();
     if (e.shiftKey) e.preventDefault();
   };
-  const spatial = () => document.documentElement.classList.contains("is-spatial");
   return (
     <div
       ref={wrap}
       className="inline-flex min-w-0 items-center"
-      onMouseEnter={hover ? () => !spatial() && setMode((m) => (m === "closed" ? "hover" : m)) : undefined}
-      onMouseLeave={hover ? () => !spatial() && setMode((m) => (m === "hover" ? "closed" : m)) : undefined}
+      onMouseEnter={hover ? () => setMode((m) => (m === "closed" ? "hover" : m)) : undefined}
+      onMouseLeave={hover ? () => setMode((m) => (m === "hover" ? "closed" : m)) : undefined}
     >
       {children({ ref: trigger, id: triggerId, revealed, toggleExpanded: () => setMode((m) => (m === "pinned" ? "closed" : "pinned")), onKeyDown: tabIn, controls: flyoutId })}
       {exit.mounted &&

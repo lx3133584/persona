@@ -1,8 +1,0 @@
-<resources>
-    <string name="inbox_conversations_read_all">全部已读</string>
-    <string name="inbox_conversations_unread_message">未读消息</string>
-    <string name="inbox_conversations_read_failed">部分消息未能同步已读，可以重试。</string>
-    <string name="inbox_conversations_read_skipped">部分会话尚未加载或内容已更新，请打开查看；新消息仍为未读。</string>
-    <string name="inbox_conversations_read_chats_only">聊天消息已读。其他类型的事项无法在此标为已读。</string>
-    <string name="inbox_conversations_read_success">这些消息已读。</string>
-</resources>

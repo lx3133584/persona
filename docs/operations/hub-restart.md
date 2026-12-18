@@ -342,7 +342,7 @@ Socket activation caveats:
 - Unit / integration tests (`server/`): `TestEventLogSince`, `TestHelloResumes`, `TestStampEvent`, `TestListenInherited` (pass fd 3 to a child like systemd),
   `TestEventLogHandOver`, `TestRestartIsPlanned` (actually runs `hub.Run` twice: the client first receives `hub_restarting` and 1001 "hub restarting", then the next hub continues the same stream with `resumed: true`),
   `TestResidentNodeKeepsConversations` in `node` (the chat process survives the connection ending, and the next connection's `Node` receives its output after takeover).
-  Web: `src/lib/reconnect.test.ts`, `store-reconnect.test.ts`, `ops.test.ts`; for Android see `docs/android/android.md`.
+  Web: `src/lib/reconnect.test.ts`, `store-reconnect.test.ts`, `ops.test.ts`.
 - Repeated restarts: run `scripts/test/hub_restart_seamless.py --restarts N --converse` on the hub machine:
   - Request `/api/v1/health` every 100 ms; any refused / failed request is a failure;
   - A WebSocket client following the web client's behavior: each broadcast's `event_seq` must follow the previous one (no loss or duplicates), every reconnect after the first connection must be `resumed` on the same stream,

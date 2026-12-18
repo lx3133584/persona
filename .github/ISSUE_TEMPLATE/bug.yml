@@ -36,7 +36,6 @@ body:
       options:
         - iOS / iPadOS
         - macOS
-        - Android
         - Web
         - Hub / server
         - CLI / daemon

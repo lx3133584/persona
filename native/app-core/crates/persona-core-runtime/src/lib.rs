@@ -9,9 +9,9 @@ pub mod wire;
 
 pub use persona_core::transport;
 
-#[cfg(any(target_os = "android", feature = "test-support"))]
+#[cfg(feature = "test-support")]
 mod diagnostics;
-#[cfg(any(target_os = "android", feature = "test-support"))]
+#[cfg(feature = "test-support")]
 use diagnostics::{Diagnostics, scheduler_switches};
 
 use std::collections::{HashMap, HashSet};
@@ -69,9 +69,9 @@ struct Shared {
     /// worker's "queue became empty" notification touch it.
     idle: Idle,
     /// Once-lock means ordinary dispatch/drain only read a null pointer; all instrumentation is opt-in.
-    #[cfg(any(target_os = "android", feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     diagnostics: std::sync::OnceLock<Arc<Diagnostics>>,
-    #[cfg(any(target_os = "android", feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     worker_thread: std::sync::atomic::AtomicU64,
 }
 
@@ -138,7 +138,7 @@ impl Runtime {
             self.shared.senders.fetch_sub(1, Ordering::AcqRel);
             return false;
         }
-        #[cfg(any(target_os = "android", feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         let sent = if self.shared.diagnostics.get().is_some() {
             let mut sent = Err(std::sync::mpsc::SendError(Message::Stop));
             diagnostics::measure_queue(&self.shared, || {
@@ -152,7 +152,7 @@ impl Runtime {
             self.shared.pending.fetch_add(1, Ordering::AcqRel);
             self.sender.send(Message::Action(action))
         };
-        #[cfg(not(any(target_os = "android", feature = "test-support")))]
+        #[cfg(not(feature = "test-support"))]
         let sent = {
             self.shared.pending.fetch_add(1, Ordering::AcqRel);
             self.sender.send(Message::Action(action))
@@ -170,11 +170,11 @@ impl Runtime {
     /// The chat's encoded `wire::ChatPatch` since the last successful drain. Encoding and removal are committed in
     /// that order: a failed encode leaves the pending operations and wake available for the next drain.
     pub fn drain(&self, chat: &str) -> Vec<u8> {
-        #[cfg(any(target_os = "android", feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         let mut patches = diagnostics::timed_lock(&self.shared, &self.shared.patches, true);
-        #[cfg(not(any(target_os = "android", feature = "test-support")))]
+        #[cfg(not(feature = "test-support"))]
         let mut patches = lock(&self.shared.patches);
-        #[cfg(any(target_os = "android", feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         {
             diagnostics::measure_patch_held(&self.shared, || {
                 let started = Instant::now();
@@ -200,7 +200,7 @@ impl Runtime {
                 encoded
             })
         }
-        #[cfg(not(any(target_os = "android", feature = "test-support")))]
+        #[cfg(not(feature = "test-support"))]
         {
             let patch = if patches.woken.contains(chat) {
                 patches.chats.get(chat).cloned().unwrap_or_default()
@@ -257,13 +257,13 @@ impl Runtime {
     }
 
     /// Same wait as [flush], with opt-in caller timing outside the original benchmark spans.
-    #[cfg(any(target_os = "android", feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     pub fn flush_diagnostic(&self, timeout: Duration) -> bool {
         self.flush(timeout)
     }
     /// Cumulative opt-in timings, off the ordinary dispatch/drain path. Nanosecond values are inclusive spans, so
     /// nested queue and lock diagnostics overlap. Scheduler counters are zero when /proc cannot be read.
-    #[cfg(any(target_os = "android", feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     pub fn diagnostics(&self) -> Vec<i64> {
         let counters = self
             .shared
@@ -306,7 +306,7 @@ impl Runtime {
         values
     }
 
-    #[cfg(any(target_os = "android", feature = "test-support"))]
+    #[cfg(feature = "test-support")]
     pub fn enable_diagnostics(&self) {
         self.shared.diagnostics.get_or_init(|| Arc::new(Diagnostics::default()));
     }
@@ -406,7 +406,7 @@ impl Worker {
     }
 
     fn run(mut self, receiver: Receiver<Message>) {
-        #[cfg(any(target_os = "android", feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         self.shared
             .worker_thread
             .store(diagnostics::thread_id(), Ordering::Relaxed);
@@ -433,7 +433,7 @@ impl Worker {
     }
 
     fn reject(&self, reason: String) {
-        #[cfg(any(target_os = "android", feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         if let Some(diagnostics) = self.shared.diagnostics.get() {
             let started = Instant::now();
             let encoded = wire::encode(&Effect::Rejected { reason });
@@ -447,9 +447,9 @@ impl Worker {
     }
 
     fn action(&mut self, bytes: &[u8]) {
-        #[cfg(any(target_os = "android", feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         let started = Instant::now();
-        #[cfg(any(target_os = "android", feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         if let Some(diagnostics) = self.shared.diagnostics.get() {
             diagnostics::increment(&diagnostics.counters.worker_actions);
         }
@@ -534,7 +534,7 @@ impl Worker {
                 self.publish_ack(&chat);
             }
         }
-        #[cfg(any(target_os = "android", feature = "test-support"))]
+        #[cfg(feature = "test-support")]
         if let Some(diagnostics) = self.shared.diagnostics.get() {
             diagnostics::add(&diagnostics.counters.worker_decode_apply, started);
         }
@@ -542,7 +542,7 @@ impl Worker {
 
     fn after_step(&mut self, chat: &str, step: Step) {
         for request in step.requests {
-            #[cfg(any(target_os = "android", feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             if let Some(diagnostics) = self.shared.diagnostics.get() {
                 let started = Instant::now();
                 let encoded = wire::encode(&Effect::Fetch {
@@ -610,7 +610,7 @@ impl Worker {
             Some(version)
         };
         if let Some(version) = wake {
-            #[cfg(any(target_os = "android", feature = "test-support"))]
+            #[cfg(feature = "test-support")]
             if let Some(diagnostics) = self.shared.diagnostics.get() {
                 let started = Instant::now();
                 self.host.changed_chat(chat, version);

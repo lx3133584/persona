@@ -40,7 +40,6 @@ jobs:
             /config.example.json
             /schema/core-paths.txt
             /schema/module-classification.txt
-            /android/settings.gradle.kts
             /server/internal/db/
             /server/internal/archguard/
             /server/go.mod
@@ -79,7 +78,7 @@ jobs:
           git -C "$GITHUB_WORKSPACE" archive --prefix=scripts/ci/ "$base:scripts/ci" | tar -x -C "$RUNNER_TEMP"
           for path in scripts/privacy_check.py config.example.json scripts/hooks/core-change-check.py \
                       scripts/test/core_paths.py scripts/test/module_classification.py \
-                      schema/core-paths.txt schema/module-classification.txt android/settings.gradle.kts; do
+                      schema/core-paths.txt schema/module-classification.txt; do
             mkdir -p "$RUNNER_TEMP/$(dirname "$path")"
             git -C "$GITHUB_WORKSPACE" show "$base:$path" > "$RUNNER_TEMP/$path"
           done

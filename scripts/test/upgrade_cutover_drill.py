@@ -1163,16 +1163,9 @@ class Lab:
         check(before and self.sql("hub", query) == before and self.api(READ_SETTINGS)["manual"] != attempted
               and changes() == delivered,
               "E7: protocol-1 GET and PUT denied; PostgreSQL xmin, value and updated_at unchanged, no business event")
-        apk = self.home / "apps/android"
-        apk.mkdir(parents=True, exist_ok=True)
-        payload = secrets.token_bytes(128)
-        checksum = hashlib.sha256(payload).hexdigest()
-        (apk / (checksum + ".apk")).write_bytes(payload)
-        write_json(apk / "latest.json", {"sha256": checksum})
-        download = self.api("/api/v1/app/android/latest", protocol=1)["download_url"]
         check(self.api("/api/v1/auth/tokens", {"name": "Recovery", "kind": "web"}, protocol=1)["id"]
-              and self.api("/api/v1/health", protocol=1)["ok"] and self.api(UPDATE, protocol=1)["state"]
-              and self.api(download, protocol=1, raw=True) == payload, "E7: auth, diagnostics and APK bytes accessible")
+              and self.api("/api/v1/health", protocol=1)["ok"] and self.api(UPDATE, protocol=1)["state"],
+              "E7: auth, diagnostics and update status accessible")
         (self.directory / "tab-resume").touch()
         check(finish_command(tab, 60) == 0 and b"tab.js" in self.api("/", protocol=1, raw=True)
               and before == self.sql("hub", query) and changes() == delivered,

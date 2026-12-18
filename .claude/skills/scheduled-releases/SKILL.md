@@ -28,7 +28,6 @@ Read `docs/operations/release.md`, `scripts/operations/tag_release_prompt.md`, `
 3. Claim the issue with the selected exact commit, plan and ETA. Create or update the administrator's release PR with an unused immutable version. Never move an existing tag or publish a different branch/commit under it.
 4. `release-pr.yml` verifies the proposed merge result on every available formally signed platform. Keep its failure visible and repair that release PR; do not merge a failing release PR, bypass a budget, or substitute a debug/unsigned artifact. CLI/Web has no signing secrets; protected platform jobs use only their required temporary configuration.
    - CLI/Web: the existing `publish.sh` with the release plan's fixed build number and `NO_DEPLOY=1`. It never deploys the website just to obtain artifacts.
-   - Android: `scripts/release/android_tag_release.py` with the protected CI signer configuration. Verify tests, R8, source commit, package, versionCode and signing certificate.
    - iPhone and embedded Watch: `scripts/release/release.sh`, then `scripts/release/asc_testflight.py wait 45 <build number>`. Check purpose strings, bundle privacy, entitlements, processing, groups and external review separately.
    - Windows: run every `.exe.gz` on its matching native Windows architecture and require its verification receipt. The Electron installer separately requires Authenticode.
 5. Only after every required platform check passes may the administrator merge the release PR. `release-publish.yml` rechecks the actual merge commit and plan, creates the immutable tag once, verifies the container and every uploaded artifact, independently downloads the bytes, then advances only the appropriate feed. A different merge commit needs new verification; a successful PR head does not carry over to it.
@@ -38,16 +37,16 @@ Read `docs/operations/release.md`, `scripts/operations/tag_release_prompt.md`, `
 
 1. After the stable-work check, compare `origin/main` with the immutable beta currently identified by the authenticated `beta-channel` pointer. If it has not changed, report the skip rather than rebuilding the same commit.
 2. Open or refresh the administrator's release PR with a new `vX.Y.Z-beta.N` title for the exact current `origin/main` merge result and a GitHub **prerelease**. Never reuse an existing tag or turn it into the stable Release.
-3. Let `release-pr.yml` verify the available formally signed platforms as above, with a beta manifest and fixed build number. Do not use a debug or unsigned APK/IPA/HAP. Merge only after every required platform passes.
-4. The protected publication uploads to the immutable prerelease, verifies remote SHA-256 and independently downloads the bytes. Only then does it use `scripts/operations/beta_channel_release.py` with the verified receipt to advance the pointer's `latest.json` and `android.json`. It authenticates the previous pointer/source and permits forward source ancestry; it never copies or replaces binaries from another tag.
+3. Let `release-pr.yml` verify the available formally signed platforms as above, with a beta manifest and fixed build number. Do not use a debug or unsigned IPA. Merge only after every required platform passes.
+4. The protected publication uploads to the immutable prerelease, verifies remote SHA-256 and independently downloads the bytes. Only then does it use `scripts/operations/beta_channel_release.py` with the verified receipt to advance the pointer's `latest.json`. It authenticates the previous pointer/source and permits forward source ancestry; it never copies or replaces binaries from another tag.
 5. Stable `releases/latest` and the stable manifest stay unchanged. TestFlight beta is a separate store result and is not production deployment.
 
 ## Channel and platform boundaries
 
 - Beta is **off by default**. With beta off, update only from the stable GitHub Release; with beta explicitly enabled, use only the beta feed and its immutable tagged artifacts.
 - Switching channels clears candidates, caches and in-flight update state so a build from one channel cannot be installed as the other. Do not point a beta manifest at a moving pointer's binaries: the pointer identifies the immutable tag, and downloads resolve there.
-- Report hub, Web, Android, iPhone/Watch TestFlight, Windows and HarmonyOS separately, with remote SHA-256 where an artifact exists. Do not call an incomplete platform successful.
-- Windows native CLI archive verification requires the matching native Windows environment and its verification receipt. Formal HarmonyOS HAP requires DevEco and production signing. Electron installers require their signing/notarization or platform signing prerequisites. Keep these as explicit blockers, not reasons to publish unsigned/debug substitutes.
+- Report hub, Web, iPhone/Watch TestFlight and Windows separately, with remote SHA-256 where an artifact exists. Do not call an incomplete platform successful.
+- Windows native CLI archive verification requires the matching native Windows environment and its verification receipt. Electron installers require their signing/notarization or platform signing prerequisites. Keep these as explicit blockers, not reasons to publish unsigned/debug substitutes.
 - Darwin command-line downloads are not stable Developer ID signatures unless the actual signing result proves it. Linux iPhone bridge helpers require their documented toolchain. WeChat is a separate extension, not a core release executable.
 
 ## When a build fails

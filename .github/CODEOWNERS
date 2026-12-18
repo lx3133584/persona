@@ -3,17 +3,6 @@
 # BEGIN persona-core (generated from schema/core-paths.txt by scripts/hooks/codeowners.py; do not edit)
 /.github/CODEOWNERS @chyroc @szupzj18 @zhangqian-silk
 /.github/workflows/ui-governance.yml @chyroc @szupzj18 @zhangqian-silk
-/android/module-guard-baseline.txt @chyroc @szupzj18 @zhangqian-silk
-/android/core/contracts/ @chyroc @szupzj18 @zhangqian-silk
-/android/core/data/ @chyroc @szupzj18 @zhangqian-silk
-/android/core/domain/ @chyroc @szupzj18 @zhangqian-silk
-/android/core/hub/ @chyroc @szupzj18 @zhangqian-silk
-/android/core/inbox/ @chyroc @szupzj18 @zhangqian-silk
-/android/core/moduleapi/ @chyroc @szupzj18 @zhangqian-silk
-/android/core/rustcore/ @chyroc @szupzj18 @zhangqian-silk
-/android/core/rustcore-android/ @chyroc @szupzj18 @zhangqian-silk
-/android/core/terminal-vt/ @chyroc @szupzj18 @zhangqian-silk
-/android/core/terminal-vt-android/ @chyroc @szupzj18 @zhangqian-silk
 /apple/modules-core-only.yml @chyroc @szupzj18 @zhangqian-silk
 /apple/modules.yml @chyroc @szupzj18 @zhangqian-silk
 /apple/Packages/PersonaAgentSwitch/ @chyroc @szupzj18 @zhangqian-silk
@@ -87,6 +76,7 @@
 /server/internal/lark/
 /server/internal/protectedapps/
 /server/internal/knowledgeuihost/historyadapt/
+/server/internal/modules/computer-use/
 /server/internal/modules/engines-extra/
 /server/internal/modules/execution-pools/
 /server/internal/modules/health/

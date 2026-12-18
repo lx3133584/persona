@@ -2,8 +2,7 @@ import SwiftUI
 
 // iOS 26 modifiers the app uses from iOS 18.6 on (#6730). On iOS 26 each one is the system modifier, unchanged; before it,
 // the nearest older behavior, or nothing where the effect it adjusts (Liquid Glass, the soft scroll edge) does not exist.
-// On visionOS the calls resolve to `apple/Vision/Compat/SwiftUICompat.swift`. A same-named overload would call itself:
-// these keep their own names.
+// These wrappers keep their own names to avoid recursive overload resolution.
 
 extension View {
     /// The bar's subtitle line; iOS 18 has none, and the page's title stays on its own.

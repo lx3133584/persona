@@ -236,7 +236,6 @@ The App Group ID itself has no team prefix, so the Info.plist writes `$(PERSONA_
   The Mac App also requests this entitlement (#1655, PersonaMac in `project.yml`): Mac and iPhone share one App ID (UNIVERSAL), so the capability enabled above covers the Mac too;
   `entitlements.py check` requires it for the Mac .pkg / archive as well (checked whenever the target requests it, `scripts/release/test_entitlements.py`).
   No .pkg has been exported and checked yet in an environment that can ship the Mac version, and no banner has been seen on a Mac with Focus on; close #1655 after that's done.
-  The Apple Vision Pro version (PersonaVision) also requests it (#2435); its bundle id is the same as the iPhone's, so it's covered by the capability above too. No banner has been seen on Vision Pro with Focus on yet.
 
 ## App Group (2026-11-02)
 
@@ -492,17 +491,17 @@ curl -fsSL <publish.site_url>/install.sh | sh   # install to ~/.persona/bin/pers
 
 **Every new formal or beta release is an explicit release PR.** The PR title is `release: vX.Y.Z` for a formal release or `release: vX.Y.Z-beta.N` for a beta. It targets `main`, originates in this repository, and is authored by administrator `chyroc`; an ordinary feature PR, fork PR or branch is not a release request. Do not create a local version tag to start a new release.
 
-1. `release-schedule.yml` runs stable selection at 12:00 in the operator's configured UTC+08:00 zone (04:00 UTC) and beta selection every two hours (never every two minutes). It skips an unchanged source and opens a release PR with an unused immutable version. After any protected-environment approval, it fetches and detaches the then-current `origin/main`, then runs `scripts/operations/select_green_commit.py` to walk first-parent `main` history backward from `origin/main` to (excluding) the previously released commit and select the newest commit whose full `ci.yml` run passed on `main`: every job `REQUIRED_JOBS` names by its exact name, the server test shards, every platform lane's jobs, repository guards and `CI required`, with a missing job counting as not passed. The routine CI dispatch runs the server's compile checks only, so only a run dispatched with `server_tests` can qualify; `ci-server-tests.yml` dispatches one every day at 01:15 UTC (#28097). This decides only which commit a release is cut from: no PR or merge waits for it. If no newer full green CI commit exists, it exits cleanly without opening a release PR; otherwise it detaches that green commit and records its SHA and `ci_run_id` in `.github/release-prs/<version>.json`. A feature since the previous stable tag increments minor; a fix-only history increments patch. The subject classifier recognizes `feat:` / `feature:`, an imperative `Add …`, and explicit additions, support or implementation under `Android:`, `iOS:` / `iPhone:`, `Watch:` / `watchOS:`, `Web:` and `Desktop:`. Fixes, tests, documentation and refactoring stay on the patch path; subjects outside these conventions require review rather than an assumption that every change is a feature. There is at most one open release PR per channel, including a retry-suffixed `-rN` branch: while one exists, a scheduler reports its fixed-source verification instead of silently displacing it because main advanced. A real repair explicitly supersedes and closes that unmerged PR before selecting a replacement. A replacement for a failed, unmerged candidate keeps that candidate's branch and source unchanged and uses a fresh `-rN` branch; it never rewrites a failed candidate or creates its tag before the replacement passes. It uses `RELEASE_PR_TOKEN` in the protected `persona-release` environment so the PR has the administrator's identity, while `select_green_commit.py` reads workflow runs using the workflow's own `GITHUB_TOKEN` (`actions: read`). A new scheduled tick replaces an older scheduled run waiting in that environment, rather than leaving it in the automatic concurrency group until every later tick is displaced and cancelled before its first job. Only schedule events have this cancellation behavior; manual stable and beta dispatches retain separate non-cancelling groups. This supersedes only an unstarted planner: the latest run still selects from `origin/main` after approval, and it never automatically merges, tags, publishes or deploys. Do not replace it with the workflow's ordinary `GITHUB_TOKEN` or run a second local release scheduler.
-2. `release-pr.yml` first checks out the PR's proposed merge result, not an arbitrary branch or an earlier PR head, and resolves the pinned green-CI target commit from `.github/release-prs/<version>.json` via `release_pr.py resolve-target` (verifying that the pinned commit is an ancestor of the merge commit, or falling back to the merge commit when no descriptor is present). CLI/Web, Android, iPhone/Watch and Windows build, test and sign that exact pinned target commit into one verification plan that binds both `commit` (pinned target) and `merge_commit` (PR merge result), while the required merge check attaches to `merge_commit`. If a required build or check fails, repair the release PR and run it again; do not merge a failing release PR or substitute an older artifact. The aggregate runs with `always()` for every non-empty release plan and checks out `merge_commit` before its platform gate, so its verification and failure-conclusion scripts are always available even when a dependency failed or the pinned target predates newer workflow tooling. A failed or skipped platform makes both the aggregate and the exact merge-result check fail, rather than leaving the check pending forever.
+1. `release-schedule.yml` runs stable selection at 12:00 in the operator's configured UTC+08:00 zone (04:00 UTC) and beta selection every two hours (never every two minutes). It skips an unchanged source and opens a release PR with an unused immutable version. After any protected-environment approval, it fetches and detaches the then-current `origin/main`, then runs `scripts/operations/select_green_commit.py` to walk first-parent `main` history backward from `origin/main` to (excluding) the previously released commit and select the newest commit whose full `ci.yml` run passed on `main`: every job `REQUIRED_JOBS` names by its exact name, the server test shards, every platform lane's jobs, repository guards and `CI required`, with a missing job counting as not passed. The routine CI dispatch runs the server's compile checks only, so only a run dispatched with `server_tests` can qualify; `ci-server-tests.yml` dispatches one every day at 01:15 UTC (#28097). This decides only which commit a release is cut from: no PR or merge waits for it. If no newer full green CI commit exists, it exits cleanly without opening a release PR; otherwise it detaches that green commit and records its SHA and `ci_run_id` in `.github/release-prs/<version>.json`. A feature since the previous stable tag increments minor; a fix-only history increments patch. The subject classifier recognizes `feat:` / `feature:`, an imperative `Add …`, and explicit additions, support or implementation under `iOS:` / `iPhone:`, `Watch:` / `watchOS:`, `Web:` and `Desktop:`. Fixes, tests, documentation and refactoring stay on the patch path; subjects outside these conventions require review rather than an assumption that every change is a feature. There is at most one open release PR per channel, including a retry-suffixed `-rN` branch: while one exists, a scheduler reports its fixed-source verification instead of silently displacing it because main advanced. A real repair explicitly supersedes and closes that unmerged PR before selecting a replacement. A replacement for a failed, unmerged candidate keeps that candidate's branch and source unchanged and uses a fresh `-rN` branch; it never rewrites a failed candidate or creates its tag before the replacement passes. It uses `RELEASE_PR_TOKEN` in the protected `persona-release` environment so the PR has the administrator's identity, while `select_green_commit.py` reads workflow runs using the workflow's own `GITHUB_TOKEN` (`actions: read`). A new scheduled tick replaces an older scheduled run waiting in that environment, rather than leaving it in the automatic concurrency group until every later tick is displaced and cancelled before its first job. Only schedule events have this cancellation behavior; manual stable and beta dispatches retain separate non-cancelling groups. This supersedes only an unstarted planner: the latest run still selects from `origin/main` after approval, and it never automatically merges, tags, publishes or deploys. Do not replace it with the workflow's ordinary `GITHUB_TOKEN` or run a second local release scheduler.
+2. `release-pr.yml` first checks out the PR's proposed merge result, not an arbitrary branch or an earlier PR head, and resolves the pinned green-CI target commit from `.github/release-prs/<version>.json` via `release_pr.py resolve-target` (verifying that the pinned commit is an ancestor of the merge commit, or falling back to the merge commit when no descriptor is present). CLI/Web, iPhone/Watch and Windows build, test and sign that exact pinned target commit into one verification plan that binds both `commit` (pinned target) and `merge_commit` (PR merge result), while the required merge check attaches to `merge_commit`. If a required build or check fails, repair the release PR and run it again; do not merge a failing release PR or substitute an older artifact. The aggregate runs with `always()` for every non-empty release plan and checks out `merge_commit` before its platform gate, so its verification and failure-conclusion scripts are always available even when a dependency failed or the pinned target predates newer workflow tooling. A failed or skipped platform makes both the aggregate and the exact merge-result check fail, rather than leaving the check pending forever.
 3. Only after every required platform check passes does the protected merge job squash-merge that release PR with the administrator's `RELEASE_PR_TOKEN`. The ordinary PR watcher never merges a `release:` PR, and the main ruleset requires `All available release-PR checks passed`; an unrelated or direct merge cannot bypass the platform gate. The merge gate also requires the exact successful check and unexpired verification artifact; the merge job is restricted to an administrator-authored, same-repository release PR and verifies its unchanged head again. A different merger is a hard publication failure, not an identity to whitelist. Squash creates a new main SHA: the `push` run of `release-pr.yml` then resolves the merged PR and its pinned target commit and **rebuilds and reverifies that exact pinned target on every platform**. A successful PR head is never treated as proof for the squash result.
 4. Only after the post-merge run succeeds does `release-publish.yml` start through `workflow_run`. It rereads the merged PR, resolves its pinned target commit from `.github/release-prs/<version>.json`, requires both the merged release PR commit and its pinned target commit to remain ancestors of the current `main`, and verifies the new plan (`commit` and `merge_commit`) and every artifact digest. Ordinary PRs may merge during that build: they do not replace the release source, and the tag remains bound to the verified pinned target commit, never to a later `main` tip. It then creates the immutable annotated tag once at that exact pinned target commit. An existing tag for another source is a hard failure, never moved. The existing tag-triggered `release.yml` builds the container and creates the stable/prerelease GitHub Release. The publication job uploads the verified artifacts, compares remote SHA-256, independently downloads and compares every artifact, and only then advances the beta pointer. Stable `releases/latest` and stable metadata never come from a beta PR.
 5. TestFlight and release attachments are separate results. A completed release PR does not deploy the production Hub/site, submit an App Store production version or install on a phone. Repeating a failed publication is an administrator-only `release-publish` dispatch for the same merged release PR and its verified merge commit, which must remain an ancestor of current main; it never selects another source.
 
 ### Protected environment
 
-`persona-release` holds the release-PR token and the signing/build values used by these jobs. `RELEASE_PR_TOKEN` creates release PRs as `chyroc`; after all checks pass, the same protected identity performs the release merge, creates the immutable tag and marks its Release as owned by that PR. The last two operations are required so the tag-triggered `release.yml` can verify its administrator actor and the signing jobs can recognize the verified release-PR artifacts. Prefer a GitHub App installation token for that account, restricted to this repository with only **Contents: read and write** and **Pull requests: read and write**; a short-lived fine-grained token with exactly the same repository and permissions is the alternative. It needs no administration, packages, signing, Actions or organization access. The scheduler exchanges it only through the protected environment and never writes it to the repository or logs. Do not reuse the current interactive `gh` credential as a permanent release token. Android uses `PERSONA_ANDROID_APPLICATION_ID`, `PERSONA_ANDROID_CERTIFICATE_SHA256`, `PERSONA_ANDROID_KEYSTORE_BASE64`, `PERSONA_ANDROID_KEY_ALIAS`, `PERSONA_ANDROID_KEYSTORE_PASSWORD` and `PERSONA_ANDROID_KEY_PASSWORD`; the private `ci_release_config.py` writes a temporary mode-0600 signer configuration and keystore only inside the runner. Apple uses `PERSONA_APPLE_API_KEY`, `PERSONA_APPLE_API_KEY_ID`, `PERSONA_APPLE_API_ISSUER`, `PERSONA_APPLE_APP_ID`, `PERSONA_APPLE_TEAM_ID`, `PERSONA_APP_BUNDLE_ID`, `PERSONA_TESTFLIGHT_FEEDBACK_EMAIL`, `PERSONA_TESTFLIGHT_EXTERNAL_JSON`, `PERSONA_PUSH_RELAY` (the push relay the App registers with, `app.push_relay`: an https URL such as `https://<website domain>/relay`; without a usable one the config step fails, #25892), and optional `PERSONA_APP_GROUP`, `PERSONA_WATCH_APP_GROUP`, `PERSONA_WATCH_WIDGET_BUNDLE_ID`. Windows desktop uses the existing `PERSONA_DESKTOP_APP_ID`, `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` prerequisites. Never commit these values, put them in PR text, or include the temporary configuration in an artifact.
+`persona-release` holds the release-PR token and the signing/build values used by these jobs. `RELEASE_PR_TOKEN` creates release PRs as `chyroc`; after all checks pass, the same protected identity performs the release merge, creates the immutable tag and marks its Release as owned by that PR. The last two operations are required so the tag-triggered `release.yml` can verify its administrator actor and the signing jobs can recognize the verified release-PR artifacts. Prefer a GitHub App installation token for that account, restricted to this repository with only **Contents: read and write** and **Pull requests: read and write**; a short-lived fine-grained token with exactly the same repository and permissions is the alternative. It needs no administration, packages, signing, Actions or organization access. The scheduler exchanges it only through the protected environment and never writes it to the repository or logs. Do not reuse the current interactive `gh` credential as a permanent release token. Apple uses `PERSONA_APPLE_API_KEY`, `PERSONA_APPLE_API_KEY_ID`, `PERSONA_APPLE_API_ISSUER`, `PERSONA_APPLE_APP_ID`, `PERSONA_APPLE_TEAM_ID`, `PERSONA_APP_BUNDLE_ID`, `PERSONA_TESTFLIGHT_FEEDBACK_EMAIL`, `PERSONA_TESTFLIGHT_EXTERNAL_JSON`, `PERSONA_PUSH_RELAY` (the push relay the App registers with, `app.push_relay`: an https URL such as `https://<website domain>/relay`; without a usable one the config step fails, #25892), and optional `PERSONA_APP_GROUP`, `PERSONA_WATCH_APP_GROUP`, `PERSONA_WATCH_WIDGET_BUNDLE_ID`. Windows desktop uses the existing `PERSONA_DESKTOP_APP_ID`, `WIN_CSC_LINK` and `WIN_CSC_KEY_PASSWORD` prerequisites. Never commit these values, put them in PR text, or include the temporary configuration in an artifact.
 
-An unconfigured required signing platform blocks the release PR; it is not a successful skip. Windows amd64 native verification runs on `windows-latest`; its three verification reports are included once, and a platform seeing the same download again with identical bytes is idempotent (different bytes still fail). The combined receipt checks only the runner's actual architecture: amd64 evidence never marks ARM64 verified, and ARM64 remains blocked until a matching native ARM64 runner supplies its reports. HarmonyOS production HAP still requires DevEco and production signing (#6734). No debug IPA/APK, unsigned HAP, development Electron installer or ad-hoc signature is an acceptable replacement. Release-PR jobs use only their required protected credentials; the unprivileged CLI/Web job has no signing secrets.
+An unconfigured required signing platform blocks the release PR; it is not a successful skip. Windows amd64 native verification runs on `windows-latest`; its three verification reports are included once, and a platform seeing the same download again with identical bytes is idempotent (different bytes still fail). The combined receipt checks only the runner's actual architecture: amd64 evidence never marks ARM64 verified, and ARM64 remains blocked until a matching native ARM64 runner supplies its reports. No debug IPA, development Electron installer or ad-hoc signature is an acceptable replacement. Release-PR jobs use only their required protected credentials; the unprivileged CLI/Web job has no signing secrets.
 
 ### Historical local tag consumers
 
@@ -552,7 +551,7 @@ The same workflow attaches the Electron desktop packages (`docs/desktop/desktop.
 ### Private version-tag consumers
 
 A version tag starts the public container/GitHub Release workflow only. It does
-**not** copy Apple or Android signing keys, private publication endpoints, or
+**not** copy Apple signing keys, private publication endpoints, or
 broad personal API tokens to GitHub Actions. Each release computer instead runs
 its existing Claude loop with the prompt printed by:
 
@@ -577,7 +576,7 @@ A private configuration has only these fields, with no secrets:
   "worktree": "/absolute/path/to/dedicated/detached/worktree",
   "state_dir": "/absolute/path/to/private/platform-state",
   "repository": "<owner>/<name>",
-  "platform": "android",
+  "platform": "hub",
   "command": ["/absolute/path/to/existing/platform-publisher", "--source", "{commit}", "--version", "{version}"],
   "receipt": "/absolute/path/to/private/platform-state/artifacts.json",
   "agent": ["claude", "--print", "--permission-prompts", "host", "{tag}"]
@@ -602,11 +601,6 @@ A private configuration has only these fields, with no secrets:
   commit's build is VALID and in Internal. The embedded Watch app shares that
   archive. The frozen native Mac app is not restarted by a generic release;
   desktop uses the web artifact and Persona Link.
-- `android` runs `scripts/release/android_tag_release.py` with the existing
-  signed-APK pipeline's private configuration (`android_release_worker.py`;
-  "Android on version tags" below). If that configuration is absent, the
-  platform is blocked and reported as such, not silently omitted. A signed APK
-  must pass package, version, source and certificate checks before upload.
 - `hub` uses `publish.sh`, its publication lock, and live download verification;
   `web` is carried by that verified artifact. GitHub asset upload does not
   independently prove a production deployment or TestFlight processing is done.
@@ -627,7 +621,7 @@ A private configuration has only these fields, with no secrets:
   even for backfills and retries. When Darwin signing is enabled in CI, the coordinator waits for that job, downloads its staging
   `ci-latest.json` and `ci-SHA256SUMS` with digest checks, and non-Windows artifacts, and merges them with the locally
   verified Windows archives and reports into the final manifest and checksums;
-  a skipped job keeps the private build, and a failed job stops publication. The downloads go up first; `VERSION`, `SHA256SUMS`, `android.json`
+  a skipped job keeps the private build, and a failed job stops publication. The downloads go up first; `VERSION`, `SHA256SUMS`
   and then `latest.json` go last, each on its own, so a hub reading
   `releases/latest/download` never sees a manifest whose files are not there
   yet. After remote digest verification, stable hub publication fetches the
@@ -642,8 +636,6 @@ A private configuration has only these fields, with no secrets:
   independently downloading every uploaded artifact: it verifies the immutable
   tag manifest, refuses to move Latest to an older stable tag, and requires the
   final `isLatest` readback before declaring publication complete.
-- A receipt that carries `android.json` (the Android platform's) must ship the
-  APK it names, at its size and sha256, for the tag's version.
 - Windows CLI bundles (`Persona-<version>-windows-<arch>.zip`) and each current
   `persona-link-windows-<arch>.exe.gz`, `personad-windows-<arch>.exe.gz` and
   `persona-node-windows-<arch>.exe.gz` require native verification before upload (#8338).
@@ -667,96 +659,3 @@ the merged `main` commit. The public workflow creates the Release and image;
 the separately configured private loops then publish their platforms and
 attach verified artifacts. Inspect the Release assets and every platform's
 actual store/publication receipt before declaring the whole release complete.
-
-### Android on version tags
-
-The `android` tag-release configuration runs the tag's own publisher, with the main-branch worker's private
-configuration, so an APK from a Release and one a hub got from the main branch share their package, certificate and
-version codes and update each other:
-
-```json
-"command": ["python3", "{worktree}/scripts/release/android_tag_release.py",
-            "--config", "/absolute/path/to/android-release-worker.json",
-            "--worktree", "{worktree}", "--commit", "{commit}", "--version", "{version}",
-            "--receipt", "/absolute/path/to/private/platform-state/artifacts.json"]
-```
-
-- It builds the tag's commit with the worker's tests, R8 check and version code (`version_base` + first-parent commit
-  count; the same commit gets the same code in both lanes), named with the release version (`0.3.0`) instead of the
-  main branch's `0.1.<code>-<commit>`. Runs live in the worker's `state_directory` under `tags/<version>`, apart from
-  the main branch's `runs/`.
-- It signs with the worker's `signing_queue` (the signing host, `android_signing_worker.py`) when the configuration has
-  one, else with `local_signing` on this machine: `{"keystore", "alias", "password_command", "key_password_command"?,
-  "sdk_dir"?}`, the signing host's own fields. With neither it stops with a prerequisite error. It holds the worker's
-  `worker.lock` while building and signing (the queue takes one request at a time), waiting up to
-  `lock_timeout_seconds` (default 7200) for a main-branch cycle to finish.
-- `aapt2` and `apksigner` then read the signed APK itself (package, version code and name, certificate against
-  `certificate_sha256`); only then does it write the receipt, with two assets: `Persona-<version>-android.apk` and
-  `android.json`. The SDK tools come from `build_environment` (`ANDROID_HOME`), as the build's do.
-- `android.json` is the hub's `apps/android/latest.json` (what `publish_android_apk.py` writes) plus the release
-  version and the APK's file name beside it:
-
-  ```json
-  {"version": "0.3.0", "name": "Persona-0.3.0-android.apk", "package_name": "<application id>",
-   "version_code": 105432, "version_name": "0.3.0", "min_sdk": 29, "certificate_sha256": "<64 hex>",
-   "sha256": "<64 hex>", "size": 19476047, "source_sha": "<commit>", "notes": ""}
-  ```
-
-  A hub reads it beside `latest.json` to offer the APK to its phones (#5563). A prerelease tag's APK is attached to
-  its Release, but `releases/latest/download` never points at a prerelease.
-
-### Android build commit
-
-Settings › About shows the commit an Android APK was built from ([android.md](../android/android.md) "Build commit"). Release
-builds pass it explicitly: `android_release_worker.py` adds `-PpersonaBuildCommit=<sha>` with the full sha it checked out (the
-same value as the receipt's `source_sha`, for main-branch and version-tag builds), and `scripts/app/android.sh release` passes
-this repository's `HEAD`. Version names, version codes, signing and R8 are unchanged.
-
-- **Receipt reuse**: `build.json` records `build_commit` (the full sha). A run directory whose `unsigned.apk` receipt has no
-  `build_commit`, or one that is not the source sha, is built again; an `unsigned.apk` made before this metadata existed is never
-  published, and nobody has to delete the directory by hand.
-- **Check before keeping the APK**: after `:app:assembleRelease` and the R8 check, and before `unsigned.apk` is copied,
-  `scripts/release/check_android_build_commit.py` reads `persona_build_commit` with `aapt2 dump resources` and fails unless it equals
-  the source sha. A build without the injection, with a wrong value, or one that left an old APK behind stops there and writes no receipt.
-
-## Android publisher repository migration and status retries
-
-`scripts/release/android_release_worker.py` uses a private configuration file. Its `repository`, `git_url`, `branch` and
-dedicated `checkout` must all identify the intended source repository. Checkpoints and build receipts carry the repository identity;
-an old checkpoint without that identity is rejected rather than silently attributed to a different repository.
-
-`report_commit_status` uses the same opt-in policy as the Hub worker: missing or `false` disables every GitHub
-status write; only the JSON boolean `true` enables `release/android` pending/success/failure reporting. Local
-logs, `runs`, checkpoints and Hub APK metadata are still written. No historical GitHub status is changed.
-
-When moving to rewritten history, pause the existing publisher, retain its evidence and use a separate `state_directory` for the new
-repository. Keep the existing package, signing certificate and signing entry. Never post an old commit's status to the new repository
-or treat an old verified APK as a build of the new source. Compare migrated file content when commit IDs have changed.
-
-The release APK is shrunk and optimized by R8 without obfuscation (docs/android/android.md "Release shrinking"). The worker
-removes `app/build/outputs/apk/release` and `mapping/release` before the build, so nothing an earlier build left is checked or
-signed. After `:app:assembleRelease` and before the APK is copied for signing, it runs `scripts/release/check_android_shrink.py`
-on it and on R8's output in `app/build/outputs/mapping/release`; any class, constructor or method that Android or the app
-reaches only by name and that R8 removed, and any exception, the app's or a library's, that R8 merged into another class,
-fails the build, so nothing is signed or published. It also fails when any method grows past 10,000 dex code units,
-which ART would then leave interpreted, the libraries' included because R8 merges classes across packages; a method in
-`scripts/release/known_oversized_methods.txt` (one full signature per line) only warns while it stays at or below the
-size recorded there, and one between 9,000 and 10,000 warns as the next split's deadline
-(docs/android/android.md "Release shrinking"). It then keeps R8's `mapping.txt` gzipped as
-`runs/<source>/mapping-<unsigned sha256>.txt.gz` (about 12 MB), which `retrace` needs for frames from optimized code. Before
-the first shrunk or optimized release, install it on a phone and
-open pairing, a chat with a formula, the Inbox, Settings, a notification action, the home-screen widget and the Quick Settings
-tile; a crash there is fixed with a keep rule in `android/app/proguard-rules.pro` (or rolled back with `isMinifyEnabled = false`
-and the test line that pins it, docs/android/android.md "Release shrinking").
-
-Versions are `version_base + first-parent commit count`; `version_base` defaults to 100000. Before enabling the new lane, choose a
-fixed nonnegative base so its first version exceeds the currently published APK. Keep that base stable thereafter. The worker rejects
-history rewrites and version regressions within the lane; the atomic Hub publisher also rejects stale versions across lanes.
-
-After publishing and completing the configured full online verifier, the worker durably records `verified.json`, including the source,
-repository, package, version, signed APK hash and certificate. Only then does it post the optional GitHub success status and advance `published.json`.
-If that status write fails, the next cycle for the same source revalidates the local artifact and retries only the status/checkpoint;
-it does not build, sign, publish or download again. The receipt proves the completed verification, not current availability after an
-unrelated deployment. A newer source follows the normal full pipeline. Preserve failure logs and report publication, verification,
-status reporting and handset installation separately. Legacy releases without a verified receipt are not automatically imported.
-

@@ -94,17 +94,18 @@ func (s *Store) begin(ctx context.Context, dataDir string, key proto.StartIdempo
 			}
 		}
 		receipt, err := readStartReceipt(path)
-		if err == nil && busyRefusal(receipt) {
-			// The start was refused for want of room and ran nothing; the hub starts it again with this key until there
-			// is room (#33341). Replaying the refusal would refuse every retry, so the key starts afresh.
-			if err = os.Remove(path); err == nil {
-				err = syncDir(dir)
-			}
-			if err != nil {
+		if err == nil && (busyRefusal(receipt) || (receipt != nil && receipt.Error != nil && len(receipt.Result) == 0 && isRetryableUndeliveredStartError(receipt.Error))) {
+			// The start was refused without delivery and invites retry (#33341, or legacy poisoned receipt
+			// left on disk by older node versions). Replaying the refusal would refuse every retry, so start afresh.
+			if rmErr := os.Remove(path); rmErr != nil && !errors.Is(rmErr, os.ErrNotExist) {
 				b.mu.Unlock()
-				return nil, nil, err
+				return nil, nil, rmErr
 			}
-			err = os.ErrNotExist
+			if syncErr := syncDir(dir); syncErr != nil {
+				b.mu.Unlock()
+				return nil, nil, syncErr
+			}
+			receipt, err = nil, os.ErrNotExist
 		}
 		if !errors.Is(err, os.ErrNotExist) {
 			b.mu.Unlock()
@@ -342,6 +343,44 @@ func (s *Store) pruneStartRequests(dir string, entries []os.DirEntry, now time.T
 	return kept, nil
 }
 
+// isRetryableUndeliveredStartError reports whether e is a coded refusal whose structured data proves nothing was
+// delivered (delivered == "none") and explicitly marks the failure retryable (retryable == true). Missing, empty,
+// non-"none" delivery states (including "delivered" and "unknown"), missing/false retryable flags, and uncoded,
+// cancelled, expired, or outcome-unknown errors return false so idempotency protection never weakens.
+func isRetryableUndeliveredStartError(e *rpc.Error) bool {
+	if e == nil || len(e.Data) == 0 {
+		return false
+	}
+	switch e.Code {
+	case "", "cancelled", proto.CodeStartOutcomeUnknown, proto.CodeStartIdempotencyExpired:
+		return false
+	}
+	var data struct {
+		Delivered *string `json:"delivered"`
+		Retryable *bool   `json:"retryable"`
+	}
+	if err := json.Unmarshal(e.Data, &data); err != nil {
+		return false
+	}
+	return data.Delivered != nil && *data.Delivered == "none" &&
+		data.Retryable != nil && *data.Retryable
+}
+
+func setStartErrorRecorded(e *rpc.Error, recorded bool) {
+	data := map[string]json.RawMessage{}
+	if len(e.Data) == 0 || json.Unmarshal(e.Data, &data) == nil {
+		if data == nil {
+			data = map[string]json.RawMessage{}
+		}
+		if recorded {
+			data["idempotency_recorded"] = json.RawMessage("true")
+		} else {
+			data["idempotency_recorded"] = json.RawMessage("false")
+		}
+		e.Data, _ = json.Marshal(data)
+	}
+}
+
 func finishStartRequest(path string, result any, startErr *error) error {
 	r := startRequestReceipt{}
 	if *startErr != nil {
@@ -351,7 +390,7 @@ func finishStartRequest(path string, result any, startErr *error) error {
 			case proto.CodeStartGoalUnsupported, proto.CodeCodexEffortTerminal, "ultracode_unsupported":
 				// These refusals precede dispatch. The manager can adjust the
 				// unsupported option and send the same start again.
-				if err := os.Remove(path); err != nil {
+				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 					return err
 				}
 				return syncDir(filepath.Dir(path))
@@ -359,10 +398,26 @@ func finishStartRequest(path string, result any, startErr *error) error {
 				// The explicit host=agy refusal happens before any tab is opened and deletes the receipt so the
 				// manager can adjust and resend. The post-dispatch registration timeout (#24107) uses its own
 				// agy_start_timeout code, which is not in this delete list and is therefore recorded for same-key replay.
-				if err := os.Remove(path); err != nil {
+				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 					return err
 				}
 				return syncDir(filepath.Dir(path))
+			}
+			if isRetryableUndeliveredStartError(coded) && !busyRefusal(&startRequestReceipt{Error: coded}) {
+				// Confirmed rolled-back undelivered retryable refusals (such as agy_mcp_unavailable) must not
+				// poison the 48h idempotency cache for the same start key; remove the reservation and mark the
+				// reply idempotency_recorded=false so the caller's backed-off retry can run.
+				// Runtime-busy refusals keep their recorded receipt contract (#33341) and are dropped on retry in begin.
+				if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+					return err
+				}
+				if err := syncDir(filepath.Dir(path)); err != nil {
+					return err
+				}
+				copyError := *coded
+				setStartErrorRecorded(&copyError, false)
+				*startErr = &copyError
+				return nil
 			}
 			copyError := *coded
 			r.Error = &copyError
@@ -382,14 +437,7 @@ func finishStartRequest(path string, result any, startErr *error) error {
 		}
 	}
 	if r.Error != nil {
-		data := map[string]json.RawMessage{}
-		if len(r.Error.Data) == 0 || json.Unmarshal(r.Error.Data, &data) == nil {
-			if data == nil {
-				data = map[string]json.RawMessage{}
-			}
-			data["idempotency_recorded"] = json.RawMessage("true")
-			r.Error.Data, _ = json.Marshal(data)
-		}
+		setStartErrorRecorded(r.Error, true)
 	}
 	body, err := json.Marshal(r)
 	if err != nil {

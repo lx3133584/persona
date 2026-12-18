@@ -39,23 +39,20 @@ func sortWithAnalysis(in assistantwire.TrayInput, sessions []*proto.Session, loc
 	}
 	b := newBook(sessions, in.Interactions, in.Now, in.SideFold)
 	e := b.splitAnalysis(&in, loc, analysis)
-	byID := make(map[wireids.TodoID]*todo, len(in.Todos))
 	todos := make([]*todo, len(in.Todos))
 	for i := range in.Todos {
 		todos[i] = &in.Todos[i]
-		byID[in.Todos[i].ID] = &in.Todos[i]
 	}
 
-	running := &assistantwire.ConversationTrayEntry{N: e.runningCount}
+	running := &assistantwire.ConversationTrayEntry{N: e.runningCount, BacklogN: e.backlogCount}
 	for _, r := range e.running {
-		w := rooted(r, e.runningRoots)
-		if r.task != nil && !(r.countsOpen && !notStartedTask(r, byID, in.Plans)) {
-			w.Uncounted = true
-		}
-		running.Rows = append(running.Rows, w)
+		running.Rows = append(running.Rows, rooted(r, e.runningRoots))
 	}
 	for _, r := range e.shelved {
 		running.Shelved = append(running.Shelved, rooted(r, e.runningRoots))
+	}
+	for _, r := range e.backlog {
+		running.Backlog = append(running.Backlog, rooted(r, e.backlogRoots))
 	}
 
 	verify := &assistantwire.ConversationTrayEntry{N: len(e.verify)}
@@ -120,8 +117,8 @@ func rooted(r *row, roots map[wireids.TodoID]wireids.TodoID) assistantwire.Conve
 	return w
 }
 
-// bound keeps an entry's rows and shelved rows to rowsMost each; the rows left out are its more, and n still counts
-// them.
+// bound keeps an entry's rows, shelved and backlog lists to rowsMost each; the rows left out are its more, and n still
+// counts them.
 func bound(e *assistantwire.ConversationTrayEntry) {
 	if len(e.Rows) > rowsMost {
 		e.More += len(e.Rows) - rowsMost
@@ -130,5 +127,9 @@ func bound(e *assistantwire.ConversationTrayEntry) {
 	if len(e.Shelved) > rowsMost {
 		e.More += len(e.Shelved) - rowsMost
 		e.Shelved = e.Shelved[:rowsMost]
+	}
+	if len(e.Backlog) > rowsMost {
+		e.More += len(e.Backlog) - rowsMost
+		e.Backlog = e.Backlog[:rowsMost]
 	}
 }

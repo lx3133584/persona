@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/fleetinventory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -50,20 +51,20 @@ func TestDirectionTreeGroupsTasksBySupervisor(t *testing.T) {
 	if len(got) != 3 {
 		t.Fatalf("directions: %+v", got)
 	}
-	if got[0].ID != "conv_lead_a" || got[0].Name != "Android parity" || got[0].Secretary || !slices.Equal(taskIDs(got[0]), []string{a}) {
+	if got[0].ID != "conv_lead_a" || got[0].Name != "Android parity" || got[0].Secretary || len(got[0].Tasks) != 0 || !slices.Equal(foldedTaskIDs(got[0]), []string{a}) || got[0].FoldedCount != 1 {
 		t.Fatalf("A: %+v", got[0])
 	}
-	if got[1].ID != "conv_lead_b" || got[1].Name != "Push relay" || !slices.Equal(taskIDs(got[1]), []string{b}) {
+	if got[1].ID != "conv_lead_b" || got[1].Name != "Push relay" || len(got[1].Tasks) != 0 || !slices.Equal(foldedTaskIDs(got[1]), []string{b}) || got[1].FoldedCount != 1 {
 		t.Fatalf("B: %+v", got[1])
 	}
 	sec := got[2]
 	if !sec.Secretary || sec.ID != treeMain || sec.Name != "" {
 		t.Fatalf("secretary: %+v", sec)
 	}
-	if want := sortedIDs(mainTask, none, empty, ended, unknown); !slices.Equal(sortedIDs(taskIDs(sec)...), want) {
-		t.Fatalf("secretary's tasks: %v, want %v", taskIDs(sec), want)
+	if want := sortedIDs(mainTask, none, empty, ended, unknown); len(sec.Tasks) != 0 || !slices.Equal(sortedIDs(foldedTaskIDs(sec)...), want) || sec.FoldedCount != len(want) {
+		t.Fatalf("secretary's folded tasks: %v, want %v", foldedTaskIDs(sec), want)
 	}
-	// No agent has worked on any of them: not started.
+	// No agent has worked on any of them: not started (folded).
 	if sec.Counts != (treeCounts{Planned: 5}) || got[0].Counts != (treeCounts{Planned: 1}) {
 		t.Fatalf("counts: %+v %+v", got[0].Counts, sec.Counts)
 	}
@@ -162,7 +163,7 @@ func TestDirectionTreeLeavesOutWhatIsNotOpen(t *testing.T) {
 	e.task("Shelved", func(t *Todo) {
 		t.Supervision, t.Origin, t.CreatedAt, t.UpdatedAt = &Supervision{Supervisor: "conv_lead_a"}, treeMain, long, long
 	})
-	if a := e.tree().Directions[0]; !slices.Equal(taskIDs(a), []string{open}) || a.Counts != (treeCounts{Planned: 1}) {
+	if a := e.tree().Directions[0]; len(a.Tasks) != 0 || !slices.Equal(foldedTaskIDs(a), []string{open}) || a.FoldedCount != 1 || a.Counts != (treeCounts{Planned: 1}) {
 		t.Fatalf("A: %+v", a)
 	}
 }
@@ -409,7 +410,7 @@ func TestDirectionTreeRouteShape(t *testing.T) {
 	if r, idle := string(got.Directions[0]["running"]), string(got.Directions[1]["running"]); r != "true" || idle != "false" {
 		t.Fatalf("running: %s, idle direction %s", r, idle)
 	}
-	if k := keys(got.Directions[2]); !slices.Equal(k, []string{"counts", "id", "name", "running", "secretary", "tasks"}) ||
+	if k := keys(got.Directions[2]); !slices.Equal(k, []string{"counts", "folded_count", "folded_tasks", "id", "name", "running", "secretary", "tasks"}) ||
 		string(got.Directions[2]["secretary"]) != "true" || string(got.Directions[2]["name"]) != `""` {
 		t.Fatalf("the secretary's fields: %v %s", k, got.Directions[2]["secretary"])
 	}
@@ -421,7 +422,7 @@ func TestDirectionTreeRouteShape(t *testing.T) {
 	}
 	var tasks []map[string]json.RawMessage
 	_ = json.Unmarshal(got.Directions[0]["tasks"], &tasks)
-	if len(tasks) != 1 || !slices.Equal(keys(tasks[0]), []string{"agents", "id", "state", "title"}) || string(tasks[0]["state"]) != `"working"` {
+	if len(tasks) != 1 || !slices.Equal(keys(tasks[0]), []string{"agents", "id", "lead", "state", "title"}) || string(tasks[0]["state"]) != `"working"` {
 		t.Fatalf("task: %v", tasks)
 	}
 	if a := string(tasks[0]["agents"]); a != `[{"machine_id":"mac","session_id":"s-run","title":"Run","agent":"claude","state":"working"}]` {
@@ -650,9 +651,14 @@ func TestDirectionTreeCountsAddUpToTheOpenCount(t *testing.T) {
 	sum := 0
 	for _, d := range e.tree().Directions {
 		c := d.Counts
-		sum += c.Working + c.NeedsYou + c.Stuck + c.Review + c.Planned
-		if n := c.Working + c.NeedsYou + c.Stuck + c.Review + c.Planned; n != len(d.Tasks) {
-			t.Fatalf("%s: counts %+v for %d tasks", d.ID, c, len(d.Tasks))
+		activeN := c.Working + c.NeedsYou + c.Stuck + c.Review
+		foldedN := c.Waiting + c.Planned
+		sum += activeN + foldedN
+		if activeN != len(d.Tasks) {
+			t.Fatalf("%s: active counts %+v (%d) != len(tasks) %d", d.ID, c, activeN, len(d.Tasks))
+		}
+		if foldedN != len(d.FoldedTasks) || d.FoldedCount != len(d.FoldedTasks) {
+			t.Fatalf("%s: folded counts %+v (%d) != len(folded_tasks) %d (folded_count=%d)", d.ID, c, foldedN, len(d.FoldedTasks), d.FoldedCount)
 		}
 	}
 	if sum != open || open != 10 {
@@ -660,8 +666,9 @@ func TestDirectionTreeCountsAddUpToTheOpenCount(t *testing.T) {
 	}
 	// The To-dos page lists ask to-dos and concerns as any other: so does the tree, in the secretary's group.
 	ds := e.tree().Directions
-	if sec := taskIDs(ds[len(ds)-1]); !slices.Contains(sec, ask) || !slices.Contains(sec, concern) {
-		t.Fatalf("the secretary's tasks: %v, want the ask to-do %s and the concern %s", sec, ask, concern)
+	secDir := ds[len(ds)-1]
+	if !slices.Contains(foldedTaskIDs(secDir), ask) || !slices.Contains(taskIDs(secDir), concern) {
+		t.Fatalf("the secretary's tasks=%v folded=%v, want the ask to-do %s (folded) and the concern %s (active)", taskIDs(secDir), foldedTaskIDs(secDir), ask, concern)
 	}
 }
 
@@ -679,7 +686,7 @@ func TestDirectionTreeOrdersTasksByActivityThenID(t *testing.T) {
 	ties := sortedIDs(tie1, tie2)
 	want := []string{newer, ties[0], ties[1], older}
 	for range 5 { // the same every build
-		if got := taskIDs(e.tree().Directions[0]); !slices.Equal(got, want) {
+		if got := foldedTaskIDs(e.tree().Directions[0]); !slices.Equal(got, want) {
 			t.Fatalf("order: %v, want %v", got, want)
 		}
 	}
@@ -1310,34 +1317,32 @@ func TestDirectionTreeEffectiveDirectionsTodosV2(t *testing.T) {
 	e.s.todos.todos[cycleA].PartOf = cycleB
 	e.s.todos.mu.Unlock()
 
-	byID := func(tr directionTree) map[string]string {
-		out := map[string]string{}
+	byID := func(tr directionTree) (map[string]string, map[string]treeTask) {
+		groups := map[string]string{}
+		rows := map[string]treeTask{}
 		for _, d := range tr.Directions {
 			group := d.ID
 			if d.Secretary {
 				group = "secretary"
 			}
-			for _, tk := range d.Tasks {
-				out[tk.ID] = group
+			for _, tk := range slices.Concat(d.Tasks, d.FoldedTasks) {
+				groups[tk.ID] = group
+				rows[tk.ID] = tk
 			}
 		}
-		return out
+		return groups, rows
 	}
 
-	v2 := byID(e.tree())
+	v2, rows := byID(e.tree())
 	wantV2 := map[string]string{
 		umbrellaA:          "conv_lead_a",
-		umbrellaAChild1:    "conv_lead_a",
-		umbrellaAChild2:    "conv_lead_a",
 		directedParentB:    "conv_lead_b",
-		inheritedChildB:    "conv_lead_b",
 		conflictUmbrella:   "secretary",
 		conflictChildA:     "conv_lead_a",
 		conflictChildB:     "conv_lead_b",
 		endedExplicit:      "secretary",
 		endedExplicitChild: "conv_lead_a",
 		workerUmbrella:     "conv_lead_b",
-		orphanWorker:       "conv_lead_b",
 		cycleA:             "secretary",
 		cycleB:             "secretary",
 	}
@@ -1346,6 +1351,15 @@ func TestDirectionTreeEffectiveDirectionsTodosV2(t *testing.T) {
 			t.Errorf("todos_v2=true task %s (%s): group = %q, want %q", id, e.s.todos.todos[id].Title, got, want)
 		}
 	}
+	for _, foldedChild := range []string{umbrellaAChild1, umbrellaAChild2, inheritedChildB, orphanWorker} {
+		if got := v2[foldedChild]; got != "" {
+			t.Errorf("same-group child %s should fold under its parent, got top-level group %q", foldedChild, got)
+		}
+	}
+	if rows[umbrellaA].SubtaskCount != 2 || rows[directedParentB].SubtaskCount != 1 || rows[workerUmbrella].SubtaskCount != 1 {
+		t.Fatalf("subtask counts: umbrellaA=%d directedParentB=%d workerUmbrella=%d, want 2, 1, 1",
+			rows[umbrellaA].SubtaskCount, rows[directedParentB].SubtaskCount, rows[workerUmbrella].SubtaskCount)
+	}
 
 	boardResp := doTodoHTTP(e.s, http.MethodGet, "/api/v1/todos", "")
 	var list todosList
@@ -1353,10 +1367,13 @@ func TestDirectionTreeEffectiveDirectionsTodosV2(t *testing.T) {
 		t.Fatalf("GET /api/v1/todos: %d %s", boardResp.Code, boardResp.Body.String())
 	}
 	for _, row := range list.Todos {
-		if row.ID == orphanWorker || row.ID == workerUmbrella {
+		if row.ID == workerUmbrella {
 			if row.EffectiveDirectionID != v2[row.ID] {
 				t.Errorf("board row %s has direction %q, tree has %q", row.ID, row.EffectiveDirectionID, v2[row.ID])
 			}
+		}
+		if row.ID == orphanWorker && row.EffectiveDirectionID != "conv_lead_b" {
+			t.Errorf("board row %s has direction %q, want conv_lead_b", row.ID, row.EffectiveDirectionID)
 		}
 	}
 }
@@ -1466,9 +1483,12 @@ func TestDirectionTreeWaitingAndParkedTasks(t *testing.T) {
 	tr := e.s.directionTree(context.Background(), now)
 	a, b := tr.Directions[0], tr.Directions[1]
 
-	tasksA := map[string]treeTask{}
-	for _, tk := range a.Tasks {
-		tasksA[tk.ID] = tk
+	if len(a.Tasks) != 0 {
+		t.Fatalf("direction A active tasks = %+v, want empty (pure waits fold into folded_tasks)", a.Tasks)
+	}
+	foldedA := map[string]treeTask{}
+	for _, tk := range a.FoldedTasks {
+		foldedA[tk.ID] = tk
 	}
 	wantA := map[string]assistantwire.TodoWaitKind{
 		parkedPR:       assistantwire.TodoWaitKindMergeReview,
@@ -1478,27 +1498,283 @@ func TestDirectionTreeWaitingAndParkedTasks(t *testing.T) {
 		runtimeWait:    assistantwire.TodoWaitKindExternalEvent,
 	}
 	for id, wantKind := range wantA {
-		tk := tasksA[id]
+		tk := foldedA[id]
 		if tk.State != treeWaiting || tk.WaitKind != wantKind {
-			t.Errorf("task %s: got state=%q wait_kind=%q, want state=%q wait_kind=%q", id, tk.State, tk.WaitKind, treeWaiting, wantKind)
+			t.Errorf("folded task %s: got state=%q wait_kind=%q, want state=%q wait_kind=%q", id, tk.State, tk.WaitKind, treeWaiting, wantKind)
 		}
 	}
-	if a.Counts != (treeCounts{Waiting: len(wantA)}) || a.Running {
-		t.Fatalf("direction A with only waiting tasks: counts=%+v running=%v, want waiting=%d working=0 running=false", a.Counts, a.Running, len(wantA))
+	if a.Counts != (treeCounts{Waiting: len(wantA)}) || a.FoldedCount != len(wantA) || a.Running {
+		t.Fatalf("direction A with only waiting tasks: counts=%+v folded=%d running=%v, want waiting=%d folded=%d running=false", a.Counts, a.FoldedCount, a.Running, len(wantA), len(wantA))
 	}
 
 	tasksB := map[string]treeTask{}
 	for _, tk := range b.Tasks {
 		tasksB[tk.ID] = tk
 	}
-	if tk := tasksB[resumedParked]; tk.State != treeWorking || tk.WaitKind != "" {
-		t.Errorf("resumed parked task: got state=%q wait_kind=%q, want %q/empty", tk.State, tk.WaitKind, treeWorking)
+	if tk := tasksB[resumedParked]; tk.State != treeWorking || tk.WaitKind != "" || tk.Lead == nil || tk.Lead.SessionID != "s-run" {
+		t.Errorf("resumed parked task: got state=%q wait_kind=%q lead=%+v, want %q/empty/s-run", tk.State, tk.WaitKind, tk.Lead, treeWorking)
 	}
 	if tk := tasksB[ownerWait]; tk.State != treeNeedsYou || tk.WaitKind != "" {
 		t.Errorf("owner wait task: got state=%q wait_kind=%q, want %q/empty", tk.State, tk.WaitKind, treeNeedsYou)
 	}
-	if b.Counts != (treeCounts{NeedsYou: 1, Working: 1}) || !b.Running {
-		t.Fatalf("direction B: counts=%+v running=%v, want needs_you=1 working=1 running=true", b.Counts, b.Running)
+	if b.Counts != (treeCounts{NeedsYou: 1, Working: 1}) || b.FoldedCount != 0 || !b.Running {
+		t.Fatalf("direction B: counts=%+v folded=%d running=%v, want needs_you=1 working=1 folded=0 running=true", b.Counts, b.FoldedCount, b.Running)
+	}
+}
+
+func TestDirectionTreePartOfFoldingPromotesActiveSubtaskAndCountsTopLevel(t *testing.T) {
+	e := treeEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	recent := now.Add(-5 * time.Minute)
+	e.f.setSessions("mac",
+		proto.Session{MachineID: "mac", SessionID: "s-sub", Title: "Subtask worker", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: recent, StateSince: recent},
+	)
+
+	// Planned parent with a working child in the same direction promotes the top-level parent to active Tasks.
+	activeParent := e.task("Ship release", func(td *Todo) {
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+	})
+	e.task("Build artifact", func(td *Todo) {
+		td.PartOf = activeParent
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-sub", Title: "Subtask worker", Agent: "claude"}}
+	})
+	e.task("Draft notes", func(td *Todo) {
+		td.PartOf = activeParent
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+	})
+
+	// Planned parent with only planned subtasks folds into FoldedTasks as one top-level item.
+	idleParent := e.task("Future cleanup", func(td *Todo) {
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+	})
+	e.task("Cleanup step 1", func(td *Todo) {
+		td.PartOf = idleParent
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+	})
+
+	tr := e.s.directionTree(context.Background(), now)
+	a := tr.Directions[0]
+	if len(a.Tasks) != 1 || a.Tasks[0].ID != activeParent {
+		t.Fatalf("active tasks = %+v, want only %s", a.Tasks, activeParent)
+	}
+	tk := a.Tasks[0]
+	if tk.State != treeWorking || tk.SubtaskCount != 2 || tk.Lead == nil || tk.Lead.SessionID != "s-sub" || !a.Running {
+		t.Fatalf("promoted parent = %+v running=%v, want working subtask_count=2 lead=s-sub running=true", tk, a.Running)
+	}
+	if len(a.FoldedTasks) != 1 || a.FoldedTasks[0].ID != idleParent || a.FoldedTasks[0].SubtaskCount != 1 || a.FoldedCount != 1 {
+		t.Fatalf("folded tasks = %+v count=%d, want [%s with subtask_count=1]", a.FoldedTasks, a.FoldedCount, idleParent)
+	}
+	if a.Counts != (treeCounts{Working: 1, Planned: 1}) {
+		t.Fatalf("counts = %+v, want working=1 planned=1", a.Counts)
+	}
+}
+
+func TestDirectionTreeInactive48hFoldsOutOfActiveStuck(t *testing.T) {
+	e := treeEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	recentStuck := now.Add(-10 * time.Hour)
+	inactive60h := now.Add(-60 * time.Hour)
+	e.f.setSessions("mac",
+		proto.Session{MachineID: "mac", SessionID: "s-stuck", State: proto.StateIdle, UpdatedAt: recentStuck, StateSince: recentStuck},
+		proto.Session{MachineID: "mac", SessionID: "s-stale", State: proto.StateIdle, UpdatedAt: inactive60h, StateSince: inactive60h},
+	)
+
+	stuckID := e.task("Recently stalled", func(td *Todo) {
+		td.DirectionID = "conv_lead_a"
+		td.Origin = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recentStuck}
+		td.CreatedAt, td.UpdatedAt = recentStuck, recentStuck
+		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-stuck"}}
+	})
+	staleID := e.task("Inactive over 48h", func(td *Todo) {
+		td.DirectionID = "conv_lead_a"
+		td.Origin = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: inactive60h}
+		td.CreatedAt, td.UpdatedAt = inactive60h, inactive60h
+		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-stale"}}
+	})
+
+	tr := e.s.directionTree(context.Background(), now)
+	a := tr.Directions[0]
+	if !slices.Equal(taskIDs(a), []string{stuckID}) || a.Tasks[0].State != treeStuck {
+		t.Fatalf("active tasks = %+v, want only recent stuck %s", a.Tasks, stuckID)
+	}
+	if !slices.Equal(foldedTaskIDs(a), []string{staleID}) || a.FoldedTasks[0].State != treePlanned || a.FoldedCount != 1 {
+		t.Fatalf("folded tasks = %+v count=%d, want 48h+ inactive %s as planned", a.FoldedTasks, a.FoldedCount, staleID)
+	}
+	if a.Counts != (treeCounts{Stuck: 1, Planned: 1}) {
+		t.Fatalf("counts = %+v, want stuck=1 planned=1", a.Counts)
+	}
+}
+
+func TestDirectionTreeFiltersReleasedAndDismissedHistoricalSessions(t *testing.T) {
+	e := treeEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	recent := now.Add(-5 * time.Minute)
+	released := now.Add(-10 * time.Minute)
+	dismissed := now.Add(-8 * time.Minute)
+
+	e.f.setSessions("mac",
+		proto.Session{MachineID: "mac", SessionID: "s-old-rel", Title: "Released rework", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: recent, StateSince: recent},
+		proto.Session{MachineID: "mac", SessionID: "s-old-dis", Title: "Dismissed rework", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: recent, StateSince: recent},
+		proto.Session{MachineID: "mac", SessionID: "s-live", Title: "Current worker", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: recent, StateSince: recent},
+		proto.Session{MachineID: "mac", SessionID: "s-direct", Title: "Direct chat agent", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: recent, StateSince: recent},
+	)
+	e.s.origins.mu.Lock()
+	e.s.origins.loaded = true
+	e.s.origins.m = map[string]*convOrigin{
+		"s-old-rel": {Origin: OriginSpawned, Ref: "conv_lead_a", MachineID: "mac", At: released},
+		"s-old-dis": {Origin: OriginSpawned, Ref: "conv_lead_a", MachineID: "mac", At: dismissed},
+		"s-direct":  {Origin: OriginSpawned, Ref: "conv_lead_a", MachineID: "mac", At: recent},
+	}
+	e.s.origins.mu.Unlock()
+
+	activeTask := e.task("Task with rework and current agent", func(td *Todo) {
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+		td.Agents = []TodoAgent{
+			{MachineID: "mac", SessionID: "s-old-rel", Title: "Released rework", ReleasedAt: &released},
+			{MachineID: "mac", SessionID: "s-live", Title: "Current worker", Agent: "claude"},
+		}
+	})
+	historicalOnly := e.task("Task with only dismissed agent", func(td *Todo) {
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+		td.UpdatedAt = recent
+		td.Agents = []TodoAgent{
+			{MachineID: "mac", SessionID: "s-old-dis", Title: "Dismissed rework", DismissedAt: &dismissed},
+		}
+	})
+
+	tr := e.s.directionTree(context.Background(), now)
+	a := tr.Directions[0]
+	if !slices.Equal(taskIDs(a), []string{activeTask}) {
+		t.Fatalf("active tasks = %+v, want only %s", a.Tasks, activeTask)
+	}
+	if len(a.Tasks[0].Agents) != 1 || a.Tasks[0].Agents[0].SessionID != "s-live" || a.Tasks[0].Lead == nil || a.Tasks[0].Lead.SessionID != "s-live" {
+		t.Fatalf("active task agents=%+v lead=%+v, want only s-live", a.Tasks[0].Agents, a.Tasks[0].Lead)
+	}
+	if !slices.Equal(foldedTaskIDs(a), []string{historicalOnly}) || len(a.FoldedTasks[0].Agents) != 0 || a.FoldedTasks[0].Lead != nil {
+		t.Fatalf("historical-only task should fold with zero agents: %+v", a.FoldedTasks)
+	}
+	var sids []string
+	for _, s := range a.Sessions {
+		sids = append(sids, s.SessionID)
+	}
+	if !slices.Equal(sids, []string{"s-direct"}) {
+		t.Fatalf("direction sessions = %v, want only [s-direct]", sids)
+	}
+}
+
+func TestDirectionTreeLeadShortcutSingleVsMultiAgent(t *testing.T) {
+	e := treeEnv(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	recent := now.Add(-2 * time.Minute)
+	e.f.setSessions("mac",
+		proto.Session{
+			MachineID: "mac", SessionID: "s-solo", Title: "Solo", Status: proto.StatusWorking, State: proto.StateWorking,
+			UpdatedAt: recent, StateSince: recent,
+			Subagents: []proto.Subagent{{ID: "sub1", Type: "Explore", Description: "Search", Running: true}},
+		},
+		proto.Session{MachineID: "mac", SessionID: "s-a", Title: "Agent A", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: recent, StateSince: recent},
+		proto.Session{MachineID: "mac", SessionID: "s-b", Title: "Agent B", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: recent, StateSince: recent},
+	)
+
+	solo := e.task("Single agent with in-session subagent", func(td *Todo) {
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-solo", Agent: "claude"}}
+	})
+	multi := e.task("Multi-agent task", func(td *Todo) {
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+		td.Agents = []TodoAgent{
+			{MachineID: "mac", SessionID: "s-a", Agent: "claude"},
+			{MachineID: "mac", SessionID: "s-b", Agent: "codex"},
+		}
+	})
+
+	tr := e.s.directionTree(context.Background(), now)
+	byTask := map[string]treeTask{}
+	for _, tk := range tr.Directions[0].Tasks {
+		byTask[tk.ID] = tk
+	}
+	if byTask[solo].Lead == nil || byTask[solo].Lead.SessionID != "s-solo" {
+		t.Fatalf("solo task lead = %+v, want s-solo", byTask[solo].Lead)
+	}
+	if byTask[multi].Lead != nil {
+		t.Fatalf("multi-agent task lead = %+v, want nil", byTask[multi].Lead)
+	}
+}
+
+func TestDirectionTreePrivacyExcludesHiddenSubtaskFromPartOfFold(t *testing.T) {
+	e := treeEnv(t)
+	ctx := context.Background()
+	now := time.Now().UTC().Truncate(time.Second)
+	recent := now.Add(-2 * time.Minute)
+	// Register a real SpacePrivacy=true space and map conv_private to it.
+	setSettings(t, e.s, func(v *Settings) { v.MachineID = "server" })
+	spaceSupervised(e.s, "space-secret", "lead-secret")
+	e.s.trackReg.mu.Lock()
+	for i := range e.s.trackReg.list {
+		if e.s.trackReg.list[i].Slug == "space-secret" {
+			e.s.trackReg.list[i].Config.SpacePrivacy = true
+		}
+	}
+	e.s.trackReg.mu.Unlock()
+	e.s.noteConversationSpaces(ctx, []db.ConversationSpace{{MachineID: "server", SessionID: "conv_private", Space: "space-secret"}})
+	e.f.setSessions("mac",
+		proto.Session{MachineID: "mac", SessionID: "s-secret", Title: "Secret worker", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: recent, StateSince: recent},
+		proto.Session{MachineID: "mac", SessionID: "s-public", Title: "Public worker", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: recent, StateSince: recent},
+	)
+
+	// Visible planned parent + hidden working child in the same direction: the hidden child must NOT leak
+	// subtask_count, status promotion, agents or lead onto the visible parent.
+	visibleParent := e.task("Public parent", func(td *Todo) {
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+	})
+	e.task("Private child", func(td *Todo) {
+		td.PartOf = visibleParent
+		td.Origin = "conv_private"
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-secret", Agent: "claude"}}
+	})
+
+	// Hidden parent + visible working child in the same direction: the visible child must remain visible top-level.
+	hiddenParent := e.task("Private parent", func(td *Todo) {
+		td.Origin = "conv_private"
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+	})
+	visibleChild := e.task("Public child", func(td *Todo) {
+		td.PartOf = hiddenParent
+		td.DirectionID = "conv_lead_a"
+		td.Supervision = &Supervision{Supervisor: "conv_lead_a", UpdatedAt: recent}
+		td.Agents = []TodoAgent{{MachineID: "mac", SessionID: "s-public", Agent: "claude"}}
+	})
+
+	tr := e.s.directionTree(ctx, now)
+	dirA := tr.Directions[0]
+	if len(dirA.Tasks) != 1 || dirA.Tasks[0].ID != visibleChild {
+		t.Fatalf("active tasks = %+v, want only visibleChild %q", dirA.Tasks, visibleChild)
+	}
+	if dirA.Tasks[0].Lead == nil || dirA.Tasks[0].Lead.SessionID != "s-public" {
+		t.Fatalf("visibleChild lead = %+v, want s-public", dirA.Tasks[0].Lead)
+	}
+	if len(dirA.FoldedTasks) != 1 || dirA.FoldedTasks[0].ID != visibleParent {
+		t.Fatalf("folded tasks = %+v, want only visibleParent %q (unpromoted)", dirA.FoldedTasks, visibleParent)
+	}
+	vp := dirA.FoldedTasks[0]
+	if vp.SubtaskCount != 0 || len(vp.Agents) != 0 || vp.Lead != nil || vp.State != treePlanned {
+		t.Fatalf("visibleParent leaked hidden child data: %+v", vp)
 	}
 }
 

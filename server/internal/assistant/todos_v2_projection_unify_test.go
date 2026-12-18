@@ -101,14 +101,19 @@ func TestTodosV2ProjectionUnifyDirectionTree(t *testing.T) {
 	for _, task := range leadDir.Tasks {
 		stateByID[task.ID] = task.State
 	}
+	foldedByID := map[string]string{}
+	for _, task := range leadDir.FoldedTasks {
+		stateByID[task.ID] = task.State
+		foldedByID[task.ID] = task.State
+	}
 	if stateByID[agedReviewID] != treeNeedsYou {
 		t.Fatalf("aged pending_review (>12h SLA): want %q, got %q (all=%v)", treeNeedsYou, stateByID[agedReviewID], stateByID)
 	}
 	if stateByID[freshReviewID] != treeReview {
 		t.Fatalf("fresh pending_review (<12h SLA): want %q, got %q (all=%v)", treeReview, stateByID[freshReviewID], stateByID)
 	}
-	if stateByID[blockedID] != treeWaiting {
-		t.Fatalf("active-blocked idle task must be projected into waiting (not stuck or working): want %q, got %q (all=%v)", treeWaiting, stateByID[blockedID], stateByID)
+	if foldedByID[blockedID] != treeWaiting {
+		t.Fatalf("active-blocked idle task must fold into waiting (not stuck or working): want %q, got folded=%q active=%q", treeWaiting, foldedByID[blockedID], stateByID[blockedID])
 	}
 	if leadDir.Counts.Working != 0 || leadDir.Counts.Waiting != 1 {
 		t.Fatalf("active-blocked idle task must count as waiting, not working: got %+v", leadDir.Counts)

@@ -105,13 +105,15 @@
                 "root": "task:t-trip"
               },
               {
-                "key": "task:t-plants",
-                "uncounted": true
-              },
-              {
                 "key": "agent:mac/m-free"
               }
-            ]
+            ],
+            "backlog": [
+              {
+                "key": "task:t-plants"
+              }
+            ],
+            "backlog_n": 1
           },
           "verify": {
             "n": 0
@@ -440,8 +442,7 @@
                 "root": "task:t-move"
               },
               {
-                "key": "task:t-move",
-                "uncounted": true
+                "key": "task:t-move"
               }
             ]
           },
@@ -674,9 +675,7 @@
               {
                 "key": "task:t-new",
                 "root": "task:t-old"
-              }
-            ],
-            "shelved": [
+              },
               {
                 "key": "task:t-old"
               }
@@ -1057,17 +1056,16 @@
         "tray": {
           "running": {
             "n": 0,
-            "rows": [
+            "backlog": [
               {
-                "key": "task:t-garden",
-                "uncounted": true
+                "key": "task:t-garden"
               },
               {
                 "key": "task:t-seeds",
-                "root": "task:t-garden",
-                "uncounted": true
+                "root": "task:t-garden"
               }
-            ]
+            ],
+            "backlog_n": 1
           },
           "verify": {
             "n": 0

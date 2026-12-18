@@ -2371,9 +2371,7 @@
         "running": [
           "task:t-stopped"
         ],
-        "shelved": [
-          "task:t-stale"
-        ],
+        "shelved": [],
         "tray": {
           "running": {
             "n": 1,
@@ -2382,11 +2380,12 @@
                 "key": "task:t-stopped"
               }
             ],
-            "shelved": [
+            "backlog": [
               {
                 "key": "task:t-stale"
               }
-            ]
+            ],
+            "backlog_n": 1
           },
           "verify": {
             "n": 0
@@ -2400,7 +2399,10 @@
           "finished": {
             "n": 0
           }
-        }
+        },
+        "backlog": [
+          "task:t-stale"
+        ]
       }
     },
     {
@@ -2730,18 +2732,17 @@
         "needs_you": [
           "agent:mac/w-ask"
         ],
-        "running": [
-          "task:t-ask"
-        ],
+        "running": [],
         "shelved": [],
         "tray": {
           "running": {
-            "n": 1,
-            "rows": [
+            "n": 0,
+            "backlog": [
               {
                 "key": "task:t-ask"
               }
-            ]
+            ],
+            "backlog_n": 1
           },
           "verify": {
             "n": 0
@@ -2755,7 +2756,10 @@
           "finished": {
             "n": 0
           }
-        }
+        },
+        "backlog": [
+          "task:t-ask"
+        ]
       }
     },
     {
@@ -4364,9 +4368,7 @@
         "needs_you": [
           "task:approval"
         ],
-        "running": [
-          "task:upstream"
-        ],
+        "running": [],
         "shelved": [],
         "finished": [
           "task:closed"
@@ -4376,12 +4378,13 @@
         ],
         "tray": {
           "running": {
-            "n": 1,
-            "rows": [
+            "n": 0,
+            "backlog": [
               {
                 "key": "task:upstream"
               }
-            ]
+            ],
+            "backlog_n": 1
           },
           "verify": {
             "n": 0
@@ -4401,7 +4404,10 @@
               }
             ]
           }
-        }
+        },
+        "backlog": [
+          "task:upstream"
+        ]
       }
     },
     {

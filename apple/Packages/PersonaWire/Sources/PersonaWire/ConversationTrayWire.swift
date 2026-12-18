@@ -114,13 +114,22 @@ public nonisolated struct ConversationTrayEntry: Codable, Hashable, Sendable {
     /// In progress only: the rows nobody worked on for 48 hours, folded under one line and never counted, at most
     /// 200; absent when none.
     public var shelved: [ConversationTrayRow]?
-    /// Rows rows and shelved leave out past their 200; absent when none. n still counts them.
+    /// In progress only: non-active backlog tasks (not started, queued without an active Agent, inactive for 48
+    /// hours, or externally waiting/parked without an active Agent), folded under their part_of root and never
+    /// counted in n, at most 200; absent when none.
+    public var backlog: [ConversationTrayRow]?
+    /// In progress only: total top-level groups folded into backlog (including any beyond the 200-row cap); absent
+    /// when 0.
+    public var backlogN: Int?
+    /// Rows rows, shelved and backlog leave out past their 200; absent when none. n still counts them.
     public var more: Int?
 
-    public init(n: Int = 0, rows: [ConversationTrayRow]? = nil, shelved: [ConversationTrayRow]? = nil, more: Int? = nil) {
+    public init(n: Int = 0, rows: [ConversationTrayRow]? = nil, shelved: [ConversationTrayRow]? = nil, backlog: [ConversationTrayRow]? = nil, backlogN: Int? = nil, more: Int? = nil) {
         self.n = n
         self.rows = rows
         self.shelved = shelved
+        self.backlog = backlog
+        self.backlogN = backlogN
         self.more = more
     }
 
@@ -128,6 +137,8 @@ public nonisolated struct ConversationTrayEntry: Codable, Hashable, Sendable {
         case n
         case rows
         case shelved
+        case backlog
+        case backlogN = "backlog_n"
         case more
     }
 
@@ -136,6 +147,8 @@ public nonisolated struct ConversationTrayEntry: Codable, Hashable, Sendable {
         self.n = (try? c.decodeIfPresent(Int.self, forKey: .n)) ?? 0
         self.rows = try? c.decodeIfPresent([ConversationTrayRow].self, forKey: .rows)
         self.shelved = try? c.decodeIfPresent([ConversationTrayRow].self, forKey: .shelved)
+        self.backlog = try? c.decodeIfPresent([ConversationTrayRow].self, forKey: .backlog)
+        self.backlogN = try? c.decodeIfPresent(Int.self, forKey: .backlogN)
         self.more = try? c.decodeIfPresent(Int.self, forKey: .more)
     }
 }

@@ -38,10 +38,13 @@ type row struct {
 
 // entries are a conversation's entries, each in its order (lib/assistant-entries.ts AssistantEntries).
 type entries struct {
-	needsYou, verify, running, shelved, parked, review, finished []*row
-	// runningRoots is each running or shelved task's top-level In progress row, by to-do id.
+	needsYou, verify, running, shelved, backlog, parked, review, finished []*row
+	// runningRoots is each active running task's top-level In progress row, by to-do id.
 	runningRoots map[wireids.TodoID]wireids.TodoID
+	// backlogRoots is each folded backlog task's top-level row, by to-do id.
+	backlogRoots map[wireids.TodoID]wireids.TodoID
 	runningCount int
+	backlogCount int
 }
 
 // waitsOnYou: task states that wait on the user, an asking Agent or a turn broken off on an error.
@@ -257,7 +260,7 @@ func (b *book) taskRequestRouting(todos []*todo, conversation, conversationMachi
 		}
 		linked := b.linkedParkInteraction(t)
 		for _, a := range t.Agents {
-			if !a.ReleasedAt.IsZero() && (linked == nil || string(a.MachineID) != linked.MachineID || string(a.SessionID) != linked.SessionID) {
+			if !a.DismissedAt.IsZero() || (!a.ReleasedAt.IsZero() && (linked == nil || string(a.MachineID) != linked.MachineID || string(a.SessionID) != linked.SessionID)) {
 				continue
 			}
 			k := sessionKey(string(a.MachineID), string(a.SessionID))
@@ -368,7 +371,7 @@ func (b *book) dockAgents(sessions []*proto.Session, todos []*todo, conversation
 			manual[string(t.ID)] = true
 		} else if t.DoneAt.IsZero() {
 			for _, a := range t.Agents {
-				if a.ReleasedAt.IsZero() {
+				if a.ReleasedAt.IsZero() && a.DismissedAt.IsZero() {
 					taskAgents[sessionKey(string(a.MachineID), string(a.SessionID))] = true
 				}
 			}
@@ -766,17 +769,86 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 	}
 
 	slices.SortStableFunc(open, newest)
-	running := append(open, agentsRunning...)
 	slices.SortStableFunc(shelved, byAnchor)
-	runningRoots := taskRoots(slices.Concat(running, shelved), todos)
+
+	// Partition open and shelved tasks into live execution rows (running) vs folded backlog (not_started,
+	// queued without an active Agent, 48h+ shelved, or silent tasks with no active Agent). Fold by part_of
+	// so a parent stays in running whenever any descendant in its group is actively executing.
+	allCandidates := slices.Concat(open, shelved)
+	candidateRoots := taskRoots(allCandidates, todos)
+	activeGroups := map[wireids.TodoID]bool{}
+	for _, it := range open {
+		if it.task == nil {
+			continue
+		}
+		if b.isActiveExecutionRow(it, byID, in.Plans) {
+			root := candidateRoots[it.task.ID]
+			if root == "" {
+				root = it.task.ID
+			}
+			activeGroups[root] = true
+		}
+	}
+	var activeOpen, backlog []*row
+	for _, it := range open {
+		if it.task == nil {
+			activeOpen = append(activeOpen, it)
+			continue
+		}
+		root := candidateRoots[it.task.ID]
+		if root == "" {
+			root = it.task.ID
+		}
+		if activeGroups[root] {
+			activeOpen = append(activeOpen, it)
+		} else {
+			backlog = append(backlog, it)
+		}
+	}
+	for _, it := range shelved {
+		if it.task == nil {
+			continue
+		}
+		root := candidateRoots[it.task.ID]
+		if root == "" {
+			root = it.task.ID
+		}
+		if activeGroups[root] && it.task.ID == root {
+			activeOpen = append(activeOpen, it)
+		} else if !activeGroups[root] {
+			backlog = append(backlog, it)
+		}
+	}
+	if isMain {
+		backlog = slices.DeleteFunc(backlog, func(it *row) bool {
+			return foreignToConversation(it.task, conversation)
+		})
+		parked = slices.DeleteFunc(parked, func(it *row) bool {
+			return foreignToConversation(it.task, conversation)
+		})
+	}
+
+	running := append(activeOpen, agentsRunning...)
+	runningRoots := taskRoots(running, todos)
 	counted := map[wireids.TodoID]bool{}
-	for _, it := range running {
-		if it.task != nil && it.countsOpen && !notStartedTask(it, byID, in.Plans) {
+	for _, it := range activeOpen {
+		if it.task != nil {
 			root, ok := runningRoots[it.task.ID]
 			if !ok {
 				root = it.task.ID
 			}
 			counted[root] = true
+		}
+	}
+	backlogRoots := taskRoots(backlog, todos)
+	backlogTop := map[wireids.TodoID]bool{}
+	for _, it := range backlog {
+		if it.task != nil {
+			root, ok := backlogRoots[it.task.ID]
+			if !ok {
+				root = it.task.ID
+			}
+			backlogTop[root] = true
 		}
 	}
 	slices.SortStableFunc(verify, newest)
@@ -788,6 +860,72 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 		}
 		return finished[i].task.ID < finished[j].task.ID
 	})
-	return entries{needsYou: needsYou, verify: verify, running: running, shelved: shelved, parked: parked, review: review,
-		finished: finished, runningRoots: runningRoots, runningCount: len(counted) + len(agentsRunning)}
+	return entries{
+		needsYou:     needsYou,
+		verify:       verify,
+		running:      running,
+		backlog:      backlog,
+		parked:       parked,
+		review:       review,
+		finished:     finished,
+		runningRoots: runningRoots,
+		backlogRoots: backlogRoots,
+		runningCount: len(counted) + len(agentsRunning),
+		backlogCount: len(backlogTop),
+	}
+}
+
+// isActiveExecutionRow reports whether an open tray row represents live execution rather than
+// inactive backlog (not_started, queued without an active Agent, or silent with only released/dismissed Agents).
+func (b *book) isActiveExecutionRow(r *row, byID map[wireids.TodoID]*todo, plans map[string]assistantwire.TrayPlan) bool {
+	if r.task == nil {
+		return true
+	}
+	t := r.task
+	if t.ResultReport != nil && t.ResultReport.State != "delivered" {
+		return true
+	}
+	if reviewState(t) == reviewPending || r.activity {
+		return true
+	}
+	switch r.status {
+	case statusWorking, statusWaiting, statusUnread, statusUsageLimit:
+		return true
+	case statusFollowUp, statusNeedsYou, statusInterrupted:
+		return len(active(t)) > 0
+	case statusFailed:
+		return r.countsOpen && t.Supervision != nil && t.Supervision.Supervisor != ""
+	case statusNotStarted:
+		return !notStartedTask(r, byID, plans) && startInFlight(t, plans)
+	case statusQueued:
+		if len(active(t)) == 0 {
+			return false
+		}
+		// A queued view may coexist with a live foreground Agent; only fold unstaffed/idle queued rows.
+		withoutView := *t
+		withoutView.View = nil
+		switch b.status(&withoutView) {
+		case statusWorking, statusWaiting, statusUnread, statusUsageLimit, statusNeedsYou:
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// foreignToConversation reports whether a task belongs to another conversation rather than
+// this conversation (or an unowned/manual task). Used in the main conversation to keep other
+// conversations' inactive backlog and parked items out of main's progress tray.
+func foreignToConversation(t *todo, conversation string) bool {
+	if t == nil {
+		return false
+	}
+	sup := ""
+	if t.Supervision != nil {
+		sup = t.Supervision.Supervisor
+	}
+	if sup == conversation || t.Origin == conversation {
+		return false
+	}
+	return t.Origin != "" || sup != ""
 }

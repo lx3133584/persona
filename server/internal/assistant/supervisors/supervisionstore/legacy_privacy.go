@@ -2,6 +2,7 @@ package supervisionstore
 
 import (
 	"encoding/json"
+	"strings"
 
 	"github.com/nwverse/persona/sdk/go/wire"
 )
@@ -21,6 +22,60 @@ func RedactLegacyGroups[G any](groups []G, hiddenTasks map[string]bool, hiddenSe
 	if err = json.Unmarshal(raw, &rows); err != nil {
 		return nil, err
 	}
+	redactTaskList := func(rawTasks json.RawMessage, counts *wire.SupervisorProjectionCounts, running *bool, checkRunning bool) ([]json.RawMessage, error) {
+		var tasks []json.RawMessage
+		if err := json.Unmarshal(rawTasks, &tasks); err != nil {
+			return nil, err
+		}
+		visible := make([]json.RawMessage, 0, len(tasks))
+		for _, task := range tasks {
+			var view struct {
+				ID     string                           `json:"id"`
+				State  string                           `json:"state"`
+				Agents []wire.SupervisorProjectionAgent `json:"agents"`
+				Lead   *wire.SupervisorProjectionAgent  `json:"lead,omitempty"`
+			}
+			if err := json.Unmarshal(task, &view); err != nil {
+				return nil, err
+			}
+			if hiddenTasks[view.ID] {
+				continue
+			}
+			agents, changed := visibleAgents(view.Agents, hiddenSession)
+			leadHidden := view.Lead != nil && hiddenSession(string(view.Lead.SessionID))
+			if changed || leadHidden {
+				var fields map[string]json.RawMessage
+				if err := json.Unmarshal(task, &fields); err != nil {
+					return nil, err
+				}
+				fields["agents"], err = json.Marshal(agents)
+				if err != nil {
+					return nil, err
+				}
+				if lead := singleVisibleLead(agents); lead != nil {
+					fields["lead"], err = json.Marshal(lead)
+					if err != nil {
+						return nil, err
+					}
+				} else {
+					delete(fields, "lead")
+				}
+				task, err = json.Marshal(fields)
+				if err != nil {
+					return nil, err
+				}
+			}
+			AddTreeCount(counts, view.State)
+			if view.State == "review" && userCheck(view.ID) {
+				counts.UserCheck++
+			}
+			if checkRunning {
+				*running = *running || agentsRunning(agents)
+			}
+			visible = append(visible, task)
+		}
+		return visible, nil
+	}
 	kept := make([]map[string]json.RawMessage, 0, len(rows))
 	for _, row := range rows {
 		var id string
@@ -30,49 +85,35 @@ func RedactLegacyGroups[G any](groups []G, hiddenTasks map[string]bool, hiddenSe
 		if hiddenSession(id) {
 			continue
 		}
-		var tasks []json.RawMessage
-		if err = json.Unmarshal(row["tasks"], &tasks); err != nil {
-			return nil, err
-		}
-		visible := make([]json.RawMessage, 0, len(tasks))
 		counts, running := wire.SupervisorProjectionCounts{}, false
-		for _, task := range tasks {
-			var view struct {
-				ID     string                           `json:"id"`
-				State  string                           `json:"state"`
-				Agents []wire.SupervisorProjectionAgent `json:"agents"`
-			}
-			if err = json.Unmarshal(task, &view); err != nil {
-				return nil, err
-			}
-			if hiddenTasks[view.ID] {
-				continue
-			}
-			agents, changed := visibleAgents(view.Agents, hiddenSession)
-			if changed {
-				var fields map[string]json.RawMessage
-				if err = json.Unmarshal(task, &fields); err != nil {
-					return nil, err
-				}
-				fields["agents"], err = json.Marshal(agents)
-				if err != nil {
-					return nil, err
-				}
-				task, err = json.Marshal(fields)
-				if err != nil {
-					return nil, err
-				}
-			}
-			AddTreeCount(&counts, view.State)
-			if view.State == "review" && userCheck(view.ID) {
-				counts.UserCheck++
-			}
-			running = running || agentsRunning(agents)
-			visible = append(visible, task)
+		visible, err := redactTaskList(row["tasks"], &counts, &running, true)
+		if err != nil {
+			return nil, err
 		}
 		row["tasks"], err = json.Marshal(visible)
 		if err != nil {
 			return nil, err
+		}
+		if rawFolded, ok := row["folded_tasks"]; ok {
+			folded, err := redactTaskList(rawFolded, &counts, &running, false)
+			if err != nil {
+				return nil, err
+			}
+			if len(folded) == 0 {
+				delete(row, "folded_tasks")
+				delete(row, "folded_count")
+			} else {
+				row["folded_tasks"], err = json.Marshal(folded)
+				if err != nil {
+					return nil, err
+				}
+				row["folded_count"], err = json.Marshal(len(folded))
+				if err != nil {
+					return nil, err
+				}
+			}
+		} else {
+			delete(row, "folded_count")
 		}
 		row["counts"], err = json.Marshal(counts)
 		if err != nil {
@@ -120,6 +161,24 @@ func RedactLegacyGroups[G any](groups []G, hiddenTasks map[string]bool, hiddenSe
 	var out []G
 	err = json.Unmarshal(raw, &out)
 	return out, err
+}
+
+func singleVisibleLead(agents []wire.SupervisorProjectionAgent) *wire.SupervisorProjectionAgent {
+	if len(agents) != 1 || hasIndependentVisibleChild(agents[0].Children) {
+		return nil
+	}
+	lead := agents[0]
+	lead.Children = nil
+	return &lead
+}
+
+func hasIndependentVisibleChild(children []wire.SupervisorProjectionAgent) bool {
+	for _, c := range children {
+		if !strings.Contains(string(c.SessionID), "@") || hasIndependentVisibleChild(c.Children) {
+			return true
+		}
+	}
+	return false
 }
 
 func visibleAgents(agents []wire.SupervisorProjectionAgent, hidden func(string) bool) ([]wire.SupervisorProjectionAgent, bool) {

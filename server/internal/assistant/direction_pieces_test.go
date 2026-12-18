@@ -89,6 +89,7 @@ func TestDirectionTreeShowsWhatNoAgentWorkedOnAsPlanned(t *testing.T) {
 	concern := e.task("A concern", func(t *Todo) { t.Kind = "concern" })
 
 	state := map[string]string{}
+	foldedState := map[string]string{}
 	var order []int
 	for _, d := range e.tree().Directions {
 		for _, tk := range d.Tasks {
@@ -97,9 +98,15 @@ func TestDirectionTreeShowsWhatNoAgentWorkedOnAsPlanned(t *testing.T) {
 				order = append(order, slices.Index(treeStates, tk.State))
 			}
 		}
+		for _, tk := range d.FoldedTasks {
+			foldedState[tk.ID] = tk.State
+			if d.ID == "conv_lead_a" {
+				order = append(order, slices.Index(treeStates, tk.State))
+			}
+		}
 	}
-	if state[piece] != treePlanned || state[running] != treeWorking || state[worked] == treePlanned || state[concern] != treeWorking {
-		t.Fatalf("states: piece %q, running %q, worked %q, concern %q", state[piece], state[running], state[worked], state[concern])
+	if foldedState[piece] != treePlanned || state[piece] != "" || state[running] != treeWorking || state[worked] == treePlanned || state[concern] != treeWorking {
+		t.Fatalf("states: piece folded=%q active=%q, running %q, worked %q, concern %q", foldedState[piece], state[piece], state[running], state[worked], state[concern])
 	}
 	// Listed after the ones under way.
 	if !slices.IsSorted(order) || slices.Index(treeStates, treePlanned) != len(treeStates)-1 {

@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -58,30 +59,35 @@ type directionTree struct {
 // treeDirection is one direction, an ordinary conversation, or the secretary group (Secretary; ID the main
 // conversation's, Name "").
 type treeDirection struct {
-	ID        string             `json:"id"`
-	Name      string             `json:"name"`
-	Secretary bool               `json:"secretary,omitempty"`
-	External  bool               `json:"external,omitempty"`
-	MachineID string             `json:"machine_id,omitempty"`
-	SessionID string             `json:"session_id,omitempty"`
-	Counts    treeCounts         `json:"counts"`
-	Running   bool               `json:"running"` // sent false too, so a client tells a hub without it (it reads counts.working then)
-	Tasks     []treeTask         `json:"tasks"`
-	Sessions  []directionSession `json:"sessions,omitempty"`
+	ID          string             `json:"id"`
+	Name        string             `json:"name"`
+	Secretary   bool               `json:"secretary,omitempty"`
+	External    bool               `json:"external,omitempty"`
+	MachineID   string             `json:"machine_id,omitempty"`
+	SessionID   string             `json:"session_id,omitempty"`
+	Counts      treeCounts         `json:"counts"`
+	Running     bool               `json:"running"` // sent false too, so a client tells a hub without it (it reads counts.working then)
+	Tasks       []treeTask         `json:"tasks"`
+	FoldedTasks []treeTask         `json:"folded_tasks,omitempty"`
+	FoldedCount int                `json:"folded_count,omitempty"`
+	Sessions    []directionSession `json:"sessions,omitempty"`
 }
 
 type treeCounts = wire.SupervisorProjectionCounts
 
-// treeTask is one open task of a direction.
+// treeTask is one top-level open task of a direction (subtasks under part_of fold into their visible ancestor).
 type treeTask struct {
-	ID          string                     `json:"id"`
-	Title       string                     `json:"title"`
-	State       string                     `json:"state"`
-	Reason      assistantwire.TodoReason   `json:"reason,omitempty"`
-	WaitKind    assistantwire.TodoWaitKind `json:"wait_kind,omitempty"`
-	Agents      []treeAgent                `json:"agents"`
-	Responsible *TodoResponsible           `json:"responsible,omitempty"`
-	last        time.Time                  // its latest activity (the SOP's), for the order
+	ID           string                     `json:"id"`
+	Title        string                     `json:"title"`
+	State        string                     `json:"state"`
+	Reason       assistantwire.TodoReason   `json:"reason,omitempty"`
+	WaitKind     assistantwire.TodoWaitKind `json:"wait_kind,omitempty"`
+	Agents       []treeAgent                `json:"agents"`
+	Lead         *treeAgent                 `json:"lead,omitempty"`
+	SubtaskCount int                        `json:"subtask_count,omitempty"`
+	Responsible  *TodoResponsible           `json:"responsible,omitempty"`
+	last         time.Time                  // its latest activity (the SOP's), for the order
+	userCheck    bool                       // awaits optional owner verification (counts.user_check)
 }
 
 // treeAgent is one Agent of a task, or one under another Agent: State is the session's state as the apps get it on
@@ -406,13 +412,19 @@ func (tree directionTree) legacyProjection() directionTree {
 			d.Sessions = nil
 			if len(tree.Conversations) > 0 {
 				d.Tasks = slices.Clone(d.Tasks)
+				d.FoldedTasks = slices.Clone(d.FoldedTasks)
 				for _, chat := range tree.Conversations {
 					d.Tasks = append(d.Tasks, chat.Tasks...)
 					for _, task := range chat.Tasks {
 						supervisionstore.AddTreeCount(&d.Counts, task.State)
 					}
+					d.FoldedTasks = append(d.FoldedTasks, chat.FoldedTasks...)
+					for _, task := range chat.FoldedTasks {
+						supervisionstore.AddTreeCount(&d.Counts, task.State)
+					}
 					d.Counts.UserCheck += chat.Counts.UserCheck
 				}
+				d.FoldedCount = len(d.FoldedTasks)
 				d.sortTasks()
 			}
 		} else {
@@ -473,11 +485,39 @@ func (s *Service) directionTreeWake(ctx context.Context, now time.Time) (directi
 	origins, originErr := s.directionOriginRecords(ctx)
 	// Extension reads retain their existing projection. Ordinary conversation titles and sessions belong to the owner tree.
 	_, scoped := ctx.Value(extensionReaderKey{}).(extensionGrant)
+	// Resolve task privacy before part_of folding so hidden subtasks never leak count, state or agents into a visible
+	// parent, and visible subtasks under a hidden parent stay independent top-level tasks.
+	seats, readErr := s.supervisors(ctx).Spaces(ctx)
+	hiddenSessions, hiddenTasks := map[string]bool{}, map[string]bool{}
+	for _, seat := range seats {
+		if s.privateSupervisor(ctx, seat.Space) {
+			hiddenSessions[seat.ID] = true
+		}
+	}
+	var privacyIDs []string
+	for _, task := range tb.todos {
+		privacyIDs = append(privacyIDs, task.Origin, task.ConversationID)
+	}
+	for key := range tb.sessions {
+		privacyIDs = append(privacyIDs, key[1])
+	}
+	spaces := s.conversationSpaces(ctx, privacyIDs)
+	for id, task := range tb.todos {
+		space := spaces[cmp.Or(task.ConversationID, task.Origin)].space
+		if hiddenSessions[tb.taskOwner(task.Todo)] || s.privateSupervisor(ctx, space) {
+			hiddenTasks[id] = true
+			for _, agent := range task.Agents {
+				hiddenSessions[agent.SessionID] = true
+			}
+		}
+	}
+	visibleTB := tb.withoutHidden(hiddenTasks)
 	var conversations map[string]string
 	if rulesErr == nil && !scoped {
-		conversations = tb.treeConversationNames(ctx, cfg, origins, look)
+		conversations = visibleTB.treeConversationNames(ctx, cfg, origins, look)
 	}
-	out := tb.tree(names, conversations)
+	out := visibleTB.tree(names, conversations)
+	tb.result.partial = tb.result.partial || visibleTB.result.partial
 	for i := range out.Directions {
 		if d := s.directionOf(out.Directions[i].ID); d != nil && d.Outside != nil {
 			out.Directions[i].External = true
@@ -507,8 +547,9 @@ func (s *Service) directionTreeWake(ctx context.Context, now time.Time) (directi
 		d := &out.Conversations[i]
 		d.setSessions(groups[d.ID])
 	}
-	out.Conversations = slices.DeleteFunc(out.Conversations, func(d treeDirection) bool { return len(d.Tasks) == 0 && len(d.Sessions) == 0 })
-	seats, readErr := s.supervisors(ctx).Spaces(ctx)
+	out.Conversations = slices.DeleteFunc(out.Conversations, func(d treeDirection) bool {
+		return len(d.Tasks) == 0 && len(d.FoldedTasks) == 0 && len(d.Sessions) == 0
+	})
 	if !scoped {
 		if len(seats) > 0 {
 			projected := *tb
@@ -540,36 +581,21 @@ func (s *Service) directionTreeWake(ctx context.Context, now time.Time) (directi
 		tb.result.partial = tb.result.partial || readErr != nil || err != nil
 	}
 	// Filter all legacy homes together; legacyProjection only sees this sanitized tree.
-	hiddenSessions, hiddenTasks := map[string]bool{}, map[string]bool{}
-	for _, seat := range seats {
-		if s.privateSupervisor(ctx, seat.Space) {
-			hiddenSessions[seat.ID] = true
-		}
-	}
-	var privacyIDs []string
-	for _, task := range tb.todos {
-		privacyIDs = append(privacyIDs, task.Origin, task.ConversationID)
-	}
-	for key := range tb.sessions {
-		privacyIDs = append(privacyIDs, key[1])
-	}
+	var extraPrivacyIDs []string
 	for _, rows := range [][]treeDirection{out.Directions, out.Conversations} {
 		for _, row := range rows {
-			privacyIDs = append(privacyIDs, row.ID)
+			if _, ok := spaces[row.ID]; !ok {
+				extraPrivacyIDs = append(extraPrivacyIDs, row.ID)
+			}
 			for _, session := range row.Sessions {
-				privacyIDs = append(privacyIDs, session.SessionID)
+				if _, ok := spaces[session.SessionID]; !ok {
+					extraPrivacyIDs = append(extraPrivacyIDs, session.SessionID)
+				}
 			}
 		}
 	}
-	spaces := s.conversationSpaces(ctx, privacyIDs)
-	for id, task := range tb.todos {
-		space := spaces[cmp.Or(task.ConversationID, task.Origin)].space
-		if hiddenSessions[tb.taskOwner(task.Todo)] || s.privateSupervisor(ctx, space) {
-			hiddenTasks[id] = true
-			for _, agent := range task.Agents {
-				hiddenSessions[agent.SessionID] = true
-			}
-		}
+	for id, sp := range s.conversationSpaces(ctx, extraPrivacyIDs) {
+		spaces[id] = sp
 	}
 	hidden := func(id string) bool {
 		if hiddenSessions[id] {
@@ -594,11 +620,16 @@ func (s *Service) directionTreeWake(ctx context.Context, now time.Time) (directi
 	for _, rows := range [][]treeDirection{out.Directions, out.Conversations} {
 		for i := range rows {
 			for j := range rows[i].Tasks {
-				rows[i].Tasks[j].last = tb.placed[rows[i].Tasks[j].ID].Last
+				rows[i].Tasks[j].last = visibleTB.placed[rows[i].Tasks[j].ID].Last
+			}
+			for j := range rows[i].FoldedTasks {
+				rows[i].FoldedTasks[j].last = visibleTB.placed[rows[i].FoldedTasks[j].ID].Last
 			}
 		}
 	}
-	out.Conversations = slices.DeleteFunc(out.Conversations, func(d treeDirection) bool { return len(d.Tasks) == 0 && len(d.Sessions) == 0 })
+	out.Conversations = slices.DeleteFunc(out.Conversations, func(d treeDirection) bool {
+		return len(d.Tasks) == 0 && len(d.FoldedTasks) == 0 && len(d.Sessions) == 0
+	})
 	tb.result.computers = look.computer
 	tb.result.partial = tb.result.partial || look.Partial()
 	tb.noteTreeDeadline(look.wake(tb.now))
@@ -707,7 +738,8 @@ func (s *Service) directionTreeParts(ctx context.Context, now time.Time) (*treeB
 	tb := newTreeBuild(s, cfg.Main, leads, all, lists, cards, heldOnly, reached, now, loc, cfg, states)
 	tb.result = directionTreeResult{projects: projects, names: projectNames, namesOK: namesOK,
 		partial: !settingsOK || leadersErr != nil || reviewErr != nil || stateErr != nil}
-	tb.effectiveDirs = tb.resolveEffectiveDirections(all, s.todoDirectionLabels(ctx, cfg))
+	tb.directionLabels = s.todoDirectionLabels(ctx, cfg)
+	tb.effectiveDirs = tb.resolveEffectiveDirections(all, tb.directionLabels)
 	return tb, cfg, names
 }
 
@@ -782,11 +814,17 @@ func (s *Service) directionOwners(all []listedTodo) *treeBuild {
 
 // treeBuild is one build of the tree: the to-dos placed, the sessions by machine and id, and what is nested where.
 type treeBuild struct {
-	s             *Service
-	main          string
-	leads         []string
-	effectiveDirs map[string]string // effective direction ID by to-do ID
-	todos         map[string]listedTodo
+	s               *Service
+	main            string
+	leads           []string
+	all             []listedTodo
+	cards           map[[2]string][]proto.Interaction
+	loc             *time.Location
+	cfg             Settings
+	states          map[string]assistantwire.TodoDisplayState
+	directionLabels map[string]string
+	effectiveDirs   map[string]string // effective direction ID by to-do ID
+	todos           map[string]listedTodo
 	placed        map[string]todoTriage
 	views         map[string]assistantwire.TodoSummary
 	waits         map[string]*assistantwire.TodoWait
@@ -828,7 +866,7 @@ type treeAttach struct {
 
 func newTreeBuild(s *Service, main string, leads []string, all []listedTodo, lists map[string][]proto.Session,
 	cards map[[2]string][]proto.Interaction, heldOnly map[[2]string]bool, reached map[string]bool, now time.Time, loc *time.Location, cfg Settings, states map[string]assistantwire.TodoDisplayState) *treeBuild {
-	tb := &treeBuild{s: s, main: main, leads: leads, todos: map[string]listedTodo{}, views: map[string]assistantwire.TodoSummary{},
+	tb := &treeBuild{s: s, main: main, leads: leads, all: all, cards: cards, loc: loc, cfg: cfg, states: states, todos: map[string]listedTodo{}, views: map[string]assistantwire.TodoSummary{},
 		waits: map[string]*assistantwire.TodoWait{}, carried: map[string]bool{}, heldOnly: heldOnly, reached: reached, now: now,
 		sessions: map[[2]string]proto.Session{}, lists: lists, listed: map[string]bool{}, codexKid: map[[2]string][]proto.Session{},
 		leaderAgent: map[[2]string][]string{}, workerAt: map[string]treeAttach{}, workersUnder: map[treeAttach][]string{}}
@@ -930,6 +968,25 @@ func newTreeBuild(s *Service, main string, leads []string, all []listedTodo, lis
 		}
 	}
 	return tb
+}
+
+// withoutHidden rebuilds the projection from non-hidden to-dos only, so private subtasks never roll up view sections,
+// waits, carried flags, agents, or part_of counts into visible parents.
+func (tb *treeBuild) withoutHidden(hidden map[string]bool) *treeBuild {
+	if len(hidden) == 0 {
+		return tb
+	}
+	visible := make([]listedTodo, 0, len(tb.all))
+	for _, t := range tb.all {
+		if !hidden[t.ID] {
+			visible = append(visible, t)
+		}
+	}
+	out := newTreeBuild(tb.s, tb.main, tb.leads, visible, tb.lists, tb.cards, tb.heldOnly, tb.reached, tb.now, tb.loc, tb.cfg, tb.states)
+	out.directionLabels = tb.directionLabels
+	out.effectiveDirs = out.resolveEffectiveDirections(visible, tb.directionLabels)
+	out.result = tb.result
+	return out
 }
 
 // treeGoing: a Codex sub-agent session not finished (working, or waiting for the owner).
@@ -1038,10 +1095,11 @@ func (tb *treeBuild) taskWaiting(t listedTodo, v assistantwire.TodoSummary, hasV
 // state returns listed task t's tree state (first match wins), following todo/projection for needs_you while
 // keeping user_check in review with counts.user_check.
 func (tb *treeBuild) state(t listedTodo) string {
-	return tb.stateWithRunning(t, treeRunning(tb.agents(t.ID, map[[2]string]bool{})))
+	agents := tb.agents(t.ID, map[[2]string]bool{})
+	return tb.stateWithRunning(t, agents, treeRunning(agents))
 }
 
-func (tb *treeBuild) stateWithRunning(t listedTodo, running bool) string {
+func (tb *treeBuild) stateWithRunning(t listedTodo, agents []treeAgent, running bool) string {
 	tr := tb.placed[t.ID]
 	v, hasView := tb.views[t.ID]
 	needsYou := tr.Section == triageWaiting
@@ -1050,31 +1108,192 @@ func (tb *treeBuild) stateWithRunning(t listedTodo, running bool) string {
 	}
 	ask := triageOpenAsk(t.Ask)
 	verifyAsk := ask != nil && (ask.Outcome == "" || ask.Outcome == outcomeDone)
+	justFinished := hasView && v.Section == assistantwire.TodoListSectionJustFinished
+	viewWorking := hasView && v.Section == assistantwire.TodoListSectionWorking
+	inactive := !running && ((hasView && !v.Inactive.IsZero()) || tr.Section == triageShelved)
 	switch {
 	case needsYou:
 		return treeNeedsYou
 	case isUserCheck(t):
 		return treeReview
-	case v.Reason == assistantwire.TodoReasonQueued:
+	case v.Reason == assistantwire.TodoReasonQueued && !running:
 		return treePlanned
 	// The board's review bucket can still project to Working for older To-dos clients during its quiet window.
-	case tb.reviewing[t.ID] || (v.Section == assistantwire.TodoListSectionJustFinished || tr.Section != triageWorking) &&
+	case tb.reviewing[t.ID] || (justFinished || tr.Section != triageWorking) &&
 		(t.Supervision.state(t.Todo) == reviewPending || verifyAsk):
 		return treeReview
-	case notStarted(t.Todo) && !(hasView && v.Section == assistantwire.TodoListSectionWorking) && !tb.taskWaiting(t, v, hasView, running):
+	case notStarted(t.Todo) && !viewWorking && !tb.taskWaiting(t, v, hasView, running):
+		return treePlanned
+	case tb.taskWaiting(t, v, hasView, running):
+		return treeWaiting
+	case inactive:
 		return treePlanned
 	case taskStuck(t.Todo, tr, tb.reached[t.ID], tb.now):
 		return treeStuck
-	case tb.taskWaiting(t, v, hasView, running):
-		return treeWaiting
+	case !running && len(agents) == 0 && !viewWorking && !justFinished && t.Responsible == nil && !t.isConcern():
+		return treePlanned
 	}
 	return treeWorking
+}
+
+func isFoldedTreeState(state string) bool {
+	return state == treeWaiting || state == treePlanned
+}
+
+// singleLeadAgent returns the sole active top-level Agent when the task has exactly one
+// interactive Agent session (ignoring in-session sub-agents whose session_id contains "@").
+func singleLeadAgent(agents []treeAgent) *treeAgent {
+	if len(agents) != 1 || hasIndependentChildSession(agents[0].Children) {
+		return nil
+	}
+	lead := agents[0]
+	lead.Children = nil
+	return &lead
+}
+
+func hasIndependentChildSession(children []treeAgent) bool {
+	for _, c := range children {
+		if !strings.Contains(c.SessionID, "@") || hasIndependentChildSession(c.Children) {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeTreeAgents appends active agents from src into dst without duplicating canonical (machine, session) nodes.
+func (tb *treeBuild) mergeTreeAgents(dst, src []treeAgent) []treeAgent {
+	if len(src) == 0 {
+		return dst
+	}
+	seen := map[[2]string]bool{}
+	var mark func([]treeAgent)
+	mark = func(list []treeAgent) {
+		for _, a := range list {
+			seen[[2]string{tb.s.canonical(a.MachineID), a.SessionID}] = true
+			mark(a.Children)
+		}
+	}
+	mark(dst)
+	var filter func([]treeAgent) []treeAgent
+	filter = func(list []treeAgent) []treeAgent {
+		var kept []treeAgent
+		for _, a := range list {
+			k := [2]string{tb.s.canonical(a.MachineID), a.SessionID}
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			a.Children = filter(a.Children)
+			kept = append(kept, a)
+		}
+		return kept
+	}
+	return append(dst, filter(src)...)
+}
+
+// finalizeGroup folds same-group part_of descendants into their highest visible ancestor, splits top-level items
+// between the default active execution layer (Tasks) and the secondary folded backlog layer (FoldedTasks),
+// derives single-Agent Lead shortcuts, and populates Counts/FoldedCount/Running so counts strictly match rows.
+func (tb *treeBuild) finalizeGroup(g *treeDirection, raw []treeTask) {
+	if len(raw) == 0 {
+		return
+	}
+	inGroup := make(map[string]bool, len(raw))
+	for _, tk := range raw {
+		inGroup[tk.ID] = true
+	}
+	rootOf := func(id string) string {
+		path := []string{id}
+		root := id
+		parent := strings.TrimSpace(tb.todos[id].PartOf)
+		for parent != "" {
+			if cycle := slices.Index(path, parent); cycle >= 0 {
+				if cycle == 0 {
+					root = id
+				} else if i := slices.IndexFunc(path[cycle:], func(k string) bool { return inGroup[k] }); i >= 0 {
+					root = path[cycle+i]
+				}
+				break
+			}
+			path = append(path, parent)
+			if inGroup[parent] {
+				root = parent
+			}
+			p, ok := tb.todos[parent]
+			if !ok {
+				break
+			}
+			parent = strings.TrimSpace(p.PartOf)
+		}
+		return root
+	}
+	roots := make(map[string]*treeTask, len(raw))
+	var order []string
+	for i := range raw {
+		tk := raw[i]
+		if rootOf(tk.ID) == tk.ID {
+			copyTask := tk
+			roots[tk.ID] = &copyTask
+			order = append(order, tk.ID)
+		}
+	}
+	for i := range raw {
+		tk := raw[i]
+		root := rootOf(tk.ID)
+		if root == tk.ID {
+			continue
+		}
+		parent := roots[root]
+		if parent == nil {
+			copyTask := tk
+			roots[tk.ID] = &copyTask
+			order = append(order, tk.ID)
+			continue
+		}
+		parent.SubtaskCount++
+		parent.Agents = tb.mergeTreeAgents(parent.Agents, tk.Agents)
+		childRank := slices.Index(treeStates, tk.State)
+		parentRank := slices.Index(treeStates, parent.State)
+		if childRank >= 0 && (parentRank < 0 || childRank < parentRank) {
+			parent.State = tk.State
+			parent.Reason = tk.Reason
+			parent.WaitKind = tk.WaitKind
+			parent.userCheck = tk.userCheck
+		} else if tk.State == parent.State {
+			if parent.WaitKind == "" && tk.WaitKind != "" {
+				parent.WaitKind = tk.WaitKind
+			}
+			if parent.Reason == "" && tk.Reason != "" {
+				parent.Reason = tk.Reason
+			}
+			parent.userCheck = parent.userCheck || tk.userCheck
+		}
+		if tk.last.After(parent.last) {
+			parent.last = tk.last
+		}
+	}
+	for _, id := range order {
+		tk := *roots[id]
+		tk.Lead = singleLeadAgent(tk.Agents)
+		supervisionstore.AddTreeCount(&g.Counts, tk.State)
+		if tk.State == treeReview && tk.userCheck {
+			g.Counts.UserCheck++
+		}
+		if isFoldedTreeState(tk.State) {
+			g.FoldedTasks = append(g.FoldedTasks, tk)
+		} else {
+			g.Tasks = append(g.Tasks, tk)
+			g.Running = g.Running || treeRunning(tk.Agents)
+		}
+	}
+	g.FoldedCount = len(g.FoldedTasks)
 }
 
 // tree is the directions in order with the secretary group last, followed by the separate conversation groups.
 func (tb *treeBuild) tree(names, conversations map[string]string) directionTree {
 	groups := make(map[string]*treeDirection, len(tb.leads)+1)
 	chats := make(map[string]*treeDirection, len(conversations))
+	rawTasks := make(map[*treeDirection][]treeTask, len(tb.leads)+len(conversations)+1)
 	out := directionTree{Directions: make([]treeDirection, 0, len(tb.leads)+1)}
 	for _, id := range tb.leads {
 		groups[id] = &treeDirection{ID: id, Name: names[id], Tasks: []treeTask{}}
@@ -1096,12 +1315,7 @@ func (tb *treeBuild) tree(names, conversations map[string]string) directionTree 
 		}
 		agents := tb.agents(t.ID, map[[2]string]bool{})
 		running := treeRunning(agents)
-		state := tb.stateWithRunning(t, running)
-		supervisionstore.AddTreeCount(&g.Counts, state)
-		if state == treeReview && isUserCheck(t) {
-			g.Counts.UserCheck++
-		}
-		g.Running = g.Running || running
+		state := tb.stateWithRunning(t, agents, running)
 		var reason assistantwire.TodoReason
 		if state == treePlanned && tb.views[id].Reason == assistantwire.TodoReasonQueued {
 			reason = assistantwire.TodoReasonQueued
@@ -1114,15 +1328,26 @@ func (tb *treeBuild) tree(names, conversations map[string]string) directionTree 
 				waitKind = assistantwire.TodoWaitKindParked
 			}
 		}
-		g.Tasks = append(g.Tasks, treeTask{ID: t.ID, Title: t.Title, State: state, Reason: reason, WaitKind: waitKind, Agents: agents,
-			Responsible: todolist.CloneResponsible(t.Responsible), last: tb.placed[id].Last})
+		rawTasks[g] = append(rawTasks[g], treeTask{
+			ID:          t.ID,
+			Title:       t.Title,
+			State:       state,
+			Reason:      reason,
+			WaitKind:    waitKind,
+			Agents:      agents,
+			Responsible: todolist.CloneResponsible(t.Responsible),
+			last:        tb.placed[id].Last,
+			userCheck:   state == treeReview && isUserCheck(t),
+		})
 	}
 	for _, g := range append(supervisionstore.OrderedGroups(groups, tb.leads), sec) {
+		tb.finalizeGroup(g, rawTasks[g])
 		g.sortTasks()
 		out.Directions = append(out.Directions, *g)
 	}
 	for _, id := range slices.Sorted(maps.Keys(chats)) {
 		g := chats[id]
+		tb.finalizeGroup(g, rawTasks[g])
 		g.sortTasks()
 		out.Conversations = append(out.Conversations, *g)
 	}
@@ -1142,11 +1367,16 @@ func (tb *treeBuild) taskKeepsConversation(t Todo, origin string) bool {
 	return true
 }
 
-func (d *treeDirection) sortTasks() {
-	slices.SortStableFunc(d.Tasks, func(a, b treeTask) int {
+func sortTreeTaskList(list []treeTask) {
+	slices.SortStableFunc(list, func(a, b treeTask) int {
 		return cmp.Or(cmp.Compare(slices.Index(treeStates, a.State), slices.Index(treeStates, b.State)),
 			b.last.Compare(a.last), cmp.Compare(a.ID, b.ID))
 	})
+}
+
+func (d *treeDirection) sortTasks() {
+	sortTreeTaskList(d.Tasks)
+	sortTreeTaskList(d.FoldedTasks)
 }
 
 func (d *treeDirection) setSessions(sessions []directionSession) {

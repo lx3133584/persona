@@ -50,7 +50,14 @@ type ConversationTrayEntry struct {
 	// In progress only: the rows nobody worked on for 48 hours, folded under one line and never counted, at most 200;
 	// absent when none.
 	Shelved []ConversationTrayRow `json:"shelved,omitempty"`
-	// Rows rows and shelved leave out past their 200; absent when none. n still counts them.
+	// In progress only: non-active backlog tasks (not started, queued without an active Agent, inactive for 48 hours, or
+	// externally waiting/parked without an active Agent), folded under their part_of root and never counted in n, at
+	// most 200; absent when none.
+	Backlog []ConversationTrayRow `json:"backlog,omitempty"`
+	// In progress only: total top-level groups folded into backlog (including any beyond the 200-row cap); absent when
+	// 0.
+	BacklogN int `json:"backlog_n,omitempty"`
+	// Rows rows, shelved and backlog leave out past their 200; absent when none. n still counts them.
 	More int `json:"more,omitempty"`
 }
 

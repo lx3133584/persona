@@ -65,7 +65,18 @@ export interface ConversationTrayEntry {
    * absent when none.
    */
   shelved?: ConversationTrayRow[];
-  /** Rows rows and shelved leave out past their 200; absent when none. n still counts them. */
+  /**
+   * In progress only: non-active backlog tasks (not started, queued without an active Agent, inactive for 48 hours,
+   * or externally waiting/parked without an active Agent), folded under their part_of root and never counted in n, at
+   * most 200; absent when none.
+   */
+  backlog?: ConversationTrayRow[];
+  /**
+   * In progress only: total top-level groups folded into backlog (including any beyond the 200-row cap); absent when
+   * 0.
+   */
+  backlog_n?: number;
+  /** Rows rows, shelved and backlog leave out past their 200; absent when none. n still counts them. */
   more?: number;
 }
 

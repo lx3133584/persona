@@ -940,6 +940,14 @@ func taskIDs(d treeDirection) []string {
 	return out
 }
 
+func foldedTaskIDs(d treeDirection) []string {
+	var out []string
+	for _, t := range d.FoldedTasks {
+		out = append(out, t.ID)
+	}
+	return out
+}
+
 func (e *todoEventEnv) directionsEvents() int {
 	e.f.mu.Lock()
 	defer e.f.mu.Unlock()

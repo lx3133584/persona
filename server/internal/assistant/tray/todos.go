@@ -311,11 +311,11 @@ func (b *book) cardOwner(a *assistantwire.TrayAgent) string {
 	return "assistant"
 }
 
-// active are the to-do's Agents not released.
+// active are the to-do's Agents not released or dismissed.
 func active(t *todo) []assistantwire.TrayAgent {
 	out := make([]assistantwire.TrayAgent, 0, len(t.Agents))
 	for _, a := range t.Agents {
-		if a.ReleasedAt.IsZero() {
+		if a.ReleasedAt.IsZero() && a.DismissedAt.IsZero() {
 			out = append(out, a)
 		}
 	}
@@ -445,13 +445,13 @@ func (b *book) activeSubtaskStatus(parent wireids.TodoID, todos []*todo) string 
 	return rolled
 }
 
-// taskBackgroundWork says one of the open task's Agents has background work (lib/background-work.ts).
+// taskBackgroundWork says one of the open task's active Agents has background work (lib/background-work.ts).
 func (b *book) taskBackgroundWork(t *todo) bool {
 	if t == nil || !t.DoneAt.IsZero() {
 		return false
 	}
 	for _, a := range t.Agents {
-		if a.ReleasedAt.IsZero() && hasBackgroundWork(b.session(string(a.MachineID), string(a.SessionID))) {
+		if a.ReleasedAt.IsZero() && a.DismissedAt.IsZero() && hasBackgroundWork(b.session(string(a.MachineID), string(a.SessionID))) {
 			return true
 		}
 	}

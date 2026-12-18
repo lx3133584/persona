@@ -171,7 +171,7 @@ func (t *Teller) conversations(main wireids.ConversationID, now time.Time) []wir
 // emptyEntries says no entry lists a row or draws a number.
 func emptyEntries(e assistantwire.ConversationTrayEntries) bool {
 	for _, x := range []*assistantwire.ConversationTrayEntry{e.Running, e.Verify, e.Parked, e.Review, e.Finished} {
-		if x != nil && (x.N > 0 || len(x.Rows) > 0 || len(x.Shelved) > 0) {
+		if x != nil && (x.N > 0 || x.BacklogN > 0 || len(x.Rows) > 0 || len(x.Shelved) > 0 || len(x.Backlog) > 0) {
 			return false
 		}
 	}

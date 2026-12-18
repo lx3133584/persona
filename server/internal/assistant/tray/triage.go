@@ -88,7 +88,7 @@ func (b *book) lastActivity(t *todo) int64 {
 		last = max(last, ms(t.Ask.AskedAt))
 	}
 	for _, a := range t.Agents {
-		if !a.ReleasedAt.IsZero() {
+		if !a.ReleasedAt.IsZero() || !a.DismissedAt.IsZero() {
 			continue
 		}
 		if s := b.session(string(a.MachineID), string(a.SessionID)); s != nil {
@@ -151,10 +151,10 @@ func openMergePRs(t *todo, now int64) []assistantwire.TrayPR {
 	return out
 }
 
-// hasActiveAgentWork says one of the to-do's Agents works, waits between rounds or runs background work.
+// hasActiveAgentWork says one of the to-do's active Agents works, waits between rounds or runs background work.
 func (b *book) hasActiveAgentWork(t *todo) bool {
 	for _, a := range t.Agents {
-		if !a.ReleasedAt.IsZero() || a.StartError != "" {
+		if !a.ReleasedAt.IsZero() || !a.DismissedAt.IsZero() || a.StartError != "" {
 			continue
 		}
 		if s := b.session(string(a.MachineID), string(a.SessionID)); s != nil && s.BackgroundWorking {

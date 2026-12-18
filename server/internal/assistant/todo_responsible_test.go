@@ -287,6 +287,9 @@ func TestDirectionTreeResponsibleStateAndCounts(t *testing.T) {
 	for _, task := range leadA.Tasks {
 		stateA[task.ID] = task
 	}
+	for _, task := range leadA.FoldedTasks {
+		stateA[task.ID] = task
+	}
 	wantStatesA := map[string]string{
 		plainID: treePlanned, freshRespID: treeWorking, staleRespID: treeStuck, reviewRespID: treeReview, needsRespID: treeNeedsYou,
 	}
@@ -295,16 +298,22 @@ func TestDirectionTreeResponsibleStateAndCounts(t *testing.T) {
 			t.Errorf("leadA task %s state = %q, want %q", id, got, want)
 		}
 	}
+	if len(leadA.Tasks) != 4 || len(leadA.FoldedTasks) != 1 || leadA.FoldedCount != 1 || leadA.FoldedTasks[0].ID != plainID {
+		t.Fatalf("leadA active=%d folded=%d count=%d, want active=4 folded=1 (%s)", len(leadA.Tasks), len(leadA.FoldedTasks), leadA.FoldedCount, plainID)
+	}
 	wantCountsA := treeCounts{
 		NeedsYou: 1, Review: 1, Stuck: 1, Working: 1, Planned: 1,
 	}
 	if leadA.Counts != wantCountsA {
 		t.Fatalf("leadA counts = %+v, want %+v", leadA.Counts, wantCountsA)
 	}
-	// Advancing clock past the silence threshold moves the unlinked fresh responsible task to stuck while plain stays planned.
+	// Advancing clock past the silence threshold moves the unlinked fresh responsible task to stuck while plain stays planned (folded).
 	treeLater := e.s.directionTree(context.Background(), now.Add(3*time.Hour))
 	laterA := map[string]string{}
 	for _, task := range treeLater.Directions[0].Tasks {
+		laterA[task.ID] = task.State
+	}
+	for _, task := range treeLater.Directions[0].FoldedTasks {
 		laterA[task.ID] = task.State
 	}
 	if laterA[freshRespID] != treeStuck || laterA[plainID] != treePlanned {
@@ -354,13 +363,13 @@ func TestDirectionTreeResponsibleStateAndCounts(t *testing.T) {
 	treeAfterClear := e.s.directionTree(context.Background(), time.Now())
 	leadAAfterClear := treeAfterClear.Directions[0]
 	var clearedTask treeTask
-	for _, task := range leadAAfterClear.Tasks {
+	for _, task := range leadAAfterClear.FoldedTasks {
 		if task.ID == freshRespID {
 			clearedTask = task
 		}
 	}
-	if clearedTask.State != treePlanned || clearedTask.Responsible != nil {
-		t.Fatalf("after clearing responsible: task = %+v, want planned & nil responsible", clearedTask)
+	if clearedTask.State != treePlanned || clearedTask.Responsible != nil || leadAAfterClear.FoldedCount != 2 {
+		t.Fatalf("after clearing responsible: task = %+v folded=%d, want planned & nil responsible (folded=2)", clearedTask, leadAAfterClear.FoldedCount)
 	}
 	wantCountsAfterClear := treeCounts{
 		NeedsYou: 1, Review: 1, Stuck: 0, Working: 1, Planned: 2,

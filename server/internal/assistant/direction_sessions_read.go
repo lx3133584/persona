@@ -513,6 +513,10 @@ func (tb *treeBuild) directionEndedTasks(direction, title, before string, limit 
 	return convpins.DirectionSlicePage(all, before, limit, func(t directionEndedTask) string { return t.ID })
 }
 
+// directionTreeSessionRows keeps a direction's sessions that are at work or wait on the owner, and none the tree lists
+// under a task already: an Agent of a task (active or folded), one under it (its sub-agent sessions included), an
+// owner's own unsupervised to-do's, or a released/dismissed historical task rework session. Quiet sessions, and those
+// whose computer is offline or that are not listed, are left to the single-direction read.
 func (tb *treeBuild) directionTreeSessionRows(groups map[string][]directionSession, tree directionTree) {
 	onTask := map[[2]string]bool{}
 	var mark func([]treeAgent)
@@ -526,9 +530,57 @@ func (tb *treeBuild) directionTreeSessionRows(groups map[string][]directionSessi
 		for _, t := range d.Tasks {
 			mark(t.Agents)
 		}
+		for _, t := range d.FoldedTasks {
+			mark(t.Agents)
+		}
 	}
+	retired := tb.s.retiredTaskSessions()
 	convpins.DirectionFilterTreeSessions(groups, onTask,
-		func(s directionSession) [2]string { return [2]string{s.MachineID, s.SessionID} },
-		func(s directionSession) bool { return s.State == proto.StateWorking || s.State == proto.StateNeedsYou },
+		func(s directionSession) [2]string { return [2]string{tb.s.canonical(s.MachineID), s.SessionID} },
+		func(s directionSession) bool {
+			if s.State != proto.StateWorking && s.State != proto.StateNeedsYou {
+				return false
+			}
+			k := [2]string{tb.s.canonical(s.MachineID), s.SessionID}
+			return !(retired[k] && s.Source != directionSourceOwner)
+		},
 	)
+}
+
+// retiredTaskSessions returns canonical (machine, session) pairs that were released or dismissed from a task
+// and are not currently active on any open task. It reads raw stored to-dos so dismissed rows (stripped from
+// formatted API snapshots) are included alongside released rows.
+func (s *Service) retiredTaskSessions() map[[2]string]bool {
+	activeOpen := map[[2]string]bool{}
+	var retired [][2]string
+	s.todos.mu.RLock()
+	for _, t := range s.todos.todos {
+		isOpen := t.CancelledAt == nil && !t.closedForGood()
+		for _, a := range t.Agents {
+			k := [2]string{a.MachineID, a.SessionID}
+			if a.active() {
+				if isOpen {
+					activeOpen[k] = true
+				}
+				continue
+			}
+			retired = append(retired, k)
+		}
+	}
+	s.todos.mu.RUnlock()
+	if len(retired) == 0 {
+		return nil
+	}
+	activeCanon := make(map[[2]string]bool, len(activeOpen))
+	for k := range activeOpen {
+		activeCanon[[2]string{s.canonical(k[0]), k[1]}] = true
+	}
+	out := make(map[[2]string]bool, len(retired))
+	for _, k := range retired {
+		ck := [2]string{s.canonical(k[0]), k[1]}
+		if !activeCanon[ck] {
+			out[ck] = true
+		}
+	}
+	return out
 }

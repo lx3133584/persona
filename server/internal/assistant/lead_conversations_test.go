@@ -109,10 +109,10 @@ func TestDirectionTreeListsDirectionsWhoseConversationIsMissing(t *testing.T) {
 	if len(got) != 2 || !got[1].Secretary {
 		t.Fatalf("directions: %+v", got)
 	}
-	if got[0].ID != "conv_lead_a" || got[0].Name != "Android parity" || !slices.Equal(taskIDs(got[0]), []string{a}) {
+	if got[0].ID != "conv_lead_a" || got[0].Name != "Android parity" || len(got[0].Tasks) != 0 || !slices.Equal(foldedTaskIDs(got[0]), []string{a}) || got[0].FoldedCount != 1 {
 		t.Fatalf("not listed: %+v", got[0])
 	}
-	if !slices.Contains(taskIDs(got[1]), b) {
+	if !slices.Contains(foldedTaskIDs(got[1]), b) {
 		t.Fatalf("deleted: %+v", got[1])
 	}
 	if _, listed := e.s.session(ctx, "server", "conv_lead_a"); listed {

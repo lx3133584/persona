@@ -666,8 +666,13 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 	proj := e.s.todoProjectionOf(ctx, listed, now).byID()
 	tree := e.s.directionTree(ctx, now)
 	treeTasks := map[string]treeTask{}
+	foldedIDs := map[string]bool{}
 	for _, tk := range tree.Directions[0].Tasks {
 		treeTasks[tk.ID] = tk
+	}
+	for _, tk := range tree.Directions[0].FoldedTasks {
+		treeTasks[tk.ID] = tk
+		foldedIDs[tk.ID] = true
 	}
 
 	cases := []struct {
@@ -676,23 +681,24 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 		wantSection assistantwire.TodoListSection
 		wantReason  assistantwire.TodoReason
 		wantTree    string
+		wantFolded  bool
 	}{
-		{"agent_ask", idAgentAsk, assistantwire.TodoListSectionNeedsYou, assistantwire.TodoReasonAgentAsks, treeNeedsYou},
-		{"owner_decide", idOwnerDecide, assistantwire.TodoListSectionNeedsYou, assistantwire.TodoReasonOwnerDecides, treeNeedsYou},
-		{"can_wait", idCanWait, assistantwire.TodoListSectionNeedsYou, assistantwire.TodoReasonCanWait, treeNeedsYou},
-		{"supervisor_held", idSupHeld, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonPersonaWorking, treeWorking},
-		{"pending_review", idReview, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonPersonaWorking, treeReview},
-		{"pending_review_running", idReviewRunning, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning, treeWorking},
-		{"working", idWorking, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning, treeWorking},
-		{"parked_active", idParkedActive, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonParked, treeWaiting},
-		{"parked_expired", idParkedExpired, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonParked, treeWaiting},
-		{"parked_real_wake", idParkedWake, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning, treeWorking},
-		{"delivery_merged_stale", idMergedStale, assistantwire.TodoListSectionTodo, assistantwire.TodoReasonRest, treeStuck},
-		{"delivery_live", idLive, assistantwire.TodoListSectionJustFinished, assistantwire.TodoReasonFinishedUnseen, treeWorking},
-		{"planned", idPlanned, assistantwire.TodoListSectionTodo, assistantwire.TodoReasonRest, treePlanned},
-		{"queued", idQueued, assistantwire.TodoListSectionTodo, assistantwire.TodoReasonQueued, treePlanned},
-		{"stale_pr_open", idStalePR, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonPrOpen, treeStuck},
-		{"unreached_machine", idUnreached, assistantwire.TodoListSectionTodo, assistantwire.TodoReasonRest, treeWorking},
+		{"agent_ask", idAgentAsk, assistantwire.TodoListSectionNeedsYou, assistantwire.TodoReasonAgentAsks, treeNeedsYou, false},
+		{"owner_decide", idOwnerDecide, assistantwire.TodoListSectionNeedsYou, assistantwire.TodoReasonOwnerDecides, treeNeedsYou, false},
+		{"can_wait", idCanWait, assistantwire.TodoListSectionNeedsYou, assistantwire.TodoReasonCanWait, treeNeedsYou, false},
+		{"supervisor_held", idSupHeld, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonPersonaWorking, treeWorking, false},
+		{"pending_review", idReview, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonPersonaWorking, treeReview, false},
+		{"pending_review_running", idReviewRunning, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning, treeWorking, false},
+		{"working", idWorking, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning, treeWorking, false},
+		{"parked_active", idParkedActive, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonParked, treeWaiting, true},
+		{"parked_expired", idParkedExpired, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonParked, treeWaiting, true},
+		{"parked_real_wake", idParkedWake, assistantwire.TodoListSectionWorking, assistantwire.TodoReasonAgentRunning, treeWorking, false},
+		{"delivery_merged_stale", idMergedStale, assistantwire.TodoListSectionTodo, assistantwire.TodoReasonRest, treeStuck, false},
+		{"delivery_live", idLive, assistantwire.TodoListSectionJustFinished, assistantwire.TodoReasonFinishedUnseen, treeWorking, false},
+		{"planned", idPlanned, assistantwire.TodoListSectionTodo, assistantwire.TodoReasonRest, treePlanned, true},
+		{"queued", idQueued, assistantwire.TodoListSectionTodo, assistantwire.TodoReasonQueued, treePlanned, true},
+		{"stale_pr_open", idStalePR, assistantwire.TodoListSectionWaiting, assistantwire.TodoReasonPrOpen, treeWaiting, true},
+		{"unreached_machine", idUnreached, assistantwire.TodoListSectionTodo, assistantwire.TodoReasonRest, treeWorking, false},
 	}
 
 	for _, tc := range cases {
@@ -704,8 +710,8 @@ func TestProjectionDirectionTreeFiveStateCompat(t *testing.T) {
 			if v.Section != tc.wantSection || v.Reason != tc.wantReason {
 				t.Errorf("projection: got %s/%s, want %s/%s", v.Section, v.Reason, tc.wantSection, tc.wantReason)
 			}
-			if got := treeTasks[tc.id]; got.State != tc.wantTree || (got.Reason == assistantwire.TodoReasonQueued) != (tc.wantReason == assistantwire.TodoReasonQueued) {
-				t.Errorf("direction tree: got %q/%q, want %q with projection reason %q", got.State, got.Reason, tc.wantTree, tc.wantReason)
+			if got := treeTasks[tc.id]; got.State != tc.wantTree || (got.Reason == assistantwire.TodoReasonQueued) != (tc.wantReason == assistantwire.TodoReasonQueued) || foldedIDs[tc.id] != tc.wantFolded {
+				t.Errorf("direction tree: got %q/%q folded=%v, want %q with projection reason %q folded=%v", got.State, got.Reason, foldedIDs[tc.id], tc.wantTree, tc.wantReason, tc.wantFolded)
 			}
 		})
 	}

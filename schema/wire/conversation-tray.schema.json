@@ -92,10 +92,23 @@
           },
           "description": "In progress only: the rows nobody worked on for 48 hours, folded under one line and never counted, at most 200; absent when none."
         },
+        "backlog": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "$ref": "#/$defs/ConversationTrayRow"
+          },
+          "description": "In progress only: non-active backlog tasks (not started, queued without an active Agent, inactive for 48 hours, or externally waiting/parked without an active Agent), folded under their part_of root and never counted in n, at most 200; absent when none."
+        },
+        "backlog_n": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "In progress only: total top-level groups folded into backlog (including any beyond the 200-row cap); absent when 0."
+        },
         "more": {
           "type": "integer",
           "minimum": 0,
-          "description": "Rows rows and shelved leave out past their 200; absent when none. n still counts them."
+          "description": "Rows rows, shelved and backlog leave out past their 200; absent when none. n still counts them."
         }
       }
     },

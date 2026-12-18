@@ -12,27 +12,61 @@
           "running": {
             "n": 2,
             "rows": [
-              {"key": "task:t-hotel", "root": "task:t-trip"},
-              {"key": "task:t-trip"},
-              {"key": "task:t-visa", "root": "task:t-trip", "uncounted": true},
-              {"key": "agent:mac/s-free"}
+              {
+                "key": "task:t-hotel",
+                "root": "task:t-trip"
+              },
+              {
+                "key": "task:t-trip"
+              },
+              {
+                "key": "task:t-visa",
+                "root": "task:t-trip",
+                "uncounted": true
+              },
+              {
+                "key": "agent:mac/s-free"
+              }
             ],
-            "shelved": [{"key": "task:t-old"}]
+            "shelved": [
+              {
+                "key": "task:t-old"
+              }
+            ]
           },
-          "verify": {"n": 0},
+          "verify": {
+            "n": 0
+          },
           "parked": {
             "n": 1,
             "rows": [
-              {"key": "task:t-partner"},
-              {"key": "task:t-client", "root": "task:t-partner"}
+              {
+                "key": "task:t-partner"
+              },
+              {
+                "key": "task:t-client",
+                "root": "task:t-partner"
+              }
             ]
           },
-          "review": {"n": 1, "rows": [{"key": "task:t-review"}]},
+          "review": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-review"
+              }
+            ]
+          },
           "finished": {
             "n": 1,
             "rows": [
-              {"key": "task:t-done", "fresh": true},
-              {"key": "task:t-seen"}
+              {
+                "key": "task:t-done",
+                "fresh": true
+              },
+              {
+                "key": "task:t-seen"
+              }
             ]
           }
         }
@@ -46,14 +80,77 @@
         "rev": 4,
         "as_of": 1796000060000,
         "entries": {
-          "finished": {"n": 230, "rows": [{"key": "task:t-1", "fresh": true}], "more": 30}
+          "finished": {
+            "n": 230,
+            "rows": [
+              {
+                "key": "task:t-1",
+                "fresh": true
+              }
+            ],
+            "more": 30
+          }
         }
       }
     },
     {
       "name": "a_build_that_sorts_nothing_yet",
       "description": "An entry the manager does not sort is absent, which means unknown, never empty.",
-      "view": {"epoch": "c4d2", "rev": 0, "as_of": 1796000000000, "entries": {}}
+      "view": {
+        "epoch": "c4d2",
+        "rev": 0,
+        "as_of": 1796000000000,
+        "entries": {}
+      }
+    },
+    {
+      "name": "a_tray_with_backlog",
+      "description": "In progress lists only live execution rows in rows (n matches top-level groups) and folds not-started, queued and stale items into backlog with backlog_n.",
+      "view": {
+        "epoch": "b7e1c2a9",
+        "rev": 5,
+        "as_of": 1796000120000,
+        "entries": {
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-live"
+              }
+            ],
+            "backlog": [
+              {
+                "key": "task:t-plan"
+              },
+              {
+                "key": "task:t-plan-step",
+                "root": "task:t-plan"
+              },
+              {
+                "key": "task:t-stale"
+              }
+            ],
+            "backlog_n": 2
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-wait"
+              }
+            ]
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      }
     }
   ]
 }

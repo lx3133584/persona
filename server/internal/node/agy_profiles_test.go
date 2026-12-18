@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,7 +14,10 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec/agy"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func TestAgyProfileIDs(t *testing.T) {
@@ -344,4 +348,248 @@ func TestAgyProfileWarmWorkersUseIndependentHomes(t *testing.T) {
 		seen["agy-profile:alpha"] == seen["agy-profile:beta"] {
 		t.Fatalf("warm worker homes = %v", seen)
 	}
+}
+
+func TestAgyProfilesPersonaSymlinkWhitelist(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix symlink and mode semantics")
+	}
+
+	assertListUnavailable := func(t *testing.T, home string) {
+		t.Helper()
+		n := &Node{home: home}
+		_, err := n.agyProfilesCall(assistantwire.AgyProfilesListRPC, json.RawMessage(`{}`))
+		var coded *rpc.Error
+		if !errors.As(err, &coded) || coded.Code != "agy_profiles_unavailable" {
+			t.Fatalf("agyProfilesCall(list) err = %v, want agy_profiles_unavailable", err)
+		}
+	}
+
+	t.Run("allows relative legacy state dir symlink under EvalSymlinks(home) with 0755 dir", func(t *testing.T) {
+		base := t.TempDir()
+		realHome := filepath.Join(base, "data", "user")
+		if err := os.MkdirAll(realHome, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		homeLink := filepath.Join(base, "home-link")
+		if err := os.Symlink(realHome, homeLink); err != nil {
+			t.Fatal(err)
+		}
+		legacyDir := filepath.Join(realHome, compat.StateDir)
+		if err := os.Mkdir(legacyDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(legacyDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(compat.StateDir, filepath.Join(realHome, ".persona")); err != nil {
+			t.Fatal(err)
+		}
+
+		n := &Node{home: homeLink}
+		resp, err := n.agyProfilesCall(assistantwire.AgyProfilesListRPC, json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatalf("list before agy-profiles created failed: %v", err)
+		}
+		view := resp.(assistantwire.AgyProfiles)
+		if len(view.Profiles) != 1 || view.Profiles[0].Launcher != "agy" {
+			t.Fatalf("unexpected initial view: %+v", view)
+		}
+
+		if err := AddAgyProfile(homeLink, "work", "Work", 5); err != nil {
+			t.Fatalf("AddAgyProfile through whitelisted legacy symlink failed: %v", err)
+		}
+		if _, err := os.Lstat(filepath.Join(legacyDir, agyProfileDir, agyProfileRegistry)); err != nil {
+			t.Fatalf("registry was not stored under legacy state dir: %v", err)
+		}
+		resp, err = n.agyProfilesCall(assistantwire.AgyProfilesListRPC, json.RawMessage(`{}`))
+		if err != nil {
+			t.Fatalf("list after add failed: %v", err)
+		}
+		view = resp.(assistantwire.AgyProfiles)
+		if len(view.Profiles) != 2 || view.Profiles[1].Launcher != "agy@work" {
+			t.Fatalf("unexpected view after add: %+v", view)
+		}
+	})
+
+	t.Run("allows absolute EvalSymlinks(home) legacy state dir symlink with 0700 dir", func(t *testing.T) {
+		base := t.TempDir()
+		realHome := filepath.Join(base, "real-home")
+		if err := os.Mkdir(realHome, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		resolvedRealHome, err := filepath.EvalSymlinks(realHome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		homeLink := filepath.Join(base, "link-home")
+		if err := os.Symlink(realHome, homeLink); err != nil {
+			t.Fatal(err)
+		}
+		legacyDir := filepath.Join(resolvedRealHome, compat.StateDir)
+		if err := os.Mkdir(legacyDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(legacyDir, filepath.Join(resolvedRealHome, ".persona")); err != nil {
+			t.Fatal(err)
+		}
+		if err := AddAgyProfile(homeLink, "alpha", "Alpha", 1); err != nil {
+			t.Fatalf("AddAgyProfile with absolute realHome legacy target failed: %v", err)
+		}
+		profiles, err := loadAgyProfiles(homeLink)
+		if err != nil || len(profiles) != 1 || profiles[0].ID != "alpha" {
+			t.Fatalf("loadAgyProfiles = %+v, %v", profiles, err)
+		}
+	})
+
+	t.Run("rejects multi-hop symlink via legacy state dir", func(t *testing.T) {
+		home := t.TempDir()
+		realDir := filepath.Join(home, ".legacy-real")
+		if err := os.Mkdir(realDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(".legacy-real", filepath.Join(home, compat.StateDir)); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(compat.StateDir, filepath.Join(home, ".persona")); err != nil {
+			t.Fatal(err)
+		}
+		assertListUnavailable(t, home)
+	})
+
+	t.Run("rejects out-of-home and non-whitelisted symlink targets", func(t *testing.T) {
+		outside := t.TempDir()
+		for _, tc := range []struct {
+			name   string
+			target string
+			setup  func(home string)
+		}{
+			{name: "outside dir", target: outside},
+			{
+				name:   "sibling non-legacy dir",
+				target: ".other",
+				setup:  func(home string) { _ = os.Mkdir(filepath.Join(home, ".other"), 0o700) },
+			},
+			{
+				name:   "unnormalized dot-slash legacy dir",
+				target: "./" + compat.StateDir,
+				setup:  func(home string) { _ = os.Mkdir(filepath.Join(home, compat.StateDir), 0o700) },
+			},
+			{name: "dangling legacy dir", target: compat.StateDir},
+			{
+				name:   "legacy target is regular file",
+				target: compat.StateDir,
+				setup:  func(home string) { _ = os.WriteFile(filepath.Join(home, compat.StateDir), []byte("x"), 0o600) },
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				home := t.TempDir()
+				if tc.setup != nil {
+					tc.setup(home)
+				}
+				if err := os.Symlink(tc.target, filepath.Join(home, ".persona")); err != nil {
+					t.Fatal(err)
+				}
+				assertListUnavailable(t, home)
+			})
+		}
+	})
+
+	t.Run("rejects group-writable or world-writable legacy state directory", func(t *testing.T) {
+		for _, mode := range []os.FileMode{0o775, 0o757, 0o777, 0o720, 0o702} {
+			t.Run(fmt.Sprintf("mode_%04o", mode), func(t *testing.T) {
+				home := t.TempDir()
+				legacyDir := filepath.Join(home, compat.StateDir)
+				if err := os.Mkdir(legacyDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(legacyDir, mode); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(compat.StateDir, filepath.Join(home, ".persona")); err != nil {
+					t.Fatal(err)
+				}
+				assertListUnavailable(t, home)
+			})
+		}
+	})
+
+	t.Run("rejects symlink or legacy state directory owned by another UID", func(t *testing.T) {
+		for _, rejectName := range []string{".persona", compat.StateDir} {
+			t.Run("foreign_owner_"+rejectName, func(t *testing.T) {
+				home := t.TempDir()
+				legacyDir := filepath.Join(home, compat.StateDir)
+				if err := os.Mkdir(legacyDir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(compat.StateDir, filepath.Join(home, ".persona")); err != nil {
+					t.Fatal(err)
+				}
+				orig := agyProfileOwnerCheck
+				agyProfileOwnerCheck = func(info os.FileInfo) bool {
+					if info != nil && info.Name() == rejectName {
+						return false
+					}
+					return orig(info)
+				}
+				t.Cleanup(func() { agyProfileOwnerCheck = orig })
+				assertListUnavailable(t, home)
+			})
+		}
+	})
+
+	t.Run("keeps zero relaxation on nested agy-profiles and files under whitelisted .persona", func(t *testing.T) {
+		// Case 1: legacy/agy-profiles is itself a symlink.
+		home1 := t.TempDir()
+		outside := t.TempDir()
+		if err := os.Mkdir(filepath.Join(home1, compat.StateDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(compat.StateDir, filepath.Join(home1, ".persona")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(home1, compat.StateDir, agyProfileDir)); err != nil {
+			t.Fatal(err)
+		}
+		assertListUnavailable(t, home1)
+
+		// Case 2: legacy/agy-profiles/profiles.json is a symlink.
+		home2 := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(home2, compat.StateDir, agyProfileDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(compat.StateDir, filepath.Join(home2, ".persona")); err != nil {
+			t.Fatal(err)
+		}
+		realReg := filepath.Join(outside, "profiles.json")
+		if err := os.WriteFile(realReg, []byte("[]"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(realReg, filepath.Join(home2, compat.StateDir, agyProfileDir, agyProfileRegistry)); err != nil {
+			t.Fatal(err)
+		}
+		assertListUnavailable(t, home2)
+
+		// Case 3: profile subdirectory under legacy/agy-profiles is a symlink.
+		home3 := t.TempDir()
+		if err := os.Mkdir(filepath.Join(home3, compat.StateDir), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(compat.StateDir, filepath.Join(home3, ".persona")); err != nil {
+			t.Fatal(err)
+		}
+		if err := AddAgyProfile(home3, "work", "Work", 1); err != nil {
+			t.Fatal(err)
+		}
+		profileDir := filepath.Join(home3, compat.StateDir, agyProfileDir, "work")
+		if err := os.RemoveAll(profileDir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, profileDir); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := enabledAgyProfileEnv(home3, "work"); err == nil {
+			t.Fatal("enabledAgyProfileEnv accepted a symlinked profile directory under legacy state dir")
+		}
+	})
 }

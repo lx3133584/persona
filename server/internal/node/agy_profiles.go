@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec/agy/profile"
+	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -54,21 +55,77 @@ func validNodeLauncherName(name string) bool {
 
 func agyProfileScope(id string) string { return proto.AgyProfileUsageSource(proto.AgyProfileID(id)) }
 
+var agyProfileOwnerCheck = agyProfileOwnedByCurrentUser
+
 func openAgyProfileRegistry(home string, create bool) (*os.Root, error) {
 	if !filepath.IsAbs(home) {
 		return nil, errors.New("agy-profile: an absolute home directory is required")
 	}
-	root, err := os.OpenRoot(home)
+	realHome, err := filepath.EvalSymlinks(home)
+	if err != nil {
+		return nil, err
+	}
+	realHome = filepath.Clean(realHome)
+	if !filepath.IsAbs(realHome) {
+		return nil, errors.New("agy-profile: an absolute home directory is required")
+	}
+	root, err := os.OpenRoot(realHome)
 	if err != nil {
 		return nil, err
 	}
 	defer root.Close()
-	persona, err := openAgyProfileDir(root, ".persona", create)
+	persona, err := openAgyPersonaDir(root, realHome, create)
 	if err != nil {
 		return nil, err
 	}
 	defer persona.Close()
 	return openAgyPrivateDir(persona, agyProfileDir, create)
+}
+
+func openAgyPersonaDir(homeRoot *os.Root, realHome string, create bool) (*os.Root, error) {
+	disk, err := homeRoot.Lstat(".persona")
+	if errors.Is(err, os.ErrNotExist) {
+		return openAgyProfileDir(homeRoot, ".persona", create)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if disk.Mode()&os.ModeSymlink == 0 {
+		return openAgyProfileDir(homeRoot, ".persona", false)
+	}
+	// Narrowly allow a single-hop legacy state-dir symlink (.persona -> compat.StateDir)
+	// when target, ownership, single-hop real directory, and write-bit checks all pass.
+	if !agyProfileAllowsLegacyStateSymlink {
+		return nil, errors.New("agy-profile: expected a directory without symlinks")
+	}
+	target, err := homeRoot.Readlink(".persona")
+	if err != nil {
+		return nil, errors.New("agy-profile: expected a directory without symlinks")
+	}
+	legacyName := compat.StateDir
+	if target != legacyName && target != filepath.Join(realHome, legacyName) {
+		return nil, errors.New("agy-profile: symlink target is not allowed")
+	}
+	if !agyProfileOwnerCheck(disk) {
+		return nil, errors.New("agy-profile: symlink owner mismatch")
+	}
+	targetInfo, err := homeRoot.Lstat(legacyName)
+	if err != nil || targetInfo.Mode()&os.ModeSymlink != 0 || !targetInfo.IsDir() {
+		return nil, errors.New("agy-profile: legacy state directory must be a real directory")
+	}
+	if !agyProfileOwnerCheck(targetInfo) || targetInfo.Mode().Perm()&0o022 != 0 {
+		return nil, errors.New("agy-profile: legacy state directory ownership or permissions are unsafe")
+	}
+	dir, err := homeRoot.OpenRoot(legacyName)
+	if err != nil {
+		return nil, errors.New("agy-profile: could not open legacy state directory")
+	}
+	opened, err := dir.Stat(".")
+	if err != nil || !os.SameFile(targetInfo, opened) || !agyProfileOwnerCheck(opened) || opened.Mode().Perm()&0o022 != 0 {
+		dir.Close()
+		return nil, errors.New("agy-profile: directory changed during access")
+	}
+	return dir, nil
 }
 
 func openAgyProfileDir(parent *os.Root, name string, create bool) (*os.Root, error) {

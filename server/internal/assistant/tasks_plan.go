@@ -1093,7 +1093,7 @@ func applyPlanEdit(t *PlanTask, e PlanTask) error {
 		t.ModelAliases = e.ModelAliases
 	}
 	if e.Workspace != nil {
-		t.Workspace, t.WorkspaceResolved, t.WorkspaceInferred = e.Workspace, nil, false
+		t.Workspace, t.WorkspaceResolved, t.WorkspaceInferred, t.inferredWorkspaceSource = e.Workspace, nil, false, ""
 		if e.Workspace.Mode == workspaceScratch && strings.TrimSpace(e.Cwd) == "" {
 			t.Cwd = ""
 		}

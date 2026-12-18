@@ -105,6 +105,7 @@ import (
 	"github.com/nwverse/persona/server/internal/remoteimage"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/secretkey"
+	"github.com/nwverse/persona/server/internal/taskworkspace"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -955,6 +956,12 @@ func (s *Service) lang(ctx context.Context) i18n.Lang {
 
 // call is a DeviceCall whose answer is read into out (nil: not read).
 func (s *Service) call(ctx context.Context, device, method string, params, out any) error {
+	switch method {
+	case DeviceWorktreeCreate, taskworkspace.MethodPrefix + "prepare", "worktree.snapshot":
+		if err := s.checkTaskWorktreePreparation(ctx); err != nil {
+			return err
+		}
+	}
 	if !dispatchguard.WakeBypassed(ctx) {
 		if err := s.goalWakeBeforeSend(ctx, device, method, params); err != nil {
 			return beforeNodeWrite(method, rpc.NotSent(err))

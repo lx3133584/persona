@@ -1,4 +1,5 @@
 {
+  "worktree_disabled": "已禁用 Persona 创建工作树。请直接提供工作目录（cwd），或让 Agent 按仓库的 AGENTS.md 自行创建工作树。",
   "operation_id_required": "取消或清理时请提供 operation_id。当前没有可供参考的工作区操作。",
   "operation_id_head": "取消或清理时请提供 operation_id。当前工作区操作为 {operation}。",
   "launch_owner": "Agent {owner} 仍占用工作区。确认已停止后重试；状态不明时先检查（操作 {operation}，路径 {path}）。",

@@ -17,6 +17,9 @@ func (s *Service) newWorktree(ctx context.Context, mid, cwd, branch string) (pro
 
 // kind selects the engine for both the checkout path and creation. A grouped worker only needs the checkout.
 func (s *Service) newWorktreeOn(ctx context.Context, mid, cwd, branch, kind string, checkoutOnly bool) (proto.WorktreeCreateResult, error) {
+	if err := s.checkTaskWorktreePreparation(ctx); err != nil {
+		return proto.WorktreeCreateResult{}, err
+	}
 	var prep proto.WorktreePrepare
 	prepare := map[string]any{"cwd": cwd}
 	if kind != "" {

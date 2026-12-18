@@ -32,15 +32,17 @@ import (
 )
 
 const (
-	workspaceBackend   = assistantwire.WorkspaceModeBackend
-	workspaceContainer = assistantwire.WorkspaceModeContainer
-	workspaceNew       = assistantwire.WorkspaceModeNew
-	workspaceExisting  = assistantwire.WorkspaceModeExisting
-	workspaceNone      = assistantwire.WorkspaceModeNone
-	workspaceScratch   = assistantwire.WorkspaceModeScratch
-	workspaceSpace     = assistantwire.WorkspaceModeSpace
-	preferExisting     = "prefer-existing"
-	preferNew          = "prefer-new"
+	workspaceBackend    = assistantwire.WorkspaceModeBackend
+	workspaceContainer  = assistantwire.WorkspaceModeContainer
+	workspaceNew        = assistantwire.WorkspaceModeNew
+	workspaceExisting   = assistantwire.WorkspaceModeExisting
+	workspaceNone       = assistantwire.WorkspaceModeNone
+	workspaceScratch    = assistantwire.WorkspaceModeScratch
+	workspaceSpace      = assistantwire.WorkspaceModeSpace
+	preferExisting      = "prefer-existing"
+	preferNew           = "prefer-new"
+	preferNone          = "none"
+	worktreeDisabledKey = "assistant-tasks_workspace.worktree_disabled"
 )
 
 // TaskWorkspace and its selection types are the assistantwire contract so their JSON parsing stays out of the
@@ -102,6 +104,9 @@ func (s *Service) prepareScratchWorkspace(ctx context.Context, t *PlanTask, dryR
 func (s *Service) normalizeDispatchWorkspace(ctx context.Context, hintMachine, session string, t *PlanTask) error {
 	if t == nil {
 		return nil
+	}
+	if err := s.enforceTaskWorkspacePreference(ctx, t, s.taskWorkspacePreference(ctx)); err != nil {
+		return err
 	}
 	workspace := ""
 	if t.Workspace != nil {
@@ -329,7 +334,7 @@ func (s *Service) withSpaceTaskPrompt(ctx context.Context, prompt string, ws *Ta
 }
 
 func validWorkspacePreference(v string) bool {
-	return v == preferExisting || v == preferNew
+	return v == preferExisting || v == preferNew || v == preferNone
 }
 
 func (s *Service) taskWorkspacePreference(ctx context.Context) string {
@@ -337,10 +342,85 @@ func (s *Service) taskWorkspacePreference(ctx context.Context) string {
 }
 
 func workspacePreferenceOf(cfg Settings) string {
-	if cfg.TaskWorkspacePreference == preferNew {
-		return preferNew
+	if validWorkspacePreference(cfg.TaskWorkspacePreference) {
+		return cfg.TaskWorkspacePreference
 	}
 	return preferExisting
+}
+
+func (s *Service) checkTaskWorktreePreparation(ctx context.Context) error {
+	if s.taskWorkspacePreference(ctx) == preferNone {
+		return i18n.Err(worktreeDisabledKey)
+	}
+	return nil
+}
+
+// enforceTaskWorkspacePreference also handles plans saved before the setting
+// changed. Drop inferred isolation, but do not silently weaken an explicit
+// request or launch in a managed path that was only named, not prepared.
+func (s *Service) enforceTaskWorkspacePreference(ctx context.Context, t *PlanTask, preference string) error {
+	if preference != preferNone || t.Workspace == nil {
+		return nil
+	}
+	cwd := t.Cwd
+	switch t.Workspace.Mode {
+	case workspaceNew, workspaceContainer, workspaceBackend:
+		w := t.WorkspaceResolved
+		if !t.WorkspaceInferred || t.nodeDispatchedWorkspace() {
+			return i18n.Err(worktreeDisabledKey)
+		}
+		if t.backendWorkspace() && w != nil && t.Cwd == w.Path {
+			// Older persisted plans only contain the managed destination. Never
+			// guess the original directory or bypass a recorded workspace operation.
+			if t.inferredWorkspaceSource == "" || w.BackendWorkspaceID != "" || w.Created || w.Reused || t.backendRequest != nil || t.StartOpID != "" {
+				return i18n.Err(worktreeDisabledKey)
+			}
+			cwd = t.inferredWorkspaceSource
+		}
+		if cwd == "" {
+			return i18n.Err(worktreeDisabledKey)
+		}
+		if err := s.checkFrozenTaskWorkspace(ctx, t); err != nil {
+			return err
+		}
+	case workspaceExisting:
+		if !t.WorkspaceInferred {
+			return nil
+		}
+	default:
+		return nil
+	}
+	t.Cwd, t.Workspace = cwd, &TaskWorkspace{Mode: workspaceNone}
+	t.WorkspaceResolved, t.dispatchedWorkspace, t.inferredWorkspaceSource = nil, nil, ""
+	return nil
+}
+
+// checkFrozenTaskWorkspace checks the crash window between freezing a naming
+// plan and recording its receipt in the dispatch. A to-do ID alone does not
+// imply that its workspace was reserved.
+func (s *Service) checkFrozenTaskWorkspace(ctx context.Context, t *PlanTask) error {
+	if t.TodoID == "" || t.planID == "" {
+		return nil
+	}
+	st, ok := s.store().(managedworkspace.PlanStore)
+	if !ok {
+		return nil
+	}
+	op := t.backendOperationID()
+	if t.Workspace.Mode == workspaceNew {
+		op = t.dispatchedWorkspaceOperationID()
+	}
+	if op == "" {
+		return nil
+	}
+	plan, err := st.WorkspaceNamingPlan(ctx, t.TodoID, op)
+	if err != nil {
+		return err
+	}
+	if plan != nil {
+		return i18n.Err(worktreeDisabledKey)
+	}
+	return nil
 }
 
 func (s *Service) taskWorkspaceResolve(ctx context.Context, machine, path string) (proto.Workspace, error) {
@@ -377,6 +457,10 @@ func (s *Service) resolveTaskWorkspace(ctx context.Context, t *PlanTask) error {
 func (s *Service) resolveTaskWorkspaceForDispatch(ctx context.Context, t *PlanTask, prepareOnNode bool) error {
 	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
 	defer cancel()
+	preference := s.taskWorkspacePreference(ctx)
+	if err := s.enforceTaskWorkspacePreference(ctx, t, preference); err != nil {
+		return err
+	}
 	if t.ReservedTodoID == "" {
 		t.ReservedTodoID = firstNonEmpty(t.ReuseTodo, t.TodoID, "todo_"+randomHex(8))
 	}
@@ -400,13 +484,14 @@ func (s *Service) resolveTaskWorkspaceForDispatch(ctx context.Context, t *PlanTa
 	if t.Workspace == nil || t.WorkspaceInferred {
 		mode := workspaceNone
 		queueExisting := false
-		if !t.Readonly {
+		if preference != preferNone && !t.Readonly {
 			if repoIDs := s.inferredSharedBranchContainerRepos(ctx, *t); len(repoIDs) >= 2 {
 				t.Workspace = &TaskWorkspace{
 					Mode:      workspaceContainer,
 					Container: &ContainerWorkspaceSelection{SelectedRepoIDs: repoIDs},
 				}
 				t.WorkspaceInferred = true
+				t.inferredWorkspaceSource = t.Cwd
 				return s.resolveContainerTask(ctx, t)
 			}
 			st, err := s.taskWorktreeStatus(ctx, t.Machine, t.Cwd, 12*time.Second)
@@ -417,7 +502,7 @@ func (s *Service) resolveTaskWorkspaceForDispatch(ctx context.Context, t *PlanTa
 			if st.Path != "" {
 				mode = workspaceExisting
 				_, hasSharedRepo := s.anySharedBranchRepository(ctx)
-				eagerPrepare := !hasSharedRepo && s.taskWorkspacePreference(ctx) == preferNew
+				eagerPrepare := !hasSharedRepo && preference == preferNew
 				var source proto.Workspace
 				var sourceErr error
 				if eagerPrepare {
@@ -457,7 +542,7 @@ func (s *Service) resolveTaskWorkspaceForDispatch(ctx context.Context, t *PlanTa
 				if hasSharedRepo && s.resolvedTaskWorkflow(ctx, *t) == repository.TaskWorkflowSharedBranch {
 					mode = workspaceExisting
 					queueExisting = true
-				} else if eagerPrepare || s.taskWorkspacePreference(ctx) == preferNew || owner != nil {
+				} else if preference == preferNew || owner != nil {
 					mode = workspaceNew
 				}
 			}
@@ -667,6 +752,9 @@ func (s *Service) taskDirKey(ctx context.Context, machine string) func(string) s
 func homeDirKey(dir, home, real string) string { return managedworkspace.HomeDirKey(dir, home, real) }
 
 func (s *Service) admitTaskWorkspace(ctx context.Context, t *PlanTask) error {
+	if err := s.enforceTaskWorkspacePreference(ctx, t, s.taskWorkspacePreference(ctx)); err != nil {
+		return err
+	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return err
 	}
@@ -798,6 +886,9 @@ func (s *Service) admitTaskWorkspace(ctx context.Context, t *PlanTask) error {
 }
 
 func (s *Service) prepareTaskWorktree(ctx context.Context, t *PlanTask, params map[string]any, out *proto.WorktreePrepare) error {
+	if err := s.checkTaskWorktreePreparation(ctx); err != nil {
+		return err
+	}
 	if kind := s.taskWorktreeKind(ctx, t); kind != "" {
 		params["kind"] = kind
 	}

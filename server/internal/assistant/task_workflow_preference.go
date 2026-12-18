@@ -74,7 +74,7 @@ func bindingByGitOrigin(doc repositoryDocument, origin string) (RepositoryBindin
 // targets a multi-repository to-do (2+ bound repos), and the bound repositories opt into shared_branch without an
 // explicit isolated override. Cooperates with #13143 container workspace dispatch.
 func (s *Service) inferredSharedBranchContainerRepos(ctx context.Context, t PlanTask) []string {
-	if t.Readonly {
+	if t.Readonly || s.taskWorkspacePreference(ctx) == preferNone {
 		return nil
 	}
 	doc, ok := s.anySharedBranchRepository(ctx)

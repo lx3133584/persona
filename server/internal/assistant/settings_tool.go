@@ -1753,7 +1753,7 @@ func (s *Service) setStartRequestedTasks(ctx context.Context, v json.RawMessage)
 func (s *Service) setTaskWorkspacePreference(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 	var value string
 	if err := json.Unmarshal(raw, &value); err != nil || !validWorkspacePreference(value) {
-		return nil, fmt.Errorf("value must be prefer-existing or prefer-new")
+		return nil, i18n.ErrEnglish("assistant-settings_tool.invalid_task_workspace_preference")
 	}
 	before := s.taskWorkspacePreference(ctx)
 	if before == value {
@@ -1762,6 +1762,7 @@ func (s *Service) setTaskWorkspacePreference(ctx context.Context, raw json.RawMe
 	if s.store() == nil {
 		return nil, fmt.Errorf("no database on this manager")
 	}
+	applied := "assistant.task_workspace_preference is " + value + " for task dispatch"
 	return &ownChange{
 		cardText: func(l i18n.Lang) string {
 			return i18n.T(l, "assistant-settings_tool.change_task_workspace_preference", i18n.Args{"before": before, "after": value})
@@ -1771,11 +1772,11 @@ func (s *Service) setTaskWorkspacePreference(ctx context.Context, raw json.RawMe
 				return "", err
 			}
 			s.settingsChanged(ctx)
-			return "assistant.task_workspace_preference is " + value + " for new task plans", nil
+			return applied, nil
 		},
 		reversible: s.settingsReversible(ctx, before, value, func(v Settings) any { return v.TaskWorkspacePreference },
 			func(v *Settings) error { v.TaskWorkspacePreference = value; return nil },
-			"assistant.task_workspace_preference is "+value+" for new task plans", nil),
+			applied, nil),
 	}, nil
 }
 

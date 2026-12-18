@@ -1,4 +1,5 @@
 {
+  "worktree_disabled": "Persona is not allowed to create a worktree. Provide the working directory (cwd) directly, or let the Agent create its own worktree as directed by the repository’s AGENTS.md.",
   "operation_id_required": "Supply operation_id for cancel or cleanup. There is no current workspace operation to suggest.",
   "operation_id_head": "Supply operation_id for cancel or cleanup. The current workspace operation is {operation}.",
   "launch_owner": "Agent {owner} holds this workspace. Confirm it stopped, then retry; inspect uncertain state (operation {operation}, path {path}).",

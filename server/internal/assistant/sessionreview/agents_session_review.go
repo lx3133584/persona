@@ -263,6 +263,10 @@ func (s *Component) startSessionReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	if err := s.host.CheckWorktreePreparation(ctx); err != nil {
+		apierr.Write(w, http.StatusConflict, err)
+		return
+	}
 	lang := s.host.Models().RequestCtxLang(ctx)
 	c, ok := s.host.Session(ctx, machine, r.PathValue("sid"))
 	if !ok || c.Assistant {

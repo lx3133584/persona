@@ -306,6 +306,9 @@ type deferredTaskStart struct {
 
 // startTaskAgent starts t and returns the machine and session it reached.
 func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (mid, sid string, err error) {
+	if err := s.enforceTaskWorkspacePreference(ctx, t, s.taskWorkspacePreference(ctx)); err != nil {
+		return "", "", err
+	}
 	if t.OwnerStep == ownerStepIrreversible && !t.OwnerStarted {
 		return "", "", i18n.Err("assistant-tasks.irreversible_plan_owner_start")
 	}
@@ -1272,6 +1275,7 @@ func (s *Service) updatePlanTask(ctx context.Context, planID string, i int, t Pl
 		pt.Reroute, pt.Ultracode, pt.AgyMode = t.Reroute, launch.Ultracode, launch.AgyMode
 		pt.Workspace, pt.WorkspaceResolved, pt.MachinePolicy = t.Workspace, t.WorkspaceResolved, t.MachinePolicy
 		pt.WorkspaceInferred, pt.ReservedTodoID = t.WorkspaceInferred, t.ReservedTodoID
+		pt.inferredWorkspaceSource = t.inferredWorkspaceSource
 		pt.Launcher, pt.Model, pt.Effort, pt.Speed, pt.Tier = launch.Launcher, launch.Model, launch.Effort, launch.Speed, launch.Tier
 		pt.LauncherDefaultModel = t.LauncherDefaultModel
 		pt.Permission = launch.Permission

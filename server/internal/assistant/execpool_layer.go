@@ -178,6 +178,9 @@ func (s *Service) applyTaskPool(ctx context.Context, t *PlanTask) error {
 // taskHasCloneableRepository reports whether the task carries a linked repository with a clone URL that a node can
 // clone automatically into a new task workspace.
 func (s *Service) taskHasCloneableRepository(ctx context.Context, t PlanTask) bool {
+	if s.taskWorkspacePreference(ctx) == preferNone {
+		return false
+	}
 	if t.Workspace != nil && t.Workspace.Mode != workspaceNone && t.Workspace.Mode != workspaceNew {
 		return false
 	}

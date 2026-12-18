@@ -228,7 +228,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if in.TaskWorkspacePreference != "" && !validWorkspacePreference(in.TaskWorkspacePreference) {
-		apierr.Write(w, http.StatusBadRequest, errors.New("task_workspace_preference must be prefer-existing or prefer-new"))
+		apierr.Write(w, http.StatusBadRequest, i18n.ErrEnglish("assistant-settings_tool.invalid_task_workspace_preference"))
 		return
 	}
 	retentionTouched := fields.Has("workspace_cleanup_retention")

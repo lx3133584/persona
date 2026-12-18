@@ -511,8 +511,8 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		"assistant.task_workspace_preference": {
 			Title: "Task workspace preference",
-			About: "prefer-existing (default) reuses a free task directory. prefer-new isolates writable Git tasks. Read-only tasks use their original directory. Busy Git directories use a new workspace. Explicit choices take precedence. New workspaces follow naming rules on supported computers",
-			Value: "prefer-existing or prefer-new",
+			About: "prefer-existing (default) reuses a free task directory. prefer-new isolates writable Git tasks. none runs tasks in their given directory without creating Git worktrees, even when the directory is busy. Explicit requests for a new or managed checkout are refused in none mode. Other preferences use a new workspace for busy Git directories and take explicit choices into account.",
+			Value: "prefer-existing, prefer-new, or none",
 		},
 		"assistant.recording_audio_days": {
 			Title: "Keep recording audio",

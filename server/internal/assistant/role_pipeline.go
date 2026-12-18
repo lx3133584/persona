@@ -516,6 +516,7 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 		}
 	}
 	stage := p.Stages[stageIndex]
+	stage.Worktree = stage.Worktree && s.taskWorkspacePreference(ctx) != preferNone
 	block := func(err error) {
 		s.logf("task %s: stage %d handoff: %v", t.ID, stageIndex+1, err)
 		_, _, _ = s.applyRolePipelineReceipt(ctx, t.ID, assistantwire.RolePipelineReceipt{StageIndex: stageIndex, Kind: assistantwire.RoleReceiptBlocked, Summary: clip(oneLine(err.Error()), 300)}, p.Revision, time.Now())

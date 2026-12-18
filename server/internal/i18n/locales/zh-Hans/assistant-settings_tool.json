@@ -13,6 +13,7 @@
   "layout_heading": "标题缩进 {count}",
   "layout_row": "行缩进 {count}",
   "layout_others": "另有 {count} 处变化",
+  "invalid_task_workspace_preference": "task_workspace_preference 必须是 prefer-existing、prefer-new 或 none",
   "title_web_sans": "网页共享界面字体",
   "title_web_mono": "网页共享代码字体",
   "title_promise_check": "检查后续承诺",

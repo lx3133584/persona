@@ -2890,7 +2890,7 @@ func (s *Service) prepareRolePlanStart(ctx context.Context, t *PlanTask, stage a
 	if stage.ReadOnly {
 		t.Readonly, t.Permission, t.Capability = true, "plan", "readonly"
 	}
-	if stage.Worktree && !t.usesPreparedWorkspace() && (t.Workspace == nil || t.Workspace.Mode != workspaceNew) {
+	if stage.Worktree && s.taskWorkspacePreference(ctx) != preferNone && !t.usesPreparedWorkspace() && (t.Workspace == nil || t.Workspace.Mode != workspaceNew) {
 		t.Workspace = &TaskWorkspace{Mode: workspaceNew}
 	}
 }

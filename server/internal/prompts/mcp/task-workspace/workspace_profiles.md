@@ -18,7 +18,7 @@
             "branch_template": {"type": ["string", "null"]}
           }
         },
-        "task_workspace_preference": {"type": "string", "enum": ["prefer-existing", "prefer-new"]}
+        "task_workspace_preference": {"type": "string", "enum": ["prefer-existing", "prefer-new", "none"]}
       }
     }
   }

@@ -81,6 +81,9 @@ func (s *Service) recoverDispatchedWorkspace(ctx context.Context, t *PlanTask) e
 }
 
 func (s *Service) admitDispatchedWorkspace(ctx context.Context, t *PlanTask) error {
+	if err := s.checkTaskWorktreePreparation(ctx); err != nil {
+		return err
+	}
 	if t.planID == "" || t.TodoID == "" {
 		return taskworkspace.Failure("invalid_input", "admission", "", "", "")
 	}

@@ -13,6 +13,7 @@
   "layout_heading": "Heading indent {count}",
   "layout_row": "Row indent {count}",
   "layout_others": "Other changes: {count}",
+  "invalid_task_workspace_preference": "task_workspace_preference must be prefer-existing, prefer-new, or none",
   "title_web_sans": "Shared Web interface font",
   "title_web_mono": "Shared Web code font",
   "title_promise_check": "Check follow-up promises",

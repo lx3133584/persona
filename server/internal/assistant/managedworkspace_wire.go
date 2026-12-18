@@ -92,6 +92,11 @@ func (in namingRequest) intent() managedworkspace.NamingRequest {
 }
 
 func backendWorkspaceError(w http.ResponseWriter, err error) {
+	var message *i18n.Message
+	if errors.As(err, &message) && message.Key == worktreeDisabledKey {
+		apierr.Write(w, http.StatusBadRequest, err)
+		return
+	}
 	var p *taskworkspace.Problem
 	if errors.As(err, &p) {
 		status := 400
@@ -118,8 +123,14 @@ func (s *Service) taskWorkspaceRoutes() {
 	taskRoutesOf(s).HandleWave0S2("POST /api/v1/todos/{id}/backend-workspace/start", s.startOwnerBackendPlan)
 	s.managedWorkspace().RegisterRoutes(taskRoutesOf(s).HandleWave0S2, namingBody, func(w http.ResponseWriter, r *http.Request) (managedworkspace.NamingRequest, bool) {
 		var in namingRequest
-		ok := namingBody(w, r, &in)
-		return in.intent(), ok
+		if !namingBody(w, r, &in) {
+			return managedworkspace.NamingRequest{}, false
+		}
+		if err := s.checkTaskWorktreePreparation(r.Context()); err != nil {
+			apierr.Write(w, http.StatusBadRequest, err)
+			return managedworkspace.NamingRequest{}, false
+		}
+		return in.intent(), true
 	}, backendWorkspaceError, s.repoMirrors())
 }
 
@@ -142,6 +153,11 @@ func (s *Service) toolTodoWorkspace(ctx context.Context, machine, self string, a
 	}
 	if in.Action != "cleanup" && (in.Force || in.DeleteBranch) {
 		return "", taskworkspace.Failure("invalid_input", "tool", in.OperationID, "", "")
+	}
+	if in.Action == "prepare" {
+		if err := s.checkTaskWorktreePreparation(ctx); err != nil {
+			return "", err
+		}
 	}
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return "", err

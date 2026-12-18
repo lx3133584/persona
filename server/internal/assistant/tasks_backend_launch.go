@@ -86,6 +86,9 @@ func (s *Service) resolveSavedBackendPlan(ctx context.Context, t *PlanTask, id, 
 }
 
 func (s *Service) resolveBackendTask(ctx context.Context, t *PlanTask) error {
+	if err := s.checkTaskWorktreePreparation(ctx); err != nil {
+		return err
+	}
 	if t.containerWorkspace() {
 		return s.resolveContainerTask(ctx, t)
 	}
@@ -223,6 +226,9 @@ func (s *Service) admitBackendTask(ctx context.Context, t *PlanTask) error {
 }
 
 func (s *Service) admitPreparedTaskWorkspace(ctx context.Context, t *PlanTask, op string) error {
+	if err := s.checkTaskWorktreePreparation(ctx); err != nil {
+		return err
+	}
 	workspace := s.managedWorkspace()
 	r, err := workspace.PrepareForAdmission(ctx, t.TodoID, op, t.Machine, t.Cwd, t.containerWorkspace())
 	if err != nil {

@@ -1135,6 +1135,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if err != nil {
 			return "", err
 		}
+		branch := strings.TrimSpace(a.Worktree.Branch)
+		if branch != "" {
+			if err := s.checkTaskWorktreePreparation(ctx); err != nil {
+				return "", err
+			}
+		}
 		if err := a.ModelAliases.Validate(); err != nil {
 			return "", err
 		}
@@ -1246,7 +1252,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			callerSpace, _ = s.selfSpace(ctx, self)
 		}
 		draftIn := assistantwire.LaunchDraftInput{
-			Machine: am.ID, Pool: a.Pool, Workdir: a.Cwd, Branch: strings.TrimSpace(a.Worktree.Branch), Host: a.Host,
+			Machine: am.ID, Pool: a.Pool, Workdir: a.Cwd, Branch: branch, Host: a.Host,
 			Preset: strings.TrimSpace(a.Tier), Runtime: strings.TrimSpace(a.Runtime), Channel: strings.TrimSpace(a.Channel),
 			Launcher: strings.TrimSpace(a.Launcher), Model: strings.TrimSpace(a.Model), Effort: strings.TrimSpace(a.Effort),
 			Speed: strings.TrimSpace(a.Speed), Capability: strings.TrimSpace(a.Capability), LegacyPermissionMode: a.PermissionMode,
@@ -1300,7 +1306,6 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			s.savePlacement(ctx, decision)
 			return "", fmt.Errorf("%w; no agent was started", err)
 		}
-		branch := strings.TrimSpace(a.Worktree.Branch)
 		where := am.Name + " · " + a.Cwd
 		var runs string
 		swapped := models.FormatLaunchNotices(resolved, s.lang(ctx))

@@ -155,7 +155,7 @@ func (s *Service) dispatchTool(ctx context.Context, machine, session, name strin
 		res, err = s.dispatchRead(ctx, machine, session, args)
 	}
 	if err != nil {
-		return proto.TextResult(err.Error(), true)
+		return proto.TextResult(i18n.Localize(err, s.lang(ctx)), true)
 	}
 	return proto.TextResult(res, false)
 }
@@ -167,6 +167,7 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 		return "", fmt.Errorf("arguments: %v", err)
 	}
 	a.Normalize()
+	branch := a.Worktree.Branch
 	if a.Machine == "" || a.Cwd == "" || a.Prompt == "" {
 		return "", errors.New("machine, cwd and prompt are required; nothing was started")
 	}
@@ -212,13 +213,16 @@ func (s *Service) dispatchStart(ctx context.Context, machine, session string, ar
 		CWD: a.Cwd, Launcher: a.Launcher, Runtime: a.Runtime,
 		Channel: a.Channel, Model: a.Model, Effort: a.Effort,
 		Speed: a.Speed, Capability: a.Capability,
-		Tier: a.Tier, Branch: a.Worktree.Branch, Title: clip(oneLine(a.Prompt), 100),
+		Tier: a.Tier, Branch: branch, Title: clip(oneLine(a.Prompt), 100),
 	}
 	callerCeiling, callerCeilingSource := s.callerCapabilityCeiling(ctx, machine, session)
 	launch.CallerCeiling, launch.CallerCeilingSource = callerCeiling, callerCeilingSource
 	var resolved assistantwire.ResolvedLaunchWire
 	var refused error
-	if !s.dispatchRetry(sctx, source, string(a.MessageID)) {
+	if branch != "" {
+		refused = s.checkTaskWorktreePreparation(sctx)
+	}
+	if refused == nil && !s.dispatchRetry(sctx, source, string(a.MessageID)) {
 		var rerr error
 		resolved, _, rerr = s.models().ResolveLaunch(sctx, models.LaunchResolveReq{
 			Draft:   assistantwire.LaunchDraftInput{Machine: am.ID, Workdir: a.Cwd, Branch: launch.Branch, Preset: launch.Tier, Runtime: launch.Runtime, Channel: launch.Channel, Launcher: launch.Launcher, Model: launch.Model, Effort: launch.Effort, Speed: launch.Speed, Capability: launch.Capability},

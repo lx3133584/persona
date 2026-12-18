@@ -1,4 +1,5 @@
 {
+  "worktree_disabled": "Persona によるワークツリーの作成は無効です。作業ディレクトリ（cwd）を指定するか、リポジトリの AGENTS.md に従って Agent にワークツリーを作成させてください。",
   "operation_id_required": "キャンセルまたはクリーンアップにはoperation_idを指定してください。現在のワークスペース操作はありません。",
   "operation_id_head": "キャンセルまたはクリーンアップにはoperation_idを指定してください。現在のワークスペース操作は{operation}です。",
   "launch_owner": "Agent {owner} がワークスペースを使用中です。停止を確認して再試行し、不明な場合は状態を確認してください（操作 {operation}、パス {path}）。",

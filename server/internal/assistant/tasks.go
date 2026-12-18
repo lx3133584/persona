@@ -109,15 +109,17 @@ type PlanTask struct {
 	ProposalDigest     string                 `json:"proposal_digest,omitempty"`
 	WorkspaceError     *taskworkspace.Problem `json:"workspace_error,omitempty"`
 	backendRequest     *taskworkspace.Request
-	WorkspaceInferred  bool   `json:"workspace_inferred,omitempty"`
-	Launcher           string `json:"launcher,omitempty"`
-	Runtime            string `json:"runtime,omitempty"`
-	Channel            string `json:"channel,omitempty"`
-	Model              string `json:"model,omitempty"`
-	Effort             string `json:"effort,omitempty"`
-	Speed              string `json:"speed,omitempty"`
-	Capability         string `json:"capability,omitempty"`
-	Tier               string `json:"tier,omitempty"`
+	WorkspaceInferred  bool `json:"workspace_inferred,omitempty"`
+	// Original cwd before previewing an inferred container; persisted separately from the public plan.
+	inferredWorkspaceSource string
+	Launcher                string `json:"launcher,omitempty"`
+	Runtime                 string `json:"runtime,omitempty"`
+	Channel                 string `json:"channel,omitempty"`
+	Model                   string `json:"model,omitempty"`
+	Effort                  string `json:"effort,omitempty"`
+	Speed                   string `json:"speed,omitempty"`
+	Capability              string `json:"capability,omitempty"`
+	Tier                    string `json:"tier,omitempty"`
 	// Resolved holds the canonical launch.ResolvedLaunch snapshot computed at plan/preview time and reused at start.
 	Resolved *assistantwire.ResolvedLaunchWire `json:"resolved,omitempty"`
 	// Pool names an execution pool (internal/modules/execution-pools) that resolves the target machine and execution spec.
@@ -687,9 +689,10 @@ func (s *Service) conversationPlans(ctx context.Context, conversation string) ([
 // storedPlanTask keeps the dispatch guard and admission failure provenance out of client plans.
 type storedPlanTask struct {
 	PlanTask
-	Run                  *db.TodoRun       `json:"todo_run,omitempty"`
-	AutomaticStartFailed bool              `json:"automatic_start_failed,omitempty"`
-	StartAttempt         *taskStartAttempt `json:"start_attempt,omitempty"`
+	Run                     *db.TodoRun       `json:"todo_run,omitempty"`
+	AutomaticStartFailed    bool              `json:"automatic_start_failed,omitempty"`
+	StartAttempt            *taskStartAttempt `json:"start_attempt,omitempty"`
+	InferredWorkspaceSource string            `json:"inferred_workspace_source,omitempty"`
 }
 
 func marshalPlanTasks(tasks []PlanTask) json.RawMessage {
@@ -698,7 +701,7 @@ func marshalPlanTasks(tasks []PlanTask) json.RawMessage {
 		stored = make([]storedPlanTask, len(tasks))
 		for i, task := range tasks {
 			task.Prerequisites = nil
-			stored[i] = storedPlanTask{PlanTask: task, Run: task.run, AutomaticStartFailed: task.automaticStartFailed, StartAttempt: task.startAttempt}
+			stored[i] = storedPlanTask{PlanTask: task, Run: task.run, AutomaticStartFailed: task.automaticStartFailed, StartAttempt: task.startAttempt, InferredWorkspaceSource: task.inferredWorkspaceSource}
 		}
 	}
 	raw, _ := json.Marshal(stored)
@@ -716,6 +719,7 @@ func planFromRow(row db.TaskPlanRow) *TaskPlan {
 			p.Tasks[i].run = task.Run
 			p.Tasks[i].automaticStartFailed = task.AutomaticStartFailed
 			p.Tasks[i].startAttempt = task.StartAttempt
+			p.Tasks[i].inferredWorkspaceSource = task.InferredWorkspaceSource
 		}
 		if len(p.Tasks) > 0 && p.Tasks[0].Origin != "" {
 			p.Origin = p.Tasks[0].Origin

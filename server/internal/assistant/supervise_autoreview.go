@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -176,6 +177,9 @@ func (s *Service) autoReviewBegin(ctx context.Context, t Todo, work time.Time, r
 	if a := t.Supervision.AutoReview; a != nil && (a.Work == key || a.State == autoRunning) {
 		return true, ""
 	}
+	if err := s.checkTaskWorktreePreparation(ctx); err != nil {
+		return false, i18n.Localize(err, s.lang(ctx))
+	}
 	if s.rolePipelineOn(ctx) {
 		if p, err := s.loadRolePipeline(ctx, t.ID); err == nil && rolepipeline.HasVerdictStage(p) {
 			return false, "handled by collaboration role pipeline"
@@ -282,6 +286,10 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 		}
 	}
 	if _, ok := s.readyAutoReview(ctx, todoID, run); !ok {
+		return
+	}
+	if err := s.checkTaskWorktreePreparation(ctx); err != nil {
+		s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: i18n.Localize(err, s.lang(ctx)), outcome: assistantwire.AutoReviewOutcomeUnavailable})
 		return
 	}
 	// Resolve and validate read-only reviewer (preferring a heterogeneous fallback) BEFORE worktree.snapshot.

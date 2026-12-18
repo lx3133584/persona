@@ -36,6 +36,7 @@ type Host interface {
 	CodeReviewCoord() *codereview.Coordinator
 	// CodeReviewHost is what the reviewers' runs ask of the assistant.
 	CodeReviewHost() codereview.RunnerHost
+	CheckWorktreePreparation(context.Context) error
 	// FleetMachine is the id of the fleet's machine id names; false when the fleet has none.
 	FleetMachine(id string) (string, bool)
 	// HasPendingSessionInteraction says whether session sid on machine has a card waiting for an answer.

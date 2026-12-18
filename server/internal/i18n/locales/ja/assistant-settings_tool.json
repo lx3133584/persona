@@ -13,6 +13,7 @@
   "layout_heading": "見出しの字下げ {count}",
   "layout_row": "行の字下げ {count}",
   "layout_others": "ほか {count} 件の変更",
+  "invalid_task_workspace_preference": "task_workspace_preference は prefer-existing、prefer-new、none のいずれかを指定してください",
   "title_web_sans": "ウェブの共有画面フォント",
   "title_web_mono": "ウェブの共有コードフォント",
   "title_promise_check": "フォローの約束を確認",

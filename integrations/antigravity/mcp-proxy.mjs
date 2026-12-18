@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Persona MCP proxy for Antigravity. See docs/integrations/runtimes.md.
 import { spawn } from "node:child_process";
-import { chmodSync, constants, fstatSync, openSync, unlinkSync, watch, writeFileSync } from "node:fs";
+import { chmodSync, constants, fstatSync, lstatSync, openSync, unlinkSync, watch, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, isAbsolute, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -252,8 +252,18 @@ function setDiscoveryState(state) {
 }
 
 let livenessServer;
+let livenessOwner;
+function ownsLiveness() {
+  if (!livenessOwner || !livenessPath || process.platform === "win32") return false;
+  try {
+    const st = lstatSync(livenessPath);
+    return `${st.dev}:${st.ino}` === livenessOwner;
+  } catch {
+    return false;
+  }
+}
 function cleanupLivenessSocket() {
-  if (!livenessPath || process.platform === "win32") return;
+  if (!ownsLiveness()) return;
   try {
     unlinkSync(livenessPath);
   } catch {}
@@ -262,6 +272,7 @@ function closeLivenessServer() {
   const server = livenessServer;
   if (!server) return;
   livenessServer = undefined;
+  if (process.platform !== "win32" && !ownsLiveness()) return;
   try {
     server.close();
   } catch {}
@@ -276,6 +287,8 @@ if (livenessPath && (process.platform === "win32" || !livenessPath.startsWith("\
     if (process.platform !== "win32") {
       try {
         chmodSync(livenessPath, 0o600);
+        const st = lstatSync(livenessPath);
+        livenessOwner = `${st.dev}:${st.ino}`;
       } catch {}
     }
   });

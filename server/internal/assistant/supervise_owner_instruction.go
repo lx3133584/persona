@@ -208,7 +208,7 @@ func (v *Supervision) recordReportedReviewTarget(machine, session, worktree, bra
 		v.OwnerWork = append(v.OwnerWork, ownerSessionWork{MachineID: machine, SessionID: session})
 		work = &v.OwnerWork[len(v.OwnerWork)-1]
 	}
-	if work.ReviewTarget != nil && work.ReviewTarget.Worktree == worktree && work.ReviewTarget.Branch == branch {
+	if work.ReviewTarget != nil && work.ReviewTarget.Worktree == worktree && work.ReviewTarget.Branch == branch && !at.After(work.ReviewTarget.At) {
 		return false
 	}
 	work.ReviewTarget = &reportedReviewTarget{Worktree: worktree, Branch: branch, At: at}

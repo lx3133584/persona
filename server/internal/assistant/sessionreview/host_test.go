@@ -5,7 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -234,6 +237,20 @@ func TestForAnswer(t *testing.T) {
 	}
 	if got.ID != e.ID || string(ix.ID) != e.ID || ix.ToolName != Tool {
 		t.Fatalf("ForAnswer = %+v, card %s %s; want review_here and its card", got, ix.ID, ix.ToolName)
+	}
+}
+
+// A settings store failure must fail closed rather than silently bypassing task_workspace_preference == "none".
+func TestStartSessionReviewFailsClosedOnSettingsStoreError(t *testing.T) {
+	c, h := newFake(t)
+	h.MemStore().FailSettings(errors.New("settings store unavailable"))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/m1/s1/review", strings.NewReader(`{}`))
+	req.SetPathValue("mid", "m1")
+	req.SetPathValue("sid", "s1")
+	rec := httptest.NewRecorder()
+	c.startSessionReview(rec, req)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("startSessionReview on settings store error = HTTP %d (%s); want 503", rec.Code, rec.Body.String())
 	}
 }
 

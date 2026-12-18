@@ -8,6 +8,7 @@ describe("stored Health conversations", () => {
     const r = parse("/tracks/health/c1", "?at=u1%230");
     expect(r).toEqual({ name: "track", slug: "health", sid: "c1", at: "u1#0" });
     expect(routePath(r)).toBe("/tracks/health/c1?at=u1%230");
+    expect(parse("/health/c1", "?at=u1%230")).toEqual({ name: "track", slug: "health", sid: "c1", at: "u1#0" });
   });
 
   it("does not offer a module, a new chat, records, or training pages", () => {

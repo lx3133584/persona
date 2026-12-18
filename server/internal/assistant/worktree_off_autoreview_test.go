@@ -869,4 +869,60 @@ func TestWorktreeOffAutoReview(t *testing.T) {
 			t.Fatalf("expected stale pre-reopen target to be ignored and review %q, got %+v", newTree, a)
 		}
 	})
+
+	t.Run("same reported target after reopen refreshes timestamp and is honored", func(t *testing.T) {
+		const sameTree = "/wt/app/reused"
+		const otherTree = "/wt/app/other"
+		worker := proto.Session{
+			SessionID: "s1", MachineID: "box",
+			Cwd: "/code/app", WorkspaceCwd: "/code/app",
+			RepoRoot: "/code/app", Worktree: "/code/app", Branch: "main",
+			Agent: "claude", Status: proto.StatusIdle, UpdatedAt: time.Now(),
+		}
+		worker.SetCurrentGitPlace(otherTree, otherTree, "fix/other")
+		s, f, todo, n := worktreeOffAutoReviewFixture(t, "/code/app", worker)
+		n.change.Root = sameTree
+		f.mu.Lock()
+		f.nodes["worktree.status"] = func(_ string, raw json.RawMessage) (any, error) {
+			var in struct{ Cwd string }
+			_ = json.Unmarshal(raw, &in)
+			if in.Cwd == sameTree {
+				return proto.WorktreeStatus{Path: sameTree, Worktree: true, Root: "/code/app", Branch: "fix/reused", MainBranch: "main"}, nil
+			}
+			if in.Cwd == otherTree {
+				return proto.WorktreeStatus{Path: otherTree, Worktree: true, Root: "/code/app", Branch: "fix/other", MainBranch: "main"}, nil
+			}
+			return proto.WorktreeStatus{Path: "/code/app", Worktree: false, Branch: "main"}, nil
+		}
+		f.mu.Unlock()
+
+		t1 := time.Now().UTC().Add(-time.Hour)
+		if err := s.noteReportedReviewTarget(t.Context(), todo.ID, "box", "s1", sameTree, "fix/reused", t1); err != nil {
+			t.Fatal(err)
+		}
+		reopened := time.Now().UTC().Add(-time.Minute)
+		s.todos.mu.Lock()
+		s.todos.todos[todo.ID].ReopenedAt = &reopened
+		s.todos.mu.Unlock()
+
+		// Worker reports the same worktree/branch again after reopen.
+		t2 := time.Now().UTC()
+		if err := s.noteReportedReviewTarget(t.Context(), todo.ID, "box", "s1", sameTree, "fix/reused", t2); err != nil {
+			t.Fatal(err)
+		}
+		got := todoNow(s, todo.ID).Supervision.reportedReviewTargetSince("box", "s1", &reopened)
+		if got == nil || got.Worktree != sameTree || got.Branch != "fix/reused" || !got.At.Equal(t2) {
+			t.Fatalf("expected refreshed review target at %v, got %+v", t2, got)
+		}
+		s.superviseJudged(t.Context(), todoNow(s, todo.ID), time.Now(), taskDoneCheck{Verdict: verdictDone, Reason: "Round 2 done"}, nil)
+		requireAutoReviewStarted(t, s, todo.ID)
+		waitFor(t, "round 2 reviewer honors refreshed reported target", func() bool {
+			a := autoReviewOf(s, todo.ID)
+			return a.SessionID != "" || a.State == autoFailed
+		})
+		a := autoReviewOf(s, todo.ID)
+		if a.State != autoRunning || a.Cwd != sameTree {
+			t.Fatalf("expected refreshed target %q to win over CurrentGitPlace %q, got %+v", sameTree, otherTree, a)
+		}
+	})
 }

@@ -264,16 +264,24 @@ func (s *Component) startSessionReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	var lang i18n.Lang
+	if m := s.host.Models(); m != nil {
+		lang = m.RequestCtxLang(ctx)
+	}
 	if s.host.StoreInstalled() {
 		var cfg struct {
 			TaskWorkspacePreference string `json:"task_workspace_preference"`
 		}
-		if ok, err := s.host.Store().Setting(ctx, settings.ProfileKey, &cfg); err == nil && ok && cfg.TaskWorkspacePreference == "none" {
+		ok, err := s.host.Store().Setting(ctx, settings.ProfileKey, &cfg)
+		if err != nil {
+			apierr.Write(w, http.StatusServiceUnavailable, codereview.Err(lang, "store_failed"))
+			return
+		}
+		if ok && cfg.TaskWorkspacePreference == "none" {
 			apierr.Write(w, http.StatusConflict, i18n.Err("assistant-tasks_workspace.worktree_disabled"))
 			return
 		}
 	}
-	lang := s.host.Models().RequestCtxLang(ctx)
 	c, ok := s.host.Session(ctx, machine, r.PathValue("sid"))
 	if !ok || c.Assistant {
 		apierr.WriteCode(w, http.StatusNotFound, "no_session", codereview.Err(lang, "no_session"))

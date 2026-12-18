@@ -505,4 +505,59 @@ setTimeout(() => process.exit(0), 5_000)
     assert.equal(existsSync(unmarked), true, 'unmarked dir sharing short prefix must be spared')
     assert.equal(stats.removed, 1)
   })
+
+  it('old proxy exit and failed listen do not unlink a replacement proxy liveness socket', TIMEOUT, async (t) => {
+    if (process.platform === 'win32') return t.skip('Unix socket inode ownership only applies on Unix')
+    const dir = mkdtempSync(join(tmpdir(), 'agy-proxy-rebind-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const sockPath = join(dir, 'live.sock')
+    const receipt1 = join(dir, 'r1.receipt')
+    const receipt2 = join(dir, 'r2.receipt')
+    writeFileSync(receipt1, '')
+    writeFileSync(receipt2, '')
+
+    const startProxy = (receipt) =>
+      spawn(process.execPath, [PROXY, '--receipt', receipt, '--liveness', sockPath, process.execPath, UPSTREAM], {
+        stdio: ['pipe', 'pipe', 'ignore'],
+      })
+
+    const waitReady = async (receipt, path) => {
+      const deadline = Date.now() + 5000
+      while (Date.now() < deadline) {
+        if (existsSync(path)) {
+          const state = await acp.verifyMcp(receipt, path)
+          if (state === 'pending' || state === undefined) return state
+        }
+        await new Promise((r) => setTimeout(r, 25))
+      }
+      throw new Error(`liveness socket did not become ready at ${path}`)
+    }
+
+    const oldProxy = startProxy(receipt1)
+    t.after(() => { try { oldProxy.kill('SIGKILL') } catch {} })
+    await waitReady(receipt1, sockPath)
+
+    // A proxy whose listen fails (EADDRINUSE) must not unlink the active socket on exit.
+    const colliding = startProxy(receipt2)
+    t.after(() => { try { colliding.kill('SIGKILL') } catch {} })
+    await new Promise((r) => setTimeout(r, 150))
+    colliding.stdin.end()
+    await once(colliding, 'exit')
+    assert.equal(await acp.verifyMcp(receipt1, sockPath), 'pending', 'EADDRINUSE proxy exit must spare active socket')
+
+    // Simulate companion unlinking and starting a replacement proxy at the same path before oldProxy exits.
+    rmSync(sockPath, { force: true })
+    const newProxy = startProxy(receipt2)
+    t.after(() => { try { newProxy.kill('SIGKILL') } catch {} })
+    await waitReady(receipt2, sockPath)
+
+    oldProxy.stdin.end()
+    await once(oldProxy, 'exit')
+    assert.equal(existsSync(sockPath), true, 'delayed old proxy exit must not unlink replacement socket')
+    assert.equal(await acp.verifyMcp(receipt2, sockPath), 'pending', 'replacement socket must stay live')
+
+    newProxy.stdin.end()
+    await once(newProxy, 'exit')
+    assert.equal(existsSync(sockPath), false, 'active owner exit should clean up its own socket')
+  })
 })

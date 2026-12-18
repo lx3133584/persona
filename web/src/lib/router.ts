@@ -193,6 +193,10 @@ export function parse(path: string, search = "", hash = ""): Route {
   if (legacyReview) return legacyReview;
   const moduleQuery = new URLSearchParams(search);
   const trackAt = moduleQuery.get("at") ?? undefined;
+  if (healthReadOnly(p[0])) {
+    if (!p[1] || p[1] === "new" || p[2]) return notFound(path, search);
+    return { name: "track", slug: p[0], sid: p[1], ...(trackAt && { at: trackAt }) };
+  }
   const module = moduleRouteAt(p, moduleQuery.get("manager") ?? undefined);
   if (module === "absent") return notFound(path, search);
   if (module) return module;

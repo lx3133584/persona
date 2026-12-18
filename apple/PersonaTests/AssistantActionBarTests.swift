@@ -212,6 +212,46 @@ struct AssistantActionBarTests {
         #expect(content.backlogCount == 250, "uncapped local items must not inflate authoritative backlogN beyond 250")
     }
 
+    @Test func serverTrayExcludesNeedsYouFromStaleVerifyAndCountsTruncatedParkedInFoldedBacklog() {
+        let localNeeds = todo("t-needs", agent: "w", ask: ["verdict": "Choose option", "asked_at": iso(2), "outcome": "decide"])
+        var p1 = todo("p1")
+        p1.supervision = TodoSupervision(state: "parked")
+        let b1 = todo("b1")
+        let todosByID = [localNeeds.id: localNeeds, p1.id: p1, b1.id: b1]
+        let sessions = [session("w", "working", todo: "t-needs")]
+        let lookup = TodosLogic.makeSessionLookup(sessions)
+        var content = ActionTrayContent(split(Array(todosByID.values), sessions))
+        #expect(content.needsYou.map(\.id) == ["task:t-needs"])
+        #expect(content.verify.isEmpty)
+
+        // Stale verify still lists t-needs (now locally in Needs You); parked has n=250 truncated to 1 wire row.
+        let tray = ConversationTray(
+            epoch: ConversationTrayEpoch("e1"), rev: 4, asOf: 1000,
+            entries: ConversationTrayEntries(
+                running: ConversationTrayEntry(
+                    n: 0,
+                    rows: [],
+                    backlog: [ConversationTrayRow(key: ConversationTrayRowKey("task:b1"))],
+                    backlogN: 10
+                ),
+                parked: ConversationTrayEntry(
+                    n: 250,
+                    rows: [ConversationTrayRow(key: ConversationTrayRowKey("task:p1"))]
+                ),
+                verify: ConversationTrayEntry(
+                    n: 1,
+                    rows: [ConversationTrayRow(key: ConversationTrayRowKey("task:t-needs"))]
+                )
+            )
+        )
+        content.applyServerTray(tray, todos: todosByID, going: [], lookup: lookup, plans: [:], group: "")
+        #expect(content.needsYou.map(\.id) == ["task:t-needs"])
+        #expect(content.verify.isEmpty, "stale verify entry must not duplicate a local Needs You owner")
+        #expect(content.count(.verify) == 0)
+        #expect(content.count(.parked) == 250)
+        #expect(content.backlogCount == 260, "folded Waiting & to-dos count must include authoritative truncated parked.n")
+    }
+
     /// The web's startInFlight (#7552): plan_id is enough before its plan loads; a takeover may have none.
     @Test func startInFlightMatchesTheWebContract() {
         let own = todo("own", origin: "")

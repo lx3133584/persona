@@ -730,7 +730,7 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
         rebuildFoldedBacklog()
     }
 
-    private mutating func rebuildFoldedBacklog(serverBacklogN: Int? = nil) {
+    private mutating func rebuildFoldedBacklog(serverBacklogN: Int? = nil, serverParkedTruncated: Int = 0) {
         var seen: Set<String> = []
         var merged: [AssistantEntries.Row] = []
         for item in backlog where seen.insert(item.id).inserted {
@@ -743,8 +743,11 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
             extraParked += 1
         }
         foldedBacklog = merged
+        let truncated = max(0, serverParkedTruncated)
         if let serverBacklogN {
-            backlogCount = max(serverBacklogN + extraParked, merged.count)
+            backlogCount = max(serverBacklogN + extraParked + truncated, merged.count)
+        } else if truncated > 0 {
+            backlogCount = max(merged.count + truncated, merged.count)
         } else {
             backlogCount = merged.count
         }
@@ -762,12 +765,14 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
         for item in backlog + shelved { knownRows[item.id] = item }
         for item in finished { knownRows[item.row.id] = item.row }
         let goingByKey = Dictionary(going.map { ("agent:\($0.key.machineID)/\($0.key.sessionID)", $0) }, uniquingKeysWith: { a, _ in a })
-        // Local Needs You / To Verify items take precedence over an older tray rev (parity with Web `owners`).
-        let owners = Set((needsYou + verify).map(\.id))
+        // Local Needs You takes precedence over every other tray entry (including an older verify rev);
+        // local To Verify takes precedence over running/backlog/parked/review while still merging with hubVerify.
+        let needsYouOwners = Set(needsYou.map(\.id))
+        let owners = needsYouOwners.union(verify.map(\.id))
 
-        func resolve(_ wire: ConversationTrayRow, excludeOwners: Bool = true) -> AssistantEntries.Row? {
+        func resolve(_ wire: ConversationTrayRow, excluding: Set<String> = owners) -> AssistantEntries.Row? {
             let key = wire.key.rawValue
-            if excludeOwners, owners.contains(key) { return nil }
+            if excluding.contains(key) { return nil }
             if let existing = knownRows[key] { return existing }
             if key.hasPrefix("task:") {
                 let id = String(key.dropFirst("task:".count))
@@ -816,17 +821,22 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
             backlog = nextBacklog
             shelved = (hubRunning.shelved ?? []).filter { $0.root == nil }.compactMap { resolve($0) }
 
+            var parkedTruncated = 0
             if let hubParked = tray.entries.parked {
-                parked = (hubParked.rows ?? []).filter { $0.root == nil }.compactMap { resolve($0).map(Row.entry) }
+                let wireParkedTop = (hubParked.rows ?? []).filter { $0.root == nil }
+                parked = wireParkedTop.compactMap { resolve($0).map(Row.entry) }
                 serverParkedCount = hubParked.n
+                parkedTruncated = max(0, hubParked.n - wireParkedTop.count)
             }
             let wireBacklogTopCount = wireBacklog.filter { $0.root == nil }.count
             let baseBacklogN = max(hubRunning.backlogN ?? wireBacklogTopCount, nextBacklog.count)
-            rebuildFoldedBacklog(serverBacklogN: baseBacklogN)
+            rebuildFoldedBacklog(serverBacklogN: baseBacklogN, serverParkedTruncated: parkedTruncated)
         } else if let hubParked = tray.entries.parked {
-            parked = (hubParked.rows ?? []).filter { $0.root == nil }.compactMap { resolve($0).map(Row.entry) }
+            let wireParkedTop = (hubParked.rows ?? []).filter { $0.root == nil }
+            parked = wireParkedTop.compactMap { resolve($0).map(Row.entry) }
             serverParkedCount = hubParked.n
-            rebuildFoldedBacklog()
+            let parkedTruncated = max(0, hubParked.n - wireParkedTop.count)
+            rebuildFoldedBacklog(serverParkedTruncated: parkedTruncated)
         }
 
         if let hubReview = tray.entries.review {
@@ -840,14 +850,16 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
         }
         if let hubVerify = tray.entries.verify {
             let finishedKeys = Set((tray.entries.finished?.rows ?? []).map(\.key.rawValue))
-            var nextVerify = (hubVerify.rows ?? []).filter { $0.root == nil }.compactMap { resolve($0, excludeOwners: false).map(Row.entry) }
+            let wireVerifyTop = (hubVerify.rows ?? []).filter { $0.root == nil }
+            let excludedByNeedsYou = Set(wireVerifyTop.map(\.key.rawValue)).intersection(needsYouOwners).count
+            var nextVerify = wireVerifyTop.compactMap { resolve($0, excluding: needsYouOwners).map(Row.entry) }
             var seenVerify = Set(nextVerify.map(\.id))
             // Keep freshly arrived local To Verify owner rows not yet in an older tray rev (parity with Web `owners`).
-            for local in verify where !finishedKeys.contains(local.id) && seenVerify.insert(local.id).inserted {
+            for local in verify where !needsYouOwners.contains(local.id) && !finishedKeys.contains(local.id) && seenVerify.insert(local.id).inserted {
                 nextVerify.append(local)
             }
             verify = nextVerify
-            serverVerifyCount = max(hubVerify.n, nextVerify.count)
+            serverVerifyCount = max(max(0, hubVerify.n - excludedByNeedsYou), nextVerify.count)
         }
         if let hubFinished = tray.entries.finished {
             serverFinishedCount = hubFinished.n

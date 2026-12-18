@@ -286,7 +286,6 @@
   "settings-features.module_mail",
   "settings-features.module_office",
   "settings-features.module_voice",
-  "settings-features.module_weekly_review",
   "settings-managers.delete_builtin",
   "settings-managers.delete_default",
   "settings-managers.deploy_",

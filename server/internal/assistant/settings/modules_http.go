@@ -60,7 +60,7 @@ func (changes *ModuleChanges) serve(w http.ResponseWriter, r *http.Request, mana
 		apierr.Write(w, http.StatusInternalServerError, err)
 		return
 	}
-	view := snapshot.SwitchView(sw)
+	view := snapshot.SwitchView(sw.visible())
 	// Individual failures stay in view.Unavailable so a successful PUT can
 	// return its receipt even when another installation cannot be read.
 	if err := changes.ProjectAliases(ctx, &view); err != nil {

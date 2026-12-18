@@ -403,9 +403,6 @@ nonisolated enum Theme {
     enum Font {
         /// The home page's greeting, the welcome page (28 bold).
         static let display = SwiftUI.Font.title.bold()
-        /// A presented page's title and its key numbers: the weekly review's presenter, a page at a time
-        /// (docs/design/DESIGN_SYSTEM.md "Presenting a weekly review"; 34 bold).
-        static let presentation = SwiftUI.Font.largeTitle.bold()
         /// A detail page's or a sheet's title: a mail's subject, a document, a profile, the settings header (22).
         static let title = SwiftUI.Font.title2.weight(.semibold)
         /// Titles of rows, cards, panels and Markdown headings below the first (17 semibold).
@@ -650,12 +647,6 @@ nonisolated enum Theme {
         // Wide screens (iPad).
         /// A page meant to be read, not a list (the welcome page): no wider than this, centered.
         static let readable: CGFloat = 560
-        /// The weekly review's presenter (docs/design/DESIGN_SYSTEM.md "Presenting a weekly review"): from these widths a
-        /// page is drawn at a larger Dynamic Type size (accessibility 1, then 2) so it fills the screen like a slide, and
-        /// takes this share of the width.
-        static let presentationRoomy: CGFloat = 700
-        static let presentationWide: CGFloat = 1100
-        static let presentationShare: CGFloat = 0.84
         /// The square a new avatar is cropped in (Settings › Appearance › Avatar › New from Photo): no wider than this,
         /// narrower when the sheet is.
         static let avatarCrop: CGFloat = 320

@@ -151,9 +151,9 @@ type aliasHost struct {
 }
 
 func (host *aliasHost) ProjectModuleAliases(_ context.Context, view *assistantwire.ModuleSwitchView) error {
-	view.HotReload = append(view.HotReload, "weekly-review")
+	view.HotReload = append(view.HotReload, "briefing")
 	if !host.enabled {
-		view.Disabled = append(view.Disabled, "weekly-review")
+		view.Disabled = append(view.Disabled, "briefing")
 	}
 	return nil
 }
@@ -170,7 +170,7 @@ func TestExtensionModuleAliasBinding(test *testing.T) {
 	host := &aliasHost{enabled: true}
 	service.SetExtensions(host)
 	disable := func() *httptest.ResponseRecorder {
-		req := httptest.NewRequestWithContext(test.Context(), http.MethodPut, assistantwire.ModulesPath, strings.NewReader(`{"module":"weekly-review","state":"disabled"}`))
+		req := httptest.NewRequestWithContext(test.Context(), http.MethodPut, assistantwire.ModulesPath, strings.NewReader(`{"module":"briefing","state":"disabled"}`))
 		req.Header.Set(assistant.RoleHeader, "full")
 		req.Header.Set(assistantwire.ManagerHeader, assistantwire.AssistantID)
 		req.Header.Set(assistantwire.DeviceIDHeader, "phone")
@@ -181,10 +181,10 @@ func TestExtensionModuleAliasBinding(test *testing.T) {
 	writes := store.Puts()
 	reply := disable()
 	var view assistantwire.ModuleSwitchView
-	if reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), &view) != nil || !slices.Contains(view.Disabled, "weekly-review") || !slices.Contains(view.HotReload, "weekly-review") {
+	if reply.Code != http.StatusOK || json.Unmarshal(reply.Body.Bytes(), &view) != nil || !slices.Contains(view.Disabled, "briefing") || !slices.Contains(view.HotReload, "briefing") {
 		test.Fatalf("alias projection: %d %s", reply.Code, reply.Body)
 	}
-	if host.actor != "phone" || host.change.Module != "weekly-review" || host.change.State != assistantwire.ModuleSwitchStateDisabled || store.Puts() != writes {
+	if host.actor != "phone" || host.change.Module != "briefing" || host.change.State != assistantwire.ModuleSwitchStateDisabled || store.Puts() != writes {
 		test.Fatalf("alias write: %q %+v, local writes: %d", host.actor, host.change, store.Puts()-writes)
 	}
 	service.SetExtensions(nil)
@@ -195,15 +195,15 @@ func TestExtensionModuleAliasBinding(test *testing.T) {
 
 func TestModuleReplacementChecksInstallationAtApproval(test *testing.T) {
 	ctx, store := test.Context(), new(platformtest.MemStore)
-	const alias = "weekly-review"
-	legacy := settings.ModuleSwitch{Disabled: []string{alias, "glasses"}}
-	if off := legacy.OffFor(nil); !slices.Equal(off, []string{"glasses"}) {
+	const alias = "briefing"
+	legacy := settings.ModuleSwitch{Disabled: []string{alias, "personal-todos"}}
+	if off := legacy.OffFor(nil); !slices.Equal(off, []string{"personal-todos"}) {
 		test.Fatalf("legacy settings overrode the installation: %v", off)
 	}
 	changes := settings.NewModuleChanges(nil)
 	host := new(aliasHost)
 	changes.BindAliases(host)
-	proposal, err := changes.Prepare(ctx, store, new(kernel.Kernel), json.RawMessage(`{"disabled":["weekly-review","glasses"]}`))
+	proposal, err := changes.Prepare(ctx, store, new(kernel.Kernel), json.RawMessage(`{"disabled":["briefing","personal-todos"]}`))
 	if err != nil || proposal.Unchanged() {
 		test.Fatalf("prepare legacy replacement: %v", err)
 	}

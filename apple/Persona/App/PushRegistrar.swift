@@ -422,7 +422,7 @@ extension PushRegistrar.System {
         grants: { token, env, topic in
             var g = PushRegistrar.Grants()
             #if os(iOS)
-            g.voip = UrgentCallPush.shared.token // only while urgent calls are on or a review meeting is booked
+            g.voip = UrgentCallPush.shared.token // only while urgent calls are on
             #endif
             guard let relay = PushRelay.url, let topic else { return g }
             do {

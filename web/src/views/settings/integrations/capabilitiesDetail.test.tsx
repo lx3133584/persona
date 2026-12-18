@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Integration tests for PR 3 (#28451): unified capability detail lifecycle (hot/cold/off/uncompiled/official),
-// migrated voice/recording/weekly-review/task-workspace/execution-pools settings, read-only Feature Contributions,
+// migrated voice/recording/task-workspace/execution-pools settings, read-only Feature Contributions,
 // and per-browser display preference (`persona.modules.off`, same-tab & cross-tab sync).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -556,9 +556,8 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
     expect(calls.some(({ path }) => path.includes("/assistant/capabilities"))).toBe(false);
   });
 
-  it("scopes ModuleSettingsPage to the explicit target manager for task-workspace & weekly-review, and routes execution-pools with target manager", async () => {
+  it("scopes ModuleSettingsPage to the explicit target manager for task-workspace, and routes execution-pools with target manager", async () => {
     const taskSettingsLoaded = vi.fn();
-    const reviewSettingsLoaded = vi.fn();
     registerModule(syntheticWebModule("task-workspace", {
       settingsTabs: [{
         key: "task-workspace", group: "assistant", icon: "workflow",
@@ -573,21 +572,6 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
         },
       }),
     }));
-    registerModule(syntheticWebModule("weekly-review", {
-      keepsHistory: true,
-      settingsTabs: [{
-        key: "weekly-review", group: "assistant", icon: "history",
-        label: () => "Weekly Review", hint: () => "Weekly Review settings",
-      }],
-      load: async () => ({
-        settings: {
-          "weekly-review": ({ manager }) => {
-            reviewSettingsLoaded(manager);
-            return <div data-testid="mock-wr-settings">WR:{manager}</div>;
-          },
-        },
-      }),
-    }));
     registerModule(syntheticWebModule("execution-pools"));
 
     // Global selected manager (`assistant`) does NOT have task-workspace; target manager (`work`) DOES.
@@ -595,7 +579,7 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
       { id: "assistant", name: "Home", online: true, capabilities_catalog_v1: true, module_features: [MODULES_FEATURE] },
       {
         id: "work", name: "Work", online: true, capabilities_catalog_v1: true,
-        module_features: [MODULES_FEATURE, "module.task-workspace", "module.weekly-review", "module.execution-pools"],
+        module_features: [MODULES_FEATURE, "module.task-workspace", "module.execution-pools"],
       },
     ], "assistant");
     installRoster(roster);
@@ -637,18 +621,6 @@ describe("Unified capability detail lifecycle, migrated configs, contributions &
 
     expect(host.querySelector('[data-testid="mock-tw-settings"]')?.textContent).toBe("TW:work");
     expect(taskSettingsLoaded).toHaveBeenCalledWith("work");
-
-    // Opening weekly-review on `work` renders WR:work.
-    await act(async () => root.render(
-      <Integrations
-        route={{ scope: { kind: "owned", manager: "work" }, view: { kind: "builtin_module", id: "weekly-review" }, filter: "all" }}
-        onOpen={() => {}}
-        onBack={() => {}}
-      />,
-    ));
-    await settle(10);
-    expect(host.querySelector('[data-testid="mock-wr-settings"]')?.textContent).toBe("WR:work");
-    expect(reviewSettingsLoaded).toHaveBeenCalledWith("work");
 
     // Opening execution-pools on `work` renders both target-manager links to Models › Pools and Models › Computers.
     const onSettings = vi.fn();

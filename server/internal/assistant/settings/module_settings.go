@@ -15,12 +15,11 @@ import (
 
 const (
 	BriefingWaitsKey = "assistant.briefing_waits"
-	WeeklyReviewKey  = "assistant.weekly_review"
 )
 
 // ModuleSettingKeys are the profile-backed module settings bound by the assistant root. Keeping the list here lets
 // the root bind them in one loop instead of repeating five literals in its settings slice.
-var ModuleSettingKeys = []string{BriefingWaitsKey, WeeklyReviewKey, modapi.OwnerWordsProgressAwayKey, modapi.OwnerWordsTriageEnabledKey, modapi.OwnerWordsTriageEveryKey}
+var ModuleSettingKeys = []string{BriefingWaitsKey, modapi.OwnerWordsProgressAwayKey, modapi.OwnerWordsTriageEnabledKey, modapi.OwnerWordsTriageEveryKey}
 
 var profileSettings = map[string]struct{ card, applied string }{
 	BriefingWaitsKey:                  {"change_briefing_waits", BriefingWaitsKey + " updated; the next briefing's deterministic wait lists use it."},
@@ -45,20 +44,13 @@ func (values ModuleValues) setting(ctx context.Context, key string) (modapi.Sett
 	return values.modules.Setting(key)
 }
 
-type weeklySettings interface {
-	Enabled(context.Context) bool
-	Setting(context.Context) (assistantwire.WeeklyReviewSettings, error)
-	PrepareChange(context.Context, json.RawMessage) (*ModuleValueChange, string, error)
-}
-
 type ModuleValues struct {
 	modules *kernel.Kernel
-	weekly  weeklySettings
 	host    moduleValueHost
 }
 
-func NewModuleValues(modules *kernel.Kernel, weekly weeklySettings, host moduleValueHost) ModuleValues {
-	return ModuleValues{modules: modules, weekly: weekly, host: host}
+func NewModuleValues(modules *kernel.Kernel, host moduleValueHost) ModuleValues {
+	return ModuleValues{modules: modules, host: host}
 }
 
 func UnavailableModuleSetting(key string) error {
@@ -66,16 +58,13 @@ func UnavailableModuleSetting(key string) error {
 }
 
 func MissingModuleSetting(key string) error {
-	if _, known := profileSettings[key]; known || key == WeeklyReviewKey {
+	if _, known := profileSettings[key]; known {
 		return UnavailableModuleSetting(key)
 	}
 	return nil
 }
 
 func (values ModuleValues) Hidden(ctx context.Context, key string) bool {
-	if key == WeeklyReviewKey {
-		return !values.weekly.Enabled(ctx)
-	}
 	if _, known := profileSettings[key]; !known {
 		return false
 	}
@@ -84,14 +73,6 @@ func (values ModuleValues) Hidden(ctx context.Context, key string) bool {
 }
 
 func (values ModuleValues) Get(ctx context.Context, key string) (string, error) {
-	if key == WeeklyReviewKey {
-		value, err := values.weekly.Setting(ctx)
-		if err != nil {
-			return "", err
-		}
-		raw, err := json.Marshal(value)
-		return string(raw), err
-	}
 	setting, ok := values.setting(ctx, key)
 	if !ok {
 		return "", UnavailableModuleSetting(key)
@@ -106,23 +87,9 @@ type ModuleValueChange struct {
 	next             json.RawMessage
 	cardText         func(i18n.Lang) string
 	profile          moduleValueHost
-	saveInstallation func(context.Context) (string, error)
-}
-
-func WeeklyChange(previous, next assistantwire.WeeklyReviewSettings, card func(i18n.Lang) string, apply func(context.Context) (string, error)) (*ModuleValueChange, string, error) {
-	before, _ := json.Marshal(previous)
-	if previous == next {
-		return nil, string(before), nil
-	}
-	after, _ := json.Marshal(next)
-	return &ModuleValueChange{key: WeeklyReviewKey, before: before, after: after, oldView: before, newView: after,
-		cardText: card, saveInstallation: apply}, "", nil
 }
 
 func (values ModuleValues) Prepare(ctx context.Context, key string, raw json.RawMessage) (*ModuleValueChange, string, error) {
-	if key == WeeklyReviewKey {
-		return values.weekly.PrepareChange(ctx, raw)
-	}
 	setting, ok := values.setting(ctx, key)
 	if !ok {
 		return nil, "", UnavailableModuleSetting(key)
@@ -151,12 +118,7 @@ func (values ModuleValues) Prepare(ctx context.Context, key string, raw json.Raw
 		}}, "", nil
 }
 
-func (change *ModuleValueChange) ChecksRevision() bool { return change.saveInstallation != nil }
-
 func (change *ModuleValueChange) Apply(ctx context.Context) (string, error) {
-	if change.ChecksRevision() {
-		return change.saveInstallation(ctx)
-	}
 	if err := change.profile.UpdateModuleValue(ctx, change.key, change.Assign); err != nil {
 		return "", err
 	}

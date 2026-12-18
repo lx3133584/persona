@@ -56,7 +56,6 @@ describe("Settings v2 destinations", () => {
     ["voice", "voice"],
     ["meetings", "recording"],
     ["recordings", "recording"],
-    ["weekly-review", "weekly-review"],
     ["task-workspace", "task-workspace"],
   ])("resolves the existing %s client action to its integration detail", (tab, id) => {
     expect(resolve(`/settings?tab=${tab}&manager=work`)).toEqual({
@@ -142,7 +141,8 @@ describe("Settings v2 destinations", () => {
   it("leaves the retired Modules tab and bookmarks without a redirect", () => {
     expect(resolve("/settings?tab=modules")).toEqual({ category: "general" });
     expect(resolve("/settings/modules")).toEqual({ category: "general" });
-    expect(resolve("/settings/modules/weekly-review")).toEqual({ category: "general" });
+    expect(resolve("/settings/modules/task-workspace")).toEqual({ category: "general" });
+    expect(resolve("/settings?tab=weekly-review")).toEqual({ category: "general" });
   });
 
   it("uses General for a bare or unknown Settings tab and leaves other routes alone", () => {

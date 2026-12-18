@@ -4787,30 +4787,6 @@
       },
       "shouldTranslate": false
     },
-    "%@ · %lld / %lld": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ · %2$lld / %3$lld"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ · %2$lld / %3$lld"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ · %2$lld / %3$lld"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "%@ · %lld agents": {
       "localizations": {
         "zh-Hans": {
@@ -5441,30 +5417,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ · 跟着连接器"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "%@ – %@": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ – %2$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ – %2$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ – %2$@"
           }
         }
       },
@@ -6931,30 +6883,6 @@
       },
       "extractionState": "manual"
     },
-    "%@: %lld messages, most at %@": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@: %2$lld messages, most at %3$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@：メッセージ %2$lld 件、最多は %3$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@：%2$lld 条消息，最多在 %3$@"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "%@: %lld tasks interrupted": {
       "extractionState": "manual",
       "localizations": {
@@ -7057,30 +6985,6 @@
           }
         }
       }
-    },
-    "%@: no messages": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@: no messages"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@：メッセージなし"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@：没有消息"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "%@: open %@, high %@, low %@, close %@": {
       "localizations": {
@@ -14950,42 +14854,6 @@
       },
       "extractionState": "manual"
     },
-    "%lld to-dos [Weekly Review]": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld to-do"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld to-dos"
-                }
-              }
-            }
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ToDo %lld 件"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 件待办"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "%lld to-dos completed": {
       "comment": "Selecting several to-dos in the To-dos list (#23288): Toast with Undo after completing picked to-dos.",
       "localizations": {
@@ -20478,30 +20346,6 @@
           }
         }
       }
-    },
-    "A source that is off is left out, and the review says so on its last page. What Persona reads is condensed each day into a few points by your model, and the review keeps only those points. Health data is never read.": {
-      "comment": "Settings › Advanced › Weekly Review: the review's sources (#19125).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A source that is off is left out, and the review says so on its last page. What Persona reads is condensed each day into a few points by your model, and the review keeps only those points. Health data is never read."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "オフにしたソースは読まれず、レビューの最後のページにそう書かれます。読んだ内容は毎日あなたのモデルが要点にまとめ、レビューにはその要点だけが残ります。健康データは読みません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "关掉的来源不会被读，回顾最后一页会写明。读到的内容每天由你的模型整理成几条要点，回顾只保留这些要点。健康数据从不读。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "A start with it that works clears this; otherwise it clears by itself after 6 hours.": {
       "extractionState": "manual",
@@ -32039,30 +31883,6 @@
         }
       }
     },
-    "And %lld more": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "And %lld more"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ほか %lld 件"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还有 %lld 项"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Android": {
       "comment": "Extension client platform name: Android",
       "extractionState": "manual",
@@ -33272,30 +33092,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "任何获得此链接的人都可以查看你选择的消息，但无法访问你的账号。"
-          }
-        }
-      }
-    },
-    "Anything else?": {
-      "comment": "Weekly review meeting call (#19127, docs/assistant/weekly-review.md \"On the iPhone\").",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Anything else?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ほかにありますか？"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还有别的吗？"
           }
         }
       }
@@ -37198,30 +36994,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Agent プリセットは最大 %lld 件までです。"
-          }
-        }
-      }
-    },
-    "At the Meeting Time": {
-      "comment": "Settings › Weekly Review: the review meeting's call (#19127).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "At the Meeting Time"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ミーティングの時間になったら"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "到了会议时间"
           }
         }
       }
@@ -45609,30 +45381,6 @@
       },
       "extractionState": "manual"
     },
-    "Call Me Now": {
-      "comment": "Weekly review presenter: the review meeting's call (#19127).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Call Me Now"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今すぐ電話して"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "现在打给我"
-          }
-        }
-      }
-    },
     "Call Persona": {
       "localizations": {
         "en": {
@@ -49661,30 +49409,6 @@
         }
       }
     },
-    "Change Time": {
-      "comment": "Weekly review presenter: the review meeting (#19126).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Change Time"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "時間を変える"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "改时间"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Change Token": {
       "localizations": {
         "en": {
@@ -51017,30 +50741,6 @@
           }
         }
       }
-    },
-    "Chats and Mail": {
-      "comment": "Settings › Advanced › Weekly Review: the review's sources (#19125).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Chats and Mail"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "チャットとメール"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "聊天和邮件"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Chats and people from %@ are deleted from Knowledge, and “Save to Knowledge” is turned off. The Inbox and the assistant's searches of %@ aren't affected.": {
       "localizations": {
@@ -76788,30 +76488,6 @@
         }
       }
     },
-    "Day [Weekly Review]": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Day"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "曜日"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "星期"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Day of Month [Cron Editor]": {
       "extractionState": "manual",
       "localizations": {
@@ -92385,30 +92061,6 @@
         }
       }
     },
-    "Every Week": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Every Week"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "毎週"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每周"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Every [Cron Hours]": {
       "extractionState": "manual",
       "localizations": {
@@ -95949,30 +95601,6 @@
           }
         }
       }
-    },
-    "Failed [Weekly Review]": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Failed"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未作成"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未生成"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Failed its last check on this computer": {
       "extractionState": "manual",
@@ -102996,30 +102624,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "梳理一下"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Go through it with Persona? Pick a time:": {
-      "comment": "Weekly review presenter: the review meeting (#19126).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Go through it with Persona? Pick a time:"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona と一緒に振り返りますか？時間を選んでください："
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要不要和 Persona 一起过一遍？挑个时间："
           }
         }
       },
@@ -117109,54 +116713,6 @@
       },
       "extractionState": "manual"
     },
-    "Just the Document": {
-      "comment": "Weekly review presenter: the review meeting (#19126).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Just the Document"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "資料だけ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只要文档"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Just the document this week. Changed your mind? Pick a time:": {
-      "comment": "Weekly review presenter: the review meeting (#19126).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Just the document this week. Changed your mind? Pick a time:"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今週は資料だけにしました。気が変わったら時間を選んでください："
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这周只看文档。改主意了？挑个时间："
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Keep": {
       "localizations": {
         "en": {
@@ -117588,30 +117144,6 @@
           }
         }
       }
-    },
-    "Keep the Time": {
-      "comment": "Weekly review presenter: the review meeting (#19126).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Keep the Time"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このままにする"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不改了"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Keep the instructions you send again and again, like a review checklist, and type / in any chat to use one.": {
       "extractionState": "manual",
@@ -121987,30 +121519,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Let me check.": {
-      "comment": "Weekly review meeting call (#19127, docs/assistant/weekly-review.md \"On the iPhone\").",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Let me check."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "確認します。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我查一下。"
-          }
-        }
-      }
     },
     "Let the Assistant Control This Computer": {
       "localizations": {
@@ -129635,30 +129143,6 @@
         }
       }
     },
-    "Meeting %@, on your to-do calendar.": {
-      "comment": "Weekly review presenter: the review meeting (#19126).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meeting %@, on your to-do calendar."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ミーティングは %@。ToDo カレンダーに入れました。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "会议定在 %@，已放进你的待办日历。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Meeting ID copied": {
       "localizations": {
         "en": {
@@ -129859,30 +129343,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "会议"
-          }
-        }
-      }
-    },
-    "Meeting held %@.": {
-      "comment": "Weekly review presenter: the booked meeting's time, its call over (#19127).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Meeting held %@."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ミーティングは %@ に行いました。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "会议已在 %@ 开过。"
           }
         }
       }
@@ -143846,30 +143306,6 @@
       },
       "extractionState": "manual"
     },
-    "Next Page": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next Page"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "次のページ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下一页"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Next Step": {
       "localizations": {
         "en": {
@@ -147741,30 +147177,6 @@
         }
       }
     },
-    "No free time in the next few days.": {
-      "comment": "Weekly review presenter: the review meeting (#19126).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No free time in the next few days."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "この数日は空いている時間がありません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "接下来几天没有空闲时间。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "No glasses or Bluetooth headset microphone found; using the phone's microphone": {
       "localizations": {
         "en": {
@@ -148400,30 +147812,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有找到待办"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "No meeting this week. Changed your mind? Pick a time:": {
-      "comment": "Weekly review presenter: the review meeting (#19126).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No meeting this week. Changed your mind? Pick a time:"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今週はミーティングなし。気が変わったら時間を選んでください："
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这周不开会。改主意了？挑个时间："
           }
         }
       },
@@ -149864,30 +149252,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有找到"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "No reviews yet.": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No reviews yet."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "まだレビューはありません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没有回顾。"
           }
         }
       },
@@ -157313,30 +156677,6 @@
         }
       }
     },
-    "Notification Only": {
-      "comment": "Settings › Weekly Review: the review meeting's call (#19127).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notification Only"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "通知のみ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只发通知"
-          }
-        }
-      }
-    },
     "Notification Settings": {
       "localizations": {
         "en": {
@@ -158809,30 +158149,6 @@
         }
       }
     },
-    "Off by default. You can always review your week now, below.": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Off by default. You can always review your week now, below."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "初期設定はオフです。下の「今週を振り返る」でいつでも作成できます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "默认关闭。随时可以在下面「回顾这一周」。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Off for now [iPhone Setup]": {
       "localizations": {
         "en": {
@@ -159688,30 +159004,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "好，我没做。你想换成怎么做？"
-          }
-        }
-      }
-    },
-    "Okay, we'll stop here. The review stays in Settings › Weekly Review. Goodbye.": {
-      "comment": "Weekly review meeting call (#19127, docs/assistant/weekly-review.md \"On the iPhone\").",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Okay, we'll stop here. The review stays in Settings › Weekly Review. Goodbye."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "わかりました、ここまでにします。レビューは「設定 › 週次レビュー」にあります。失礼します。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "好的，就到这里。回顾一直在「设置 › 每周回顾」里。再见。"
           }
         }
       }
@@ -172962,30 +172254,6 @@
       },
       "extractionState": "manual"
     },
-    "Persona Calls You": {
-      "comment": "Settings › Weekly Review: the review meeting's call (#19127).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona Calls You"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona から電話"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona 打电话给你"
-          }
-        }
-      }
-    },
     "Persona Chats": {
       "localizations": {
         "en": {
@@ -174464,30 +173732,6 @@
         }
       }
     },
-    "Persona is calling you now.": {
-      "comment": "Weekly review presenter: the review meeting's call (#19127).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona is calling you now."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona が今、電話をかけています。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona 正在给你打电话。"
-          }
-        }
-      }
-    },
     "Persona is finishing the meeting. You can ask about it in a moment.": {
       "extractionState": "manual",
       "localizations": {
@@ -174603,30 +173847,6 @@
           }
         }
       }
-    },
-    "Persona is looking back over your last seven days. This page updates by itself.": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona is looking back over your last seven days. This page updates by itself."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona が直近 7 日間を振り返っています。このページは自動で更新されます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona 正在回看你最近七天。这一页会自己更新。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Persona is looking…": {
       "extractionState": "manual",
@@ -175120,30 +174340,6 @@
           }
         }
       }
-    },
-    "Persona looks back over your last seven days: what got done, what hasn’t moved, where the work went and when you were busy.": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona looks back over your last seven days: what got done, what hasn’t moved, where the work went and when you were busy."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona が直近 7 日間を振り返ります：できたこと、止まっていること、力を注いだところ、忙しかった時間帯。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona 回看你最近七天：做成了什么、卡在哪、精力花在哪、什么时候在忙。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Persona may do this without asking": {
       "extractionState": "manual",
@@ -179774,30 +178970,6 @@
       },
       "extractionState": "manual"
     },
-    "Prepare a Review Every Week": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Prepare a Review Every Week"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "毎週レビューを作成する"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每周自动生成回顾"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Prepare a message for you to send yourself": {
       "extractionState": "manual",
       "localizations": {
@@ -179820,30 +178992,6 @@
           }
         }
       }
-    },
-    "Preparing": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preparing"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "準備中"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "整理中"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Preparing attachments…": {
       "localizations": {
@@ -179886,30 +179034,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在准备备份程序…"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Preparing your review…": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preparing your review…"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "レビューを準備しています…"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在整理你的回顾…"
           }
         }
       },
@@ -180680,30 +179804,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "上一个 Agent"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Previous Page": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Previous Page"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "前のページ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上一页"
           }
         }
       },
@@ -181550,30 +180650,6 @@
         }
       }
     },
-    "Project timelines and meeting minutes in your knowledge base": {
-      "comment": "Settings › Advanced › Weekly Review: the review's sources (#19125).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Project timelines and meeting minutes in your knowledge base"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ナレッジベースのプロジェクトの動きと議事録"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "知识库里的项目动态和会议纪要"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Projects [Knowledge Map]": {
       "extractionState": "manual",
       "localizations": {
@@ -181619,30 +180695,6 @@
           }
         }
       }
-    },
-    "Projects and Meetings": {
-      "comment": "Settings › Advanced › Weekly Review: the review's sources (#19125).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Projects and Meetings"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "プロジェクトと会議"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "项目和会议"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Projects appear as Persona sorts them out of your chats and Agents' work.": {
       "extractionState": "manual",
@@ -197042,54 +196094,6 @@
         }
       }
     },
-    "Review Meeting": {
-      "comment": "Settings › Weekly Review: the review meeting's call (#19127).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Review Meeting"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "レビューミーティング"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "回顾会议"
-          }
-        }
-      }
-    },
-    "Review My Week": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Review My Week"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今週を振り返る"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "回顾这一周"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Review Permissions": {
       "localizations": {
         "en": {
@@ -197588,30 +196592,6 @@
           }
         }
       }
-    },
-    "Reviews": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reviews"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "レビュー"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "回顾"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Revise [Todo Decisions]": {
       "extractionState": "manual",
@@ -216829,30 +215809,6 @@
       },
       "extractionState": "manual"
     },
-    "Skip This Week": {
-      "comment": "Weekly review presenter: the review meeting (#19126).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Skip This Week"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今週はスキップ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这周跳过"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Skip [Question Card]": {
       "localizations": {
         "en": {
@@ -231642,30 +230598,6 @@
       },
       "extractionState": "manual"
     },
-    "Thanks, that's the review. Talk next week. Goodbye.": {
-      "comment": "Weekly review meeting call (#19127, docs/assistant/weekly-review.md \"On the iPhone\").",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Thanks, that's the review. Talk next week. Goodbye."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ありがとうございました。レビューは以上です。また来週。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "谢谢，回顾就到这里，下周见。"
-          }
-        }
-      }
-    },
     "That @ alias isn't supported. Use 5 fields or @daily, @weekly, @monthly, @hourly.": {
       "extractionState": "manual",
       "localizations": {
@@ -232027,78 +230959,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "这是 Persona 的对话，不是 Agent。"
-          }
-        }
-      }
-    },
-    "That's our time, so I'll stop here. Goodbye.": {
-      "comment": "Weekly review meeting call (#19127, docs/assistant/weekly-review.md \"On the iPhone\").",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "That's our time, so I'll stop here. Goodbye."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "時間になりましたので、ここまでにします。失礼します。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "时间到了，就先到这里。再见。"
-          }
-        }
-      }
-    },
-    "That's taking a while. The answer will be in the meeting's conversation; let's go on.": {
-      "comment": "Weekly review meeting call (#19127, docs/assistant/weekly-review.md \"On the iPhone\").",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "That's taking a while. The answer will be in the meeting's conversation; let's go on."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "少し時間がかかりそうです。答えはミーティングの会話に届きます。先に進みましょう。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这个要查一会儿，答案会发到会议的对话里，我们先继续。"
-          }
-        }
-      }
-    },
-    "That's the week. Anything you'd like to ask before we finish?": {
-      "comment": "Weekly review meeting call (#19127, docs/assistant/weekly-review.md \"On the iPhone\").",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "That's the week. Anything you'd like to ask before we finish?"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今週はここまでです。終わる前に聞きたいことはありますか？"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这周就是这些。结束前还有什么想问的吗？"
           }
         }
       }
@@ -240649,30 +239509,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "旧版草稿尚未恢复，请检查账号和本机存储空间后重试"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "The one line each Agent turn ends with": {
-      "comment": "Settings › Advanced › Weekly Review: the review's sources (#19125).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The one line each Agent turn ends with"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent の各ターンの最後の一行"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每个 Agent 每轮结束时的那一句总结"
           }
         }
       },
@@ -252182,30 +251018,6 @@
         }
       }
     },
-    "This is Persona, for your weekly review meeting: %@. I'll go a page at a time and pause after each. Say “next”, “back”, “again” or “stop”, or just ask me something.": {
-      "comment": "Weekly review meeting call: the first thing Persona says; the review's title. The quoted words are the ones the call understands (next, back, again, stop).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This is Persona, for your weekly review meeting: %@. I'll go a page at a time and pause after each. Say “next”, “back”, “again” or “stop”, or just ask me something."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona です。週次レビューミーティングを始めます：%@。1ページずつ話して、ページごとに少し間を置きます。「次」「戻って」「もう一度」「ここまで」と言うか、そのまま質問してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "我是 Persona，来开周回顾会议：%@。我一页一页讲，每页讲完停一下。你可以说「下一页」「上一页」「再讲一遍」或「先到这」，也可以直接问我。"
-          }
-        }
-      }
-    },
     "This is a chat channel": {
       "localizations": {
         "en": {
@@ -254050,30 +252862,6 @@
           }
         }
       }
-    },
-    "This review couldn’t be prepared.": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This review couldn’t be prepared."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このレビューを作成できませんでした。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这份回顾没能生成。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "This review is incomplete [Conversation Topics]": {
       "extractionState": "manual",
@@ -256482,30 +255270,6 @@
         }
       }
     },
-    "Times only, never what you wrote": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Times only, never what you wrote"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "時刻のみ。内容は読みません"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只看时间，从不读内容"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Title": {
       "localizations": {
         "en": {
@@ -256710,30 +255474,6 @@
           }
         }
       }
-    },
-    "Titles, projects, and when each was made, changed and finished": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Titles, projects, and when each was made, changed and finished"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "タイトル、プロジェクト、作成・変更・完了の日時"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "标题、所属项目，以及新建、改动和完成的时间"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "To %@ [Forward Route]": {
       "localizations": {
@@ -276937,54 +275677,6 @@
       },
       "extractionState": "manual"
     },
-    "Weekly Review": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Weekly Review"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "週次レビュー"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每周回顾"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Weekly Review Meeting": {
-      "comment": "Weekly review meeting call (#19127, docs/assistant/weekly-review.md \"On the iPhone\").",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Weekly Review Meeting"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "週次レビューミーティング"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "周回顾会议"
-          }
-        }
-      }
-    },
     "Weekly [Cron Frequency]": {
       "extractionState": "manual",
       "localizations": {
@@ -277375,30 +276067,6 @@
         }
       }
     },
-    "What You Wrote to Persona": {
-      "comment": "Settings › Advanced › Weekly Review: the review's sources (#19125).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What You Wrote to Persona"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona に書いたこと"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你对 Persona 说的话"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "What are the agents on my computers doing right now? Which are waiting on me, and which finished but I haven't looked at yet?": {
       "localizations": {
         "en": {
@@ -277787,54 +276455,6 @@
           }
         }
       }
-    },
-    "What the Agents Concluded": {
-      "comment": "Settings › Advanced › Weekly Review: the review's sources (#19125).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What the Agents Concluded"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent の結論"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Agent 的结论"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "What the Review Reads": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What the Review Reads"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "レビューが読むもの"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "回顾读哪些内容"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "What the assistant found": {
       "localizations": {
@@ -278339,30 +276959,6 @@
         }
       }
     },
-    "What your knowledge base keeps of them": {
-      "comment": "Settings › Advanced › Weekly Review: the review's sources (#19125).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "What your knowledge base keeps of them"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ナレッジベースに保存されたもの"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "知识库里存下的聊天和邮件"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "What's Wrong": {
       "extractionState": "manual",
       "localizations": {
@@ -278496,30 +277092,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Persona 和飞书里驱动的 Agent 要你回答、批准时，在飞书里发卡片，点一下就行"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "When You Wrote to Persona": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When You Wrote to Persona"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona にメッセージを送った時刻"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你给 Persona 发消息的时间"
           }
         }
       },
@@ -279414,30 +277986,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "このプリセットを使う場面の説明"
-          }
-        }
-      }
-    },
-    "When you book a time to go through a review, Persona calls your iPhone then. If you miss it, Persona doesn’t call again.": {
-      "comment": "Settings › Weekly Review: the review meeting's call (#19127).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "When you book a time to go through a review, Persona calls your iPhone then. If you miss it, Persona doesn’t call again."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "レビューの時間を予約すると、その時間に Persona が iPhone に電話します。出られなくても、かけ直しはしません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "约好时间一起过回顾时，Persona 会在那个时间给你的 iPhone 打电话。没接到也不会再打。"
           }
         }
       }
@@ -284118,30 +282666,6 @@
         }
       }
     },
-    "You missed Persona's call at %@. Have Persona call now, or pick another time.": {
-      "comment": "Weekly review presenter: the booked meeting's time, whose call went unanswered (#19127).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You missed Persona's call at %@. Have Persona call now, or pick another time."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ の Persona からの電話に出られませんでした。今すぐかけてもらうか、別の時間を選べます。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ Persona 打来的电话没接到。可以让 Persona 现在打，或者换个时间。"
-          }
-        }
-      }
-    },
     "You need a cable and a Mac that’s on. About 5 minutes.": {
       "localizations": {
         "en": {
@@ -284342,30 +282866,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "你正在手机上与 %1$@ 通话"
-          }
-        }
-      }
-    },
-    "You're on the call with Persona.": {
-      "comment": "Weekly review presenter: the review meeting's call (#19127).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "You're on the call with Persona."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona と通話中です。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在和 Persona 通话。"
           }
         }
       }
@@ -284937,30 +283437,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "你的局域网"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Your messages in Persona's conversations, except health ones": {
-      "comment": "Settings › Advanced › Weekly Review: the review's sources (#19125).",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your messages in Persona's conversations, except health ones"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Persona の会話で送ったメッセージ（健康に関するものを除く）"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "你在 Persona 对话里发的消息，健康相关的除外"
           }
         }
       },
@@ -294983,30 +293459,6 @@
           }
         }
       }
-    },
-    "settings.search.weekly_review": {
-      "comment": "Weekly review (docs/assistant/weekly-review.md)",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "weekly review, retrospective, look back, week summary"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "週次レビュー 振り返り 1週間のまとめ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每周回顾 周回顾 复盘 回顾一周"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "settled": {
       "extractionState": "manual",
@@ -308929,28 +307381,6 @@
         }
       }
     },
-    "Automatically recaps your weekly highlights, completed work, and takeaways page by page. [Integrations Module]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Automatically recaps your weekly highlights, completed work, and takeaways page by page."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1週間のハイライトや完了した作業、振り返りをページごとにまとめて表示します。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自动回顾一周内的关键进展、待办与收获，逐页呈现周度总结。"
-          }
-        }
-      }
-    },
     "Background tasks [Integrations Contrib]": {
       "localizations": {
         "en": {
@@ -311213,28 +309643,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "网页发布"
-          }
-        }
-      }
-    },
-    "Weekly Review [Integrations Module]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Weekly Review"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "週次レビュー"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "每周复盘"
           }
         }
       }

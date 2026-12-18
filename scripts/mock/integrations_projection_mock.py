@@ -191,25 +191,6 @@ def build_capability_items():
             ],
         },
         {
-            "ref": {"manager": "assistant", "kind": "builtin_module", "id": "weekly-review"},
-            "name": "Weekly review",
-            "origin": "builtin_module",
-            "categories": ["apps"],
-            "tier": "featured",
-            "availability": {"state": "available"},
-            "module_lifecycle": {
-                "module_id": "weekly-review", "enabled": True, "loaded": True, "compiled": True,
-                "restart_required": False, "hot_reload": True,
-            },
-            "contributions": [
-                {"point": "hub_routes", "count": 3, "names": [
-                    "GET /api/v1/weekly-reviews", "POST /api/v1/weekly-reviews", "PUT /api/v1/weekly-review/settings",
-                ]},
-                {"point": "background_jobs", "count": 2, "names": ["weekly_review_prepare", "weekly_review_call"]},
-                {"point": "settings", "count": 1, "names": ["weekly-review"]},
-            ],
-        },
-        {
             "ref": {"manager": "assistant", "kind": "builtin_module", "id": "task-workspace"},
             "name": "Task workspace",
             "origin": "builtin_module",

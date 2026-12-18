@@ -40,7 +40,6 @@ module glasses
 module code-viewer
 module alarms
 module briefing
-module weekly-review
 module cache-monitor
 module personal-todos
 module task-workspace
@@ -68,7 +67,6 @@ go server/extensions/recording/... recording
 go server/extensions/second-opinion second-opinion
 go server/extensions/volc/... volc
 go server/extensions/web-publishing web-publishing
-go server/extensions/weekly-review weekly-review
 go server/internal/assistant/directionidle core
 go server/internal/assistant/mcpdiscovery/mcpdiscoverytest core
 go server/internal/assistant/task/rounds core
@@ -107,7 +105,6 @@ go server/cmd/second-opinion second-opinion
 go server/cmd/voicelint core
 go server/cmd/volc volc
 go server/cmd/web-publishing web-publishing
-go server/cmd/weekly-review weekly-review
 go server/internal/acceptloop core
 go server/internal/actionbatch core
 go server/internal/agentexec core
@@ -507,7 +504,6 @@ go server/internal/assistant/repositorystore core
 go server/internal/assistant/reqbody core
 go server/internal/assistant/requestrole core
 go server/internal/assistant/reviewgate core
-go server/internal/assistant/reviews core
 go server/internal/assistant/reworkescalation core
 go server/internal/assistant/rolepipeline core
 go server/internal/assistant/routinecheck core
@@ -1069,7 +1065,6 @@ apple apple/LiveActivity core
 apple apple/Modules core
 apple apple/Modules/ScreenShare screen-share
 apple apple/Modules/Voice voice
-apple apple/Modules/WeeklyReview weekly-review
 apple apple/PersonaCallIntents voice
 apple apple/PersonaLink screen-share
 # The independent pairing/menu-bar UI belongs to the core, not the optional screen-sharing feature.

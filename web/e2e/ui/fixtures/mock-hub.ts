@@ -231,12 +231,6 @@ export const test = base.extend<{ openApp: OpenAppFn }>({
           // a model purpose's row (Settings › Translation and others): a purpose with no model configured
           const id = decodeURIComponent(apiPath.slice("/model-config/purposes/".length));
           data = { purpose: { id, name: id, group: "assistant", kind: "api" }, providers: [] };
-        } else if (apiPath === "/weekly-review/settings") {
-          // Settings draws the weekly review's row; these are the module's defaults (weekly-review/settings.go)
-          data = {
-            enabled: false, weekday: 5, time: "17:00", call: "ring",
-            sources: { todos: true, assistant: true, conversations: true, agents: true, chats: true, knowledge: true },
-          };
         } else if (apiPath === "/mail/accounts") {
           data = { accounts: [{ id: "acc1", email: "me@example.com" }] };
         } else if (apiPath.startsWith("/inbox/done/days")) {

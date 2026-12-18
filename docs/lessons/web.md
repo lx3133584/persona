@@ -2306,8 +2306,7 @@ machine this failed 2 of 12 runs on `main`. Wait until an `Inter` face in `docum
 Settings search can name a built-in module before its detail has loaded. Resolve that module ID against the target
 assistant's capability catalog before making the detail request. A registered provider may have a different ID from
 the module. An older assistant's integration projection omits standalone modules, so tests should exercise both the
-catalog entry and the older module switch receipt for the same assistant. Review notifications still open the saved
-review on `/reviews/<id>` when the weekly review module is off.
+catalog entry and the older module switch receipt for the same assistant.
 
 ## A smaller lazy chunk does not make a cold deep link faster (2026-12-12, #29794)
 

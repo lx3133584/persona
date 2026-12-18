@@ -242,15 +242,14 @@ describe("Settings v2 System & Integrations pages", () => {
 
   it("opens migrated settings in integrations and returns to the catalog on an older Manager", async () => {
     setRoster({ default: "m-default", managers: [makeManager("m-default", "Home")] });
-    for (const id of ["weekly-review", "task-workspace"]) {
-      registerModule({
-        id,
-        title: () => id,
-        description: () => "",
-        settingsTabs: [{ key: id, label: () => id, hint: () => "", icon: "history", group: "assistant" }],
-        load: async () => ({ settings: { [id]: ({ manager }) => <div data-testid={id}>{manager}</div> } }),
-      });
-    }
+    const id = "task-workspace";
+    registerModule({
+      id,
+      title: () => id,
+      description: () => "",
+      settingsTabs: [{ key: id, label: () => id, hint: () => "", icon: "workflow", group: "assistant" }],
+      load: async () => ({ settings: { [id]: ({ manager }) => <div data-testid={id}>{manager}</div> } }),
+    });
 
     let profile = {
       manager: "m-default",
@@ -271,7 +270,7 @@ describe("Settings v2 System & Integrations pages", () => {
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url.endsWith("/api/v1/assistant/modules")) {
-        return json({ loaded: ["voice", "recording", "weekly-review", "task-workspace"] });
+        return json({ loaded: ["voice", "recording", "task-workspace"] });
       }
       if (url.endsWith("/api/v1/assistant")) {
         if (init?.method === "PUT") {
@@ -329,11 +328,9 @@ describe("Settings v2 System & Integrations pages", () => {
     expect(putBodies).toEqual([{ owner: "m-default", patch: { meeting_attendance_default: "participant" } }]);
     await closeDetail();
 
-    for (const id of ["weekly-review", "task-workspace"]) {
-      await clickIntegration(id);
-      expect(host.querySelector(`[data-testid="${id}"]`)?.textContent).toBe("m-default");
-      await closeDetail();
-    }
+    await clickIntegration(id);
+    expect(host.querySelector(`[data-testid="${id}"]`)?.textContent).toBe("m-default");
+    await closeDetail();
   });
 
   it("renders Devices with paired tokens, This Browser, and local preferences guidance", async () => {

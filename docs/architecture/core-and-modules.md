@@ -973,18 +973,6 @@ workbench, topics and pushes, about 10k lines) is moving into the `lark` module 
   Switched off in the `modules` row it is the same: `larkhost`, `botport` and `cliport` all follow the switch ("The
   switch").
 
-### Weekly review
-
-The [weekly review](../assistant/weekly-review.md) runs as a standard extension
-(`server/extensions/weekly-review`, #30447). It owns preparation, scheduling, the meeting clock and settings. It
-uses the public contracts for activity, storage and appointments. The kernel registers no jobs for it.
-
-The manager imports previous records before activation. Its N-1 bridge (#30273) presents the installation's live
-state as `module.weekly-review`. Disabling stops the program but keeps the archive readable; re-enabling resumes
-the same installation. A build without the built-in can run a verified official package. The manager still
-serves the two archive reads after uninstall when the owner keeps the data. Only an explicit restore makes
-that history available to the next installation.
-
 ### How to add a module
 
 These steps move a feature of this repository into an in-tree module, and step 3 changes Core paths (the

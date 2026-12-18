@@ -10,7 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
-	"github.com/nwverse/persona/server/internal/assistant/reviews"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
@@ -113,21 +112,6 @@ func reservedCoreToolNames() map[string]bool {
 		out[name] = true
 	}
 	return out
-}
-
-func (s *Service) weeklyReviews() reviews.WeeklyCompat {
-	host, _ := s.ext.(reviews.InstallationHost)
-	return reviews.NewWeeklyCompat(host)
-}
-
-type weeklySettings struct{ reviews.WeeklyCompat }
-
-func (weekly weeklySettings) PrepareChange(ctx context.Context, raw json.RawMessage) (*settings.ModuleValueChange, string, error) {
-	proposal, err := weekly.PrepareSetting(ctx, raw)
-	if err != nil {
-		return nil, "", err
-	}
-	return settings.WeeklyChange(proposal.Before, proposal.After, proposal.CardText, proposal.Apply)
 }
 
 func (s *Service) moduleFeatures() []string {

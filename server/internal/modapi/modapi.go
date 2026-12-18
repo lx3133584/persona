@@ -256,7 +256,6 @@ type ExtensionModule struct {
 // Keep the host's required contributions available on builds without the programs.
 func ExtensionAliases() []ExtensionModule {
 	return []ExtensionModule{
-		{ID: "weekly-review", Contributions: []string{"ui/reviews"}, RequiresHTTP: true},
 		{ID: "cache-monitor", Contributions: []string{"ui/cache", "ui/summary"}},
 		{ID: "second-opinion", Contributions: []string{"mcp_tools/secondopinion_review"}, RequiresHTTP: true},
 		{ID: "web-publishing", Contributions: []string{"mcp_tools/webpublishing_publish", "mcp_tools/webpublishing_shares_list", "mcp_tools/webpublishing_comments_get"}, RequiresHTTP: true},

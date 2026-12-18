@@ -61,10 +61,9 @@ const BUILTIN_MODULE_META: Record<string, { key: string; icon: IconName }> = {
   voice: { key: "voice", icon: "voice" },
   volc: { key: "volc", icon: "volume" },
   "web-publishing": { key: "web_publishing", icon: "web" },
-  "weekly-review": { key: "weekly_review", icon: "calendar" },
 };
 
-/** Human-readable localized title and description for any of the 21 built-in modules. */
+/** Localized title and description for a built-in module. */
 export function builtinModuleCopy(moduleId: string | undefined): { title: string; description: string } | null {
   if (!moduleId || !Object.prototype.hasOwnProperty.call(BUILTIN_MODULE_META, moduleId)) return null;
   const key = BUILTIN_MODULE_META[moduleId]!.key;

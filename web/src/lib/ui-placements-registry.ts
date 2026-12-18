@@ -608,10 +608,8 @@ export const WEB_UI_PLACEMENT_REGISTRY = {
     },
     surface("core/projects.space-entries"),
   ],
-  "reviews.center-and-weekly-review": [
+  "reviews.center": [
     surface("core/reviews.center"),
-    surface("core/reviews.weekly-review"),
-    protectedSurface("core/reviews.live-call"),
   ],
   "schedules.automation-toolbar": [
     {

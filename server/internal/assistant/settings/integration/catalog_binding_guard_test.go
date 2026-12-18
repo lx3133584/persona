@@ -64,7 +64,6 @@ func (h *catalogGuardHub) resetCalls() {
 // not be added here — bind it instead.
 var catalogListExemptWhenModulesOff = map[string]string{
 	settings.BriefingWaitsKey:         "briefing module off: bindModuleSetting hides it and get reports the module unavailable until enabled",
-	settings.WeeklyReviewKey:          "weekly review module off: ModuleValues.Hidden hides it until the weekly review module is enabled",
 	modapi.OwnerWordsProgressAwayKey:  "owner-words module off: its progress/away setting is module-gated and hidden until the module loads",
 	modapi.OwnerWordsTriageEnabledKey: "owner-words module off: triage enable is module-gated and hidden until the module loads",
 	modapi.OwnerWordsTriageEveryKey:   "owner-words module off: triage interval is module-gated and hidden until the module loads",

@@ -267,8 +267,6 @@
   "module_volc_desc": "Provides speech recognition and synthesis powered by Volcengine for voice and transcription.",
   "module_web_publishing_title": "Web Publishing",
   "module_web_publishing_desc": "Publish notes and reports as shareable web pages with one step.",
-  "module_weekly_review_title": "Weekly Review",
-  "module_weekly_review_desc": "Automatically recaps your weekly highlights, completed work, and takeaways page by page.",
   "module_hot_enabled": "Enabled. Active immediately without restarting.",
   "module_hot_disabled": "Turned off. Active immediately without restarting.",
   "module_enable_restart_hint": "Saved as enabled. Restart {name} to turn this capability on.",

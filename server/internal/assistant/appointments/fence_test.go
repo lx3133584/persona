@@ -49,7 +49,7 @@ func scopedCaller(test *testing.T, database *db.DB, owner assistantwire.Appointm
 	if err != nil {
 		test.Fatal(err)
 	}
-	revision := db.AppointmentRevision{Owner: owner, UpdatedAt: record.UpdatedAt, Version: record.Version, Source: record.Source, TrustedBuiltin: owner.Extension == "weekly-review"}
+	revision := db.AppointmentRevision{Owner: owner, UpdatedAt: record.UpdatedAt, Version: record.Version, Source: record.Source, TrustedBuiltin: owner.Extension == "sample-built-in"}
 	ctx = db.WithAppointmentScope(ctx, revision, grant, run, true)
 	return assistantwire.WithAppointmentCaller(ctx, owner, func() bool { return true })
 }
@@ -332,7 +332,7 @@ func TestOwnerIntentScopeAndReplay(test *testing.T) {
 		test.Fatal(err)
 	}
 	settings.SeedModuleSwitch(test.Context(), database, db.ModuleSwitch{}, true, false, test.Logf)
-	owner := assistantwire.AppointmentInstallation{Extension: "weekly-review", StorageID: "weekly-review", InstalledAt: now.Add(-time.Hour)}
+	owner := assistantwire.AppointmentInstallation{Extension: "sample-built-in", StorageID: "sample-built-in", InstalledAt: now.Add(-time.Hour)}
 	ctx := scopedCaller(test, database, owner, extension.ScopeAppointmentsManage)
 	revision := db.AppointmentRevisionOf(ctx)
 	host := &callHost{phone: &testPhone{database: database}}
@@ -394,7 +394,7 @@ func TestOwnerIntentScopeAndReplay(test *testing.T) {
 func TestCardReplayCannotRestoreDeletedWeek(test *testing.T) {
 	database := callDatabase(test)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	owner := assistantwire.AppointmentInstallation{Extension: "weekly-review", StorageID: "weekly-review", InstalledAt: now.Add(-time.Hour)}
+	owner := assistantwire.AppointmentInstallation{Extension: "sample-built-in", StorageID: "sample-built-in", InstalledAt: now.Add(-time.Hour)}
 	ctx := scopedCaller(test, database, owner, extension.ScopeAppointmentsManage)
 	host := &callHost{phone: &testPhone{database: database}}
 	book := func(ref wire.AppointmentRef) (wire.AppointmentBookParams, db.TodoAppointment) {
@@ -435,7 +435,7 @@ func TestCardReplayCannotRestoreDeletedWeek(test *testing.T) {
 func TestManualIntentRejectsAlterationAndReceiptReplay(test *testing.T) {
 	database := callDatabase(test)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	owner := assistantwire.AppointmentInstallation{Extension: "weekly-review", StorageID: "weekly-review", InstalledAt: now.Add(-time.Hour)}
+	owner := assistantwire.AppointmentInstallation{Extension: "sample-built-in", StorageID: "sample-built-in", InstalledAt: now.Add(-time.Hour)}
 	ctx := scopedCaller(test, database, owner, extension.ScopeAppointmentsCall)
 	host := &callHost{phone: &testPhone{database: database, onRing: func(context.Context, assistantwire.CallRing) assistantwire.CallRingResult {
 		return assistantwire.CallRingResult{Devices: 1}
@@ -482,7 +482,7 @@ func TestManualIntentRejectsAlterationAndReceiptReplay(test *testing.T) {
 		test.Fatalf("direct call: %+v %v", result, err)
 	}
 	refuse(valid)
-	if host.phone.rings.Load() != 1 || host.starts.Load() != 1 {
+	if host.phone.rings.Load() != 1 {
 		test.Fatal("manual authorization did not ring exactly once")
 	}
 }

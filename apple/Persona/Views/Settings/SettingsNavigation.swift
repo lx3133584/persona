@@ -216,14 +216,14 @@ enum SettingsCatalog {
                        "notifications", "about", "hubs"]
     /// Settings › Advanced: every other row Settings home had, in the order it had them.
     static let advanced = ["knowledgeSelection", "meetings", "agents", "labs",
-                           "messages", "appearance", "language", "live-screen", "weekly-review", "translation", "storage", "alarms", "phoneData",
+                           "messages", "appearance", "language", "live-screen", "translation", "storage", "alarms", "phoneData",
                            "hub", "sharing-links", "published-pages", "managers", "persona", "devices"]
     #else
     static let core = ["models", "assistant", "channels", "connectors", "inbox-sources", "plugins", "computers",
                        "notifications", "about", "hubs"]
     /// Settings › Advanced: every other row Settings home had, in the order it had them.
     static let advanced = ["knowledgeSelection", "meetings", "agents", "labs",
-                           "messages", "appearance", "language", "live-screen", "weekly-review", "translation", "storage", "alarms", "phoneData",
+                           "messages", "appearance", "language", "live-screen", "translation", "storage", "alarms", "phoneData",
                            "hub", "sharing-links", "published-pages", "managers", "persona", "devices"]
     #endif
     static let coreLimit = 10

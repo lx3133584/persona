@@ -595,7 +595,7 @@ describe("Settings v2 shell behavior", () => {
     expect(detectModifiedCategories().has("appearance")).toBe(true);
 
     localStorage.removeItem(TEXT_SIZE_KEY);
-    localStorage.setItem(MODULE_SWITCH_KEY, JSON.stringify(["weekly-review"]));
+    localStorage.setItem(MODULE_SWITCH_KEY, JSON.stringify(["task-workspace"]));
     forgetModuleSwitches();
     expect(detectModifiedCategories().has("integrations")).toBe(true);
     expect(detectModifiedCategories().has("appearance")).toBe(false);

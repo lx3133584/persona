@@ -34,7 +34,6 @@ const BUILTIN_MODULE_IDS = [
   "voice",
   "volc",
   "web-publishing",
-  "weekly-review",
 ] as const;
 
 const RAW_ENGINEERING_NAMES = new Set(["Cache Monitor", "Engines Extra", "Volc"]);

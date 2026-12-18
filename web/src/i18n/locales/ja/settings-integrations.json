@@ -248,8 +248,6 @@
   "module_volc_desc": "音声通話や文字起こし向けに Volcengine の音声認識・音声合成を提供します。",
   "module_web_publishing_title": "Web 公開",
   "module_web_publishing_desc": "まとめたレポートやノートを共有可能な Web ページとして公開できます。",
-  "module_weekly_review_title": "週次レビュー",
-  "module_weekly_review_desc": "1週間のハイライトや完了した作業、振り返りをページごとにまとめて表示します。",
   "module_hot_enabled": "有効にしました。再起動なしですぐに反映されます。",
   "module_hot_disabled": "オフにしました。再起動なしですぐに反映されます。",
   "module_enable_restart_hint": "有効として保存しました。反映するには {name} を再起動してください。",

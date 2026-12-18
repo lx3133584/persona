@@ -6,8 +6,6 @@
   "features_group": "このブラウザで使う機能",
   "module_voice": "音声チャット",
   "module_voice_hint": "入力欄から Persona やエージェントと音声で会話。ライブ字幕付き。",
-  "module_weekly_review": "週次レビュー",
-  "module_weekly_review_hint": "1週間の振り返りをページごとに表示します。",
   "module_execution_pools": "実行プール",
   "module_execution_pools_hint": "コンピューターと共有ゲートウェイを再利用できるプールとグループにまとめます。",
   "module_execution_pools_page": "プール",

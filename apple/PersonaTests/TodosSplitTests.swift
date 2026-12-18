@@ -88,7 +88,7 @@ struct TodosSplitTests {
     func theEnableReceiptOpensOrRestartsOnlyTheSelectedAssistant(loaded: Bool) async throws {
         let receipt = loaded
             ? #"{"enabled":["personal-todos"],"disabled":["cold-module"],"loaded":["personal-todos"],"restart_required":true}"#
-            : #"{"enabled":["personal-todos"],"loaded":["weekly-review"],"restart_required":true}"#
+            : #"{"enabled":["personal-todos"],"loaded":["voice"],"restart_required":true}"#
         let transport = TaskTransport(baseURL: URL(string: "https://example.com")!) { request in
             #expect(request.httpMethod == "PUT")
             #expect(request.url?.path == "/api/v1/assistant/modules")

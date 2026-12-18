@@ -104,14 +104,6 @@
     },
     {
       "client": "web",
-      "root": "web/src/modules/weekly-review/",
-      "rationale": "Weekly review business pages and its dedicated review-call page. The module descriptor declares routes, settings tabs, call kinds and deep-link/launch contributions and is a shell registrar, so it stays governed; the ReviewPage, ReviewSettings and the standalone call page remain exempt.",
-      "exclude": [
-        "web/src/modules/weekly-review/module.ts"
-      ]
-    },
-    {
-      "client": "web",
       "root": "web/src/modules/recording/",
       "rationale": "Recording and meeting-library business pages. The meeting conversation thread (RecordingConversation) is a conversation surface and the module descriptor is a registered slot host; meetings/LiveRecording implements the shell.live panel mounted by the sidebar foot, folded rail and narrow strip, and it renders meetings/MeetingReminder (the quiet/long-recording prompt with End/Keep controls) inside that panel, so the reminder is a shared shell control even though the Meetings page also draws it. The remaining meeting helpers are non-JSX logic (recorder, meeting-parts) or page components reached only through the MeetingsPage body and its useRecording hook, not rendered by the shell panel; they stay covered. The remaining recording pages are independent.",
       "exclude": [
@@ -166,14 +158,6 @@
       "exclude": [
         "apple/Modules/ScreenShare/ScreenShareModule.swift",
         "apple/Modules/ScreenShare/ScreenViewer.swift"
-      ]
-    },
-    {
-      "client": "apple",
-      "root": "apple/Modules/WeeklyReview/",
-      "rationale": "Weekly review module views. WeeklyReviewModule is the PersonaModule registrar for the settings entry, launch hook, deep-link URL handler and review-call provider, so it is carved out; the review, settings, presenter and call views remain independent screen bodies.",
-      "exclude": [
-        "apple/Modules/WeeklyReview/WeeklyReviewModule.swift"
       ]
     }
   ]

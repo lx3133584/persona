@@ -54,7 +54,6 @@
 /server/cmd/second-opinion/
 /server/cmd/volc/
 /server/cmd/web-publishing/
-/server/cmd/weekly-review/
 /server/extensions/briefing/
 /server/extensions/cache-monitor/
 /server/extensions/deepseek-speech/
@@ -72,7 +71,6 @@
 /server/extensions/second-opinion/
 /server/extensions/volc/
 /server/extensions/web-publishing/
-/server/extensions/weekly-review/
 /server/internal/lark/
 /server/internal/protectedapps/
 /server/internal/knowledgeuihost/historyadapt/

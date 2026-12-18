@@ -2221,18 +2221,6 @@ every platform are described from #13430; this section is the Apple side.
   refusals (`VoiceEntry`), the call screens (`apple/Persona/Calls`) and the call intents. `-openVoice silent`'s audio (`SilentVoiceAudio`) is core, since a call to
   Persona takes it too. The ratchet counts `apple/Modules/Voice` (and `apple/PersonaCallIntents`); the voice directories
   still in `apple/Persona` count as the core until they move (`guarded_dirs` in `scripts/test/test_apple_module_refs.py`).
-- **`weekly-review`** (`apple/Modules/WeeklyReview/`, #19125, `feature` = `module.weekly-review`;
-  `docs/assistant/weekly-review.md`): Settings › Weekly Review (listed under General & Features: the weekly switch, the day and
-  time, one switch per source, Review My Week and the kept reviews) and the presenter a review opens in, full screen, a
-  page at a time ("Presenting a weekly review" in `docs/design/DESIGN_SYSTEM.md`). It adds the `weekly-review`
-  settings entry, the review links of its pushes (#19126), the `ReviewMeetingCall` capability, which walks a review
-  meeting's call (#19127; without the module the call talks as an urgent one), and, in DEBUG, a launch hook for its
-  sample (`-showWeeklyReviewSample YES` gives the page a sample review without a hub, `-openWeeklyReviewSample YES` also
-  opens it, `-weeklyReviewPage <n>` picks the page, `-weeklyReviewMeeting booked` books its meeting and
-  `-weeklyReviewMeetingCall missed` says what came of the call; `-showReviewCallSample YES` shows the meeting's call
-  page on that page, with no ring or audio). The
-  presenter reads a review being prepared again every 2 seconds only while it is on screen (`.task`, P9). Compiled into
-  the iPhone and iPad app only (`apple/modules.yml`), not the Vision app.
 - **`recording`, a flag without a packaged module** (#15214): the recording code is still core app code
   (`apple/Persona/Recording`), so nothing is registered and `Modules.builtIn` does not list it. The app still follows
   the hub's `module.recording` flag: `RecordingModule.allowance` asks the registry's hub answer with the descriptor id

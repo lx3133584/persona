@@ -332,11 +332,6 @@ nonisolated enum IntegrationsPresentation {
                 title: String(localized: "Web Publishing [Integrations Module]"),
                 description: String(localized: "Publish notes and reports as shareable web pages with one step. [Integrations Module]")
             )
-        case "weekly-review":
-            return .init(
-                title: String(localized: "Weekly Review [Integrations Module]"),
-                description: String(localized: "Automatically recaps your weekly highlights, completed work, and takeaways page by page. [Integrations Module]")
-            )
         default:
             return nil
         }
@@ -550,7 +545,6 @@ nonisolated enum IntegrationsPresentation {
         case "voice": return Theme.Icon.voiceChannel
         case "volc": return Theme.Icon.answersAloud
         case "web-publishing": return Theme.Icon.web
-        case "weekly-review": return Theme.Icon.calendarView
         default: break
         }
         switch item.ref.kind {

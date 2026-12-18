@@ -98,7 +98,6 @@ var startOptOuts = map[string]string{
 	"StartGroupGuest":           "a group teammate's isolated guest: the lark module's guest book follows it, ends an unanswered turn and starts the next question in a fresh session (modules/lark/guest.go)",
 	"StartGuest":                "an allowlisted private-chat visitor's conversation (isolated guest, bounded read-only research session, or opt-in full Persona session): the larkxdm component book tracks each request, budgets and revocation, and the reply tool handles review and owner confirmation (assistant/larkxdm)",
 	"startBackground":           "the background supervisor's own conversation: it is the supervisor of the tasks no leader supervises (supervise_background.go)",
-	"startReviewConversation":   "the weekly review meeting's call conversation: the owner talks to it on the call they booked, and the call and the review's meeting record follow it (extensions.go)",
 	"deliverExternalWatchWake":  "an external watch rule's own wake conversation: hits are claimed by the watch store (OriginTask / watch ID) and its turns report through notify_user (inbox_external_watch.go)",
 }
 

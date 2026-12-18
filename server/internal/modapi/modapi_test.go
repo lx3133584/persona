@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -96,5 +97,25 @@ func TestFullDeviceRequest(t *testing.T) {
 	req.Header.Set(assistantwire.RoleHeader, "full")
 	if !FullDeviceRequest(req) {
 		t.Error("rejected full credentials")
+	}
+}
+
+func TestBriefingWithoutWeeklyReview(t *testing.T) {
+	var briefing bool
+	for _, alias := range ExtensionAliases() {
+		switch alias.ID {
+		case "weekly-review":
+			t.Error("weekly review is still offered")
+		case "briefing":
+			briefing = slices.Contains(alias.Contributions, "api/briefing")
+		}
+	}
+	if !briefing {
+		t.Fatal("missing briefing installation")
+	}
+	for _, route := range assistantwire.Routes {
+		if strings.Contains(route, "/api/v1/weekly-review") {
+			t.Errorf("retired route %s", route)
+		}
 	}
 }

@@ -4,8 +4,7 @@
 A hub that publishes module flags sends the marker "modules"; a client then turns a module with feature module.<id> off
 when the flag is missing. So each id a client gates needs a built-in server module whose manifest or tagged metadata declares the
 feature, a place in modapi.ClientModules (server/internal/modapi/modapi.go), or a built-in module alias whose flag the
-manager adds while the alias's verified provider runs (settings.BuiltinModuleAliases: weekly-review, whose
-server half is a built-in extension since #30745). Without one the module vanishes from every client of a current hub.
+manager adds while the alias's verified provider runs (settings.BuiltinModuleAliases). Without one the module vanishes from every client of a current hub.
 """
 import json
 import re

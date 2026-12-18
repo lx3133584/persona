@@ -178,7 +178,6 @@ func fleetSetting(key string) bool {
 		"assistant.todos_v2_fold_children",
 		"assistant.todos_v2_quiet_hours",
 		"assistant.todos_v2_digest_window_minutes",
-		"assistant.weekly_review",
 		"assistant.progress_away_hours",
 		"assistant.owner_words_triage_enabled",
 		"assistant.owner_words_triage_every_minutes",

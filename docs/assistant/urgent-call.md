@@ -106,31 +106,6 @@ An iPhone or iPad app running on a Mac does not offer urgent calls. The Mac's Li
 - **Hold** (Hold & Accept, a long press on Mute in the system's call screen, an interruption such as a phone call): nothing is said or heard until it ends; a line the hold cut is said again after it, shown once in the transcript. An interruption never ends the call: the app tries to get the sound back and, failing that, offers Resume.
 - **Voice chat.** Answering during an in-app or CarPlay voice chat ends the voice chat first, so its audio cannot end the call's (`VoiceEnd.urgentCall`, "Ended for Persona's urgent call", with Continue); the chat keeps its loudspeaker while the call only rings. While an urgent call rings or is on, a voice chat (any page's Voice Chat, its Continue, CarPlay) and a call to Persona are refused with "Finish the urgent call first". A call Focus or Do Not Disturb kept from ringing refuses nothing until it is answered from its companion notification; answered there during a call to Persona, that call goes on hold first, as with Hold & Accept.
 
-### Review meeting calls (#19127)
-
-The weekly review's meeting rings through the same path ([weekly-review.md](weekly-review.md) "The call"): at the time
-the owner booked, the weekly-review extension asks the manager to ring (`appointments.ring`), as a call with
-`why: "review"` whose matter is the review (`review:<id>`). Booking the time was the owner's consent, so the hard gates
-above do not apply: it rings with urgent calls off, needs no rule, quote or card, is not counted toward `daily_cap`, and
-neither keeps an urgent matter ten minutes away nor is kept away by one. It does not ring inside the urgent calls' quiet
-hours (when the owner set them), or while another call rang less than 15 minutes ago and still rings or is on; then
-nothing rings and the module pushes instead. It rings once: missed or declined, the manager neither rings again nor
-pushes (the module sends one push with Call me now), and a call that never reports is counted missed after 75 seconds
-as any other.
-
-The ring and the call say what it is: `kind: "review"` in `call.ring` and the VoIP push, so the phone names the call
-before it reads it, and `kind`, `review` (the review's id) and `max_seconds` (600: the owner's ten minutes) on `GET
-/api/v1/assistant/calls/{id}`. The call talks in a conversation of its own, started before the first ring with the
-review as its first message (origin `weekly_review`, `origin_ref` the review's id; message source `weekly_review`, never
-the owner's words) and used again for every call about the same review; its call rows and transcript are kept there.
-When that conversation cannot start (the assistant's computer is offline), the call rings without one. An iPhone app
-from before #19127 shows the call as an urgent one and reads its title and conversation as it would any.
-
-On the iPhone (`UrgentCallCenter`, `UrgentCallSession`) a review call is named for the meeting, adds no "Missed urgent
-call" notice (the module's push says it), and, once answered, is handed to the weekly-review module, which walks the
-review with the session's voice ([weekly-review.md](weekly-review.md) "On the iPhone"); the session ends it at
-`max_seconds`. PushKit stays registered while a review meeting is booked, urgent calls on or off (`UrgentCallPush`).
-
 ### Voice approval
 
 In an answered outbound realtime call (`mode: "call"`), spoken approvals follow a server-enforced three-tier fail-closed policy:

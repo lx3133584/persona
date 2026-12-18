@@ -627,8 +627,7 @@ const (
 	// ReviewCallMaxSeconds is how long the phone lets a review call last (the owner's choice, 2026-12-02): Persona
 	// wraps up and hangs up then.
 	ReviewCallMaxSeconds = 600
-	ReviewBusy           = 15 * time.Minute
-	ReviewReuse          = 14 * 24 * time.Hour
+	AppointmentBusy      = 15 * time.Minute
 	// ReviewMatterPrefix starts a review call's matter; the review's id follows.
 	ReviewMatterPrefix      = "review:"
 	appointmentMatterPrefix = "appointment:"

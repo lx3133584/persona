@@ -440,11 +440,6 @@ class RepositoryTests(unittest.TestCase):
         # os(macOS) ones went (#13479), so the whole enum is the iPhone's (#13489).
         font = self.swift_enum("Font")
         styles = dict(re.findall(r'static let (\w+) = SwiftUI\.Font\.(\w+(?:\.[\w(.)]*)?)$', font, re.M))
-        # iOS-only display styles, named one by one so nothing else slips past: they have no Theme.Level case and no
-        # type.* token. presentation is the weekly review presenter's titles and key numbers, its only user (#19341,
-        # DESIGN_SYSTEM.md 2.2): the module is iPhone and iPad only, and the web presenter sizes its own text.
-        ios_only = {"presentation"}
-        self.assertLessEqual(ios_only, styles.keys(), "an iOS-only style left Theme.Font: drop it from ios_only")
         theme = (gen.ROOT / "apple/Shared/Design/Theme.swift").read_text()
         level = theme[theme.index("    enum Level {"):theme.index("var extraLeading")]
         sizes_block = level[:level.index("var lineHeight")]
@@ -461,7 +456,7 @@ class RepositoryTests(unittest.TestCase):
         weights = {"bold()": 700, "weight(.semibold)": 600, "weight(.medium)": 500}
         expected = {}
         for name, expr in styles.items():
-            if name in ("scale",) or name in ios_only or name.endswith(("Strong", "Heavy", "Medium")):
+            if name in ("scale",) or name.endswith(("Strong", "Heavy", "Medium")):
                 continue
             style, _, rest = expr.partition(".")
             weight = weights.get(rest, 600 if style == "headline" else 400)
@@ -473,7 +468,6 @@ class RepositoryTests(unittest.TestCase):
             if key.startswith("type."):
                 _, name, part = key.split(".")
                 tokens.setdefault(name, {})[part] = value["value"] if isinstance(value, dict) and "value" in value else value
-        self.assertFalse(ios_only & tokens.keys(), "an iOS-only style is in spec/tokens: make it a shared level instead")
         self.assertEqual(len(expected), 9)
         self.assertEqual(expected, tokens)
 

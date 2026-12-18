@@ -13,7 +13,6 @@ const OWNER = "ui/Tabs.tsx";
 /** Hand-written tab lists still to move, by file (relative to src/), and how many each draws. Lower a count, or drop the
  *  line, when a place moves; never raise one or add a line. */
 const STILL_TO_MOVE: Record<string, number> = {
-  "modules/weekly-review/Presenter.tsx": 1, // the slides' dots: a carousel's picker
   "views/chat/TeamPanel.tsx": 1, // scrolls with arrow buttons
   "views/session/files/SheetView.tsx": 1, // a spreadsheet's sheets, docked at the bottom
 };

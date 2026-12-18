@@ -66,7 +66,6 @@ func TestInternalFleetAllowlistAndHardLocks(t *testing.T) {
 		"assistant.todos_v2_fold_children",
 		"assistant.todos_v2_quiet_hours",
 		"assistant.todos_v2_digest_window_minutes",
-		"assistant.weekly_review",
 		"assistant.progress_away_hours",
 		"assistant.owner_words_triage_enabled",
 		"assistant.owner_words_triage_every_minutes",
@@ -94,6 +93,7 @@ func TestInternalFleetAllowlistAndHardLocks(t *testing.T) {
 
 	// Permanent hard-locks: NEVER allowed even with internal_fleet_autonomy enabled.
 	hardLocked := []string{
+		"assistant.weekly_review",
 		"",
 		"assistant.delivery_gate",
 		"assistant.done_needs_delivery",

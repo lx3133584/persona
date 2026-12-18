@@ -1134,7 +1134,7 @@ export interface BuiltinModuleDetailProps {
  * Unified detail view for standalone built-in modules (`builtin_module:*`) and dormant
  * (`module_off`) built-in hosts (`service:*`, `connector:*`, dormant `extension:*`),
  * providing in-place hot/cold toggling, accurate restart guidance, migrated module settings
- * (`recording`, `voice`, `weekly-review`, `task-workspace`, `execution-pools`), read-only
+ * (`recording`, `voice`, `task-workspace`, `execution-pools`), read-only
  * feature contributions, and per-browser display preference.
  */
 export function BuiltinModuleDetail({
@@ -1251,7 +1251,6 @@ export function BuiltinModuleDetail({
 
   const isRecordingConfig = moduleId === "recording" && loaded;
   const isVoiceConfig = moduleId === "voice" && loaded;
-  const isWeeklyReview = moduleId === "weekly-review";
   const isTaskWorkspace = moduleId === "task-workspace" && loaded;
   const isExecutionPools = moduleId === "execution-pools" && loaded;
 
@@ -1276,17 +1275,6 @@ export function BuiltinModuleDetail({
         reloadKey={reloadKey}
         hideWhenUnavailable={false}
       />
-    );
-  } else if (isWeeklyReview) {
-    configSectionTitle = t("settings-integrations.module_settings_section");
-    configSlot = browserHidden ? (
-      <Group anchor="module-browser-hidden">
-        <SettingsHint>{t("settings-integrations.module_hidden_in_browser_hint")}</SettingsHint>
-      </Group>
-    ) : (
-      <div data-embedded-module-settings="weekly-review">
-        <ModuleSettingsPage tab="weekly-review" manager={manager} />
-      </div>
     );
   } else if (isTaskWorkspace) {
     configSectionTitle = t("settings-integrations.module_settings_section");

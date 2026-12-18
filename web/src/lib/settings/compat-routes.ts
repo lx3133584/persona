@@ -44,7 +44,6 @@ const LEGACY_TABS = new Map<string, SettingsV2Route>(Object.entries({
   voice: VOICE,
   meetings: RECORDING,
   recordings: RECORDING,
-  "weekly-review": moduleRoute("weekly-review"),
   "task-workspace": TASK_WORKSPACE,
 } satisfies Record<Exclude<CoreTab, SettingsCategoryId> | AgentTab, SettingsV2Route> & Record<string, SettingsV2Route>));
 

@@ -21,7 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/moduleswitch"
 )
 
-const reviewAlias = "weekly-review"
+const reviewAlias = "second-opinion"
 
 func providerHost(t *testing.T, ids ...string) *Manager {
 	t.Helper()
@@ -57,6 +57,10 @@ func providerManifest(t *testing.T, id string) []byte {
 	raw, err := os.ReadFile(filepath.Join("../../extensions", id, "manifest.json"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	if id == reviewAlias {
+		// Exercise both storage retention and revoking an old grant on reinstall.
+		raw = bytes.Replace(raw, []byte(`"hub": [`), []byte(`"storage": {"keys": ["settings"]}, "hub": ["appointments.read",`), 1)
 	}
 	return raw
 }
@@ -400,7 +404,7 @@ func TestProviderIsolationPostgres(t *testing.T) {
 			case "private market":
 				signedProvider(t, h, newMarketKey(t), reviewAlias, "1.1.0", manifest)
 			case "missing contribution":
-				other := bytes.Replace(manifest, []byte(`"reviews"`), []byte(`"other"`), 1)
+				other := bytes.Replace(manifest, []byte(`"secondopinion_review"`), []byte(`"other"`), 1)
 				signedProvider(t, h, key, reviewAlias, "1.1.0", other)
 			case "missing package":
 				p := signedProvider(t, h, key, reviewAlias, "1.1.0", manifest)

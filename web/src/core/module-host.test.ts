@@ -387,11 +387,11 @@ describe("chat slots, Settings categories and card renderers", () => {
 
   // #19127: a call answered here goes to the module that takes its kind, which loads its code only then
   it("hands an answered call to the module that takes its kind, else leaves it to the shell", async () => {
-    const call = { id: "call_1", kind: "review", machineId: "m1", conversationId: "c1", info: { review: "2026-W49" } };
+    const call = { id: "call_1", kind: "garden", machineId: "m1", conversationId: "c1", info: { garden: "orchard" } };
     expect(await takeAnsweredCall(call)).toBe(false); // no module takes it
     const take = vi.fn(() => true);
-    code.mockImplementationOnce(async () => ({ Page: () => null, calls: { review: take } }) as never);
-    registerModule(garden({ feature: undefined, callKinds: ["review"] }));
+    code.mockImplementationOnce(async () => ({ Page: () => null, calls: { garden: take } }) as never);
+    registerModule(garden({ feature: undefined, callKinds: ["garden"] }));
     expect(code).not.toHaveBeenCalled();
     expect(await takeAnsweredCall({ ...call, kind: "urgent" })).toBe(false);
     expect(await takeAnsweredCall(call)).toBe(true);
@@ -401,13 +401,13 @@ describe("chat slots, Settings categories and card renderers", () => {
     setModuleSwitchedOff("garden", true);
     expect(await takeAnsweredCall(call)).toBe(false);
     setModuleSwitchedOff("garden", false);
-    expect(() => registerModule(garden({ id: "orchard", routes: [], navItems: [], i18nNamespaces: [], callKinds: ["review"] }))).toThrow(/takes the call kind "review", which "garden" has/);
-    expect(() => registerModule(garden({ id: "meadow", routes: [], navItems: [], i18nNamespaces: [], callKinds: ["Review!"] }))).toThrow(/not a call kind/);
+    expect(() => registerModule(garden({ id: "orchard", routes: [], navItems: [], i18nNamespaces: [], callKinds: ["garden"] }))).toThrow(/takes the call kind "garden", which "garden" has/);
+    expect(() => registerModule(garden({ id: "meadow", routes: [], navItems: [], i18nNamespaces: [], callKinds: ["Garden!"] }))).toThrow(/not a call kind/);
     resetModulesForTest();
     code.mockImplementationOnce(async () => ({ Page: () => null }) as never);
-    registerModule(garden({ feature: undefined, callKinds: ["review"] }));
+    registerModule(garden({ feature: undefined, callKinds: ["garden"] }));
     expect(await takeAnsweredCall(call)).toBe(false); // its code takes no call: refused, and the shell keeps the call
-    await expect(loadModule("garden")).rejects.toThrow(/the call kind "review", which its code does not draw/);
+    await expect(loadModule("garden")).rejects.toThrow(/the call kind "garden", which its code does not draw/);
   });
 
   it("refuses code that leaves out a slot, a category or a card kind its descriptor names, naming it", async () => {

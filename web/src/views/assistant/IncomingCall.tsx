@@ -3,10 +3,8 @@
 // the page is not in front. Every device that can ring rings at once and the first answer has the call (the hub's 409
 // for a later one): another device's answer turns the card into "Answered on another device" for a moment, any other
 // end takes it away. Answer reports it, opens the call's conversation (its matter and its card are there) and asks for
-// a voice call there (lib/voice-request.ts), unless a module takes the call's kind (core/module-host.ts
-// takeAnsweredCall: the weekly review's meeting walks the review in its presenter, #19127). A review meeting's call is
-// named for the meeting. In the desktop app the call rings the app too (#21403): its notification's Answer and Decline
-// act as this card's.
+// a voice call there (lib/voice-request.ts), unless a module handles the call. The desktop notification's Answer
+// and Decline buttons act as this card's.
 import { useEffect, useRef, useState } from "react";
 import { takeAnsweredCall } from "../../core/module-page-slots";
 import { t } from "../../i18n";
@@ -42,10 +40,6 @@ const ELSEWHERE_MS = 2_000;
 /** The ring stops by itself after this (the manager counts a call missed at 45 s). */
 const RING_MAX_MS = 50_000;
 
-export function callTitle(c: Pick<IncomingCallView, "kind">): string {
-  return c.kind === "review" ? t("assistant-urgentcall.incoming_review") : t("assistant-urgentcall.incoming_urgent");
-}
-
 export function IncomingCall({ id, onGone, onFallback }: { id: string; onGone: () => void; onFallback?: (call: IncomingCallView) => void }) {
   const [call, setCall] = useState<IncomingCallView | null>(null);
   const [phase, setPhase] = useState<Phase>("ringing");
@@ -55,7 +49,7 @@ export function IncomingCall({ id, onGone, onFallback }: { id: string; onGone: (
   useEffect(() => {
     let live = true;
     api<IncomingCallView>(`/assistant/calls/${encodeURIComponent(id)}`).then(
-      (c) => live && (c.state === "ringing" ? setCall(c) : gone.current()),
+      (c) => live && (c.state === "ringing" && c.kind !== "review" ? setCall(c) : gone.current()),
       () => live && gone.current(),
     );
     return () => {
@@ -79,6 +73,7 @@ export function IncomingCall({ id, onGone, onFallback }: { id: string; onGone: (
     return () => clearTimeout(timer);
   }, [phase]);
 
+  const title = t("assistant-urgentcall.incoming_urgent");
   const ringing = call !== null && phase === "ringing";
   useRing(ringing);
   // the card's own Answer and Decline, for the desktop app's notification buttons (set below, each render)
@@ -90,7 +85,7 @@ export function IncomingCall({ id, onGone, onFallback }: { id: string; onGone: (
     if (app?.ring) {
       // the desktop app rings like a phone (#21403): its notification's Answer and Decline, the Dock, the window in
       // front without the keyboard; what the person does there comes back as this card's own buttons
-      app.ring({ id: call.id, title: callTitle(call), body: call.title, answer: t("assistant-urgentcall.answer"), decline: t("assistant-urgentcall.decline") });
+      app.ring({ id: call.id, title, body: call.title, answer: t("assistant-urgentcall.answer"), decline: t("assistant-urgentcall.decline") });
       const off = app.onRingAction?.((rid: string, action: DesktopRingAction) => {
         if (rid !== call.id) return;
         if (action === "answer") act.current.answer();
@@ -102,9 +97,9 @@ export function IncomingCall({ id, onGone, onFallback }: { id: string; onGone: (
       };
     }
     const tag = `call:${call.id}`;
-    postNotification({ title: callTitle(call), body: call.title, tag, url: location.pathname }, () => window.focus());
+    postNotification({ title, body: call.title, tag, url: location.pathname }, () => window.focus());
     return () => closeNotification(tag);
-  }, [call, ringing]);
+  }, [call, ringing, title]);
 
   if (!call) return null;
 
@@ -117,8 +112,6 @@ export function IncomingCall({ id, onGone, onFallback }: { id: string; onGone: (
       setPhase(e instanceof ApiError && e.status === 409 ? "elsewhere" : "ringing");
       return;
     }
-    // a module that takes this kind of call goes on with it on its own page (the weekly review's meeting walks the
-    // review, #19127); else the call is the conversation's, with a voice call
     const taken = await takeAnsweredCall({ id: call.id, kind: call.kind || "urgent", machineId: call.machine_id, conversationId: call.conversation_id, info: call as unknown as Record<string, unknown> });
     if (taken) {
       gone.current();
@@ -151,7 +144,7 @@ export function IncomingCall({ id, onGone, onFallback }: { id: string; onGone: (
   return (
     <div
       role="alertdialog"
-      aria-label={`${callTitle(call)} · ${call.title}`}
+      aria-label={`${title} · ${call.title}`}
       data-testid="incoming-call"
       data-phase={phase}
       className="fixed inset-x-3 top-3 z-50 mx-auto flex max-w-sm flex-col gap-3 rounded-2xl bg-surface p-3.5 shadow-overlay"
@@ -161,7 +154,7 @@ export function IncomingCall({ id, onGone, onFallback }: { id: string; onGone: (
           <Icon name="call" size={20} stroke={2} />
         </span>
         <div className="min-w-0 flex-1">
-          <div className="truncate text-card-title font-semibold text-ink">{callTitle(call)}</div>
+          <div className="truncate text-card-title font-semibold text-ink">{title}</div>
           <div className="truncate text-meta text-ink-2">{call.title}</div>
         </div>
       </div>

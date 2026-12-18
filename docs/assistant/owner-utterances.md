@@ -119,8 +119,7 @@ mask is kept exactly as written. Logs name only the computer a refused line came
 - `TaskOwnerUtterances(task)`: the lines attached to a task, oldest first; `SeeOwnerWordsTask(task)`: the owner has seen
   a task the triage opened, so it is no longer new.
 
-The weekly review reads it next; the review's `OwnerWords` and `OwnerAgentWords` move to it once its counts match
-theirs over a fixed window. The correction and the "new" mark have their entry point on the progress conversation's
+The correction and the "new" mark have their entry point on the progress conversation's
 card ("Progress" below).
 
 ## Triage

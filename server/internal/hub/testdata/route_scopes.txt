@@ -734,9 +734,6 @@ todos.read           GET /api/v1/todos/{id}/workspace-rules
 -                    GET /api/v1/usage/projects/detail
 -                    GET /api/v1/usage/windows
 -                    GET /api/v1/usage/windows/details
--                    GET /api/v1/weekly-review/settings
--                    GET /api/v1/weekly-reviews
--                    GET /api/v1/weekly-reviews/{id}
 agents.read          GET /api/v1/workspace-board
 agents.read          GET /api/v1/workspace-board/activity
 agents.read          GET /api/v1/workspace-board/activity/{revision}
@@ -1341,8 +1338,6 @@ todos.write          POST /api/v1/todos/{id}/workspace-naming/preview
 -                    POST /api/v1/translate/mail
 -                    POST /api/v1/translate/message
 -                    POST /api/v1/usage/windows/refresh
--                    POST /api/v1/weekly-reviews
--                    POST /api/v1/weekly-reviews/{id}/meeting
 -                    POST /api/v1/workspace-board
 -                    POST {adminUploadPath}
 -                    POST {base}/bindings/{key}/run
@@ -1555,7 +1550,6 @@ todos.write          PUT /api/v1/todos/{id}/spaces/{mid}/{space...}
 -                    PUT /api/v1/todos/{id}/thread
 -                    PUT /api/v1/todos/{id}/visual
 todos.write          PUT /api/v1/todos/{id}/workspace-rules
--                    PUT /api/v1/weekly-review/settings
 -                    PUT /api/v1/workspace-board/settings
 -                    PUT {base}
 -                    PUT {base}/bindings/{key}

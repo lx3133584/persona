@@ -43,15 +43,10 @@ func (phone *testPhone) CallRing(ctx context.Context, ring assistantwire.CallRin
 
 type callHost struct {
 	Host
-	phone  *testPhone
-	starts atomic.Int32
+	phone *testPhone
 }
 
 func (host *callHost) Calls() *urgentcall.Component { return urgentcall.New(host.phone) }
-func (host *callHost) StartConversation(_ context.Context, review assistantwire.WeeklyReviewID, _, _ string, _ time.Time) (string, string) {
-	host.starts.Add(1)
-	return "assistant", "conversation-" + string(review)
-}
 func (host *callHost) Ask(ctx context.Context, summary string, raw json.RawMessage) (string, error) {
 	now := time.Now().UTC()
 	card := proto.Interaction{ID: CardPrefix + rand.Text(), Summary: summary, ToolInput: raw, CreatedAt: now, ExpiresAt: now.Add(time.Hour)}
@@ -240,8 +235,8 @@ func TestAppointmentCallsPostgres(t *testing.T) {
 		return assistantwire.CallRingResult{}
 	}
 	retry := ring(manual)
-	if retry.Outcome != wire.AppointmentRingOutcomeNoDevice || retry.Receipt == first.Receipt || ring(manual) != retry || ring(request) != first || phone.rings.Load() != 2 || host.starts.Load() != 0 {
-		t.Fatalf("manual receipt or conversation reuse: %+v, rings %d, starts %d", retry, phone.rings.Load(), host.starts.Load())
+	if retry.Outcome != wire.AppointmentRingOutcomeNoDevice || retry.Receipt == first.Receipt || ring(manual) != retry || ring(request) != first || phone.rings.Load() != 2 {
+		t.Fatalf("manual receipt or conversation reuse: %+v, rings %d", retry, phone.rings.Load())
 	}
 	if got := read(wire.AppointmentStatusParams{Occurrence: request.Occurrence, Receipt: retry.Receipt}); !got.Found || got.State != wire.AppointmentCallStateMissed {
 		t.Fatalf("no-device receipt: %+v", got)
@@ -260,14 +255,14 @@ func TestAppointmentCallsPostgres(t *testing.T) {
 func TestAppointmentCallWindowsAndOwnerEdits(t *testing.T) {
 	database := callDatabase(t)
 	now := time.Now().UTC().Truncate(time.Microsecond)
-	owner := assistantwire.AppointmentInstallation{Extension: "weekly-review", StorageID: "weekly-review", InstalledAt: now.Add(-time.Hour)}
+	owner := assistantwire.AppointmentInstallation{Extension: "sample-built-in", StorageID: "sample-built-in", InstalledAt: now.Add(-time.Hour)}
 	ctx := scopedCaller(t, database, owner, "appointments.call")
 	request := wire.AppointmentRingParams{Mode: wire.AppointmentRingModeAutomatic, Brief: "Brief",
 		Occurrence: approvedOccurrence(t, database, ctx, "2026-W52", now.Add(-time.Minute))}
 	var callID string
 	phone := &testPhone{database: database, onRing: func(_ context.Context, event assistantwire.CallRing) assistantwire.CallRingResult {
-		if event.Kind != assistantwire.UrgentCallKindReview || event.ConversationID != "conversation-2026-W52" {
-			t.Fatalf("incompatible weekly ring: %+v", event)
+		if event.Kind == assistantwire.UrgentCallKindReview || event.ConversationID != "" {
+			t.Fatalf("unexpected appointment ring: %+v", event)
 		}
 		callID = event.ID.String()
 		return assistantwire.CallRingResult{Devices: 1}
@@ -283,26 +278,23 @@ func TestAppointmentCallWindowsAndOwnerEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	first, found, err := database.UrgentCall(ctx, callID)
-	if err != nil || !found || first.RangAt == nil || first.Conversation == "" {
+	if err != nil || !found || first.RangAt == nil || first.Conversation != "" {
 		t.Fatalf("missing admitted call: %+v, %v", first, err)
 	}
 	rollback := errors.New("discard simulated admission")
 	for _, check := range []struct {
-		at    time.Time
-		busy  bool
-		reuse bool
+		at   time.Time
+		busy bool
 	}{
-		{first.RangAt.Add(15*time.Minute - time.Second), true, false},
-		{first.RangAt.Add(15 * time.Minute), false, true},
-		{first.CreatedAt.Add(14 * 24 * time.Hour), false, true},
-		{first.CreatedAt.Add(14*24*time.Hour + time.Second), false, false},
+		{first.RangAt.Add(15*time.Minute - time.Second), true},
+		{first.RangAt.Add(15 * time.Minute), false},
 	} {
 		err := database.Transaction(ctx, func(tx pgx.Tx) error {
-			call, err := admit(ctx, tx, row, callOrigin(ctx, row, ""), check.at)
+			call, err := admit(ctx, tx, row, check.at)
 			if err != nil {
 				return err
 			}
-			if (call.ID == "") != check.busy || (call.Conversation == first.Conversation) != check.reuse {
+			if (call.ID == "") != check.busy || call.Conversation != "" {
 				t.Errorf("unexpected admission at %v: %+v", check.at, call)
 			}
 			return rollback
@@ -373,7 +365,7 @@ func TestAppointmentCrashAfterAcceptance(t *testing.T) {
 		t.Fatal(err)
 	}
 	replay := result.(wire.AppointmentRingResult)
-	if replay.Outcome != wire.AppointmentRingOutcomeAccepted || replay.Receipt == "" || restarted.starts.Load() != 0 || restarted.phone.rings.Load() != 0 {
+	if replay.Outcome != wire.AppointmentRingOutcomeAccepted || replay.Receipt == "" || restarted.phone.rings.Load() != 0 {
 		t.Fatalf("retried an ambiguous call: %+v", replay)
 	}
 	status := wire.AppointmentStatusParams{Occurrence: request.Occurrence, Receipt: replay.Receipt}
@@ -459,7 +451,7 @@ func TestAppointmentCallLockFenceAndConcurrentReplay(t *testing.T) {
 		}
 		receipt = next.Receipt
 	}
-	if phone.rings.Load() != 1 || host.starts.Load() != 0 {
+	if phone.rings.Load() != 1 {
 		t.Fatal("automatic occurrence delivered twice or opened a review conversation")
 	}
 	testFence("appointments.status", wire.AppointmentStatusParams{Occurrence: target, Receipt: receipt})

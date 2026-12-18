@@ -127,7 +127,6 @@ func (service handler) ring(ctx context.Context, request wire.AppointmentRingPar
 		return result, err
 	}
 	var call db.UrgentCall
-	origin := callOrigin(ctx, row, request.Occurrence.NavigationRef)
 	err = service.locked(ctx, row, func(tx pgx.Tx) error {
 		var err error
 		result, err = previousRing(ctx, tx, row, request.ApprovalID)
@@ -151,7 +150,7 @@ func (service handler) ring(ctx context.Context, request wire.AppointmentRingPar
 		if settings.Quiet.InQuiet(local) || service.quiet.Contains(local) {
 			result.Outcome = wire.AppointmentRingOutcomeQuiet
 		} else {
-			call, err = admit(ctx, tx, row, origin, now)
+			call, err = admit(ctx, tx, row, now)
 			if err != nil {
 				return err
 			}
@@ -170,46 +169,25 @@ func (service handler) ring(ctx context.Context, request wire.AppointmentRingPar
 	if call.ID == "" {
 		return result, nil
 	}
-	return service.deliver(ctx, calls, origin, request.Brief, call, result)
+	return service.deliver(ctx, calls, call, result)
 }
 
-func (service handler) deliver(ctx context.Context, calls *urgentcall.Component, origin appointmentOrigin, brief string, call db.UrgentCall, result wire.AppointmentRingResult) (wire.AppointmentRingResult, error) {
+func (service handler) deliver(ctx context.Context, calls *urgentcall.Component, call db.UrgentCall, result wire.AppointmentRingResult) (wire.AppointmentRingResult, error) {
 	delivery, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
 	defer cancel()
-	if origin.review != "" && call.Conversation == "" && brief != "" {
-		call.MachineID, call.Conversation = service.StartConversation(delivery, origin.review, call.Body, brief, call.CreatedAt)
-		if call.Conversation != "" {
-			err := service.Transaction(delivery, func(tx pgx.Tx) error {
-				_, err := tx.Exec(delivery, `UPDATE urgent_calls SET machine_id = $2, conversation = $3 WHERE id = $1`, call.ID, call.MachineID, call.Conversation)
-				return err
-			})
-			if err != nil {
-				return result, err
-			}
-		}
-	}
 	if calls.RingAccepted(delivery, service.Store, &call).Devices == 0 {
 		result.Outcome = wire.AppointmentRingOutcomeNoDevice
 	}
 	return result, nil
 }
 
-func admit(ctx context.Context, tx pgx.Tx, row db.TodoAppointment, origin appointmentOrigin, now time.Time) (db.UrgentCall, error) {
+func admit(ctx context.Context, tx pgx.Tx, row db.TodoAppointment, now time.Time) (db.UrgentCall, error) {
 	var busy bool
 	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM urgent_calls WHERE state IN ($1,$2) AND rang_at > $3)`,
-		urgentcall.CallRinging, urgentcall.CallAnswered, now.Add(-urgentcall.ReviewBusy)).Scan(&busy)
+		urgentcall.CallRinging, urgentcall.CallAnswered, now.Add(-urgentcall.AppointmentBusy)).Scan(&busy)
 	if err != nil || busy {
 		return db.UrgentCall{}, err
 	}
-	call := origin.newCall(row, now)
-	if origin.review == "" {
-		return call, db.InsertUrgentCallTx(ctx, tx, call)
-	}
-	err = tx.QueryRow(ctx, `SELECT c.machine_id, c.conversation FROM appointment_call_receipts r JOIN urgent_calls c ON c.id = r.call_id
-		WHERE r.binding = $1 AND c.created_at >= $2 AND c.conversation <> '' ORDER BY c.created_at DESC, c.id DESC LIMIT 1`,
-		row.Binding, now.Add(-urgentcall.ReviewReuse)).Scan(&call.MachineID, &call.Conversation)
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return db.UrgentCall{}, err
-	}
+	call := urgentcall.NewExtensionAppointmentCall(row, now)
 	return call, db.InsertUrgentCallTx(ctx, tx, call)
 }

@@ -488,7 +488,7 @@ struct IntegrationsAdapterTests {
             "briefing", "cache-monitor", "engines-extra", "execution-pools", "github",
             "imessage", "knowledge-history", "lark", "mail", "office",
             "personal-todos", "phone-extra", "recording", "screen-share", "second-opinion",
-            "task-workspace", "voice", "volc", "web-publishing", "weekly-review",
+            "task-workspace", "voice", "volc", "web-publishing",
         ]
         for id in builtIns {
             let copy = try #require(IntegrationsPresentation.builtinModuleCopy(for: id), "Missing copy for \(id)")

@@ -1,11 +1,9 @@
 """An urgent call ringing the web in the mock hub (#20818, docs/assistant/urgent-call.md "Who rings"), a domain of
 scripts/mock/mock_domains.py. MOCK_URGENT_RING=1: Settings › Notifications shows Urgent calls › Ring computers too
-(ring_computers in the settings), and GET /mock/urgent_ring?state=ringing|answered|declined|missed|cancelled[&kind=review]
+(ring_computers in the settings), and GET /mock/urgent_ring?state=ringing|answered|declined|missed|cancelled
 sets the call `call_ring` and tells every open page what the manager would (urgent_call with its state), so the web
 shows the incoming call, its end, or "Answered on another device". GET /api/v1/assistant/calls/call_ring reads it, and a
-POST …/call_ring/state answers as the manager does: the first answer has it, a later one gets 409. A review call
-(kind=review, #19127) names the review (MOCK_WEEKLY_REVIEW's, ?review=<id> for another) and its ten minutes
-(max_seconds), as the hub's GET does.
+POST …/call_ring/state answers as the manager does: the first answer has it, a later one gets 409.
 """
 import os
 
@@ -29,13 +27,7 @@ def tell(state):
 def control(h, req):
     c = ring_call()
     state = (req.query.get("state") or ["ringing"])[0]
-    kind = (req.query.get("kind") or ["urgent"])[0]
-    c.update(state=state, kind=kind, title="本周回顾 · 约 6 分钟" if kind == "review" else "云账单扣费失控")
-    if kind == "review":
-        c.update(review=(req.query.get("review") or ["2026-W49"])[0], max_seconds=600)
-    else:
-        c.pop("review", None)
-        c.pop("max_seconds", None)
+    c.update(state=state, kind="urgent")
     tell(state)
     return h.send_json({"call": c})
 
@@ -57,7 +49,7 @@ def report(h, req):
 def register(d):
     global HUB
     HUB = d.hub
-    d.help("MOCK_URGENT_RING=1  an urgent call that rings the web: GET /mock/urgent_ring?state=ringing|answered|declined|missed|cancelled[&kind=review] (call_ring), and Urgent calls › Ring computers too in Settings › Notifications")
+    d.help("MOCK_URGENT_RING=1  an urgent call that rings the web: GET /mock/urgent_ring?state=ringing|answered|declined|missed|cancelled (call_ring), and Urgent calls › Ring computers too in Settings › Notifications")
     if os.environ.get("MOCK_URGENT_RING") != "1":
         return
     HUB.URGENT["settings"]["ring_computers"] = True

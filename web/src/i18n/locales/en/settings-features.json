@@ -6,8 +6,6 @@
   "features_group": "Features in this browser",
   "module_voice": "Voice chat",
   "module_voice_hint": "Voice chat with Persona or an Agent from the composer, with live captions.",
-  "module_weekly_review": "Weekly review",
-  "module_weekly_review_hint": "Weekly highlights, presented page by page.",
   "module_execution_pools": "Execution pools",
   "module_execution_pools_hint": "Bundle computers and shared gateways into named pools and computer groups.",
   "module_execution_pools_page": "Pools",

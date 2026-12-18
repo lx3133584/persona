@@ -31,9 +31,8 @@ func BuiltinModuleAliases() []string {
 	return ids
 }
 
-func BuiltinBootstraps(weekly extension.BuiltinBootstrap) map[string]extension.BuiltinBootstrap {
+func BuiltinBootstraps() map[string]extension.BuiltinBootstrap {
 	return map[string]extension.BuiltinBootstrap{
-		"weekly-review":     weekly,
 		cacheMonitorAlias:   db.BootstrapOptInBuiltin,
 		"second-opinion":    db.BootstrapDefaultOnBuiltin,
 		"web-publishing":    db.BootstrapDefaultOnBuiltin,
@@ -158,7 +157,7 @@ func PrepareModuleReplacement(ctx context.Context, st platform.Store, catalog mo
 	if err != nil {
 		return ModuleReplacement{}, err
 	}
-	return ModuleReplacement{stored: before, before: before, after: next.canonical()}, nil
+	return ModuleReplacement{stored: before, before: before.visible(), after: next.canonical()}, nil
 }
 
 // Unchanged reports whether the requested replacement already matches the saved choices.
@@ -274,7 +273,18 @@ func (c *ModuleChanges) ProjectAliases(ctx context.Context, view *assistantwire.
 	return c.aliases.ProjectModuleAliases(ctx, view)
 }
 
+// A previous manager may still need its producer retirement markers. Keep
+// those choices in storage and omit them from editable values and approvals.
+func retiredModule(id string) bool { return id == "weekly-review" || id == "health" }
+
+func (sw ModuleSwitch) visible() ModuleSwitch {
+	sw.Disabled = slices.DeleteFunc(slices.Clone(sw.Disabled), retiredModule)
+	sw.Enabled = slices.DeleteFunc(slices.Clone(sw.Enabled), retiredModule)
+	return sw
+}
+
 func (sw ModuleSwitch) aliasView() assistantwire.ModuleSwitchView {
+	sw = sw.visible()
 	return assistantwire.ModuleSwitchView{Disabled: sw.Disabled, Enabled: sw.Enabled, OptIn: ModuleOptIns(nil)}
 }
 
@@ -380,6 +390,16 @@ func (c *ModuleChanges) Replace(ctx context.Context, st platform.Store, proposal
 	}
 	next.Disabled = slices.DeleteFunc(next.Disabled, func(id string) bool { return slices.Contains(aliases, id) })
 	next.Enabled = slices.DeleteFunc(next.Enabled, func(id string) bool { return slices.Contains(aliases, id) })
+	for _, id := range proposal.stored.Disabled {
+		if retiredModule(id) {
+			next.Disabled = append(next.Disabled, id)
+		}
+	}
+	for _, id := range proposal.stored.Enabled {
+		if retiredModule(id) {
+			next.Enabled = append(next.Enabled, id)
+		}
+	}
 	// Preserve retirement markers for managers that still run the old producers.
 	for _, id := range aliases {
 		if slices.Contains(proposal.stored.Disabled, id) {

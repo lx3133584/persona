@@ -83,7 +83,7 @@ func StartPackage(test *testing.T, store *db.DB, dir, ca, program string, call f
 	}
 	manager := extmgr.New(extmgr.Options{
 		Dir: dir, Store: store, Config: config, Lang: func() i18n.Lang { return i18n.En },
-		Modules: moduleswitch.Off(off...), BuiltinBootstraps: settings.BuiltinBootstraps(nil),
+		Modules: moduleswitch.Off(off...), BuiltinBootstraps: settings.BuiltinBootstraps(),
 		BuiltinModuleAliases: []string{program}, Assistant: call, Timezone: time.UTC.String,
 	})
 	ctx, cancel := context.WithCancel(test.Context())

@@ -3101,8 +3101,7 @@ live. The voice module's live strip and the meeting recording's panel ("Meetings
 is fetched before) and hands it the call: its id and kind, its conversation and the hub's call as read
 (`AnsweredCall`); the module opens its own page for the call and answers true. None takes it, it declines, or its code
 cannot load: the call goes on as the shell's own (the conversation with a voice call). The core names no kind; a kind is
-one module's (a second is refused at registration). The weekly-review module takes `review` (its meeting walks the
-review), as the iPhone's core hands a review call to the module's `ReviewMeetingCall`.
+one module's (a second is refused at registration).
 
 An integration detail can embed its module's Settings panel and loads it on first use. Settings search can open
 the details of installed Web modules, including when their browser interfaces are hidden. A pending card whose
@@ -4219,7 +4218,7 @@ recognition when available. The microphone is hidden where dictation is unavaila
   A call that ended by itself leaves "Voice ended · <why>" over the composer with **Continue** or **Retry** (and **Open settings** / **Details** where they apply) until the page leaves the conversation; one that ended while its page was away says **Voice ended** in the live strip, with Back and ✕, until it is dismissed or opened. End leaves nothing. Ten idle minutes end it as on iOS.
 - **Outside the tab** (#20700, `modules/voice/outside.ts`): while a call is live the tab title is led by "● On call 03:12" (`setTitleLead` in `lib/attention-signals.ts`, before the waiting count: `tabTitle`), so the tab strip and the window list show it. Where the browser has Document Picture-in-Picture (Chrome and Edge 116+), the bar's ⋯ offers **Picture in Picture**: a small always-on-top window with who, what the voice does and for how long, Mute and End (`chat/PipCall.tsx`, its own chunk, drawn into the window's own document with the page's styles, theme and text size copied in); the Media Session `enterpictureinpicture` action opens it too where the browser offers that when the tab is left, and it closes when the call ends. The Media Session gets who and "On call" with the `hangup` and `togglemicrophone` actions and the microphone's state, where the browser uses them; each action a browser does not know is skipped. Other browsers keep the title.
 - **On another device** (#21320, `modules/voice/elsewhere.ts`; the manager's list, [voice.md](../assistant/voice.md) "Calls going on now"): once the voice module's code is in (a chat page reached its slots, so nothing on the first screen), the page reads `GET /api/v1/assistant/live-calls` and again on each `live_calls` message, on the socket's `hello` and when the tab comes back; an older hub (404) is not asked again. The calls not `here` show in the shell's live strip under this tab's own call: "On a call on iPhone · 03:12" (the device as the hub names it, else "your phone", "another browser"…), which opens that call's conversation; one being ended says "Ending the call on iPhone…".
-  The call button asks first while one is on ("End the call on iPhone and call here?", the dialog a call in this tab with another conversation gets): confirmed, this call starts inside the click and the other device is asked to hang up (`POST …/live-calls/{id}/end`). A call of this tab that another device ends stops with "This call was ended from another of your devices" and nothing to retry (the extension's fatal `ended_elsewhere`); a review meeting call on its page hangs up when the `live_calls` message names it (`modules/weekly-review/ReviewCall.tsx`). The mock's `MOCK_LIVE_CALLS=1` puts the iPhone on a call (`scripts/mock/live_calls_mock.py`).
+  The call button asks first while one is on ("End the call on iPhone and call here?", the dialog a call in this tab with another conversation gets): confirmed, this call starts inside the click and the other device is asked to hang up (`POST …/live-calls/{id}/end`). A call of this tab that another device ends stops with "This call was ended from another of your devices" and nothing to retry (the extension's fatal `ended_elsewhere`). The mock's `MOCK_LIVE_CALLS=1` puts the iPhone on a call (`scripts/mock/live_calls_mock.py`).
 - **Not on the web yet**: the model sheet in ⋯ (Settings › Model configuration › `plugin.<id>` sets it), haptics.
 
 ## Incoming calls (#20818)
@@ -4233,15 +4232,14 @@ hub counts it, and pushes a browser with no page open a `kind: "call"` notificat
 - **The card** (`views/assistant/IncomingCall.tsx`, its own chunk; `IncomingCallHost.tsx` in `App` is all the first screen
   has): when the manager's `urgent_call` event says `ringing`, or a call notification's link opened the page
   (`?call=<id>`, taken out of the address), the page reads the call (`GET /api/v1/assistant/calls/{id}`) and, while it
-  rings, shows at its top who calls and about what (**Urgent call**, or **Weekly review meeting** for a review call),
+  rings, shows at its top who calls and about what (**Urgent call**),
   **Decline** and **Answer** (the green one). It rings (two short notes every 2.5 s, where the page may make sound: it
   has had a gesture; at most 50 s) and posts a system notification when the page is not in front.
 - **First answer wins**: Answer and Decline report to the manager (`POST …/calls/{id}/state`); another device's answer
   turns the card into **Answered on another device** for two seconds, any other end takes it away, and an answer that
   came second (409) says the same. Answer opens the call's conversation, where its matter and its card are, and asks
   for a voice call there (`lib/voice-request.ts`: the voice module's composer entry takes the request when the page shows
-  that conversation and can call; the request waits 20 s), unless a module takes the call's kind first ("Call kinds":
-  a review call walks the review on the weekly review's call page, `docs/assistant/weekly-review.md` "On the web").
+  that conversation and can call; the request waits 20 s).
 - **With no page open** the service worker shows the push (`lib/sw-push.ts`): tag `call:<id>`, kept on screen until
   handled where the browser does (`requireInteraction`), its click opening the call's conversation with `?call=<id>`.
 - **A missed call** (its row in the conversation, `UrgentCallLine.tsx`) has **Call Back**: the reminders stop (`seen`)

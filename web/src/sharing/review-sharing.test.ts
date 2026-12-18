@@ -6,8 +6,8 @@ import { initI18n } from "../i18n";
 import { setToken } from "../lib/api";
 import { defaultReviewTitle, extractLocalReviewAssets, resolveLocalReviewAssets } from "./review-assets";
 import { parse, routePath } from "../lib/router";
-import { connectModuleHub, MODULES_FEATURE, registerModule, resetModulesForTest } from "../core/module-host";
-import { weeklyReview } from "../modules/weekly-review/module";
+import { connectModuleHub, MODULES_FEATURE, resetModulesForTest } from "../core/module-host";
+import { registerModules } from "../modules";
 import { getState, reset as resetStore, subscribe } from "../lib/store";
 import {
   buildSignedInviteURL,
@@ -530,10 +530,10 @@ describe("review snapshot assets & owner dialog", () => {
     c2.remove();
   });
 
-  it("maps section titles, renders unread comment badge, marks seen on open, and supports /reviews routes even when weekly-review is enabled", async () => {
+  it("maps section titles, renders unread comment badge, marks seen on open, and excludes old ISO-week links from the review center", async () => {
     connectModuleHub(getState, subscribe);
     resetModulesForTest();
-    registerModule(weeklyReview);
+    registerModules();
     Object.assign(getState(), { loaded: true, features: [MODULES_FEATURE, "module.weekly-review"] });
     try {
       expect(parse("/review-center")).toEqual({ name: "review-center" });
@@ -544,18 +544,9 @@ describe("review snapshot assets & owner dialog", () => {
         name: "review-center",
         id: "f835f68147ed149955bd4b18c776d269",
       });
-      expect(parse("/reviews/2026-W49")).toEqual({
-        name: "module",
-        module: "weekly-review",
-        base: "reviews",
-        path: ["2026-W49"],
-      });
-      expect(parse("/reviews/2026-W49/call/call_9")).toEqual({
-        name: "module",
-        module: "weekly-review",
-        base: "reviews",
-        path: ["2026-W49", "call", "call_9"],
-      });
+      for (const path of ["/reviews/2026-W49", "/reviews/2026-W49/call/call_9"]) {
+        expect(parse(path)).toEqual({ name: "not-found", path });
+      }
       expect(routePath({ name: "review-center" })).toBe("/review-center");
       expect(routePath({ name: "review-center", id: "rev-70" })).toBe("/review-center/rev-70");
     } finally {

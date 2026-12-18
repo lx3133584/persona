@@ -678,6 +678,8 @@ func (h *Manager) attachExtensions(ctx context.Context) {
 	if _, compiled := builtinext.LookupProgram(mailID); !compiled {
 		reg.HoldModule(mailID, !h.modules().On(mailID))
 	}
+	// Keep previous weekly review installations dormant, including their stored reports.
+	reg.HoldModule("weekly-review", true)
 	h.addStandardBuiltins(reg)
 	reg.Bootstraps = h.opts.BuiltinBootstraps
 	loadErr := reg.Load(ctx)

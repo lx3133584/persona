@@ -35,8 +35,8 @@ describe("hubNotice", () => {
   });
 
   it("opens the page an assistant push names, else its conversation (#19126)", () => {
-    const review = { kind: "assistant", machine_id: "server", session_id: "main", title: "Week 49 review is ready", link: "/reviews/2026-W49" };
-    expect(hubNotice(review, nobody, [])?.path).toBe("/reviews/2026-W49");
+    const review = { kind: "assistant", machine_id: "server", session_id: "main", title: "Review is ready", link: "/review-center/rev-70" };
+    expect(hubNotice(review, nobody, [])?.path).toBe("/review-center/rev-70");
     expect(hubNotice({ ...review, link: "https://evil.example/x" }, nobody, [])?.path).toBe("/s/server/main");
     expect(hubNotice({ ...review, link: "/a/../b" }, nobody, [])?.path).toBe("/s/server/main");
   });

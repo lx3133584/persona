@@ -73,7 +73,7 @@ export type ShellSlot = keyof LiveSlot;
 export const SHELL_SLOTS: readonly ShellSlot[] = ["shell.live"];
 
 /** A call this device answered (the hub's urgent calls, docs/assistant/urgent-call.md) that a module may take on by its
- *  `kind` (#19127: the weekly review's meeting walks the review): the call's id and kind, its conversation, and the rest
+ *  `kind`: the call's id and kind, its conversation, and the rest
  *  of the hub's `GET /api/v1/assistant/calls/{id}` for the module to read what its kind adds. The core names no kind. */
 export interface AnsweredCall {
   id: string;
@@ -532,7 +532,7 @@ export interface ModuleDescriptor {
   chatSlots?: readonly ChatSlot[];
   /** The shell slots it fills; its code's `shell` draws each, once a page loaded that code. */
   shellSlots?: readonly ShellSlot[];
-  /** The kinds of answered calls it takes on (a hub call's `kind`, e.g. `review`), handed to its code's `calls`; its code
+  /** The kinds of answered calls it takes on (a hub call's `kind`), handed to its code's `calls`; its code
    *  loads only once such a call is answered. */
   callKinds?: readonly string[];
   /** The pending-card kinds it renders, none the core has a card for; its code's `cards` draws each. */

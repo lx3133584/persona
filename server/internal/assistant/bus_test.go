@@ -18,7 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/builtinext"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/modapi"
@@ -35,11 +34,6 @@ func TestRoutesAreTheWireOnes(t *testing.T) {
 			// Stored photos and shared artifacts' lists and images are the core's own routes (kb_recording_media.go): they stay.
 			return strings.Contains(r, " /api/v1/recordings") && r != "GET /api/v1/recordings/{id}/photos" && r != "GET /api/v1/recordings/{id}/photos/{n}" &&
 				r != "GET /api/v1/recordings/{id}/artifacts" && r != "GET /api/v1/recordings/{id}/artifacts/{n}"
-		})
-	}
-	if _, bundled := builtinext.LookupProgram("weekly-review"); !bundled {
-		want = slices.DeleteFunc(want, func(r string) bool {
-			return strings.Contains(r, " /api/v1/weekly-review") && r != assistantwire.WeeklyReviewsRoute && r != assistantwire.WeeklyReviewRoute
 		})
 	}
 	if !s.moduleRuntime.Current().Kernel().Loaded("personal-todos") {

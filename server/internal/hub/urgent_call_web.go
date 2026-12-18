@@ -27,6 +27,10 @@ const urgentCallRingFeature = "urgent_call_ring"
 // ringCall rings the phones and, when call.Computers, the computers that ring; Devices counts both (a browser's open
 // pages once). The reason stays the phones' only when no computer rang either.
 func (h *Hub) ringCall(ctx context.Context, manager string, call assistantwire.CallRing) assistantwire.CallRingResult {
+	// Older managers can still send a scheduled review during a rolling upgrade.
+	if call.Kind == assistantwire.UrgentCallKindReview {
+		return assistantwire.CallRingResult{Reason: assistantwire.CallRefused}
+	}
 	computers := 0
 	if call.Computers {
 		computers = h.ringComputers(call)
@@ -76,9 +80,6 @@ func (h *Hub) ringComputers(call assistantwire.CallRing) int {
 func callPushMessage(call assistantwire.CallRing, l i18n.Lang) map[string]any {
 	title := i18n.T(l, "hub-webpush.call_urgent")
 	kind := string(cmp.Or(call.Kind, assistantwire.UrgentCallKindUrgent))
-	if call.Kind == assistantwire.UrgentCallKindReview {
-		title = i18n.T(l, "hub-webpush.call_review")
-	}
 	return map[string]any{"v": 1, "kind": "call", "id": call.ID.String(), "call_kind": kind, "conversation_id": string(call.ConversationID),
 		"attempt": call.Attempt, "title": title, "body": call.Title, "link": "/persona/" + string(call.ConversationID)}
 }

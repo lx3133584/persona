@@ -248,8 +248,6 @@
   "module_volc_desc": "为语音对话与录音转写提供火山引擎语音识别与合成能力。",
   "module_web_publishing_title": "网页发布",
   "module_web_publishing_desc": "将整理好的报告或笔记一键发布为可分享的在线网页。",
-  "module_weekly_review_title": "每周复盘",
-  "module_weekly_review_desc": "自动回顾一周内的关键进展、待办与收获，逐页呈现周度总结。",
   "module_hot_enabled": "已启用，无需重启立即生效。",
   "module_hot_disabled": "已关闭，无需重启立即生效。",
   "module_enable_restart_hint": "已保存为启用状态，重启 {name} 后生效。",

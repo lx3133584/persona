@@ -27,7 +27,7 @@ func TestHistoryHandoffPostgres(t *testing.T) {
 	const id = knowledgeuihost.ModuleID
 	ctx := t.Context()
 	h := providerHost(t, id)
-	h.opts.BuiltinBootstraps = map[string]extension.BuiltinBootstrap{id: settings.BuiltinBootstraps(nil)[id]}
+	h.opts.BuiltinBootstraps = map[string]extension.BuiltinBootstrap{id: settings.BuiltinBootstraps()[id]}
 	check := func(err error) {
 		t.Helper()
 		if err != nil {

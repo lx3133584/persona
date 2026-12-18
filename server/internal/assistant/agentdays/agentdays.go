@@ -1,7 +1,5 @@
-// Package agentdays is what the Agents did on a day, read from their own conversations, for the weekly review's day
-// digest (#23224): each turn an Agent ended in the window and the last reply it
-// wrote in that turn, or its closeout's account when it wrote one. It makes no model call of its own: the digest
-// condenses the day's lines in the one call it makes per day, where the per-turn triage would make one per turn.
+// Package agentdays reads the Agents' completed turns and closeouts for the shared activity API.
+// It does not call a model.
 //
 // A busy day stays readable: the latest few turns of each Agent, taken one round at a time across the Agents so every
 // Agent that worked appears, each line clipped, the day's lines capped in number and in bytes. The Agents are the
@@ -92,7 +90,7 @@ func (r *Reader) Read(ctx context.Context, from, to time.Time, limit int, visibl
 	for _, d := range devices {
 		if !d.Reachable {
 			unreachable++
-			r.host.Logf("assistant: weekly review: %s cannot be reached: its Agents' day is not read", d.ID)
+			r.host.Logf("assistant: activity: %s cannot be reached: its Agents' day is not read", d.ID)
 			continue
 		}
 		for _, c := range r.host.AgentSessions(d.ID, from) {
@@ -125,7 +123,7 @@ func (r *Reader) Read(ctx context.Context, from, to time.Time, limit int, visibl
 				items, err := r.read(ctx, s.machine, s.c.SessionID, from, &budget)
 				if err != nil {
 					failed.Store(true)
-					r.host.Logf("assistant: weekly review: read an Agent's day on %s: %v", s.machine, err)
+					r.host.Logf("assistant: activity: read an Agent's day on %s: %v", s.machine, err)
 				}
 				turns := turnsOf(items, from, to, s.c.Status != proto.StatusWorking)
 				if len(turns) == 0 {

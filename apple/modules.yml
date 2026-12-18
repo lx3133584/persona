@@ -9,8 +9,6 @@ targets:
         excludes: ["**/*.md"]
       - path: Modules/Voice
         excludes: ["**/*.md"]
-      - path: Modules/WeeklyReview
-        excludes: ["**/*.md"]
     settings:
       base:
-        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) PERSONA_MODULE_SCREEN_SHARE PERSONA_MODULE_VOICE PERSONA_MODULE_WEEKLY_REVIEW"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) PERSONA_MODULE_SCREEN_SHARE PERSONA_MODULE_VOICE"

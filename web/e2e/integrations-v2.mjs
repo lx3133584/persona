@@ -1,6 +1,6 @@
 // Start a fresh mock_hub.py with PORT=0 and these fixture settings:
 // MOCK_INTEGRATIONS_MATRIX=1 MOCK_CHANNELS=1 MOCK_EXTENSIONS=1 MOCK_EXTENSION_MANAGEMENT=1 MOCK_MANAGERS=1 MOCK_SENT=1
-// MOCK_SUBSCRIPTION_INBOX=1 MOCK_SPACES=1 MOCK_TASKS=1 MOCK_HUB_UPDATE=available MOCK_LARK_ACCOUNTS=1 MOCK_WEEKLY_REVIEW=1
+// MOCK_SUBSCRIPTION_INBOX=1 MOCK_SPACES=1 MOCK_TASKS=1 MOCK_HUB_UPDATE=available MOCK_LARK_ACCOUNTS=1
 // Build web and run vite preview --host 127.0.0.1 with PERSONA_HUB_URL set to that mock.
 // Set CHROME_BIN when using Chromium or a nonstandard Chrome installation.
 // node web/e2e/integrations-v2.mjs <loopback-preview-origin> [screenshot-directory]
@@ -33,8 +33,7 @@ const optionalReads = new Set([
   "/api/v1/extensions/-/market-settings", "/api/v1/extensions/-/web-shells",
   "/api/v1/machines/server/grok-settings", "/api/v1/machines/server/herdr/sessions", "/api/v1/machines/server/omp-settings",
   "/api/v1/modules/task-workspace/attention-prefs", "/api/v1/modules/task-workspace/workspace-profiles",
-  "/api/v1/connectors/sent/chat-rules", "/api/v1/settings/account-language", "/api/v1/weekly-review/settings",
-  "/api/v1/weekly-reviews",
+  "/api/v1/connectors/sent/chat-rules", "/api/v1/settings/account-language",
 ]);
 
 async function noOverflow(page) {
@@ -167,7 +166,7 @@ async function layout(page, width) {
   }
 }
 
-async function unifiedModuleNavigation(page, context, requests, tag, phone) {
+async function unifiedModuleNavigation(page, requests, tag, phone) {
   await page.goto("/settings");
   const nav = page.locator(phone ? "[data-settings-v2-mobile-list] [data-settings-group] button" : "[data-settings-v2-tab]");
   await expect(nav).toHaveCount(17);
@@ -239,27 +238,6 @@ async function unifiedModuleNavigation(page, context, requests, tag, phone) {
   await save(page, "assistant/modules", () => oldSwitch.click());
   assert.ok(requests.slice(firstOldRequest).some(r => r.path === modulesPath && r.method === "GET" && r.owner === old));
   assert.ok(!requests.slice(firstOldRequest).some(r => r.path.startsWith(capabilityPath) && r.owner === old));
-
-  await page.goto("/settings");
-  const weekly = await pick("Weekly review", "weekly-review");
-  const weeklySwitch = weekly.locator('[data-integration-hero-control] [role="switch"]');
-  const disabled = await save(page, "assistant/modules", () => weeklySwitch.click());
-  assert.ok(!(await disabled.json()).loaded.includes("weekly-review"));
-  await expect(weekly.locator("[data-module-off-notice]")).toBeVisible();
-  await expect(weekly.getByRole("button", { name: "Review my week" })).toHaveCount(0);
-  const { reviews: [kept] } = await (await context.request.get("/api/v1/weekly-reviews")).json();
-  await weekly.getByRole("button").filter({ has: page.getByText(kept.title, { exact: true }) }).click();
-  await page.waitForURL(url => url.pathname === `/reviews/${kept.id}` && url.searchParams.get("manager") === "assistant");
-  await expect(page.locator('[data-testid="weekly-review-presenter"]')).toBeVisible();
-  await page.goto(`/reviews/${encodeURIComponent(kept.id)}`);
-  await expect(page.getByRole("heading", { name: kept.title })).toBeVisible();
-  await expect(page.locator('[data-testid="weekly-review-presenter"]')).toBeVisible();
-  await expect(page.getByRole("button", { name: "Call Me Now" })).toHaveCount(0);
-  await page.getByRole("button", { name: "Weekly review settings" }).click();
-  await page.waitForURL(url => url.searchParams.get("integration") === "builtin_module:weekly-review");
-  await save(page, "assistant/modules", () => weeklySwitch.click());
-  await expect(weeklySwitch).toHaveAttribute("aria-checked", "true");
-  await expect(weekly.locator("[data-module-restart-banner]")).toHaveCount(0);
 }
 
 async function scenario(browser, width, theme) {
@@ -424,10 +402,10 @@ async function scenario(browser, width, theme) {
     assert.ok(requests.some(r => r.path === "/api/v1/connectors/sent" && r.owner === "m-3fa21c"));
     await noOverflow(page);
     if (shots) await page.screenshot({ path: join(shots, `sent-${width}-${theme}.png`) });
-    await unifiedModuleNavigation(page, context, requests, `${width}-${theme}`, width === 390);
+    await unifiedModuleNavigation(page, requests, `${width}-${theme}`, width === 390);
     assert.ok(!requests.some(r => r.path === "/api/v1/assistant" && r.method === "PUT" && r.body?.includes("integrations_v2")));
     assert.deepEqual(errors, []);
-    console.log(`PASS ${width}px ${theme}: routing, legacy Managers, 17 settings destinations, module search, hot toggle and retained review`);
+    console.log(`PASS ${width}px ${theme}: routing, legacy Managers, 17 settings destinations, module search and toggles`);
   } catch (error) {
     console.error(`FAIL ${width}px ${theme}`, errors);
     throw error;

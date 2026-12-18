@@ -245,7 +245,6 @@ Apple levels (`apple/Shared/Design/Theme.swift:286-376`). On iOS each is a Dynam
 | Level | iOS definition | iOS pt | Mac pt | Line height (x size) | Web equivalent |
 | --- | --- | --- | --- | --- | --- |
 | `display` | title, bold (`:334`) | 28 | 24 | 1.2 | none; 20-28 px literals |
-| `presentation` | largeTitle, bold | 34 | n/a | n/a | `text-3xl` / `text-4xl` titles and `text-4xl` / `text-5xl` numbers in the weekly review's presenter |
 | `title` | title2, semibold (`:336`) | 22 | 18 | 1.25 | none |
 | `heading` | headline (`:338`) | 17 | 13 | 1.3 | 13-14 px semibold literals |
 | `body` | body (`:340`) | 17 | 13 | 1.45 | `--chat-body` 15 px (16 on phones) |
@@ -259,7 +258,7 @@ Notes:
 
 - The names do not match Apple's text-style names (`caption` is footnote, `label` is Apple's caption). Keep the Persona names in code and use the table above in docs.
 - Emphasis tokens (`bodyStrong`, `secondaryStrong`, `captionStrong`, `labelStrong` and so on, `:356-365`) are the only way to change weight. `TypeScaleTests` forbids `.weight(` on a level.
-- All non-overridden Glass roles retain their existing `Tokens.Type` mappings from `spec/tokens/type.json`, including shared weights. Long-form reading uses the documented Android-specific values in `spec/tokens/type-glass.json` (`Tokens.TypeGlass`, #5780): body / bodyStrong / voice 16sp and callout / labelSmall 14sp, one point below the corresponding iOS levels. Emphasis is semibold, line height is left to the platform, and Brief / Board are unchanged. `scripts/assets/test_gen_tokens.py` checks the shared levels against `Theme.Font` and `Theme.Level` (DS-12, resolved 11-11). `presentation` is not a shared level: an iOS-only display style for the weekly review's presenter, its only user, with no `Theme.Level` case and no `type.*` token; the test leaves it out by name (#19349).
+- All non-overridden Glass roles retain their existing `Tokens.Type` mappings from `spec/tokens/type.json`, including shared weights. Long-form reading uses the documented Android-specific values in `spec/tokens/type-glass.json` (`Tokens.TypeGlass`, #5780): body / bodyStrong / voice 16sp and callout / labelSmall 14sp, one point below the corresponding iOS levels. Emphasis is semibold, line height is left to the platform, and Brief / Board are unchanged. `scripts/assets/test_gen_tokens.py` checks the shared levels against `Theme.Font` and `Theme.Level` (DS-12, resolved 11-11).
 - Web's shared task-card type tokens in `web/src/styles.css` are `text-card-title` (14.5 px), `text-meta` (13 px), `text-label` (12 px) and `text-submeta` (11.5 px) for secondary meta. They set font size only and leave line height to the context. Elsewhere, about 3,000 `text-[Npx]` uses remain across 20 sizes, some below 11 px.
 - Mac uses fixed sizes times `Font.scale`, floor 11 pt.
 
@@ -4461,33 +4460,6 @@ takes room and looks out of place"). Web follows A since #25535, the iPhone sinc
 Anywhere a client draws no entry (an embedded chat, a client without it), the card stays where it was shown, which is
 also how an older hub's cards look. Accessibility (web): the entry and the line are buttons named for the summary, the
 line's name listing each count ("1 No reply") and "New"; the entry has `aria-expanded` and controls the tray.
-
-## Presenting a weekly review (#19125)
-
-The weekly review (`docs/assistant/weekly-review.md`) is the first content Persona presents a page at a time. Its
-presenter is a pattern of its own because none of the existing ones fits: a dashboard scrolls and is edited, a chat
-card sits in a conversation, and a document preview shows every page at once.
-
-- **One page per screen**, its title and lead on top in the page's own words (the hub's), then what the page's kind
-  shows: big numbers in cards, a list of rows (title, then a quiet line of detail, project and time), bars against the
-  largest value, or a day-by-hour grid whose cells are as strong as their count against the busiest. A kind the client
-  does not know shows its rows and bars, never nothing.
-- **Turning pages**: the arrow keys, Page Up / Page Down, the space bar, Home / End, a horizontal swipe, the previous /
-  next buttons and the dots at the bottom (each dot is a button named for its page). Keys are left alone while a field
-  has focus. The header says where the review is (`2 / 6`).
-- **Full screen** on request (the header's expand button) where the browser allows it; it hides the way back until it
-  is left. System screen mirroring shows it as it is.
-- **States**: Preparing (a spinner and one line; the page reads the review again by itself), failed (the hub's reason
-  and Try again), not found or not loaded (the error and Retry).
-- **Where it lives**: no sidebar entry. The review comes to the owner (push, chat card) or is opened from its Settings
-  category, so the primary screens are unchanged while it is off (principle 2).
-- **iPhone and iPad**: a full-screen cover with Close, the pages swiped (a page taller than the screen scrolls), the
-  title in the navigation bar and the week and `2 / 6` under it, previous / next and the dots under the page. Titles and
-  key numbers use `Theme.Font.presentation` (section 2.2), cards `Theme.Fill.well`, bars the accent on the well. The
-  numbers sit in rows of two (three on a regular width), and a last row with fewer cards stretches them across it. On a
-  wide screen the page scales like a slide: from `Theme.Size.presentationRoomy` it is drawn at accessibility size 1, from
-  `presentationWide` at 2 (never below the owner's own size), over `presentationShare` of the width, its bars, grid
-  cells and card padding scaling with it (`@ScaledMetric`).
 
 ## Sidebar icon colors (#10822)
 

@@ -35,7 +35,6 @@ type Store interface {
 
 type Host interface {
 	Calls() *urgentcall.Component
-	StartConversation(context.Context, assistantwire.WeeklyReviewID, string, string, time.Time) (string, string)
 	Ask(context.Context, string, json.RawMessage) (string, error)
 }
 
@@ -61,7 +60,7 @@ var (
 
 func Request(ctx context.Context, method string, raw json.RawMessage, host Host, store Store, quiet string, zone *time.Location, lang i18n.Lang) (any, error) {
 	owner, live := assistantwire.AppointmentCaller(ctx)
-	if !live || owner.StorageID == "" || owner.Extension == "" || owner.InstalledAt.IsZero() {
+	if !live || owner.Extension == "weekly-review" || owner.StorageID == "" || owner.Extension == "" || owner.InstalledAt.IsZero() {
 		return nil, denied
 	}
 	if store == nil {

@@ -188,8 +188,7 @@ export function parse(path: string, search = "", hash = ""): Route {
     const manager = q.get("manager")?.trim() || undefined;
     return { name: "report", todoId: p[1], reportId: p[2], ...(manager && { manager }) };
   }
-  // External Review Center owns `/review-center/...` plus legacy `/reviews` and `/reviews/<snapshot_id>`, while the
-  // weekly-review module owns ISO-week paths (`/reviews/YYYY-WNN/...`). Handled via helper so `reviews` stays out of CORE_PATHS.
+  // Old ISO-week URLs under /reviews are not external review snapshot IDs.
   const legacyReview = legacyReviewCenterRoute(p);
   if (legacyReview) return legacyReview;
   const moduleQuery = new URLSearchParams(search);

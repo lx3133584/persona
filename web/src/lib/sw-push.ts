@@ -17,7 +17,7 @@ export interface PushMessage {
   /** A notify API alert's own id. */
   id?: string;
   todo_id?: string;
-  /** The app page a click opens (hub assistantwire.PushLinkOK): an app path such as `/reviews/2026-W49` (#19126). */
+  /** The app page a click opens (hub assistantwire.PushLinkOK): an app path such as `/review-center/rev-70` (#19126). */
   link?: string;
   /** Inside the browser's quiet hours: shown without a sound. */
   quiet?: boolean;

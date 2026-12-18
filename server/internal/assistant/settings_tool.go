@@ -192,7 +192,7 @@ func (s *Service) ownSettings(ctx context.Context) []ownSetting {
 }
 
 func moduleValues(service *Service, ctx context.Context) settings.ModuleValues {
-	return settings.NewModuleValues(service.moduleKernel(ctx), weeklySettings{service.weeklyReviews()}, settingsHost{service, service})
+	return settings.NewModuleValues(service.moduleKernel(ctx), settingsHost{service, service})
 }
 
 func (s *Service) moduleSettingGet(key string) func(context.Context) (string, error) {
@@ -214,10 +214,7 @@ func bindModuleSetting(service *Service, key string) ownSetting {
 			change := &ownChange{cardText: proposal.CardText, apply: proposal.Apply,
 				preview:        &settingChangePreview{before: oldView, after: newView},
 				proposalDigest: settingProposalDigest(key, "set", string(before), string(after))}
-			if proposal.ChecksRevision() {
-				change.applyChecksProposal = true
-				change.reversible = &reversibleSetting{before: before, after: after, customSave: proposal.Apply}
-			} else if reversibleSettingAutoApproved(key) || settings.InternalFleetAutoApproved(key) {
+			if reversibleSettingAutoApproved(key) || settings.InternalFleetAutoApproved(key) {
 				change.reversible = &reversibleSetting{before: before, after: after, applied: proposal.AppliedText(),
 					current: func(profile Settings) json.RawMessage { return reversibleSettingJSON(moduleStored(profile, key)) },
 					assign:  func(profile *Settings) error { return proposal.Assign(moduleField(profile, key)) }}

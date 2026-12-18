@@ -46,9 +46,6 @@ for (const width of [1280, 390]) {
       await page.route(`**/api/v1/inbox/${item.id}`, (route) => route.fulfill({ json: item }));
       await page.route("**/api/v1/inbox/policies", (route) => route.fulfill({ json: { policies: [] } }));
       await page.route("**/api/v1/machines/*/claude-dirs", (route) => route.fulfill({ json: { dirs: [], blocked: [], home: "/example" } }));
-      await page.route("**/api/v1/weekly-review/settings", (route) => route.fulfill({
-        json: { enabled: false, weekday: 1, time: "09:00", sources: {} },
-      }));
       await page.route("**/api/v1/model-config", (route) => route.fulfill({ json: { purposes: [agents, twin], providers } }));
       await page.route("**/api/v1/model-config/purposes/inbox.agent", (route) => route.fulfill({ json: { purpose: twin, providers } }));
       await page.route("**/api/v1/model-config/purposes/agent.new", (route) => route.fulfill({ json: { purpose: agents, providers } }));

@@ -50,6 +50,14 @@ struct UrgentCallTests {
         #expect(UrgentCallRing(info: ["aps": [:]], now: now) == nil)
     }
 
+    @Test func onlyUrgentRingsReachTheCallPage() {
+        func ring(_ kind: String) -> UrgentCallRing? {
+            UrgentCallRing(info: ["urgent_call": ["id": "call_1", "title": "Test", "kind": kind]])
+        }
+        #expect(ring("review") == nil)
+        #expect(ring("urgent")?.id == "call_1")
+    }
+
     @Test func theCallsLanguage() {
         #expect(UrgentCallVoice.speechLanguage("zh-Hans") == "zh-CN")
         #expect(UrgentCallVoice.speechLanguage("ja") == "ja-JP")

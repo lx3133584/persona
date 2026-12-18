@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -102,24 +101,6 @@ func (b *BusHub) Answer(ctx context.Context, method string, params json.RawMessa
 type appointmentHost struct{ service *Service }
 
 func (host appointmentHost) Calls() *urgentcall.Component { return host.service.urgentcall() }
-
-func (host appointmentHost) StartConversation(ctx context.Context, review assistantwire.WeeklyReviewID, topic, brief string, now time.Time) (string, string) {
-	return host.service.startReviewConversation(ctx, review, topic, brief, now)
-}
-
-func (s *Service) startReviewConversation(ctx context.Context, review assistantwire.WeeklyReviewID, topic, brief string, now time.Time) (string, string) {
-	if strings.TrimSpace(brief) == "" {
-		return "", ""
-	}
-	sess, err := s.startConversation(ctx, startParams{Text: brief, Origin: OriginWeeklyReview, OriginRef: string(review),
-		Source: &proto.MessageSource{Kind: proto.SourceWeeklyReview, Title: topic}})
-	if err != nil {
-		s.logf("assistant: the review meeting's conversation for %s: %v", review, err)
-		return "", ""
-	}
-	s.titleFixed(sess.MachineID, sess.SessionID, now, titleReview, topic)
-	return sess.MachineID, sess.SessionID
-}
 
 func (host appointmentHost) request(ctx context.Context, method string, params json.RawMessage) (any, error) {
 	store, _ := host.service.store().(appointments.Store)

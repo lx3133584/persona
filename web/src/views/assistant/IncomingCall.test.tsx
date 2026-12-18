@@ -77,6 +77,16 @@ describe("the incoming call", () => {
     expect(card()?.textContent).toContain("云账单扣费失控");
   });
 
+  it("ignores a retired review call from an older hub without ringing or answering", async () => {
+    hub.view = { ...hub.view, kind: "review" };
+    await draw();
+    expect(card()).toBeNull();
+    expect(gone).toHaveBeenCalledTimes(1);
+    expect(notes.posted).toEqual([]);
+    expect(asked.voice).toEqual([]);
+    expect(hub.calls).toEqual([["/assistant/calls/call_1", undefined]]);
+  });
+
   it("is never shown for a call that no longer rings", async () => {
     hub.view = { ...hub.view, state: "missed" };
     await draw();

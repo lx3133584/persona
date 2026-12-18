@@ -36,7 +36,7 @@ describe("pushedNotification (#7459)", () => {
 
   it("opens the page a push names, and nothing but an app path (#19126)", () => {
     const at = (link: string, s = scope) => pushUrl(readPushMessage({ kind: "assistant", machine_id: "m", session_id: "s", link }), s);
-    expect(at("/reviews/2026-W49")).toBe("https://hub.example/reviews/2026-W49");
+    expect(at("/review-center/rev-70")).toBe("https://hub.example/review-center/rev-70");
     expect(at("/reviews/v1.2~draft")).toBe("https://hub.example/reviews/v1.2~draft");
     expect(at(`/${"a".repeat(199)}`)).toBe(`https://hub.example/${"a".repeat(199)}`);
     for (const bad of [
@@ -47,8 +47,8 @@ describe("pushedNotification (#7459)", () => {
       "/reviews/..",
       "/.",
       "/reviews/.",
-      "/reviews/./2026-W49",
-      "/reviews//2026-W49",
+      "/reviews/./rev-70",
+      "/reviews//rev-70",
       `/${"a".repeat(200)}`,
       "/reviews?id=1",
       "reviews/1",

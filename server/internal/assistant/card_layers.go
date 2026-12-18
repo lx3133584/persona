@@ -42,7 +42,6 @@ const (
 	cardPageAlert          = "page_alert"         // views/pages_alert.go: a watch page's alert rule newly tripped
 	cardExternalWatch      = "external_watch"     // inbox_external_watch.go: a deterministic external watch rule matched
 	cardMinutesReady       = "minutes_ready"      // kb_minutes.go: a recording's minutes
-	cardWeeklyReview       = "weekly_review"      // a saved weekly review notification
 	cardDayRecap           = "day_recap"          // kb_day.go: the day's recap
 	cardBriefFallback      = "brief_fallback"     // briefing_fallback.go: the briefing itself, when its run failed
 	cardNodeUpdateFailed   = "node_update_failed" // main.go, nodeupdate.FailedNotice: an automatic update failed (#24921)

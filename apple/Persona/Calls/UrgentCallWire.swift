@@ -5,14 +5,10 @@ import PersonaWire
 /// tests read without a phone call. The assistant rings the owner's iPhone with a VoIP push; the app reports it as a call
 /// (`UrgentCallCenter`), and answering opens the call page (`UrgentCallSession`).
 
-/// One ring as the VoIP push carries it, sealed: `{"urgent_call":{id, title, manager, conversation_id, attempt, kind}, iat,
-/// hub_id}`.
+/// One ring as the VoIP push carries it, sealed: `{"urgent_call":{id, title, manager, conversation_id, attempt}, iat, hub_id}`.
 nonisolated struct UrgentCallRing: Equatable, Sendable {
     var id: String
     var title: String
-    /// `review` for a weekly review meeting's call (#19127, `UrgentCallKind`); "" for an urgent one (a hub from before
-    /// sends none).
-    var kind: String = ""
     /// The manager that rang (its routes answer about the call), "" for the hub's default.
     var manager: String
     var conversationID: String
@@ -24,34 +20,27 @@ nonisolated struct UrgentCallRing: Equatable, Sendable {
     /// (a replayed old one) is reported and ended at once.
     static let maxAge: TimeInterval = 90
 
-    /// The ring in an opened push (`PushCrypto.notificationInfo`); nil when it is none, or older than `maxAge`.
+    /// An urgent ring in an opened push. Legacy meeting rings follow the same report-and-end path as stale pushes.
     init?(info: [AnyHashable: Any], now: Date = .now) {
         guard let call = info["urgent_call"] as? [String: Any], let id = call["id"] as? String, !id.isEmpty,
-              let title = call["title"] as? String else { return nil }
+              let title = call["title"] as? String, call["kind"] as? String != "review" else { return nil }
         if let iat = (info["iat"] as? NSNumber)?.doubleValue, abs(now.timeIntervalSince1970 - iat) > Self.maxAge { return nil }
         self.id = id
         self.title = title
         manager = call["manager"] as? String ?? ""
         conversationID = call["conversation_id"] as? String ?? ""
         attempt = (call["attempt"] as? NSNumber)?.intValue ?? 1
-        kind = call["kind"] as? String ?? ""
         group = info[PushCrypto.groupKey] as? String ?? ""
     }
 
-    init(id: String, title: String, manager: String, conversationID: String, attempt: Int, group: String, kind: String = "") {
+    init(id: String, title: String, manager: String, conversationID: String, attempt: Int, group: String) {
         self.id = id
         self.title = title
-        self.kind = kind
         self.manager = manager
         self.conversationID = conversationID
         self.attempt = attempt
         self.group = group
     }
-
-    /// A weekly review meeting's call: the owner booked it, so it is no urgent matter (its name, no "missed" notice).
-    var isReview: Bool { kind == Self.review }
-
-    static let review = "review"
 }
 
 /// A call as `GET /api/v1/assistant/calls/{id}` answers it: the matter the call is about.
@@ -75,15 +64,10 @@ nonisolated struct UrgentCallInfo: Codable, Equatable, Sendable, Identifiable {
     var seconds: Int?
     var outcome: String?
     var transcript: String?
-    /// A weekly review meeting's call (#19127): `review`, the review it walks (`2026-W49`), and how long it may last.
-    var kind: String?
-    var review: String?
-    var maxSeconds: Int?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, body, why, happening, rule, state, attempt, seconds, outcome, transcript, kind, review
+        case id, title, body, why, happening, rule, state, attempt, seconds, outcome, transcript
         case machineID = "machine_id", conversationID = "conversation_id", interactionID = "interaction_id"
-        case maxSeconds = "max_seconds"
     }
 }
 

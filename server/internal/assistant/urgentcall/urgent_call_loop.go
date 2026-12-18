@@ -233,7 +233,7 @@ func (s *Component) reportCall(ctx context.Context, st CallStore, id string, r c
 }
 
 // callAfter is c after report r (nil: no change), and whether the matter is pushed now (declined: the owner still has
-// to settle it; a review meeting's call is the weekly-review module's to follow up).
+// to settle it).
 func callAfter(c db.UrgentCall, r callReport, now time.Time) (*db.UrgentCall, bool, error) {
 	switch r.state {
 	case CallAnswered:

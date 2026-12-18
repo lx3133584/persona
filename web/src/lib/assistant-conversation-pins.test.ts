@@ -178,6 +178,7 @@ describe("assistant-conversation-pins pure helpers", () => {
     expect(canPinConversation(chat("c1"), { assistant: supported, builtIn: true })).toBe(false);
     expect(canPinConversation(chat("c1", { origin: "aside" }), { assistant: supported })).toBe(false);
     expect(canPinConversation(chat("c1", { origin: "meeting" }), { assistant: supported })).toBe(false);
+    expect(canPinConversation(chat("c1", { origin: "weekly_review" }), { assistant: supported })).toBe(false);
     expect(canPinConversation(chat("c1", { space: "health" }), { assistant: supported })).toBe(false);
     expect(canPinConversation(chat("c1", { is_subagent: true }), { assistant: supported })).toBe(false);
     expect(canPinConversation(chat("c1", { manager: "mgr-b" }), { assistant: supported })).toBe(false);

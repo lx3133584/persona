@@ -52,13 +52,13 @@ func TestRingCallRingsTheComputersThatRing(t *testing.T) {
 	}
 	f.none(t)
 
-	// A review meeting's call says so.
+	// A retired review from an older manager must never reach a browser.
 	review := ring
 	review.Kind = assistantwire.UrgentCallKindReview
-	h.ringCall(ctx, "assistant", review)
-	if msg := webOpened(t, ringing, f.next(t)); msg["title"] != i18n.T(i18n.En, "hub-webpush.call_review") || msg["call_kind"] != "review" {
-		t.Fatalf("review: %v", msg)
+	if res := h.ringCall(ctx, "assistant", review); res.Devices != 0 || res.Reason != assistantwire.CallRefused {
+		t.Fatalf("review: %+v", res)
 	}
+	f.none(t)
 
 	// Its page open and ringing: counted once (two tabs), not pushed. A read-only page and an older page are not counted.
 	for _, p := range []struct {

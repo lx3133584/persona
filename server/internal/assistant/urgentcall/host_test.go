@@ -64,12 +64,15 @@ func (fakeHost) WorkEvent(string, string, string, map[string]any) {}
 func TestAppointmentReviewCompatibility(t *testing.T) {
 	const review assistantwire.WeeklyReviewID = "2026-W49"
 	now := time.Now()
-	legacy := NewReviewCall(review, "Meeting", "Review", now)
-	booked := NewAppointmentCall(review, "Meeting", now)
+	legacy := newMeetingCall(WhyReview, ReviewMatterPrefix+string(review), "Meeting", "Review", now)
+	booked := newMeetingCall(WhyReview, appointmentMatterPrefix+ReviewMatterPrefix+string(review), "Meeting", "Meeting", now)
 	if legacy.Matter == booked.Matter || booked.Attempt != 1 || booked.Step != StepRingTimeout {
 		t.Fatalf("not an independent one-shot meeting: %+v", booked)
 	}
 	for _, call := range []db.UrgentCall{legacy, booked} {
+		if result := new(Component).ring(t.Context(), call); result.Reason != assistantwire.CallRefused {
+			t.Fatalf("legacy review tried to ring: %+v", result)
+		}
 		view := urgentCallView(call)
 		if view["kind"] != assistantwire.UrgentCallKindReview || view["review"] != review || view["max_seconds"] != 600 {
 			t.Fatalf("incompatible review call: %+v", view)
@@ -110,7 +113,7 @@ func TestAppointmentCallsDoNotEscalate(test *testing.T) {
 	}
 	host := &meetingHost{fakeHost: fakeHost{platformtest.NewBase(test)}}
 	component := New(host)
-	for _, meeting := range []db.UrgentCall{call, NewAppointmentCall("2026-W49", "Meeting", now)} {
+	for _, meeting := range []db.UrgentCall{call, newMeetingCall(WhyReview, "appointment:review:2026-W49", "Meeting", "Meeting", now)} {
 		for _, state := range []string{CallMissed, CallDeclined} {
 			store := &meetingStore{call: meeting}
 			next, err := component.reportCall(test.Context(), store, meeting.ID, callReport{state: state}, now)

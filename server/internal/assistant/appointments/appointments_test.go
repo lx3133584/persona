@@ -144,3 +144,18 @@ func TestExpiredApprovalAndRetirementAfterLookup(t *testing.T) {
 	test.card.Interaction.ExpiresAt = now.Add(time.Hour)
 	call("appointments.book", request, retire())
 }
+
+func TestRetiredWeeklyReviewCannotBookOrRing(t *testing.T) {
+	owner := assistantwire.AppointmentInstallation{Extension: "weekly-review", StorageID: "legacy", InstalledAt: time.Now()}
+	ctx := assistantwire.WithAppointmentCaller(t.Context(), owner, func() bool { return true })
+	if _, err := Request(ctx, "appointments.ring", nil, nil, nil, "", time.UTC, "en"); !errors.Is(err, denied) {
+		t.Fatalf("retired extension reached the appointment service: %v", err)
+	}
+	if verifiedAppointmentOwner(db.AppointmentRevision{Owner: owner, TrustedBuiltin: true}) {
+		t.Fatal("retired built-in can still authorize appointments")
+	}
+	owner.Extension = "sample"
+	if !verifiedAppointmentOwner(db.AppointmentRevision{Owner: owner, TrustedBuiltin: true}) {
+		t.Fatal("unrelated built-in lost appointment support")
+	}
+}

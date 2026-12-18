@@ -349,14 +349,6 @@ func newMeetingCall(why, matter, title, topic string, now time.Time) db.UrgentCa
 	return call
 }
 
-func NewReviewCall(review assistantwire.WeeklyReviewID, title, topic string, now time.Time) db.UrgentCall {
-	return newMeetingCall(WhyReview, ReviewMatterPrefix+string(review), title, topic, now)
-}
-
-func NewAppointmentCall(review assistantwire.WeeklyReviewID, title string, now time.Time) db.UrgentCall {
-	return newMeetingCall(WhyReview, appointmentMatterPrefix+ReviewMatterPrefix+string(review), title, title, now)
-}
-
 func NewExtensionAppointmentCall(row db.TodoAppointment, now time.Time) db.UrgentCall {
 	matter := appointmentMatterPrefix + string(row.Owner.Extension) + ":" + string(row.Binding)
 	return newMeetingCall(WhyAppointment, matter, row.Title, row.Title, now)
@@ -381,6 +373,9 @@ func (s *Component) RingAccepted(ctx context.Context, st CallStore, c *db.Urgent
 // ring has the hub ring the owner's phones once for c, and the computers unless the owner turned that off. A ring that
 // reached a device is told to the apps (urgent_call, state ringing): an open page that rings shows the call from it.
 func (s *Component) ring(ctx context.Context, c db.UrgentCall) assistantwire.CallRingResult {
+	if c.Why == WhyReview {
+		return assistantwire.CallRingResult{Reason: assistantwire.CallRefused}
+	}
 	r := s.host.Ringer()
 	if r == nil {
 		return assistantwire.CallRingResult{Reason: assistantwire.CallNoPhone}
@@ -390,9 +385,6 @@ func (s *Component) ring(ctx context.Context, c db.UrgentCall) assistantwire.Cal
 		ID: assistantwire.UrgentCallID(c.ID), Title: c.Title,
 		ConversationID: wireids.ConversationID(c.Conversation), Attempt: c.Attempt, TTL: urgentRingTTL,
 		Computers: set.ringsComputers(),
-	}
-	if c.Why == WhyReview {
-		ring.Kind = assistantwire.UrgentCallKindReview
 	}
 	res, err := r.CallRing(ctx, ring)
 	if err != nil {

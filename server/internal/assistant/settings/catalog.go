@@ -660,12 +660,6 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				"rows per direction, and every owner-wait row is kept. These values do not change supervision notifications",
 			Value: "the whole object {stalled_minutes, silent_minutes, orphan_minutes, card_minutes, max_rows}; minutes 1–10080, max_rows 1–100; null restores the defaults",
 		},
-		WeeklyReviewKey: {
-			Title: "Weekly review",
-			About: "whether Persona prepares a review of the owner's last seven days on its own each week, on which weekday and at " +
-				"what local time, and which sources it may read; a review asked for by hand is prepared either way",
-			Value: "the whole object {enabled, weekday 1 (Monday)–7 (Sunday), time \"HH:MM\", sources {todos, assistant}}; null restores the defaults (off, Friday 17:00, every source)",
-		},
 		"assistant.progress_away_hours": {
 			Title: "Summary when I come back",
 			About: "after how many hours away Persona sums up, when you come back, what became of your messages and tasks (Task Workspace)",

@@ -478,7 +478,7 @@ hard-codes the assistant's own identity as "Persona". The design asks for the as
 holds with no tone card stored. The hub puts it in the manager's hello (`assistant_name`, empty while the name is the
 default) and tells the manager again after a rename or a look change, so the next message uses it. The self-identity
 templates (the assistant's, space, health and guest `CLAUDE.md`, the voice instructions, meeting and read-aloud prompts,
-the meeting room and answer prompts, the weekly review narrative and meeting, channel and bot messages) render
+the meeting room and answer prompts, channel and bot messages) render
 `{{or .Assistant "Persona"}}`. References to the product stay: "Persona App", Persona's tools, `<persona-context>` and
 other markers clients or code match, and the knowledge base's minutes marker. A resolution's `assistant_name` carries
 the same name to extensions, and the guardrail names the assistant by it.

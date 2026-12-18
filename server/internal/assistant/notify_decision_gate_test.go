@@ -264,7 +264,7 @@ func TestCardGateClassCoversAllCategories(t *testing.T) {
 		}
 	}
 	for _, src := range []string{
-		cardTodoRemind, cardHealthWater, cardPageAlert, cardMinutesReady, cardWeeklyReview,
+		cardTodoRemind, cardHealthWater, cardPageAlert, cardMinutesReady,
 		cardDayRecap, cardBriefFallback, cardAgentDone, cardAgentCardsToOwner,
 		cardNotifyScheduled, cardNotifyOwnerAsked, cardExternalReceipt, cardKBOutage,
 	} {

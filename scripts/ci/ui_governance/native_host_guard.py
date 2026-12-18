@@ -18,7 +18,8 @@ STATUS_MENU = 'apple/Mac/Sources/PersonaMac/StatusMenu.swift'
 INDEX = 'harmony/entry/src/main/ets/pages/Index.ets'
 CONVERSATION = 'harmony/entry/src/main/ets/components/Conversation.ets'
 COMPOSER = 'harmony/entry/src/main/ets/components/ConversationComposerTools.ets'
-CHROME = parity.ANDROID_CHAT + 'ChatChrome.kt'
+ANDROID_HEADER = 'android/feature/chat/src/main/kotlin/persona/feature/chat/ConversationHeaderPlacement.kt'
+HARMONY_CHAT = 'harmony/entry/src/main/ets/core/ConversationPlacements.ts'
 AGENT_MENU = VIEWS + 'Chats/AgentActionMenu.swift'
 
 
@@ -173,7 +174,7 @@ class Source:
 def placements(path, source):
     """Yield (local binding, wire ID, explicitly hidden) for header declarations only."""
     words = source.words
-    if path == parity.ANDROID_HEADER:
+    if path == ANDROID_HEADER:
         start = source.body(words.index('ConversationHeaderAction'))
         for first, end in source.arguments(start, ';'):
             args = [words[left:right] for left, right in source.arguments(first + 1)]
@@ -181,7 +182,7 @@ def placements(path, source):
             visibility = named.get('defaultVisibility', args[3] if len(args) > 3 else [])
             yield words[first], literal(named.get('placementName', args[0])), visibility in (
                 ['UIPlacementVisibility', '.', 'Hidden'], ['Hidden'])
-    elif path == parity.HARMONY_CHAT:
+    elif path == HARMONY_CHAT:
         start = words.index('[', words.index('=', words.index('HEADER_ACTIONS')))
         constants = {}
         for index, word in enumerate(words[:start]):

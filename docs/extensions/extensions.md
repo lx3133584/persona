@@ -78,8 +78,7 @@ The questions below are the detailed version of the same decision; answer them i
    entry meets the [retirement checks](../protocol/rolling-upgrade-compatibility.md#retirement-checks).
 
 For example, protocol 2 alone cannot retire `/api/v1/todos`. Check GET and POST separately, including
-installed extensions using `ListTodos` or `CreateTodo`. The weekly review importer in
-`server/internal/assistant/reviews/upgrade.go` must still handle restorable historical data.
+installed extensions using `ListTodos` or `CreateTodo`.
 Check read-only access after disable independently of client and package upgrades.
 
 ## Who owns what (2026-11-05)

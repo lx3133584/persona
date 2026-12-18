@@ -158,7 +158,6 @@ var catalog = sync.OnceValue(func() assistantwire.SettingsMetadataCatalog {
 	assistant(advanced, medium, "int:100", "review_sample_percent")
 	assistant(advanced, medium, "empty:list", "leaders", "limit_fallbacks", "rulebooks")
 	add(account, advanced, low, "policy:supervision_thresholds", settings.BriefingWaitsKey)
-	add(account, basic, medium, "policy:off_friday_1700_all_sources", settings.WeeklyReviewKey)
 	assistant(basic, medium, "int:2", "progress_away_hours")
 	add(account, advanced, medium, "int:15", modapi.OwnerWordsTriageEveryKey)
 	assistant(advanced, medium, off,

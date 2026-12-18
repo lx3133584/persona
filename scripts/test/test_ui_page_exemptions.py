@@ -125,23 +125,23 @@ class PageRootContractTests(unittest.TestCase):
                 parse_doc({"page_roots": [root_record(root=protected_root, client="android")]},
                           slots.local().source_paths)
 
-        # The directory holding the registered slots.json core window hosts stays fail-closed:
+        # A directory holding registered slots.json hosts stays fail-closed:
         # rooting it without explicitly excluding every host is rejected.
         hosts = slots.local().source_paths
-        ui_root = "android/spacepro/src/main/kotlin/persona/spacepro/ui/"
-        spacepro_hosts = sorted(h for h in hosts if h.startswith(ui_root))
-        self.assertGreaterEqual(len(spacepro_hosts), 10)
+        ui_root = "apple/Persona/Views/Assistant/"
+        assistant_hosts = sorted(h for h in hosts if h.startswith(ui_root))
+        self.assertGreaterEqual(len(assistant_hosts), 2)
         with self.assertRaises(ValueError) as caught:
-            parse_doc({"page_roots": [root_record(root=ui_root, client="android")]}, hosts)
+            parse_doc({"page_roots": [root_record(root=ui_root, client="apple")]}, hosts)
         self.assertIn("registered host", str(caught.exception))
         self.assertIn(ui_root, str(caught.exception))
 
         # Naming every registered host in `exclude` satisfies the invariant and keeps each host out.
-        managed = parse_doc({"page_roots": [root_record(root=ui_root, client="android",
-                                                        exclude=spacepro_hosts)]}, hosts)
-        for host in spacepro_hosts:
+        managed = parse_doc({"page_roots": [root_record(root=ui_root, client="apple",
+                                                        exclude=assistant_hosts)]}, hosts)
+        for host in assistant_hosts:
             self.assertFalse(managed.covers(host), host)
-        self.assertTrue(managed.covers(ui_root + "StandaloneWorkbench.kt"))
+        self.assertTrue(managed.covers(ui_root + "StandaloneWorkbench.swift"))
 
     def test_protected_descendant_names_are_never_covered(self):
         policy = parse_doc({"page_roots": [root_record()]})
@@ -272,7 +272,7 @@ class PageTests(CommandCase):
                      "web/src/views/ChatView.tsx", "web/src/messages/Body.tsx", "web/src/MessageStream.tsx",
                      "web/src/ThreadTimeline.tsx", "web/src/NavigationBar.tsx", "web/src/RootShell.tsx",
                      "web/src/App.tsx", "web/src/Sidebar.tsx", "web/src/views/AgentsPage.tsx",
-                     "web/src/modules/health/Health.tsx"):
+                     "web/src/ui/AgentMark.tsx"):
             with self.subTest(path=path):
                 self.register(record(path))
                 self.commit("Attempt to exclude a shared surface")

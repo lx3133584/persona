@@ -136767,6 +136767,29 @@
         }
       }
     },
+    "iPhone: contacts, calendar, reminders, location, photos": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone: contacts, calendar, reminders, location, photos"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone：連絡先、カレンダー、リマインダー、位置情報、写真"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "iPhone：通讯录、日历、提醒、位置、照片"
+          }
+        }
+      }
+    },
     "monitoring [Still Running]": {
       "comment": "One thing a closed task's Agent still runs, after “is still” (the web's todos.still_running_*)",
       "localizations": {

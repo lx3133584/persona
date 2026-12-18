@@ -1,4 +1,4 @@
-//go:build !assistant_shard
+//go:build !assistant_shard || assistant_supervise
 
 package assistant
 

@@ -16,7 +16,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/schedule/scheduletest"
 	"github.com/nwverse/persona/server/internal/assistant/todo/statestore"

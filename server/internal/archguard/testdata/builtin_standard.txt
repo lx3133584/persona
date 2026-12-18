@@ -28,4 +28,3 @@ recording
 second-opinion
 volc
 web-publishing
-weekly-review

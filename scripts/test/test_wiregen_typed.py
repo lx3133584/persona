@@ -136,7 +136,7 @@ class Model(unittest.TestCase):
         go = generate("go", definitions(renamed))
         self.assertRegex(go, r'\n\tMessage +string +`json:"error"`')
         self.assertNotRegex(go, r'\tError +string')
-        for language in ("ts", "arkts", "swift", "kotlin", "rust"):
+        for language in ("ts", "swift", "rust"):
             with self.subTest(language):
                 self.assertEqual(generate(language, definitions(renamed)), generate(language, definitions(plain)))
 

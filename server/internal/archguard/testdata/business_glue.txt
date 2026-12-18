@@ -50,7 +50,6 @@ server/internal/extmgr/imessage_extension.go import:server/internal/imessagewire
 server/internal/extmgr/imessage_provider.go import:server/internal/imessagewire
 server/internal/extmgr/inbox.go import:server/internal/imessagewire
 server/internal/extmgr/inbox_calls.go Manager.MailAttachment import:server/internal/mailwire
-server/internal/extmgr/inbox_github_mutes.go import:server/internal/githubwire
 server/internal/extmgr/inbox_lark_default.go import:server/internal/lark
 server/internal/extmgr/inbox_read.go import:server/internal/mailwire
 server/internal/extmgr/inbox_reply.go import:server/internal/mailwire

@@ -2326,15 +2326,6 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			n.setManaged(c.Launchers)
 		}
 		return map[string]any{"ok": true}, nil
-	case "launchers.machine_route.check": // preflight for an explicitly routed launch; older nodes refuse the method
-		l, err := n.readyManagedLauncher(ctx, p.Name)
-		if err != nil {
-			return nil, err
-		}
-		if !l.MachineRouteRequired || l.Route == nil {
-			return nil, errors.New("this node has not received the required launcher route")
-		}
-		return map[string]any{"rev": l.Rev}, nil
 	case "launchers.own_service": // whether a harness has a usable service of its own here (ownservice.go)
 		var a struct {
 			Agent string `json:"agent"`

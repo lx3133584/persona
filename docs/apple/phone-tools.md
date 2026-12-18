@@ -315,7 +315,7 @@ safety checks. `trim` (default true) removes line breaks at both ends, since key
 
 ## Mail tools (mail_*)
 
-Mail tools are supplied by the hub's mail connector (`mailConnector` in `server/internal/extmgr/mail_connector.go`, with descriptions and parameters in `server/internal/prompts/mcp/mail/`). They connect to IMAP / SMTP on the hub, without going through the phone.
+Mail tools are supplied by the hub's mail connector (`server/extensions/mail/`, with descriptions and parameters in `server/internal/prompts/mcp/mail/`). They connect to IMAP / SMTP on the hub, without going through the phone.
 Both the assistant and Agents can use them (connector `AgentTools: mail_*`). See `docs/extensions/mail.md` for accounts and credentials.
 
 | Tool | Confirmation | Description |

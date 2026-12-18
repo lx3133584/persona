@@ -2196,14 +2196,6 @@ every platform are described from #13430; this section is the Apple side.
   module they offer no VNC, One-Tap Unlock or kept sign-in, and the lock line stands alone. Its DEBUG switches
   (`-openScreenFresh`, `-openScreenDemo`) and runtime-CLI state run from its launch hook. Its wire and capture packages
   (`PersonaScreenCore`, `PersonaScreenKit`) stay where they are.
-- **`health`** (`apple/Modules/Health/`, #14278, `feature` = `module.health`): the Health home (Today, Activity, trends,
-  the space's conversations, memory, sources). It provides the shell page `health` (`SidebarRoute.healthPage`), which
-  the drawer, the sidebar and the iPad and Sidebar layouts open; without it there is no Health row, `enterHealth()` and
-  `-openShellPage health` open nothing, and New in a health conversation starts Persona's. Its DEBUG sample
-  (`-showHealthTrends`) is applied through `ModuleDebugSamples` in `Modules.swift`. The health space's conversations
-  (`AppModel`, `Session.isHealth`), the phone's Health tools, the widgets and Health's settings stay in the core until
-  their slots (`phone_tools`, widgets, `settings`) are served. The ratchet counts type names only: a core call to a
-  module's method (a `View` extension) is caught by the core-only build, not by the ratchet.
 - **`voice`** (`apple/Modules/Voice/`, #13431, `feature` = `module.voice`): full-duplex voice in a conversation's page —
   the composer's phone icon and Voice Chat, the call's bar in the composer's place, the line a call that ended by itself
   leaves, its captions as the thread's last rows, Asking by Voice on a card, the voice settings on the voice extension's

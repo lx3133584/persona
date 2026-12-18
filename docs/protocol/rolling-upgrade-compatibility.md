@@ -7,8 +7,7 @@
 `client_protocol = 2` means the client no longer depends on the legacy `todos_v2`, `integrations_v2` or
 `settings_v2` wire fields. It handles runtime admission refusals and asks for confirmation before a Hub upgrade
 that would disconnect clients. Web, Android, HarmonyOS, iOS and native macOS all advertise protocol 2.
-The Apple declarations are in [RequestClientMetadata.swift](../../apple/Shared/RequestClientMetadata.swift)
-and [HubCompatibility.swift](../../apple/Mac/Sources/PersonaMacKit/HubCompatibility.swift).
+The Apple declaration is in [RequestClientMetadata.swift](../../apple/Shared/RequestClientMetadata.swift).
 
 `min_hub_protocol = 1` keeps these clients compatible with an N-1 Hub. The Hub still advertises `Protocol = 1`.
 The verified stable bridge `v0.20.0` carries protocol 2 on all five clients; the release that retires the legacy

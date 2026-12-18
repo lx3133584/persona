@@ -230,8 +230,9 @@ def server_projection(sources):
     """Scope.layers and combine overlay bindings and visibility independently, never union host lists."""
     bindings, defaults = defaultdict(dict), defaultdict(dict)
     pairs = set()
-    clients = {host for host, _ in SCOPES}
-    layers = {"global", *(size for _, size in SCOPES), *(f"{h}:{s}" for h, s in SCOPES)}
+    active_and_retired = (*SCOPES, *RETIRED_SERVER_SCOPES)
+    clients = {host for host, _ in active_and_retired}
+    layers = {"global", *(size for _, size in active_and_retired), *(f"{h}:{s}" for h, s in active_and_retired)}
     for scope, region, entries in public_catalog(sources):
         if scope not in layers:
             raise PlacementError(f"{CATALOG}: no client reader for scope {scope}")
@@ -248,7 +249,7 @@ def server_projection(sources):
             if default is not None:
                 defaults[scope][region, entry] = default
     projection = {}
-    for host, size in SCOPES:
+    for host, size in active_and_retired:
         scope = f"{host}:{size}"
         effective = bindings["global"] | bindings[size] | bindings[scope]
         values = defaults["global"] | defaults[size] | defaults[scope]
@@ -264,7 +265,7 @@ def server_projection(sources):
 
 
 def supported_scopes(projection):
-    scopes = {f"{host}:{size}": set() for host, size in SCOPES}
+    scopes = {f"{host}:{size}": set() for host, size in (*SCOPES, *RETIRED_SERVER_SCOPES)}
     for key, default in projection.items():
         if default.supported:
             scopes[f"{key.host}:{key.form_factor}"].add((key.region, key.entry_id))
@@ -402,9 +403,6 @@ def apple_registry(sources, host, size):
     enums = {match[1]: enum for match, enum in blocks(r"\benum\s+(\w+)[^{]*\{", sources[APPLE_SECONDARY])}
     secondary = enums["SecondaryPlacementRegion"]
     regions = swift_cases(secondary)
-    if mac:
-        mac_default = required(r"\bisHostedOnMac\s*\?\s*(macDefaultVisibility|\.\w+)\s*:\s*defaultVisibility\b",
-                               sources[APPLE_SECONDARY])
     for key, name in re.findall(r"case\s+\.(\w+):\s*(\w+)\.allCases", secondary):
         enum = enums[name]
         cases = swift_cases(enum)
@@ -412,66 +410,6 @@ def apple_registry(sources, host, size):
         defaults = swift_defaults(enum, device)
         for action in names:
             yield regions[key], cases[action], Default(True, defaults[action])
-
-
-def kotlin_entries(parameters, enum):
-    fallback = required(r"defaultVisibility\s*:\s*UIPlacementVisibility\s*=\s*(?:UIPlacementVisibility\.)?(\w+)", parameters)
-    for item in parts(enum.split(";", 1)[0]):
-        override = re.search(r"(?:UIPlacementVisibility\.)?\b(Pinned|More|Hidden)\s*,?\s*\)$", item)
-        yield item, Default(True, visibility((override[1] if override else fallback).lower()))
-
-
-def android_registry(sources):
-    for path in (ANDROID_HEADER, ANDROID_ACTIONS):
-        for match, enum in blocks(r"enum\s+class\s+\w+[^{]*\{", sources[path]):
-            region = required(r"UIPlacementRegionID\(\s*" + STRING, sources[path] if path == ANDROID_HEADER else enum)
-            template = re.search(r'UIPlacementID\("([^"]+)\$placementName"', enum)
-            for item, default in kotlin_entries(match[0], enum):
-                yield region, (template[1] if template else "") + required(STRING, item), default
-    text = sources[ANDROID_SECONDARY]
-    surfaces = body(r"enum\s+class\s+SecondaryPlacementRegion\b[^{]*\{", text)
-    regions = dict(re.findall(r"(\w+)\(\s*" + STRING, surfaces.split(";", 1)[0]))
-    actions = body(r"enum\s+class\s+SecondaryAction\b[^{]*\{", text)
-    parameters = body(r"enum\s+class\s+SecondaryAction\s*\(", text)
-    region_template = required(r"UIPlacementRegionID\(\s*" + STRING, surfaces)
-    entry_template = required(r"UIPlacementID\(\s*" + STRING, actions)
-    for item, default in kotlin_entries(parameters, actions):
-        key = required(r"SecondaryPlacementRegion\.(\w+)", item)
-        entry = required(STRING, item)
-        namespace = regions[key].split(".", 1)[0]
-        region = region_template.replace("$surface", regions[key])
-        yield region, entry_template.replace("${surface.namespace}", namespace).replace("$name", entry), default
-
-
-def harmony_registry(sources, size):
-    text = sources[HARMONY_CHAT]
-    constants = dict(re.findall(r"\bconst\s+(\w+)(?:\s*:\s*\w+)?\s*=\s*" + STRING, text))
-    messages, composer = re.findall(STRING, required(r"id:\s*section\s*===\s*['\"]messages['\"]\s*\?([^,]+)", text))
-    sections = {"HEADER_ACTIONS": constants["headerID"], "messageActions": messages, "composerActions": composer}
-    header_size = required(r"formFactor\s*===\s*" + STRING + r"\s*\|\|\s*!action\.compactOnly", text)
-    for name, region in sections.items():
-        actions = body(r"const\s+" + name + r"\b[^=]*=\s*\[", text)
-        for action in parts(actions):
-            if size != header_size and re.search(r"\bcompactOnly\s*:\s*true\b", action):
-                continue
-            value = required(r"\bid\s*:\s*(" + VALUE + ")", action)
-            default = required(r"\bdefaultVisibility\s*:\s*" + STRING, action)
-            yield region, resolve(value, constants), Default(True, visibility(default))
-    text = sources[HARMONY_SECONDARY]
-    secondary = body(r"const\s+regions\b[^=]*=\s*\[", text)
-    fallback = required(r"defaultVisibility\s*:\s*UIPlacementVisibility\s*=\s*" + STRING, text)
-    compact = required(r"formFactor\s*===\s*" + STRING + r"\s*\)\s*return\s+value\.options", text)
-    for _, declaration in blocks(r"\bregion\s*\(", secondary):
-        _, _, region, _, options = parts(declaration)
-        for _, option in blocks(r"\boption\s*\(", options):
-            args = list(parts(option))
-            default = required(STRING, args[2]) if len(args) > 2 else fallback
-            if size != compact:
-                if len(args) > 4 and args[4] == "true":
-                    continue
-                if len(args) > 3 and args[3] != "undefined":
-                    default = required(STRING, args[3])
-            yield required(STRING, region), required(STRING, args[0]), Default(True, visibility(default))
 
 
 def core_pairs(pairs):
@@ -577,8 +515,15 @@ SIZES = ("compact", "regular")
 SCOPES = {
     **{("web", size): lambda files, host, size: web_runtime(files, size) for size in SIZES},
     **{("ios", size): apple_registry for size in SIZES},
-    ("macos", "regular"): apple_registry,
 }
+# Server catalog still advertises wire scopes for clients retired from this fork.
+RETIRED_SERVER_SCOPES = (
+    ("android", "compact"),
+    ("android", "regular"),
+    ("harmony", "compact"),
+    ("harmony", "regular"),
+    ("macos", "regular"),
+)
 
 
 def client_projection(sources, problems):
@@ -630,7 +575,10 @@ def snapshot(files, *, include_legacy=True):
     projection = server_projection(sources)
     scopes = supported_scopes(projection)
     clients = client_projection(sources, problems)
+    active_scopes = set(SCOPES)
     for key in sorted(projection.keys() | clients.keys()):
+        if (key.host, key.form_factor) not in active_scopes:
+            continue
         server = projection.get(key, UNSUPPORTED)
         client = clients.get(key, UNSUPPORTED)
         if server.supported != client.supported:

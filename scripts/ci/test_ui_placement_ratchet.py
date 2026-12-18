@@ -175,13 +175,9 @@ class GuardTests(unittest.TestCase):
         sources = {path: (self.root / path).read_text(encoding="utf-8") for path in ratchet.parity_paths(self.root)}
         chat = CATALOG + "recommendation_chat.go"
         for path, old, new, scope, entry in (
-            (chat, "conversationShare, more", "conversationShare, pinned", "android:compact", "conversation.share"),
+            (chat, "conversationShare, more", "conversationShare, pinned", "ios:compact", "conversation.share"),
             (CATALOG + "recommendation.go", "Visibility: visibility, Binding:", "Visibility: pinned, Binding:",
-             "android:compact", "conversation.share"),
-            (chat, '"harmony:compact", RegionID: ConversationHeader', '"harmony:regular", RegionID: ConversationHeader',
-             "harmony:compact", "conversation.files"),
-            (parity.HARMONY_CHAT, "formFactor === 'compact'", "formFactor === 'regular'", "harmony:regular", "conversation.files"),
-            (parity.ANDROID_HEADER, "UIPlacementVisibility.More", "UIPlacementVisibility.Pinned", "android:regular", "conversation.share"),
+             "ios:compact", "conversation.share"),
             (parity.APPLE_HEADER, "self != .newChat", "true", "ios:regular", "conversation.new-chat"),
             ("web/src/views/chat/conversation-header-placements.ts", 'return "hidden";', 'return "more";',
              "web:regular", "conversation.chat-width"),
@@ -220,16 +216,16 @@ class GuardTests(unittest.TestCase):
                         # A shipped position for older hubs does not change the registered default.
                         self.assertIn(f"{key} recommends {value} but the client defaults to hidden", failures)
 
-    def test_both_gates_require_dictation_on_all_four_clients(self):
+    def test_both_gates_require_dictation_on_active_clients(self):
         self.git("init", "-qb", "main")
         base = self.commit("Register dictation")
-        for path in (parity.WEB, parity.APPLE_ACTIONS, parity.ANDROID_ACTIONS, parity.HARMONY_CHAT):
+        for path in (parity.WEB, parity.APPLE_ACTIONS):
             self.replace(path, "module/voice/dictation", "module/voice/typo")
         head = self.commit("Misspell dictation registrations")
         status, output = self.run_guard()
         self.assertEqual(status, 1, output)
         failures, _, _ = changed_ratchets.check(self.root, base, head)
-        for host in ("web", "ios", "android", "harmony"):
+        for host in ("web", "ios"):
             for size in parity.SIZES:
                 diagnostic = (f"{host}: missing registration for core/composer.actions: "
                               f"module/voice/dictation ({host}:{size})")
@@ -240,10 +236,7 @@ class GuardTests(unittest.TestCase):
         self.git("init", "-qb", "main")
         base = self.commit("Register the current public placements")
         self.replace(parity.WEB, '"core/conversation.nav-rail",', '/* "core/conversation.nav-rail", */')
-        self.replace(parity.APPLE_PROCESS, '[.answer]', '[.answer, .workSteps]')
         self.replace(parity.APPLE_ACTIONS, 'entries: [messages]', 'entries: []')
-        self.replace(parity.ANDROID_HEADER, 'Find("find",', 'Find("findd",')
-        self.replace(parity.HARMONY_CHAT, "{ id: TOPICS_PLACEMENT,", "{ id: 'core/conversation.extra',")
         head = self.commit("Change registrations without updating the recommendation")
         status, output = self.run_guard()
         self.assertEqual(status, 1, output)
@@ -251,10 +244,6 @@ class GuardTests(unittest.TestCase):
         for diagnostic in (
             "web: missing registration for core/conversation.chrome: core/conversation.nav-rail",
             "ios: missing registration for core/navigation.mobile-tab-bar: core/navigation.phone-messages",
-            "android: missing registration for core/conversation.header: core/conversation.find",
-            "android: no server binding for core/conversation.header: core/conversation.findd",
-            "harmony: missing registration for core/conversation.header: core/conversation.topics",
-            "harmony: no server binding for core/conversation.header: core/conversation.extra",
         ):
             with self.subTest(diagnostic=diagnostic):
                 self.assertIn(diagnostic, output)
@@ -263,95 +252,39 @@ class GuardTests(unittest.TestCase):
     def test_server_only_change_uses_scoped_bindings_not_visibility_overrides(self):
         self.git("init", "-qb", "main")
         base = self.commit("Register the current public placements")
-        self.replace_catalog('hostedPlacement(conversationFiles, more, "harmony")',
-                             'hostedPlacement(conversationFiles, more, "ios")')
         self.replace_catalog('web(ConversationTasks, pinned)',
                              'hostedPlacement(ConversationTasks, pinned, "web", "ios")')
-        head = self.commit("Change a scoped and a global binding")
+        head = self.commit("Change a global binding")
         self.assertEqual(self.run_guard()[0], 1)
         self.git("restore", "--source", base, "--", CATALOG)
         failures, _, _ = changed_ratchets.check(self.root, base, head)
-        self.assertEqual(len(failures), 4, failures)
         self.assertIn("scoped Core defaults vs Go projections", "\n".join(failures))
         self.assertIn("ios:regular core/conversation.header: core/conversation.tasks is newly supported", "\n".join(failures))
 
-    def test_mac_secondary_defaults(self):
-        sources = {path: (self.root / path).read_text(encoding="utf-8") for path in ratchet.parity_paths(self.root)}
-        legacy = "isHostedOnMac ? .pinned : defaultVisibility"
-        per_action = "isHostedOnMac ? macDefaultVisibility : defaultVisibility"
-        swift = sources[parity.APPLE_SECONDARY]
-        override = "var macDefaultVisibility: UIPlacementVisibility { .pinned }"
-
-        def problems(source):
-            return ratchet.parity_failures({**sources, parity.APPLE_SECONDARY: source})
-
-        self.assertEqual(problems(swift), [])
-        old = swift.replace(per_action, legacy)
-        drift = problems(old.replace(legacy, "isHostedOnMac ? .hidden : defaultVisibility"))
-        self.assertIn("macos:regular core/agents.directory-actions: core/agents.directory-search "
-                      "recommends pinned but the client defaults to hidden", drift)
-        with self.assertRaisesRegex(parity.PlacementError, "isHostedOnMac"):
-            problems(old.replace(legacy, "defaultVisibility"))
-
-        # Supply the incoming Apple and catalog declarations until they land together.
-        if legacy in swift:
-            agents = "var isHostedOnMac: Bool { self == .search || self == .filters }"
-            swift = swift.replace(legacy, per_action).replace(agents, agents + "\n    public " + override)
-            fallback = "var macDefaultVisibility: UIPlacementVisibility { defaultVisibility }"
-            swift = swift.replace("var id:", fallback + "\n    var id:", 1)
-            swift = swift.replace("case inboxList =", 'case sidebar = "core/navigation.sidebar-conversations"\n'
-                                                     '    case inboxList =')
-            swift = swift.replace("case .inboxList:", "case .sidebar: SidebarPlacement.allCases\n        case .inboxList:")
-            swift += '''
-                enum SidebarPlacement: String, SecondaryPlacementAction {
-                    case badge = "core/navigation.conversation-row-direction-badge"
-                    var defaultVisibility: UIPlacementVisibility { .hidden }
-                    var isHostedOnMac: Bool { true }
-                }'''
-            catalog = CATALOG + "recommendation_navigation.go"
-            sources[catalog] = sources[catalog].replace(
-                'web("core/navigation.conversation-row-direction-badge", hidden)',
-                'hostedPlacement("core/navigation.conversation-row-direction-badge", hidden, "web", "ios", "macos")')
-        self.assertEqual(problems(swift), [])
-        for declaration, before, after, entry in (
-            (override, "pinned", "hidden", "agents.directory-search"),
-            ("var defaultVisibility: UIPlacementVisibility { .hidden }", "hidden", "pinned", "conversation-row-direction-badge"),
-        ):
-            with self.subTest(entry=entry):
-                drift = problems(swift.replace(declaration, declaration.replace(before, after), 1))
-                message = f"{entry} recommends {before} but the client defaults to {after}"
-                self.assertTrue(any("macos:regular" in p and message in p for p in drift), drift)
-
     def test_native_secondary_registry_and_web_runtime_bindings_are_checked(self):
-        self.replace(parity.APPLE_SECONDARY, 'self == .search || self == .filters', 'self == .search')
-        self.replace(parity.ANDROID_SECONDARY, 'SecondaryPlacementRegion.InboxList, "filters"',
-                     'SecondaryPlacementRegion.InboxDetail, "filters"')
-        self.replace(parity.HARMONY_SECONDARY, "option('core/inbox.search'", "option('core/inbox.find'")
         self.replace("web/src/views/chat/conversation-chrome-placements.ts", '"core/conversation.nav-rail"',
                      '"core/conversation.nav-rail-typo"')
         status, output = self.run_guard()
         self.assertEqual(status, 1, output)
         self.assertNotIn("ios:", output)
-        self.assertIn("android: no server binding for core/inbox.detail-toolbar: core/inbox.filters", output)
-        self.assertIn("harmony: missing registration for core/inbox.list-toolbar: core/inbox.search", output)
         self.assertIn("core/conversation.nav-rail-typo", output)
 
     def test_merge_gate_uses_the_merged_catalog_and_requires_the_registry(self):
         self.git("init", "-qb", "main")
         self.commit("Register the current public placements")
         self.git("switch", "-qc", "change")
-        self.replace(parity.APPLE_PROCESS, '[.answer]', '[.answer, .workSteps]')
-        head = self.commit("Register work steps on Mac")
+        self.replace(parity.APPLE_PROCESS, "var canHide", "// touch registry\n    var canHide")
+        head = self.commit("Touch Apple process registry")
         self.git("switch", "-q", "main")
         self.replace_catalog('"core/message.work-steps", pinned, "web", "ios"',
-                             'workStepsID, pinned, "web", "ios", "macos"')
+                             'workStepsID, pinned, "web", "ios"')
         self.write(CATALOG + "recommendation_steps.go", 'package uiplacementshttp\nconst workStepsID = "core/message.work-steps"\n')
-        base = self.commit("Bind work steps on Mac")
+        base = self.commit("Move work-steps ID into another catalog file")
         self.assertEqual(changed_ratchets.check(self.root, base, head)[0], [])
-        (self.root / parity.ANDROID_HEADER).unlink()
+        (self.root / parity.APPLE_HEADER).unlink()
         removed = self.commit("Remove a registry")
         failures, _, _ = changed_ratchets.check(self.root, base, removed)
-        self.assertIn(parity.ANDROID_HEADER, "\n".join(failures))
+        self.assertIn(parity.APPLE_HEADER, "\n".join(failures))
         self.assertNotEqual(self.run_guard()[0], 0)
 
     def test_split_catalog_changes_trigger_both_gates_on_every_host(self):
@@ -516,7 +449,7 @@ class InventoryTests(unittest.TestCase):
         self.assertLessEqual(set(data), {"slots", "migrations", "retirements"})
         catalog = slots.local()
         self.assertIsNotNone(catalog.web)
-        for client in ("apple", "android", "harmony"):
+        for client in ("apple",):
             self.assertIn(client, catalog.placements)
         row = next(row for row in data["slots"] if row["client"] == "watchos")
         roles = row["binding"]["apple/PersonaWatch/PersonaWatchApp.swift"]
@@ -555,7 +488,7 @@ class InventoryTests(unittest.TestCase):
                     expected[parity.Key(region, entry, *scope.split(":"))] = visibility
         actual = parity.server_projection(catalog_sources(ROOT))
         self.assertEqual({key: value.default_visibility for key, value in actual.items() if value.supported}, expected)
-        scopes = set(parity.SCOPES)
+        scopes = set(parity.SCOPES) | set(parity.RETIRED_SERVER_SCOPES)
         self.assertEqual({key[2:] for key in expected}, scopes)
         for region in ("core/conversation.header", "core/inbox.list-toolbar", "core/agents.directory-actions"):
             self.assertEqual({key[2:] for key in expected if key.region == region}, scopes, region)
@@ -635,10 +568,10 @@ class InventoryTests(unittest.TestCase):
             (parity.WEB, 'protectedSurface("core/composer.input-and-delivery")', 'surface("core/composer.input-and-delivery")',
              'core/composer.input-and-delivery', 2),
             ("web/src/views/chat/message-process-blocks-placements.ts", "nonHideable: true", "nonHideable: false", "answer-body", 2),
-            (parity.APPLE_PROCESS, "self != .answer", "true", "answer-body", 3),
-            (CATALOG + "recommendation_chat.go", '"core/message.answer-body", pinned', '"core/message.answer-body", more', 'answer-body', 5),
+            (parity.APPLE_PROCESS, "self != .answer", "true", "answer-body", 2),
+            (CATALOG + "recommendation_chat.go", '"core/message.answer-body", pinned', '"core/message.answer-body", more', 'answer-body', 4),
             (CATALOG + "recommendation_chat.go", 'hostedPlacement("core/message.answer-body", pinned, "web", "ios", "macos"),',
-             '', 'answer-body', 5),
+             '', 'answer-body', 4),
         ):
             with self.subTest(path=path, old=old):
                 self.assertIn(old, sources[path])

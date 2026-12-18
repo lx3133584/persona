@@ -37,7 +37,7 @@ class SystemSurfacesTests(unittest.TestCase):
             self.assertFalse(discovery.system_manifest(path), path)
 
     def test_shipped_graphs_and_non_public_edits(self):
-        tracked = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "apple", "android", "harmony"],
+        tracked = subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "apple"],
                                           encoding="utf-8")
         files = {p: (ROOT / p).read_bytes() for p in tracked.splitlines() if discovery.system_manifest(p)}
         self.assertEqual(surfaces.failures(files, files), [])
@@ -47,19 +47,13 @@ class SystemSurfacesTests(unittest.TestCase):
         edited = {
             PROJECT: files[PROJECT].replace(b"$(MARKETING_VERSION)", b"2.1").replace(b"Automatic", b"Manual"),
             INFO: plistlib.dumps(info),
-            ANDROID: files[ANDROID].replace(b"${appLabel}", b"New label").replace(
-                b"</manifest>", b'<uses-permission android:name="android.permission.VIBRATE"/></manifest>'),
-            MODULE: files[MODULE].replace(b"phone_pair_camera_reason", b"revised_copy").replace(b"1.0.0", b"1.1.0"),
-            SHORTCUTS: files[SHORTCUTS].replace(b"shortcut_ask_persona", b"new_label"),
         }
         for path, data in edited.items():
             self.assertNotEqual(files[path], data)
         self.assertEqual(surfaces.failures(files, {**files, **edited}), [])
 
         # Keep the same counts while replacing shipped products and registrations.
-        widgets = "android/platform/shortcuts/src/main/AndroidManifest.xml"
-        for path, entry in ((PROJECT, "PersonaVisionWidgets"), (widgets, "SafePauseWidgetReceiver"),
-                            (MODULE, "PersonaShareExtensionAbility"), (SHORTCUTS, "new_chat")):
+        for path, entry in ((PROJECT, "PersonaWidgets"),):
             with self.subTest(path=path):
                 earlier = {**files, path: files[path].replace(entry.encode(), b"EarlierEntry")}
                 self.assertIn(entry, str(surfaces.failures(earlier, files)))
@@ -126,27 +120,6 @@ class SystemSurfacesTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "expected shortcuts"):
             surfaces.failures(base, {**base, source: b"<wrong/>"})
 
-    def test_harmony_linked_agent_cards_and_skills(self):
-        path = "harmony/entry/src/main/resources/base/profile/agent_config.json"
-        original = {p: (ROOT / p).read_bytes() for p in (MODULE, path)}
-        profile = json.loads(original[path])
-        card = profile["agentCards"][0]
-        card.update(version="2.0.0", description="Updated copy")
-        card["skills"].reverse()
-        self.assertFalse(surfaces.failures(original, {**original, path: json.dumps(profile).encode()}))
-        card["skills"].append({"id": "export_notes"})
-        profile["agentCards"].append({"agentId": "other_card", "skills": []})
-        added = {**original, path: json.dumps(profile).encode()}
-        findings = surfaces.failures(original, added)
-        for entry in ("export_notes", "other_card"):
-            self.assertIn(entry, str(findings))
-        self.assertFalse(surfaces.failures(added, original))
-        self.assertFalse(surfaces.failures({path: original[path]}, {path: added[path]}))
-        private = module(extensionAbilities=[{"name": "Internal", "type": "agent", "exported": False,
-                                             "metadata": [{"name": "ohos.extension.agent",
-                                                           "resource": "$profile:agent_config"}]}])
-        self.assertFalse(surfaces.failures({}, {MODULE: private, path: added[path]}))
-
     def test_apple_public_products_includes_and_unrelated_dependencies(self):
         base = {PROJECT: b"targets:\n  App:\n    type: application\n"}
         private = base[PROJECT] + (b"    dependencies: [{package: Helper}]\n    settings: {SWIFT_VERSION: 6}\n"
@@ -156,7 +129,6 @@ class SystemSurfacesTests(unittest.TestCase):
         self.assertIn("Face", str(surfaces.failures(base, widget)))
         self.assertFalse(surfaces.failures(widget, base))
         for flag, file, entry in (("CARPLAY_VOICE", "carplay-voice-entitlements.yml", "carplay-voice"),
-                                  ("META_WEARABLES", "meta-wearables.yml", "Wearables"),
                                   ("SIRI_CALLS", "siri-calls.yml", "PersonaCallIntents")):
             with self.subTest(flag=flag):
                 project = f"include:\n  - path: {file}\n"

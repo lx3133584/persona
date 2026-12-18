@@ -33,18 +33,11 @@ SHELL_SURFACES = {
     "keyboard-shortcuts",
 }
 
-# Registered Apple/iOS/macOS shell hosts from spec/ui-governance/slots.json plus Mac shell controllers/screens.
+# Registered Apple/iOS shell hosts from spec/ui-governance/slots.json.
 SHELL_HOSTS = {
     path
     for (path, _), roles in CATALOG.locations.items()
     if path.startswith(APPLE) and any(surface in SHELL_SURFACES for _, surface, _, _ in roles)
-} | {
-    "apple/Mac/Sources/PersonaMac/AppController.swift",
-    "apple/Mac/Sources/PersonaMac/HostLibraries.swift",
-    "apple/Mac/Sources/PersonaMac/MainWindow.swift",
-    "apple/Mac/Sources/PersonaMac/ScreenHost.swift",
-    "apple/Mac/Sources/PersonaMacLoom/Screens/session.loom",
-    "apple/Mac/Sources/PersonaMacLoom/Screens/persona.loom",
 }
 
 HEADLESS_ROOTS = (
@@ -55,8 +48,6 @@ HEADLESS_ROOTS = (
     "apple/Packages/PersonaNavigationSchedules/Sources/",
     "apple/Packages/PersonaAgentSwitch/Sources/",
     "apple/Packages/TasksKernel/Sources/",
-    "apple/Mac/Sources/PersonaMacKit/",
-    "apple/Mac/Sources/PersonaMacLoom/",
 )
 
 SHARED_ROOT = "apple/Shared/"

@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -263,9 +264,14 @@ func (s *Component) startSessionReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	if err := s.host.CheckWorktreePreparation(ctx); err != nil {
-		apierr.Write(w, http.StatusConflict, err)
-		return
+	if s.host.StoreInstalled() {
+		var cfg struct {
+			TaskWorkspacePreference string `json:"task_workspace_preference"`
+		}
+		if ok, err := s.host.Store().Setting(ctx, settings.ProfileKey, &cfg); err == nil && ok && cfg.TaskWorkspacePreference == "none" {
+			apierr.Write(w, http.StatusConflict, i18n.Err("assistant-tasks_workspace.worktree_disabled"))
+			return
+		}
 	}
 	lang := s.host.Models().RequestCtxLang(ctx)
 	c, ok := s.host.Session(ctx, machine, r.PathValue("sid"))

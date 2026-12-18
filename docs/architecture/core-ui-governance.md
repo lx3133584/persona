@@ -377,11 +377,10 @@ Apple shell placement is split into a pure value layer and an app wiring layer.
 `Equatable` / `Sendable` value projection over existing `UIPlacementProjection` snapshots, narrowed by region
 (header, messages, composer, sidebar, phone tabs). It holds no persistence, introduces no parallel state machine and
 preserves legacy or default visibility when a projection is absent. The per-hub readers live in the app layer:
-the iOS reader in [`HubLinks.swift`](../../apple/Persona/App/HubLinks.swift) and the macOS reader in
-[`AppController.swift`](../../apple/Mac/Sources/PersonaMac/AppController.swift) build the scoped
-`UIPlacementReader` and construct the region-narrow `AppleShellPlacements` views, so each SwiftUI host observes only
-the region it draws. [`parity.py`](../../scripts/ci/ui_governance/parity.py) pins both readers as the Apple host
-sources.
+the iOS reader in [`HubLinks.swift`](../../apple/Persona/App/HubLinks.swift) builds the scoped
+`UIPlacementReader` and constructs the region-narrow `AppleShellPlacements` views, so each SwiftUI host observes only
+the region it draws. [`parity.py`](../../scripts/ci/ui_governance/parity.py) pins the Apple host
+source.
 
 The native lexer in [`native_host_guard.py`](../../scripts/ci/ui_governance/native_host_guard.py) matches display
 calls structurally rather than by label text:
@@ -404,10 +403,6 @@ The trusted Python guard is the cross-client, diff-scoped ratchet. Each platform
 and parity suite in its native lane. These are defense in depth for runtime, module and import boundaries the static
 diff guard cannot prove, and they are deliberately not merged into one suite:
 
-- **Desktop (Electron / Node):** [`desktop/test/shell-actions.test.ts`](../../desktop/test/shell-actions.test.ts)
-  pins the shell action catalog against registered preferences and shortcuts, tray/menu/live reachability, and the
-  essential open, recovery, live, update and quit controls that remain operable with every optional shortcut and the
-  island switched off.
 - **Browser extension:**
   [`browser-extension/test/action-boundaries.test.mjs`](../../browser-extension/test/action-boundaries.test.mjs) pins
   manifest commands to the action registry, the exact ordered classic content-script subset, the absence of

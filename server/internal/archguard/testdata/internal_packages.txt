@@ -155,7 +155,6 @@ internal/assistant/freshness legacy
 internal/assistant/githubdiag legacy
 internal/assistant/gitlabhost legacy
 internal/assistant/handoffstats legacy
-internal/assistant/healthtell legacy
 internal/assistant/histguard legacy
 internal/assistant/hometerm legacy
 internal/assistant/idleclose refactor-split extracted the idle and completed-session retirement timing and safety predicates from the assistant root package tasks_idle.go and tasks_close.go
@@ -283,7 +282,6 @@ internal/assistant/repositorystore legacy
 internal/assistant/reqbody legacy
 internal/assistant/requestrole legacy
 internal/assistant/reviewgate legacy
-internal/assistant/reviews legacy
 internal/assistant/reworkescalation legacy
 internal/assistant/rolepipeline legacy
 internal/assistant/routinecheck legacy
@@ -372,7 +370,6 @@ internal/assistant/visualevidence legacy
 internal/assistant/watchstall legacy
 internal/assistant/webfonts legacy
 internal/assistant/webpublishadapt legacy
-internal/assistant/workouts legacy
 internal/assistant/writerlease legacy
 internal/assistantshare legacy
 internal/assistantskills legacy

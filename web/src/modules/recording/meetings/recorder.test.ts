@@ -898,9 +898,7 @@ describe("page-leave complete/forget concurrency and audio.start rollback", () =
 
   it("rolls back cleanly on async and sync audio.start failures without fake recording state or leaks, then recovers on retry", async () => {
     const beforeUnloadListeners = new Set<EventListenerOrEventListenerObject>();
-    const sentTray: { recording?: { name: string; paused: boolean } }[] = [];
     vi.stubGlobal("window", {
-      personaDesktop: { setLive: (l: (typeof sentTray)[number]) => void sentTray.push(l), onLiveAction: () => () => {} },
       addEventListener: (type: string, fn: EventListenerOrEventListenerObject) => {
         if (type === "beforeunload") beforeUnloadListeners.add(fn);
       },
@@ -931,7 +929,6 @@ describe("page-leave complete/forget concurrency and audio.start rollback", () =
     expect(beforeUnloadListeners.size).toBe(0);
     expect(nv.reloadHeld()).toBeUndefined();
     expect(r.meterLevel.current).toBe(0);
-    expect(sentTray.some((l) => l.recording)).toBe(false);
 
     // 2. Synchronous throw from audio.start with permission error
     h.audio.start = vi.fn(() => {
@@ -965,7 +962,6 @@ describe("page-leave complete/forget concurrency and audio.start rollback", () =
     expect(r.recording()).toMatchObject({ phase: "recording", title: "Recovered meeting", error: null });
     expect(beforeUnloadListeners.size).toBe(1);
     expect(nv.reloadHeld()).toBeTruthy();
-    expect(sentTray.at(-1)?.recording).toEqual({ name: "Recovered meeting", paused: false });
 
     const sock = h.sockets[0];
     sock.onopen?.({});

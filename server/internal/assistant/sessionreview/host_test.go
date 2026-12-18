@@ -36,7 +36,6 @@ func (h *fakeHost) AnswerRefusal(proto.Resolution) error                       {
 func (h *fakeHost) AwaitListed(context.Context, string) error                  { return nil }
 func (h *fakeHost) CodeReviewCoord() *codereview.Coordinator                   { return nil }
 func (h *fakeHost) CodeReviewHost() codereview.RunnerHost                      { return nil }
-func (h *fakeHost) CheckWorktreePreparation(context.Context) error             { return nil }
 func (h *fakeHost) FleetMachine(id string) (string, bool)                      { return id, true }
 func (h *fakeHost) HasPendingSessionInteraction(string, string) bool           { return false }
 func (h *fakeHost) IsHiddenReviewerBlocked(string, string, proto.Session) bool { return false }

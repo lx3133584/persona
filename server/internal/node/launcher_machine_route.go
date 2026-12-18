@@ -1,6 +1,7 @@
 package node
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -15,6 +16,26 @@ import (
 	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+func init() {
+	nodeRPC("launchers.machine_route.check", (*Node).checkManagedLauncherRouteRPC)
+}
+
+type machineRouteCheckParams struct {
+	Name string `json:"name"`
+}
+
+// Preflight for an explicitly routed launch; older nodes refuse the method.
+func (n *Node) checkManagedLauncherRouteRPC(ctx context.Context, p machineRouteCheckParams) (map[string]any, error) {
+	l, err := n.readyManagedLauncher(ctx, p.Name)
+	if err != nil {
+		return nil, err
+	}
+	if !l.MachineRouteRequired || l.Route == nil {
+		return nil, errors.New("this node has not received the required launcher route")
+	}
+	return map[string]any{"rev": l.Rev}, nil
+}
 
 const (
 	launcherCredentialsEnv      = "PERSONA_LAUNCHER_CREDENTIALS"

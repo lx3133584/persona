@@ -1,5 +1,5 @@
 """MOCK_VOICE for the iOS and web voice modes (docs/assistant/voice.md 6.8, 6.11; web/e2e/voice.mjs): the voice extension at protocol 2, beside the protocol 1 script
-that mock_hub.py keeps for Android (docs/android/android.md"Voice chat"). mock_hub.py loads it when MOCK_VOICE is set and hands
+that mock_hub.py keeps for legacy clients. mock_hub.py loads it when MOCK_VOICE is set and hands
 it its own module (`install`); everything here is made up.
 
 What it adds, under /api/v1/extensions and the old /api/v1/plugins alike:

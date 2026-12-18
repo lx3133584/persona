@@ -20,6 +20,7 @@ func (s savedGitHubInstall) Extensions(context.Context) ([]extension.Record, err
 }
 
 func TestGitHubRetiredHandoffUsesOnlyCompiledProgram(t *testing.T) {
+	useOfficialMarket(t, "github:example/plugins", "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=")
 	raw, err := os.ReadFile("../../extensions/github/manifest.json")
 	if err != nil {
 		t.Fatal(err)

@@ -6,12 +6,8 @@
   "x-out": {
     "go": "server/internal/larkmeetingwire/meeting_join_gen.go",
     "ts": "web/src/lib/lark-meeting-join-wire.ts",
-    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/LarkMeetingJoinWire.swift",
-    "kotlin": "android/core/contracts/src/main/kotlin/persona/core/contracts/generated/LarkMeetingJoinWire.kt"
+    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/LarkMeetingJoinWire.swift"
   },
-  "x-guard": [
-    "arkts"
-  ],
   "$defs": {
     "LarkCalendarEventID": {
       "type": "string",

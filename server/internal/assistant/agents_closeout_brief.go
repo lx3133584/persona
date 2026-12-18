@@ -72,8 +72,13 @@ func (s *Service) reviewWorktree(machine, cwd string) bool {
 		if t.Supervision == nil {
 			continue
 		}
-		if a := t.Supervision.AutoReview; a != nil && a.State == autoRunning && a.MachineID == machine && a.Worktree == cwd {
-			return true
+		if a := t.Supervision.AutoReview; a != nil && a.State == autoRunning && a.MachineID == machine {
+			if a.Worktree != "" && a.Worktree == cwd {
+				return true
+			}
+			if a.InPlace && a.SessionID == "" && (a.RepoRoot == cwd || a.Cwd == cwd) {
+				return true
+			}
 		}
 	}
 	for _, e := range mustSessionReviews(s) {

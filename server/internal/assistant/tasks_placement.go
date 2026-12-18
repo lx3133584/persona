@@ -708,6 +708,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if !committed && t.Brief != nil {
 		contract = *t.Brief
 	}
+	entry.SelfManagedWorktree = !t.Readonly && s.taskWorkspacePreference(ctx) == preferNone
 	criteria := t.DoneWhen
 	if t.Role != roleLeader {
 		criteria = workerPromptCriteria(t)

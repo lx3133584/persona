@@ -71,6 +71,8 @@ type AutoReview struct {
 	OtherRepos       []string                        `json:"other_repos,omitempty"`
 	SessionID        string                          `json:"session_id,omitempty"`
 	Worktree         string                          `json:"worktree,omitempty"`
+	ReviewBranch     string                          `json:"review_branch,omitempty"`
+	InPlace          bool                            `json:"in_place,omitempty"`
 	Launcher         string                          `json:"launcher,omitempty"`
 	Model            string                          `json:"model,omitempty"`
 	Effort           string                          `json:"effort,omitempty"`
@@ -177,17 +179,19 @@ func (s *Service) autoReviewBegin(ctx context.Context, t Todo, work time.Time, r
 	if a := t.Supervision.AutoReview; a != nil && (a.Work == key || a.State == autoRunning) {
 		return true, ""
 	}
-	if err := s.checkTaskWorktreePreparation(ctx); err != nil {
-		return false, i18n.Localize(err, s.lang(ctx))
-	}
 	if s.rolePipelineOn(ctx) {
 		if p, err := s.loadRolePipeline(ctx, t.ID); err == nil && rolepipeline.HasVerdictStage(p) {
 			return false, "handled by collaboration role pipeline"
 		}
 	}
-	c, targetDir, skip := s.autoReviewTarget(ctx, t)
+	targetRes, skip := s.autoReviewTargetFull(ctx, t)
 	if skip != "" {
 		return false, skip
+	}
+	if !targetRes.inPlace {
+		if err := s.checkTaskWorktreePreparation(ctx); err != nil {
+			return false, i18n.Localize(err, s.lang(ctx))
+		}
 	}
 	if prev := t.Supervision.AutoReview; prev != nil {
 		s.cleanAutoReview(ctx, *prev) // the run it replaces on the ledger: its leftovers go first
@@ -197,8 +201,9 @@ func (s *Service) autoReviewBegin(ctx context.Context, t Todo, work time.Time, r
 	now := time.Now().UTC()
 	run := AutoReview{
 		ID: "rv_" + randomHex(6), State: autoRunning, Work: key, Judged: clip(oneLine(reason), 300),
-		MachineID: c.MachineID, Cwd: targetDir, Launcher: target.Launcher, Model: codereview.CleanModelID(target.Model), Effort: target.Effort,
-		StartedAt: now, DeadlineAt: now.Add(limits.MaxDuration), workerSessionID: c.SessionID,
+		MachineID: targetRes.worker.MachineID, Cwd: targetRes.dir, ReviewBranch: targetRes.reviewBranch, InPlace: targetRes.inPlace,
+		Launcher: target.Launcher, Model: codereview.CleanModelID(target.Model), Effort: target.Effort,
+		StartedAt: now, DeadlineAt: now.Add(limits.MaxDuration), workerSessionID: targetRes.worker.SessionID,
 	}
 	began, taken := false, false
 	_, _, err := s.updateSupervisionGuarded(ctx, t.ID, func(cur Todo) bool {
@@ -242,9 +247,18 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 	key := s.taskDirKey(ctx, run.MachineID)
 	repoRoot := run.Cwd
 	var otherRepos []string
-	rev, scope, err := s.reviewChange(ctx, run.MachineID, run.Cwd)
+	var (
+		rev   *proto.GitReview
+		scope string
+		err   error
+	)
+	if run.ReviewBranch != "" {
+		rev, scope, err = codereview.ReviewBranchChange(ctx, s.codeReviewHost(), run.MachineID, run.Cwd, run.ReviewBranch, codereview.GitTimeout)
+	} else {
+		rev, scope, err = s.reviewChange(ctx, run.MachineID, run.Cwd)
+	}
 	if err != nil {
-		if !codereview.IsNotGitRepoErr(err) {
+		if run.ReviewBranch != "" || !codereview.IsNotGitRepoErr(err) {
 			s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: codereview.WhyNoDiff + err.Error()})
 			return
 		}
@@ -276,6 +290,10 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 		}
 		run.OtherRepos = otherRepos
 	} else {
+		if run.ReviewBranch != "" && normalizeReviewBranchRef(rev.Base.Ref) == normalizeReviewBranchRef(run.ReviewBranch) {
+			s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: whyReviewDefaultBranch})
+			return
+		}
 		if len(rev.Files) == 0 && !rev.Truncated {
 			s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: whyNoChange})
 			return
@@ -288,15 +306,26 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 	if _, ok := s.readyAutoReview(ctx, todoID, run); !ok {
 		return
 	}
-	if err := s.checkTaskWorktreePreparation(ctx); err != nil {
-		s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: i18n.Localize(err, s.lang(ctx)), outcome: assistantwire.AutoReviewOutcomeUnavailable})
-		return
+	if !run.InPlace {
+		if err := s.checkTaskWorktreePreparation(ctx); err != nil {
+			s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: i18n.Localize(err, s.lang(ctx)), outcome: assistantwire.AutoReviewOutcomeUnavailable})
+			return
+		}
 	}
-	// Resolve and validate read-only reviewer (preferring a heterogeneous fallback) BEFORE worktree.snapshot.
+	// Resolve and validate read-only reviewer (preferring a heterogeneous fallback) BEFORE starting or snapshotting.
 	candidates := codereview.LoadAutoReviewCandidates(ctx, s.models(), s.reviewConfig(ctx))
 	if len(candidates) == 0 {
 		s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: whyReviewDisabled, outcome: assistantwire.AutoReviewOutcomeUnavailable})
 		return
+	}
+	if run.InPlace {
+		// In-place reviews execute directly in the live working tree without a disposable copy:
+		// unconditionally enforce read-only plan mode and ignore legacy bypass overrides.
+		candidates = append([]assistantwire.AutoReviewTarget(nil), candidates...)
+		for i := range candidates {
+			candidates[i].Permission = proto.ModePlan
+			candidates[i].LegacyPermission = false
+		}
 	}
 	var workerFallback string
 	if codereview.WorkerIdentityFromSession(worker, "").Model() == "" {
@@ -326,6 +355,10 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 		return
 	}
 	target, resolved := sel.Target(), sel.Resolved()
+	reviewPerm := target.Permission
+	if run.InPlace {
+		reviewPerm = proto.ModePlan
+	}
 	effLauncher, effModel, _ := codereview.EffectiveLaunchModel(target, resolved)
 	effEffort := cmp.Or(resolved.Effort, target.Effort)
 	recordedModel := cmp.Or(codereview.CleanModelID(effModel), codereview.CleanModelID(sel.Reviewer().Model()))
@@ -341,7 +374,8 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 	}
 
 	coord := s.codeReviewCoord()
-	sfKey := codereview.BuildKey(wireids.MachineID(run.MachineID), cmp.Or(rev.Root, repoRoot), *rev, effLauncher, effModel, effEffort, target.Permission)
+	sfKey := codereview.BuildKey(wireids.MachineID(run.MachineID), cmp.Or(rev.Root, repoRoot), *rev, effLauncher, effModel, effEffort, reviewPerm)
+	sfKey.InPlace = run.InPlace
 	fl, waiterID, isLeader := coord.Flights().Acquire(sfKey)
 	if !isLeader {
 		if !s.updateAutoReview(ctx, todoID, run.ID, func(a *AutoReview) { a.DedupJoined = true }) {
@@ -373,41 +407,56 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 	}()
 
 	diff, omitted := codereview.RenderDiff(*rev)
-	var snap proto.WorktreeSnapshot
-	qctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
-	err = s.call(qctx, run.MachineID, "worktree.snapshot", map[string]any{"cwd": repoRoot, "name_hint": t.Title}, &snap)
-	cancel()
-	if err != nil || snap.Path == "" {
-		why := codereview.WhyNoCopy + errText(err)
-		failStart("", why, assistantwire.AutoReviewOutcomeFailed)
-		s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: why})
+	reviewCwd := repoRoot
+	removableWorktree := ""
+	if !run.InPlace {
+		var snap proto.WorktreeSnapshot
+		qctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		err = s.call(qctx, run.MachineID, "worktree.snapshot", map[string]any{"cwd": repoRoot, "name_hint": t.Title}, &snap)
+		cancel()
+		if err != nil || snap.Path == "" {
+			why := codereview.WhyNoCopy + errText(err)
+			failStart("", why, assistantwire.AutoReviewOutcomeFailed)
+			s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: why})
+			return
+		}
+		if info, clean := coord.Flights().SetWorktree(fl, wireids.MachineID(run.MachineID), snap.Path, assistantwire.CodeReviewCloseSessionClose); clean {
+			coord.CleanResources(ctx, s.codeReviewHost(), fl, info)
+		}
+		if key(snap.Root) != key(repoRoot) {
+			failStart(snap.Path, whyReviewMoved, assistantwire.AutoReviewOutcomeFailed)
+			s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: whyReviewMoved})
+			return
+		}
+		reviewCwd = snap.Path
+		removableWorktree = snap.Path
+	}
+	if !s.updateAutoReview(ctx, todoID, run.ID, func(a *AutoReview) {
+		a.Worktree = removableWorktree
+		if run.RepoRoot != "" {
+			a.RepoRoot = run.RepoRoot
+		}
+		if len(otherRepos) > 0 {
+			a.OtherRepos = append([]string(nil), otherRepos...)
+		}
+	}) {
+		failStart(removableWorktree, "review leader cancelled before start; retry review", assistantwire.AutoReviewOutcomeFailed)
 		return
 	}
-	if info, clean := coord.Flights().SetWorktree(fl, wireids.MachineID(run.MachineID), snap.Path, assistantwire.CodeReviewCloseSessionClose); clean {
-		coord.CleanResources(ctx, s.codeReviewHost(), fl, info)
-	}
-	if key(snap.Root) != key(repoRoot) {
-		failStart(snap.Path, whyReviewMoved, assistantwire.AutoReviewOutcomeFailed)
-		s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: whyReviewMoved})
-		return
-	}
-	if !s.updateAutoReview(ctx, todoID, run.ID, func(a *AutoReview) { a.Worktree = snap.Path }) {
-		failStart(snap.Path, "review leader cancelled before start; retry review", assistantwire.AutoReviewOutcomeFailed)
-		return
-	}
-	run.Worktree = snap.Path
+	run.Worktree = removableWorktree
 	t, ok = s.readyAutoReview(ctx, todoID, run)
 	if !ok {
-		failStart(snap.Path, "review leader cancelled before start; retry review", assistantwire.AutoReviewOutcomeFailed)
+		failStart(removableWorktree, "review leader cancelled before start; retry review", assistantwire.AutoReviewOutcomeFailed)
 		return
 	}
 
-	resolved.Workdir = snap.Path
+	resolved.Workdir = reviewCwd
 	prompt := prompts.RenderAgentReview(prompts.AgentReview{Language: answerLanguage(s.hello(ctx).Locale), Title: t.Title,
 		Ask: clipMiddle(strings.TrimSpace(t.Notes), codereview.AskBudget), DoneWhen: t.Supervision.DoneWhen, Scope: scope, Diff: diff,
-		Omitted: omitted, Focus: s.settings(ctx).AutoReviewFocusPrompt, DiffHealth: codereview.PromptDiffHealth(*rev, omitted)})
-	params := map[string]any{"cwd": snap.Path, "prompt": prompt,
-		"permission_mode": target.Permission, "tab_name": "review-" + short(todoID)}
+		Omitted: omitted, Focus: s.settings(ctx).AutoReviewFocusPrompt, DiffHealth: codereview.PromptDiffHealth(*rev, omitted),
+		InPlace: run.InPlace, ReviewBranch: run.ReviewBranch})
+	params := map[string]any{"cwd": reviewCwd, "prompt": prompt,
+		"permission_mode": reviewPerm, "tab_name": "review-" + short(todoID)}
 	sctx, cancel := context.WithTimeout(ctx, taskStartTimeout)
 	sctx = context.WithValue(sctx, placementTaskKey{}, todoID)
 	started, err := s.startResolved(sctx, resolved, params, launchCustodyMeta{
@@ -419,7 +468,7 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 	}
 	if err != nil {
 		why := codereview.WhyNoReviewerErr + err.Error()
-		failStart(snap.Path, why, assistantwire.AutoReviewOutcomeFailed)
+		failStart(removableWorktree, why, assistantwire.AutoReviewOutcomeFailed)
 		s.endAutoReview(ctx, todoID, run.ID, reviewEnd{failed: why})
 		return
 	}
@@ -432,7 +481,7 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 	published = true
 	publishClaimed, publishCleaned := false, false
 	if info, clean := coord.Flights().PublishStart(fl, assistantwire.CodeReviewStartInfo{
-		MachineID: wireids.MachineID(run.MachineID), ReviewerSessionID: wireids.SessionID(sid), Worktree: snap.Path,
+		MachineID: wireids.MachineID(run.MachineID), ReviewerSessionID: wireids.SessionID(sid), Worktree: removableWorktree,
 		Launcher: effLauncher, Model: actualModel, Effort: effEffort, CloseAction: assistantwire.CodeReviewCloseSessionClose,
 	}); clean {
 		publishClaimed = true
@@ -444,16 +493,16 @@ func (s *Service) runAutoReview(ctx context.Context, todoID string, run AutoRevi
 		if publishClaimed {
 			if publishCleaned && fl.IsCleanupDone() {
 				coord.UnbindFlight(run.ID)
-				coord.MarkCleaned(run.ID + "|" + sid + "|" + snap.Path)
+				coord.MarkCleaned(run.ID + "|" + sid + "|" + removableWorktree)
 			}
 			return
 		}
-		if !coord.ReleaseOrClean(ctx, s.codeReviewHost(), run.ID, run.MachineID, sid, snap.Path) {
-			s.cleanAutoReview(ctx, AutoReview{ID: run.ID, State: autoCancelled, MachineID: run.MachineID, SessionID: sid, Worktree: snap.Path})
+		if !coord.ReleaseOrClean(ctx, s.codeReviewHost(), run.ID, run.MachineID, sid, removableWorktree) {
+			s.cleanAutoReview(ctx, AutoReview{ID: run.ID, State: autoCancelled, MachineID: run.MachineID, SessionID: sid, Worktree: removableWorktree})
 		}
 		return
 	}
-	if err := s.linkReviewer(ctx, todoID, run.MachineID, sid, snap.Path, started.Agent, run.ID); err != nil {
+	if err := s.linkReviewer(ctx, todoID, run.MachineID, sid, reviewCwd, started.Agent, run.ID); err != nil {
 		s.logf("task %s: review %s: link %s: %v", todoID, run.ID, short(sid), err)
 	}
 	s.publishSoon()
@@ -486,7 +535,7 @@ func (s *Service) followAutoReviewFlight(ctx context.Context, todoID string, run
 		coord.ReleaseOrClean(ctx, host, run.ID, run.MachineID, sid, info.Worktree)
 		return
 	}
-	if err := s.linkReviewer(ctx, todoID, run.MachineID, sid, info.Worktree, flightLauncher, run.ID); err != nil {
+	if err := s.linkReviewer(ctx, todoID, run.MachineID, sid, cmp.Or(info.Worktree, run.RepoRoot, run.Cwd), flightLauncher, run.ID); err != nil {
 		s.logf("task %s: review %s: link %s: %v", todoID, run.ID, short(sid), err)
 	}
 	s.publishSoon()
@@ -1035,6 +1084,12 @@ func (s *Service) reviewerSessionsLocked() map[[2]string]bool {
 				}
 				out[[2]string{a.MachineID, a.SessionID}] = true
 			}
+		}
+		if t.Supervision != nil && t.Supervision.AutoReview != nil && t.Supervision.AutoReview.SessionID != "" {
+			if out == nil {
+				out = map[[2]string]bool{}
+			}
+			out[[2]string{t.Supervision.AutoReview.MachineID, t.Supervision.AutoReview.SessionID}] = true
 		}
 	}
 	for _, e := range mustSessionReviews(s) {

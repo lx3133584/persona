@@ -99,6 +99,7 @@ type CodeReviewKey struct {
 	Model      string
 	Effort     string
 	Permission string
+	InPlace    bool
 }
 
 // CodeReviewStartInfo holds the physical resources created by a Singleflight leader (or its start failure).

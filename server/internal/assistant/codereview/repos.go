@@ -333,37 +333,49 @@ func CheckDotGitSafe(ctx context.Context, host RunnerHost, machine, repoDir, why
 
 // VerifyRepoWorktree verifies .git safety and checks worktree.status on machine.
 func VerifyRepoWorktree(ctx context.Context, host RunnerHost, machine, repoRoot, expectedLogical, expectedReal string, requireOurs bool, key func(string) string, whyUnknown, whyMain string, listTimeout, probeTimeout time.Duration) (string, error) {
+	_, why, err := VerifyRepoWorktreeWithResult(ctx, host, machine, repoRoot, expectedLogical, expectedReal, requireOurs, key, whyUnknown, whyMain, listTimeout, probeTimeout)
+	return why, err
+}
+
+// VerifyRepoWorktreeWithResult verifies .git safety and checks worktree.status on machine, returning the inspected status.
+func VerifyRepoWorktreeWithResult(ctx context.Context, host RunnerHost, machine, repoRoot, expectedLogical, expectedReal string, requireOurs bool, key func(string) string, whyUnknown, whyMain string, listTimeout, probeTimeout time.Duration) (proto.WorktreeStatus, string, error) {
 	if why, err := CheckDotGitSafe(ctx, host, machine, repoRoot, whyUnknown, listTimeout); err != nil || why != "" {
-		return why, err
+		return proto.WorktreeStatus{}, why, err
 	}
-	return VerifyRepoWorktreeStatus(ctx, host, machine, repoRoot, expectedLogical, expectedReal, requireOurs, key, whyUnknown, whyMain, probeTimeout)
+	return VerifyRepoWorktreeStatusWithResult(ctx, host, machine, repoRoot, expectedLogical, expectedReal, requireOurs, key, whyUnknown, whyMain, probeTimeout)
 }
 
 // VerifyRepoWorktreeStatus checks worktree.status on machine without re-running CheckDotGitSafe.
 func VerifyRepoWorktreeStatus(ctx context.Context, host RunnerHost, machine, repoRoot, expectedLogical, expectedReal string, requireOurs bool, key func(string) string, whyUnknown, whyMain string, timeout time.Duration) (string, error) {
+	_, why, err := VerifyRepoWorktreeStatusWithResult(ctx, host, machine, repoRoot, expectedLogical, expectedReal, requireOurs, key, whyUnknown, whyMain, timeout)
+	return why, err
+}
+
+// VerifyRepoWorktreeStatusWithResult checks worktree.status on machine without re-running CheckDotGitSafe, returning the status.
+func VerifyRepoWorktreeStatusWithResult(ctx context.Context, host RunnerHost, machine, repoRoot, expectedLogical, expectedReal string, requireOurs bool, key func(string) string, whyUnknown, whyMain string, timeout time.Duration) (proto.WorktreeStatus, string, error) {
 	qctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	var wt proto.WorktreeStatus
 	if err := host.Call(qctx, machine, methodWorktreeStatus, map[string]string{"cwd": repoRoot}, &wt); err != nil {
-		return whyUnknown, err
+		return wt, whyUnknown, err
 	}
 	if !proto.NodeAbs(wt.Path) {
-		return whyUnknown, nil
+		return wt, whyUnknown, nil
 	}
 	wtKey := key(wt.Path)
 	if !MatchesCandidatePath(wtKey, key(repoRoot), expectedLogical, expectedReal) {
-		return whyUnknown, nil
+		return wt, whyUnknown, nil
 	}
 	if !wt.Worktree {
-		return whyMain, nil
+		return wt, whyMain, nil
 	}
 	if !proto.NodeAbs(wt.Root) || key(wt.Root) == wtKey {
-		return whyUnknown, nil
+		return wt, whyUnknown, nil
 	}
 	if requireOurs && !wt.Ours {
-		return whyUnknown, nil
+		return wt, whyUnknown, nil
 	}
-	return "", nil
+	return wt, "", nil
 }
 
 // ListChildDirs lists depth-1 non-symlink subdirectories under parentDir on machine, returning parallel path, realPath,
@@ -614,6 +626,12 @@ func VerifyOutsideGitRepo(ctx context.Context, host RunnerHost, machine, dir, wh
 // MatchReviewDirOccupancy builds pure path/session matchers for targetDir/bound and reports whether any active peer
 // session on the machine already occupies the same physical tree or directory.
 func MatchReviewDirOccupancy(worker proto.Session, targetDir, bound string, list []proto.Session, key func(string) string) (usesPath func(string) bool, usesTree func(proto.Session) bool, peerOccupied bool) {
+	return MatchReviewDirOccupancyWithFilter(worker, targetDir, bound, list, key, nil)
+}
+
+// MatchReviewDirOccupancyWithFilter behaves like MatchReviewDirOccupancy while checking both start and current
+// Git worktrees of peer sessions and skipping sessions ignored by ignore (such as hidden read-only reviewers).
+func MatchReviewDirOccupancyWithFilter(worker proto.Session, targetDir, bound string, list []proto.Session, key func(string) string, ignore func(proto.Session) bool) (usesPath func(string) bool, usesTree func(proto.Session) bool, peerOccupied bool) {
 	root := ""
 	if proto.NodeAbs(targetDir) {
 		root = key(targetDir)
@@ -623,12 +641,18 @@ func MatchReviewDirOccupancy(worker proto.Session, targetDir, bound string, list
 	}
 	var nested []string
 	if root != "" {
-		for _, row := range list {
-			if proto.NodeAbs(row.Worktree) {
-				if dir := key(row.Worktree); dir != root && pathWithin(dir, root) {
-					nested = append(nested, dir)
-				}
+		addNested := func(p string) {
+			if !proto.NodeAbs(p) {
+				return
 			}
+			if dir := key(p); dir != root && pathWithin(dir, root) && !slices.Contains(nested, dir) {
+				nested = append(nested, dir)
+			}
+		}
+		for _, row := range list {
+			addNested(row.Worktree)
+			_, curWt, _ := row.CurrentGitPlace()
+			addNested(curWt)
 		}
 	}
 	usesPath = func(path string) bool {
@@ -643,13 +667,21 @@ func MatchReviewDirOccupancy(worker proto.Session, targetDir, bound string, list
 		})
 	}
 	usesTree = func(row proto.Session) bool {
+		curCwd, curWt, _ := row.CurrentGitPlace()
+		if proto.NodeAbs(curWt) {
+			if root != "" && key(curWt) == root {
+				return true
+			}
+		} else if proto.NodeAbs(curCwd) && usesPath(curCwd) {
+			return true
+		}
 		if proto.NodeAbs(row.Worktree) {
 			return root != "" && key(row.Worktree) == root
 		}
 		return usesPath(cmp.Or(row.WorkspaceCwd, row.Cwd))
 	}
 	for _, other := range list {
-		if other.SessionID == worker.SessionID || (other.Status == proto.StatusOffline || other.Status == proto.StatusInterrupted) &&
+		if other.SessionID == worker.SessionID || (ignore != nil && ignore(other)) || (other.Status == proto.StatusOffline || other.Status == proto.StatusInterrupted) &&
 			!other.Starting && !other.BackgroundWorking && other.Loop == nil {
 			continue
 		}

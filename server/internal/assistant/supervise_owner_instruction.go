@@ -23,12 +23,21 @@ type ownerInstruction struct {
 	NeedsReport bool `json:"needs_report,omitempty"`
 }
 
-// ownerSessionWork keeps the latest instruction and Persona assignment for one linked session.
+// reportedReviewTarget holds the Git worktree path and/or branch explicitly reported by a linked worker session
+// via report_to_supervisor so automatic code review can locate self-managed worktrees without heuristic guessing.
+type reportedReviewTarget struct {
+	Worktree string    `json:"worktree,omitempty"`
+	Branch   string    `json:"branch,omitempty"`
+	At       time.Time `json:"at,omitzero"`
+}
+
+// ownerSessionWork keeps the latest instruction, Persona assignment, and optional reported review target for one linked session.
 type ownerSessionWork struct {
-	MachineID   string            `json:"machine_id"`
-	SessionID   string            `json:"session_id"`
-	AssignedAt  time.Time         `json:"assigned_at,omitzero"`
-	Instruction *ownerInstruction `json:"instruction,omitempty"`
+	MachineID    string                `json:"machine_id"`
+	SessionID    string                `json:"session_id"`
+	AssignedAt   time.Time             `json:"assigned_at,omitzero"`
+	Instruction  *ownerInstruction     `json:"instruction,omitempty"`
+	ReviewTarget *reportedReviewTarget `json:"review_target,omitempty"`
 }
 
 func (v *Supervision) ownerSessionWork(machine, session string) *ownerSessionWork {
@@ -182,4 +191,68 @@ func (v *Supervision) unconfirmedOwnerInstructions(agents []TodoAgent) int {
 		}
 	}
 	return count
+}
+
+func (v *Supervision) recordReportedReviewTarget(machine, session, worktree, branch string, at time.Time) bool {
+	worktree = strings.TrimSpace(worktree)
+	branch = strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/")
+	if machine == "" || session == "" || (worktree == "" && branch == "") {
+		return false
+	}
+	if at.IsZero() {
+		at = time.Now().UTC()
+	}
+	at = at.UTC()
+	work := v.ownerSessionWork(machine, session)
+	if work == nil {
+		v.OwnerWork = append(v.OwnerWork, ownerSessionWork{MachineID: machine, SessionID: session})
+		work = &v.OwnerWork[len(v.OwnerWork)-1]
+	}
+	if work.ReviewTarget != nil && work.ReviewTarget.Worktree == worktree && work.ReviewTarget.Branch == branch {
+		return false
+	}
+	work.ReviewTarget = &reportedReviewTarget{Worktree: worktree, Branch: branch, At: at}
+	return true
+}
+
+func (v *Supervision) reportedReviewTarget(machine, session string) *reportedReviewTarget {
+	return v.reportedReviewTargetSince(machine, session, nil)
+}
+
+func (v *Supervision) reportedReviewTargetSince(machine, session string, reopenedAt *time.Time) *reportedReviewTarget {
+	if v == nil || machine == "" || session == "" {
+		return nil
+	}
+	work := v.ownerSessionWork(machine, session)
+	if work == nil || work.ReviewTarget == nil {
+		return nil
+	}
+	if reopenedAt != nil && !work.ReviewTarget.At.IsZero() && work.ReviewTarget.At.Before(*reopenedAt) {
+		return nil
+	}
+	cp := *work.ReviewTarget
+	return &cp
+}
+
+func (v *Supervision) clearReportedReviewTargets() bool {
+	if v == nil {
+		return false
+	}
+	changed := false
+	for i := range v.OwnerWork {
+		if v.OwnerWork[i].ReviewTarget != nil {
+			v.OwnerWork[i].ReviewTarget = nil
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (s *Service) noteReportedReviewTarget(ctx context.Context, todoID, machine, session, worktree, branch string, at time.Time) error {
+	if worktree == "" && branch == "" {
+		return nil
+	}
+	return s.updateOwnerWork(ctx, todoID, func(v *Supervision) bool {
+		return v.recordReportedReviewTarget(machine, session, worktree, branch, at)
+	})
 }

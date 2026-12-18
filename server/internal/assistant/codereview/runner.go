@@ -21,6 +21,7 @@ const (
 	methodSessionItems     = "session.items"
 	methodWorktreeRemove   = "worktree.remove"
 	methodWorktreeStatus   = "worktree.status"
+	methodWorktreeLocate   = "worktree.locate"
 	methodWorkspaceResolve = "workspace.resolve"
 	methodFsTaskList       = "fs.task.list"
 	methodFsList           = "fs.list"
@@ -251,6 +252,31 @@ func ReviewChange(ctx context.Context, host RunnerHost, machine, cwd string, tim
 		}
 	}
 	return &out, ScopeLine(out), nil
+}
+
+// ReviewBranchChange calls git.review for committed changes on an explicit branch ref relative to the default branch.
+// It never falls back to uncommitted working-tree changes so a shared or main checkout cannot leak unrelated edits.
+func ReviewBranchChange(ctx context.Context, host RunnerHost, machine, cwd, branch string, timeout time.Duration) (*proto.GitReview, string, error) {
+	qctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	target := "refs/heads/" + strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/")
+	var out proto.GitReview
+	if err := host.Call(qctx, machine, methodGitReview, proto.GitReviewRequest{Cwd: cwd, Scope: proto.ReviewBranch, Target: target}, &out); err != nil {
+		return nil, "", err
+	}
+	if out.Target == nil || out.Target.Working || strings.TrimSpace(out.Target.Ref) != target {
+		return nil, "", &rpc.Error{Code: proto.CodeNodeOutdated, Message: "node git.review did not honor explicit branch target"}
+	}
+	return &out, ScopeLine(out), nil
+}
+
+// LocateBranchWorktree calls worktree.locate on machine to resolve an explicitly reported branch within cwd's repository.
+func LocateBranchWorktree(ctx context.Context, host RunnerHost, machine, cwd, branch string, timeout time.Duration) (proto.WorktreeLocateResult, error) {
+	qctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	var out proto.WorktreeLocateResult
+	err := host.Call(qctx, machine, methodWorktreeLocate, map[string]string{"cwd": cwd, "branch": branch}, &out)
+	return out, err
 }
 
 // SessionReviewAsks reads the source session's recent user asks for an explicit session review prompt.

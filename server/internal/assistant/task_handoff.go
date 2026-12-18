@@ -19,6 +19,7 @@ import (
 func (s *Service) taskHandoff(ctx context.Context, machine string, fit models.StartAgent, task *PlanTask) string {
 	entry := s.taskEntryWithHost(ctx, machine, fit, task.Host)
 	entry.Readonly = task.Readonly
+	entry.SelfManagedWorktree = !task.Readonly && s.taskWorkspacePreference(ctx) == preferNone
 	if !s.promptWorkerSlimOn(ctx) {
 		return prompts.RenderTaskHandoff(entry)
 	}

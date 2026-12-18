@@ -37,6 +37,12 @@ func ScopeLine(r proto.GitReview) string {
 		return "空仓库（首次提交前，所有文件都是新增）" // i18n-ignore: the reviewer's prompt, as agents/review.md
 	case r.Scope == proto.ReviewUncommitted:
 		return "未提交的改动（工作区相对 HEAD）" // i18n-ignore: the reviewer's prompt, as agents/review.md
+	case r.Scope == proto.ReviewBranch && r.Target != nil && strings.TrimSpace(r.Target.Ref) != "":
+		branch := strings.TrimPrefix(strings.TrimSpace(r.Target.Ref), "refs/heads/")
+		if r.Base.Short != "" && r.Target.Short != "" {
+			return fmt.Sprintf("分支 %s 相对默认分支的已提交改动（%s..%s，不含工作区未提交改动）", branch, r.Base.Short, r.Target.Short) // i18n-ignore: the reviewer's prompt, as agents/review.md
+		}
+		return fmt.Sprintf("分支 %s 相对默认分支的已提交改动（不含工作区未提交改动）", branch) // i18n-ignore: the reviewer's prompt, as agents/review.md
 	case r.Base.Short != "" && strings.TrimSpace(r.Base.Subject) != "":
 		return fmt.Sprintf("分支相对默认分支的改动（自 %s「%s」起，含未提交）", r.Base.Short, textfmt.OneLine(strings.TrimSpace(r.Base.Subject))) // i18n-ignore: the reviewer's prompt, as agents/review.md
 	default:
@@ -175,6 +181,13 @@ func DiffDigest(r proto.GitReview) string {
 	} else {
 		writeBool(false)
 	}
+	if r.Target != nil {
+		writeStr("target")
+		writeStr(r.Target.Hash)
+		writeStr(r.Target.Short)
+		writeStr(r.Target.Ref)
+		writeBool(r.Target.Working)
+	}
 	writeInt(len(r.Files))
 	for _, f := range r.Files {
 		writeStr(f.Path)
@@ -208,7 +221,10 @@ func BuildKey(machineID wireids.MachineID, repoRoot string, rev proto.GitReview,
 		baseSHA = "empty"
 	}
 	headSHA := ""
-	if rev.Head != nil {
+	if rev.Target != nil {
+		headSHA = cmp.Or(strings.TrimSpace(rev.Target.Hash), strings.TrimSpace(rev.Target.Short))
+	}
+	if headSHA == "" && rev.Head != nil {
 		headSHA = cmp.Or(strings.TrimSpace(rev.Head.Hash), strings.TrimSpace(rev.Head.Short))
 	}
 	root := cmp.Or(strings.TrimSpace(repoRoot), strings.TrimSpace(rev.Root))

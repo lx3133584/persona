@@ -396,6 +396,18 @@ type WorktreeStatus struct {
 	PortRange string `json:"port_range,omitempty"`
 }
 
+// WorktreeLocateResult is what worktree.locate reports for a branch in a repository:
+// whether refs/heads/<branch> exists, the repository's main checkout and default branch,
+// and which worktree (if any) currently checks that branch out.
+type WorktreeLocateResult struct {
+	RepoRoot      string `json:"repo_root,omitempty"`
+	DefaultBranch string `json:"default_branch,omitempty"`
+	Branch        string `json:"branch,omitempty"`
+	BranchExists  bool   `json:"branch_exists"`
+	WorktreePath  string `json:"worktree_path,omitempty"`
+	IsMain        bool   `json:"is_main,omitempty"`
+}
+
 // WorktreeRemoved is what worktree.remove did.
 type WorktreeRemoved struct {
 	Removed       bool `json:"removed"`

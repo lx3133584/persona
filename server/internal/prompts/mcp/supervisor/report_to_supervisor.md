@@ -4,7 +4,7 @@ Omitted criteria keep their state; `pending` resets one. Updates persist immedia
 
 For a to-do handoff, copy `handoff_receipt` and report the checked `head`/`artifact_ref`: `done` with result and evidence, or `blocked` on failure; the report goes to the originating to-do's supervisor.
 
-Use `phase: waiting` with `wait_state` only for unmet criteria awaiting an actor, PR, issue, CI, deployment or a time window. Unobserved external waits default to a 2h recheck; prefer an approved blocked watch. If only manual checks or an unobserved page remain, use `kind: done`, `phase: done`, omit `wait_state`, and put follow-ups in `text`/`evidence`; any non-waiting phase clears the wait. Set `delivery_pr` to the real delivery PR; verify merge and deployment independently.
+Use `phase: waiting` with `wait_state` only for unmet criteria awaiting an actor, PR, issue, CI, deployment or a time window. Unobserved external waits default to a 2h recheck; prefer an approved blocked watch. If only manual checks or an unobserved page remain, use `kind: done`, `phase: done`, omit `wait_state`, and put follow-ups in `text`/`evidence`; any non-waiting phase clears the wait. Set `delivery_pr` to the real delivery PR. When you created your own Git worktree or branch for code changes, include `worktree` and/or `branch` on `done` so automatic code review locates your exact changes. Verify merge and deployment independently.
 
 For a genuinely output-free stretch (long build/test/migration), set `quiet_until` to when (RFC 3339) you expect to report again: working-Agent stalled/no-progress alerts pause until then; stopped/gone, owner-wait, review and overdue signals still fire. Cap: 2h/declaration, 4h cumulative/round, then real progress is required (later round/resume resets). Expired/invalid values are ignored; the report is accepted. Never hide stalls or wait indefinitely; decisions/answers go via `question`.{{template "shared/mcp_language" .}}
 
@@ -69,6 +69,8 @@ For a genuinely output-free stretch (long build/test/migration), set `quiet_unti
       }
     },
     "delivery_pr": { "type": "string", "description": "Delivery PR's full URL." },
+    "worktree": { "type": "string", "description": "Optional absolute path of the linked Git worktree where you made code changes (for automatic code review when Persona does not create worktrees)." },
+    "branch": { "type": "string", "description": "Optional Git branch name containing your code changes (for automatic code review when you created your own worktree or returned to the main checkout)." },
     "head": {
       "type": "string",
       "description": "Pipeline stage only: full 40/64-char SHA produced (implement) or exact commit checked (review)."

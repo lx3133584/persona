@@ -340,6 +340,10 @@ func (v *Supervision) clone() *Supervision {
 			instruction := *w.Instruction
 			out.OwnerWork[i].Instruction = &instruction
 		}
+		if w.ReviewTarget != nil {
+			target := *w.ReviewTarget
+			out.OwnerWork[i].ReviewTarget = &target
+		}
 	}
 	if v.AutoReview != nil {
 		a := *v.AutoReview
@@ -648,6 +652,9 @@ func (s *Service) startSupervisionRound(ctx context.Context, id string) {
 		changed := false
 		if v.State == reviewAccepted || v.State == reviewCancelled {
 			v.State, v.Round, v.StalledReworkRounds, v.Waits, v.ResumedAt = "", 0, 0, nil, nil
+			changed = true
+		}
+		if v.clearReportedReviewTargets() {
 			changed = true
 		}
 		// A new Agent round is distinct evidence even when a scope already cleared the terminal state, so there is no

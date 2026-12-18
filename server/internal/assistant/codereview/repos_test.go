@@ -50,3 +50,28 @@ func TestRepoHelpersAndCoordinator(t *testing.T) {
 		t.Fatalf("expected auto-degraded idle session to report empty stall")
 	}
 }
+
+func TestMatchReviewDirOccupancyWithFilter(t *testing.T) {
+	key := func(p string) string { return strings.TrimRight(p, "/") }
+	worker := proto.Session{SessionID: "w1", Worktree: "/code/app", Cwd: "/code/app", Status: proto.StatusIdle}
+	worker.SetCurrentGitPlace("/wt/app/feat", "/wt/app/feat", "fix/feat")
+	reviewer := proto.Session{SessionID: "rev1", Worktree: "/wt/app/feat", Cwd: "/wt/app/feat", Status: proto.StatusIdle}
+	peerCurrent := proto.Session{SessionID: "p1", Worktree: "/code/app", Cwd: "/code/app", Status: proto.StatusWorking}
+	peerCurrent.SetCurrentGitPlace("/wt/app/feat/sub", "/wt/app/feat", "fix/feat")
+
+	// Ignoring the hidden reviewer session must allow the worker's tree to remain unoccupied.
+	_, _, occ := codereview.MatchReviewDirOccupancyWithFilter(worker, "/wt/app/feat", "", []proto.Session{worker, reviewer}, key, func(other proto.Session) bool {
+		return other.SessionID == "rev1"
+	})
+	if occ {
+		t.Fatalf("expected ignored reviewer session not to trigger occupancy")
+	}
+
+	// A peer that started in main checkout but moved into the same linked worktree via CurrentGitPlace MUST trigger occupancy.
+	_, _, occ = codereview.MatchReviewDirOccupancyWithFilter(worker, "/wt/app/feat", "", []proto.Session{worker, reviewer, peerCurrent}, key, func(other proto.Session) bool {
+		return other.SessionID == "rev1"
+	})
+	if !occ {
+		t.Fatalf("expected peer whose CurrentGitPlace is in /wt/app/feat to trigger occupancy")
+	}
+}

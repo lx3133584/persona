@@ -1106,6 +1106,8 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		Phase      *assistantwire.TaskPhase     `json:"phase"`
 		Wait       *assistantwire.TaskWaitState `json:"wait_state"`
 		PR         string                       `json:"delivery_pr"`
+		Worktree   string                       `json:"worktree"`
+		Branch     string                       `json:"branch"`
 		Watch      *agentParkWatchRequest       `json:"watch"`
 		// QuietUntil is an optional bounded declaration that the Agent expects no progress
 		// output until this RFC 3339 time (a long build/test run). The server caps it.
@@ -1160,6 +1162,14 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		return "", err
 	}
 	a.PR = strings.TrimSpace(a.PR)
+	var home string
+	if m, ok := s.machineByName(ctx, machine); ok {
+		home = m.Home
+	}
+	reportedWorktree, reportedBranch, err := cleanReportedReviewTarget(a.Worktree, a.Branch, home)
+	if err != nil {
+		return "", err
+	}
 	fullReport := strings.TrimSpace(a.Text)
 	text := clip(fullReport, 2000)
 	if text == "" {
@@ -1172,7 +1182,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		return "", errors.New("investigation findings are for the task’s done or blocked report")
 	}
 	if a.Handoff != nil {
-		if phase != "" || a.PR != "" {
+		if phase != "" || a.PR != "" || reportedWorktree != "" || reportedBranch != "" {
 			return "", errors.New("task runtime fields belong to the task report, outside a handoff receipt")
 		}
 		res, err := s.reportTaskHandoff(ctx, machine, session, *a.Handoff, a.Kind, text, a.Evidence, now)
@@ -1391,6 +1401,11 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		}
 		return "", taskapp.DeliveryPRAgentError(err, t.ID, a.PR)
 	}
+	if reportedWorktree != "" || reportedBranch != "" {
+		if err := s.noteReportedReviewTarget(ctx, t.ID, machine, session, reportedWorktree, reportedBranch, now); err != nil {
+			return "", err
+		}
+	}
 	receipt := ""
 	if a.PR != "" {
 		if store, ok := s.store().(todoRepositoryStore); ok {
@@ -1449,6 +1464,51 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		res = "urgent only applies to a question (kind question); this was sent as usual. " + res
 	}
 	return res + receipt, err
+}
+
+func cleanReportedReviewTarget(worktree, branch, home string) (string, string, error) {
+	wt := strings.TrimSpace(worktree)
+	if wt != "" {
+		if strings.ContainsAny(wt, "\x00\r\n") {
+			return "", "", errors.New("worktree must not contain control characters")
+		}
+		if home != "" {
+			wt = proto.ExpandHome(wt, home)
+		}
+		if !proto.NodeAbs(wt) {
+			return "", "", errors.New("worktree must be an absolute path")
+		}
+		wt = proto.NodeClean(wt)
+	}
+	br := strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/")
+	if br != "" && !validReportedGitBranch(br) {
+		return "", "", errors.New("branch is not a valid Git branch name")
+	}
+	return wt, br, nil
+}
+
+func validReportedGitBranch(branch string) bool {
+	if branch == "" || len(branch) > 255 || branch == "@" {
+		return false
+	}
+	if strings.HasPrefix(branch, "-") || strings.HasPrefix(branch, "/") || strings.HasSuffix(branch, "/") ||
+		strings.HasSuffix(branch, ".") || strings.HasSuffix(branch, ".lock") {
+		return false
+	}
+	if strings.Contains(branch, "..") || strings.Contains(branch, "//") || strings.Contains(branch, "@{") || strings.Contains(branch, "\\") {
+		return false
+	}
+	for _, r := range branch {
+		if r <= 0x20 || r == 0x7f || strings.ContainsRune("~^:?*[", r) {
+			return false
+		}
+	}
+	for seg := range strings.SplitSeq(branch, "/") {
+		if seg == "" || strings.HasPrefix(seg, ".") || strings.HasSuffix(seg, ".lock") {
+			return false
+		}
+	}
+	return true
 }
 
 // reportLater keeps a question the agent said can wait without waking its supervisor. An active reporting conversation

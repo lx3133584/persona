@@ -63,6 +63,13 @@ func TestScopeLineAndRenderDiff(t *testing.T) {
 	if got := codereview.ScopeLine(proto.GitReview{Base: proto.GitReviewBase{Short: "abc1234", Subject: "init\nline2"}}); !strings.Contains(got, "abc1234") || strings.Contains(got, "\n") {
 		t.Fatalf("branch base scope = %q", got)
 	}
+	if got := codereview.ScopeLine(proto.GitReview{
+		Scope:  proto.ReviewBranch,
+		Base:   proto.GitReviewBase{Short: "abc1234"},
+		Target: &proto.GitReviewTarget{Short: "def5678", Ref: "refs/heads/fix/login"},
+	}); !strings.Contains(got, "fix/login") || !strings.Contains(got, "abc1234..def5678") || !strings.Contains(got, "不含工作区未提交改动") {
+		t.Fatalf("explicit branch target scope = %q", got)
+	}
 
 	rev := proto.GitReview{
 		Files: []proto.GitReviewFile{
@@ -150,5 +157,13 @@ func TestDiffDigestAndBuildKey(t *testing.T) {
 	}
 	if k1.BaseSHA != "base111" || k1.HeadSHA != "head222" || k1.RepoRoot != "/repo" || k1.Permission != proto.ModePlan {
 		t.Fatalf("unexpected key fields: %+v", k1)
+	}
+
+	// Explicit Target ref must drive HeadSHA and DiffDigest independently of working-tree Head.
+	branchRev := baseRev
+	branchRev.Target = &proto.GitReviewTarget{Hash: "target999", Short: "target9", Ref: "refs/heads/fix/target"}
+	kb := codereview.BuildKey(wireids.MachineID("m1"), "/repo", branchRev, "codex", "gpt-5", "high", proto.ModePlan)
+	if kb.HeadSHA != "target999" || kb.DiffDigest == k1.DiffDigest {
+		t.Fatalf("expected target ref to control HeadSHA and DiffDigest, got %+v vs %+v", kb, k1)
 	}
 }

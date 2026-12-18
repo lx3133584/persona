@@ -419,20 +419,25 @@ func sanitizeDiffHealthHits(hits []AgentReviewDiffHealthHit) []AgentReviewDiffHe
 // #2173, docs/assistant/unified-entry.md "Independent review"): it sees the task's ask, its criteria and the change,
 // never the agent that did the work, and ends with a machine-readable count line.
 type AgentReview struct {
-	Language   string                 // the language to answer in by its own name ("" is Chinese)
-	Title      string                 // the task's title
-	Ask        string                 // what the task asked for (the todo's notes), clipped
-	DoneWhen   []string               // what done means
-	Scope      string                 // what the diff is compared with, one line
-	Diff       string                 // the capped diff text
-	Omitted    int                    // files left out of the diff once the budget ran out
-	Focus      string                 // owner-approved focus for automatic review
-	DiffHealth *AgentReviewDiffHealth // optional deterministic precheck signals and large-diff walkthrough guidance
+	Language     string                 // the language to answer in by its own name ("" is Chinese)
+	Title        string                 // the task's title
+	Ask          string                 // what the task asked for (the todo's notes), clipped
+	DoneWhen     []string               // what done means
+	Scope        string                 // what the diff is compared with, one line
+	Diff         string                 // the capped diff text
+	Omitted      int                    // files left out of the diff once the budget ran out
+	Focus        string                 // owner-approved focus for automatic review
+	DiffHealth   *AgentReviewDiffHealth // optional deterministic precheck signals and large-diff walkthrough guidance
+	InPlace      bool                   // true when running directly in the live checkout/worktree without a temporary snapshot copy
+	ReviewBranch string                 // non-empty when reviewing committed changes on an explicit branch ref only
 }
 
 func RenderAgentReview(r AgentReview) string {
 	if r.DiffHealth != nil {
 		r.DiffHealth = sanitizeAgentReviewDiffHealth(r.DiffHealth)
+	}
+	if r.ReviewBranch != "" {
+		r.ReviewBranch = SanitizeDiffHealthLabel(r.ReviewBranch)
 	}
 	return render("agents/review", r)
 }
@@ -515,10 +520,11 @@ func RenderWorkspaceRepositories(rows, language string) string {
 
 // TaskHandoff describes the scoped entries the assignment's actual launcher can use.
 type TaskHandoff struct {
-	Language   string // the caller's reply language; empty keeps the existing default
-	MCP        bool   // the selected launcher has the existing scoped Persona MCP tools
-	Executable string // a verified node executable, encoded as a JSON string, never shell code
-	Readonly   bool   // omit PR delivery guidance for read-only work
+	Language            string // the caller's reply language; empty keeps the existing default
+	MCP                 bool   // the selected launcher has the existing scoped Persona MCP tools
+	Executable          string // a verified node executable, encoded as a JSON string, never shell code
+	Readonly            bool   // omit PR delivery guidance for read-only work
+	SelfManagedWorktree bool   // Persona worktree creation is disabled; prompt writable workers to report worktree/branch on done
 }
 
 // Terminal: the entry rendered is the terminal one (`personad tool` through the verified Executable), not the MCP

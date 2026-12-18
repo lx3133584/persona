@@ -25,14 +25,17 @@ export function withTrayRunning(entries: AssistantEntries, tray: ConversationTra
   const items = new Map<string, RunningItem>();
   for (const item of [...entries.running, ...entries.shelved, ...entries.backlog, ...entries.parked, ...entries.review]) items.set(item.key, item);
   const owners = new Set<string>([...entries.needsYou, ...entries.verify].map((item) => item.key));
+  const localFinished = new Set<string>(entries.finished.map((item) => item.key));
+  // Only suppress a local running/backlog item when another entry in this pass actually renders it
+  // (running, shelved, backlog, parked, review, or an already-present local Needs you / To verify / Finished item).
   const listed = new Set<string>([
     ...(hub.rows ?? []),
     ...(hub.shelved ?? []),
     ...(hub.backlog ?? []),
     ...(tray.entries.parked?.rows ?? []),
     ...(tray.entries.review?.rows ?? []),
-    ...(tray.entries.verify?.rows ?? []),
-    ...(tray.entries.finished?.rows ?? []),
+    ...(tray.entries.verify?.rows ?? []).filter((row) => owners.has(row.key)),
+    ...(tray.entries.finished?.rows ?? []).filter((row) => localFinished.has(row.key)),
   ].map((row) => row.key));
   const roots = new Map<string, string>();
   const backlogRoots = new Map<string, string>();
@@ -65,6 +68,24 @@ export function withTrayRunning(entries: AssistantEntries, tray: ConversationTra
       return item ? [item] : [];
     })
     : entries.parked.filter((item) => !taken.has(item.key));
+  const parkedKeys = new Set(parked.map((item) => item.key));
+  const seenReview = new Set<string>();
+  const review = tray.entries.review
+    ? [
+      ...(tray.entries.review.rows ?? []).flatMap((row) => {
+        if (owners.has(row.key) || taken.has(row.key) || parkedKeys.has(row.key) || seenReview.has(row.key)) return [];
+        const item = items.get(row.key);
+        if (!item) return [];
+        seenReview.add(item.key);
+        return [item];
+      }),
+      ...entries.review.filter((item) => {
+        if (listed.has(item.key) || taken.has(item.key) || parkedKeys.has(item.key) || seenReview.has(item.key)) return false;
+        seenReview.add(item.key);
+        return true;
+      }),
+    ]
+    : entries.review.filter((item) => !taken.has(item.key) && !parkedKeys.has(item.key));
   const backlogTop = new Set<string>();
   for (const item of backlog) {
     if (item.kind === "task") backlogTop.add(backlogRoots.get(item.todo.id) ?? item.todo.id);
@@ -74,7 +95,7 @@ export function withTrayRunning(entries: AssistantEntries, tray: ConversationTra
     entries: {
       ...entries, running, shelved, backlog, runningRoots: roots, backlogRoots, backlogCount,
       parked,
-      review: entries.review.filter((item) => !taken.has(item.key)),
+      review,
     },
     running: hub.n,
     backlogCount,

@@ -65,6 +65,30 @@ describe("a conversation's tray", () => {
   };
   const finishedTray = (finished: ConversationTrayEntry) => ({ epoch: "e1", rev: 1, as_of: 0, entries: { finished } }) as ConversationTray;
 
+  it("materializes server-reclassified review rows and avoids dropping local rows before verify/finished arrive", () => {
+    const a = task("a"), b = task("b"), c = task("c"), d = task("d");
+    const fullTray = {
+      epoch: "e1",
+      rev: 2,
+      as_of: 0,
+      entries: {
+        running: { n: 0, rows: [] },
+        review: { n: 1, rows: [{ key: "task:a" }] },
+        verify: { n: 1, rows: [{ key: "task:b" }] },
+        finished: { n: 2, rows: [{ key: "task:c" }, { key: "task:d" }] },
+      },
+    } as unknown as ConversationTray;
+    const own = entries({
+      running: [a, b, c, d],
+      finished: [done("d", true)],
+    });
+    const got = withTrayRunning(own, fullTray);
+    expect(got.entries.review.map((item) => item.key)).toEqual(["task:a"]);
+    // b (verify not yet in local entries.verify) and c (finished not yet in local entries.finished) stay visible instead of vanishing;
+    // d is already present in local entries.finished, so it is suppressed from running without duplication.
+    expect(got.entries.running.map((item) => item.key)).toEqual(["task:b", "task:c"]);
+  });
+
   it("keeps the web's Finished and no number without a tray that sorts Finished", () => {
     const own = entries({ finished: [done("a", true)] });
     expect(withTrayFinished(own, undefined)).toEqual({ entries: own, unknown: [] });

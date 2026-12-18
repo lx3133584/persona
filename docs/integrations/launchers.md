@@ -516,9 +516,11 @@ holds only metadata: `{"work-relay":{"origin":"https://relay.example.com","file"
 Claude Code reads the private regular file (0600) at launch and uses a Bearer token. The token is not put in the generated settings.
 Codex selects the named provider already in the node's `~/.codex/config.toml`; that provider must name the exact Responses base URL
 and its own local auth command. Persona does not write that file, pass the gateway URL in a flag, or run a manager-supplied helper.
-The replacement does not inherit the original launcher's headers, extra environment or explicit proxy. Restore the previous route
-map before reverting binaries. A routed computer needs both an updated Node and local launch binary; requests from older builds are
-refused rather than given the original gateway key.
+The replacement does not inherit the original launcher's headers, extra environment or explicit proxy. Non-loopback routes require
+`https://`; exact loopback hosts (`127.0.0.1`, `::1`, `localhost`) may use `http://` and automatically merge `127.0.0.1,localhost,::1`
+into `NO_PROXY` and `no_proxy` (preserving existing entries) so global proxy variables do not intercept local gateway requests. Restore
+the previous route map before reverting binaries. A routed computer needs both an updated Node and local launch binary; requests from
+older builds are refused rather than given the original gateway key.
 
 ## Parameters on the launcher page (`node/launcherprobe.go`)
 

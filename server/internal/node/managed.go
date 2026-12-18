@@ -659,6 +659,9 @@ func Launch(ctx context.Context, name string, args []string, ticket string) erro
 			resp.Env = withInheritedNoProxy(resp.Env, func(k string) string { return cmp.Or(resp.NoProxyMerge[k], os.Getenv(k)) })
 		}
 		env = append(withoutEnv(os.Environ(), resp.Clear), resp.Env...)
+		if resp.Route != nil && proto.IsLoopbackLauncherRoute(resp.Route.BaseURL) {
+			env = withLoopbackNoProxy(env)
+		}
 		// A proxy the shell still names that no longer answers would hold every request (deadproxy.go, #5953).
 		env = withoutDeadProxies(env, resp.Env, envValue(resp.Env, "ANTHROPIC_BASE_URL"),
 			func(msg string) { fmt.Fprintf(os.Stderr, "personad launch %s: %s\n", name, msg) })
@@ -676,6 +679,9 @@ func Launch(ctx context.Context, name string, args []string, ticket string) erro
 	} else {
 		// What the launcher sets replaces the shell's: with both, the agent would read the shell's (the first).
 		env = append(withoutEnv(os.Environ(), envNames(resp.Env)), resp.Env...)
+		if resp.Route != nil && proto.IsLoopbackLauncherRoute(resp.Route.BaseURL) {
+			env = withLoopbackNoProxy(env)
+		}
 	}
 	if ticket != "" { // last: a launcher that fails above leaves the ticket for nothing else
 		secrets, err := fetchSecretEnv(ctx, ticket)

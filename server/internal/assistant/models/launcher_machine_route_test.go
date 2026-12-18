@@ -2,6 +2,7 @@ package models
 
 import (
 	"encoding/json"
+	"net"
 	"reflect"
 	"testing"
 
@@ -132,5 +133,49 @@ func TestLauncherMachineRouteSettings(t *testing.T) {
 	out, err := s.PullLauncher(ctx, "work", json.RawMessage(`{"name":"relaygate"}`))
 	if err != nil || out.(map[string]any)["route"] != nil {
 		t.Fatal("removal did not restore old-node delivery")
+	}
+}
+
+func TestLauncherMachineRouteSettingsLoopbackHTTP(t *testing.T) {
+	s, _ := scopeService(t)
+	ctx := t.Context()
+	ch := syntheticMultiProtocolChannel()
+	if err := s.PutSetting(ctx, ExecChannelsKey, []StoredChannel{ch}); err != nil {
+		t.Fatal(err)
+	}
+	for _, base := range []string{
+		"http://127.0.0.1:18417/v1",
+		"http://localhost:18417/v1",
+		"http://LOCALHOST:18417/v1",
+		"http://[::1]:18417/v1",
+	} {
+		raw, _ := json.Marshal(map[string]any{
+			"work": map[string]any{
+				"relaygate": map[string]any{"base_url": base, "credential_ref": "local"},
+			},
+		})
+		if _, _, apply, err := s.PrepareLauncherMachineRoutes(ctx, raw); err != nil || apply == nil {
+			t.Fatalf("PrepareLauncherMachineRoutes(%q) failed: %v", base, err)
+		}
+	}
+	privateIP := net.IPv4(10, 0, 0, 1).String()
+	for _, bad := range []string{
+		"http://relay.example.com/v1",
+		"http://" + privateIP + ":18417/v1",
+		"http://0.0.0.0:18417/v1",
+		"http://127.0.0.1.evil.test:18417/v1",
+		"http://localhost.evil.test:18417/v1",
+		"http://user:pass@127.0.0.1:18417/v1",
+		"http://127.0.0.1:18417/v1?x=1",
+		"http://127.0.0.1:18417/v1#frag",
+	} {
+		raw, _ := json.Marshal(map[string]any{
+			"work": map[string]any{
+				"relaygate": map[string]any{"base_url": bad, "credential_ref": "local"},
+			},
+		})
+		if _, _, _, err := s.PrepareLauncherMachineRoutes(ctx, raw); err == nil {
+			t.Errorf("PrepareLauncherMachineRoutes(%q) succeeded, want error", bad)
+		}
 	}
 }

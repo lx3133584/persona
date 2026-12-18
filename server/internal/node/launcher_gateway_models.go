@@ -63,8 +63,17 @@ func (n *Node) gatewayEnv(l proto.ManagedLauncher) map[string]string {
 		// Inherited headers can include credentials for another gateway or replace this launcher's credentials.
 		delete(env, "ANTHROPIC_CUSTOM_HEADERS")
 	}
+	var mergedUpper, mergedLower string
+	mergeBypass := mergesNoProxy(l) && ours["NO_PROXY"] != ""
+	if mergeBypass {
+		mergedUpper, mergedLower = addNoProxy(ours["NO_PROXY"], func(k string) string { return env[k] })
+	}
 	for k, v := range ours {
 		env[k] = v
+	}
+	if mergeBypass {
+		env["NO_PROXY"] = mergedUpper
+		env["no_proxy"] = mergedLower
 	}
 	return env
 }

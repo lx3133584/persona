@@ -12,10 +12,14 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/node/netdiag"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const launcherCredentialsEnv = "PERSONA_LAUNCHER_CREDENTIALS"
+const (
+	launcherCredentialsEnv      = "PERSONA_LAUNCHER_CREDENTIALS"
+	machineRouteLoopbackNoProxy = "127.0.0.1,localhost,::1"
+)
 
 // The node operator authorizes where a local key may go; the manager cannot supply a path or run a helper.
 type localLauncherCredential struct {
@@ -36,8 +40,8 @@ func (n *Node) resolveMachineLauncher(l proto.ManagedLauncher, r proto.LauncherM
 		return l, errors.New("configure launcher credential references in the node service")
 	}
 	ref, ok := refs[r.CredentialRef]
-	origin, _ := proto.LauncherRouteOrigin(r.BaseURL)
-	if !ok || ref.Origin != origin {
+	origin, err := proto.LauncherRouteOrigin(r.BaseURL)
+	if err != nil || !ok || ref.Origin != origin {
 		return l, errors.New("the node has no launcher credential authorized for this gateway origin")
 	}
 	l.BaseURL, l.APIKey, l.Auth = r.BaseURL, "", "bearer"
@@ -46,6 +50,10 @@ func (n *Node) resolveMachineLauncher(l proto.ManagedLauncher, r proto.LauncherM
 	}
 	// The previous gateway's arbitrary environment, proxy, and headers can overwrite routing or carry its credentials.
 	l.Headers, l.Env, l.Proxy, l.NoProxy, l.HasHeaders, l.HasEnv = "", "", "", "", false, false
+	if proto.IsLoopbackLauncherRoute(r.BaseURL) {
+		// Ensure loopback routes bypass global HTTP(S)/ALL_PROXY while still merging inherited NO_PROXY entries.
+		l.NoProxy = machineRouteLoopbackNoProxy
+	}
 	if l.AgentType() == "codex" {
 		l.RouteCodexProvider = ref.CodexProvider
 		if !codexBareKey(ref.CodexProvider) || ref.CodexProvider == "openai" {
@@ -184,6 +192,9 @@ func (r *launcherEnvResponse) routeClaudeSettings(args []string, dir string) ([]
 		}
 	}
 	delete(env, "ANTHROPIC_AUTH_TOKEN")
+	if r.Route != nil && proto.IsLoopbackLauncherRoute(r.Route.BaseURL) {
+		mergeLoopbackSettingsNoProxy(env, r.NoProxyMerge, os.Getenv)
+	}
 	settings["apiKeyHelper"] = ""
 	for _, k := range overrideModelEnvVars {
 		if model, ok := env[k].(string); ok {
@@ -225,4 +236,34 @@ func (n *Node) routedModel(launcher, model string) string {
 		return l.Route.ModelID(model)
 	}
 	return model
+}
+
+// mergeLoopbackSettingsNoProxy idempotently guarantees that loopback addresses stay out of global HTTP(S)/ALL_PROXY
+// in Claude Code's highest-precedence --settings env while preserving existing settings, user, and shell entries.
+func mergeLoopbackSettingsNoProxy(env map[string]any, userNoProxy map[string]string, lookup func(string) string) {
+	get := func(k string) string {
+		cur, _ := env[k].(string)
+		merged := mergeNoProxy(cur, userNoProxy[k])
+		if lookup != nil {
+			merged = mergeNoProxy(merged, lookup(k))
+		}
+		return merged
+	}
+	upper, lower := addNoProxy(machineRouteLoopbackNoProxy, get)
+	env["NO_PROXY"] = upper
+	env["no_proxy"] = lower
+}
+
+// withLoopbackNoProxy idempotently adds loopback bypass hosts to both NO_PROXY and no_proxy in env without
+// dropping inherited entries.
+func withLoopbackNoProxy(env []string) []string {
+	upper, lower := addNoProxy(machineRouteLoopbackNoProxy, func(k string) string { return netdiag.LastEnvValue(env, k) })
+	env = setEnvVar(env, "NO_PROXY", upper)
+	return setEnvVar(env, "no_proxy", lower)
+}
+
+// appendLoopbackNoProxy appends merged NO_PROXY and no_proxy assignments derived from baseEnv to managed.
+func appendLoopbackNoProxy(managed, baseEnv []string) []string {
+	upper, lower := addNoProxy(machineRouteLoopbackNoProxy, func(k string) string { return netdiag.LastEnvValue(baseEnv, k) })
+	return append(slices.Clone(managed), "NO_PROXY="+upper, "no_proxy="+lower)
 }

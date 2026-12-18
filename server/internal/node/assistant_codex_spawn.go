@@ -54,6 +54,9 @@ func (n *Node) codexAssistantCommand(shell, launcher string, args []string) *exe
 		if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
 			catalog, _ := n.codexCatalogFor(provider)
 			managed := managedEnv(provider)
+			if provider.Route != nil && proto.IsLoopbackLauncherRoute(provider.Route.BaseURL) {
+				managed = appendLoopbackNoProxy(managed, env)
+			}
 			prefix := launchArgv("codex", nil, routedCodexArgs(provider.Args, provider.RouteCodexProvider), launcherDefaultEffort(provider), provider.Model, managed, catalog)
 			args = append(append(prefix[1:], args...), "app-server")
 			env = identity.Environment(withoutEnv(env, envClearFor(provider)), managed...)
@@ -75,6 +78,9 @@ func (n *Node) codexAssistantCommand(shell, launcher string, args []string) *exe
 	if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
 		catalog, _ := n.codexCatalogFor(provider)
 		managed := managedEnv(provider)
+		if provider.Route != nil && proto.IsLoopbackLauncherRoute(provider.Route.BaseURL) {
+			managed = appendLoopbackNoProxy(managed, env)
+		}
 		prefix := launchArgv("codex", nil, routedCodexArgs(provider.Args, provider.RouteCodexProvider), launcherDefaultEffort(provider), provider.Model, managed, catalog)
 		// Keep the assistant's process and provider flags before app-server. Running
 		// personad launch here bypasses the shell's codex wrapper and starts a TUI.
@@ -188,6 +194,9 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 			args := append(append(prefix[1:], n.codexAssistantArgs(key, !writePolicy.IsZero())...), "app-server")
 			cmd = exec.Command(bin, args...)
 			cmd.Env = withOpGuardEnv(identity.Environment(withoutEnv(os.Environ(), []string{categoriesEnv}), append(managed, "PERSONA_ASSISTANT=1")...), n.dir)
+			if route.Route != nil && proto.IsLoopbackLauncherRoute(route.Route.BaseURL) {
+				cmd.Env = withLoopbackNoProxy(cmd.Env)
+			}
 		}
 		if source.home != "" {
 			cmd.Env = identity.Environment(cmd.Env, "CODEX_HOME="+source.home)

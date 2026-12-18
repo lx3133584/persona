@@ -293,6 +293,9 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 		}
 		managed := managedEnv(provider)
 		env := append(withoutEnv(os.Environ(), envNames(managed)), managed...)
+		if provider.Route != nil && proto.IsLoopbackLauncherRoute(provider.Route.BaseURL) {
+			env = withLoopbackNoProxy(env)
+		}
 		if provider.RouteCodexProvider != "" {
 			if !codexCLIExecutable(bin) {
 				return nil, errors.New("a machine-routed Codex launcher needs the native CLI or its official launcher")

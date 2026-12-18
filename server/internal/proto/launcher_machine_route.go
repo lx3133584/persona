@@ -16,13 +16,43 @@ type LauncherMachineRoute struct {
 	DisableOneMillionSuffix *bool             `json:"disable_one_million_suffix,omitempty"`
 }
 
-// LauncherRouteOrigin validates a credential destination and returns its HTTPS origin.
+const errLauncherRouteOrigin = "the gateway URL must be HTTPS (or HTTP for localhost, 127.0.0.1, or ::1), without credentials, a query or a fragment"
+
+func isLoopbackRouteHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "127.0.0.1", "::1", "localhost":
+		return true
+	}
+	return false
+}
+
+// LauncherRouteOrigin validates a credential destination and returns its normalized origin.
+// Non-loopback destinations must use HTTPS; exact loopback hosts (127.0.0.1, ::1, localhost) may use HTTP or HTTPS.
 func LauncherRouteOrigin(raw string) (string, error) {
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") || strings.TrimSpace(raw) != raw {
-		return "", errors.New("the gateway URL must be HTTPS, without credentials, a query or a fragment")
+	if err != nil || u.Hostname() == "" || strings.HasSuffix(u.Host, ":") || u.User != nil || u.ForceQuery || u.RawQuery != "" || strings.Contains(raw, "#") || strings.TrimSpace(raw) != raw {
+		return "", errors.New(errLauncherRouteOrigin)
 	}
-	return "https://" + strings.ToLower(u.Host), nil
+	switch u.Scheme {
+	case "https":
+	case "http":
+		if !isLoopbackRouteHost(u.Hostname()) {
+			return "", errors.New(errLauncherRouteOrigin)
+		}
+	default:
+		return "", errors.New(errLauncherRouteOrigin)
+	}
+	return u.Scheme + "://" + strings.ToLower(u.Host), nil
+}
+
+// IsLoopbackLauncherRoute reports whether raw is a valid launcher route URL targeting an exact loopback host.
+func IsLoopbackLauncherRoute(raw string) bool {
+	origin, err := LauncherRouteOrigin(raw)
+	if err != nil {
+		return false
+	}
+	u, err := url.Parse(origin)
+	return err == nil && isLoopbackRouteHost(u.Hostname())
 }
 
 // Validate checks the reference and model spelling without including any supplied values in errors.

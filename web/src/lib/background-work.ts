@@ -96,7 +96,7 @@ export function backgroundTurn(s: Session | undefined, subagents: Subagent[] | u
 export function taskBackgroundWork(todo: Todo | undefined, lookup: SessionLookup): BackgroundWork | undefined {
   if (!todo || todo.done_at) return undefined;
   // Deduplicate identities before lookup: an answered-state adapter may return a fresh object on each call.
-  const bindings = new Map((todo.agents ?? []).filter((a) => !a.released_at).map((a) => [JSON.stringify([a.machine_id, a.session_id]), a]));
+  const bindings = new Map((todo.agents ?? []).filter((a) => !a.released_at && !a.dismissed_at).map((a) => [JSON.stringify([a.machine_id, a.session_id]), a]));
   const work = [...bindings.values()].map((a) => backgroundWork(lookup(a.machine_id, a.session_id))).filter((w): w is BackgroundWork => !!w);
   if (!work.length) return undefined;
   const workflows = work.flatMap((w) => w.workflow ? [w.workflow] : []).sort((a, b) => (b.started_at ?? "").localeCompare(a.started_at ?? ""));

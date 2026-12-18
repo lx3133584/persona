@@ -74,15 +74,11 @@
   "subagents_count_running": "Subagents running: {count}",
   "background_running": "Background work is running",
   "tray_empty_pending": "Nothing waiting for you",
-  "tray_shelved_other": "Inactive {count}",
-  "tray_shelved_one": "Inactive {count}",
-  "tray_shelved_hint": "No progress for 48 hours and no agent running. Not counted in In progress; nothing is lost.",
   "tray_empty_progress": "Nothing in progress",
   "plan_waiting": "Waiting for your Start",
   "progress_steps": "Step {value}/{total}",
   "progress_subtasks": "Subtasks {value}/{total}",
   "progress_done": "{value}/{total} done",
-  "tray_not_started": "Not started · {count}",
   "progress_stopped": "Stopped, not done yet",
   "progress_stopped_reason": "Stopped, not done yet · {reason}",
   "progress_pr": "PR #{number}",
@@ -265,7 +261,6 @@
   "overview_waiting_after": "Waiting for \"{title}\"",
   "overview_waiting_after_more": "Waiting for \"{title}\" +{count}",
   "overview_open_task_label": "Open task \"{title}\"",
-  "overview_queued_group": "Queued · {count}",
   "overview_plan_status_done": "Done",
   "overview_plan_status_in_progress": "In progress",
   "overview_plan_status_pending": "Pending",
@@ -334,5 +329,6 @@
   "plan_machine_pinned_local": "Pinned to this computer ({reason}).",
   "placement_headroom_memory": "{free} free RAM",
   "placement_headroom_active": "{count} active",
-  "placement_headroom_load": "load {load}/{cores} cores"
+  "placement_headroom_load": "load {load}/{cores} cores",
+  "tray_waiting_and_todos": "Waiting & to-dos ({count})"
 }

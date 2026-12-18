@@ -10,7 +10,7 @@ const task = (id: string, partOf?: string): RunningItem => {
   return { kind: "task", key: `task:${id}`, card: { id: `task:${id}`, todo_id: id, state: "working", at, updated_at: at }, todo, status: "working", countsOpen: true };
 };
 const entries = (patch: Partial<AssistantEntries>): AssistantEntries => ({
-  needsYou: [], verify: [], running: [], runningRoots: new Map(), shelved: [], parked: [], review: [], finished: [], ...patch,
+  needsYou: [], verify: [], running: [], runningRoots: new Map(), shelved: [], backlog: [], backlogRoots: new Map(), backlogCount: 0, parked: [], review: [], finished: [], ...patch,
 });
 const tray = (running: ConversationTrayEntry, rev = 1, epoch = "e1"): ConversationTray =>
   ({ epoch, rev, as_of: 0, entries: { running } }) as ConversationTray;

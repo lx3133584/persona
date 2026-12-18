@@ -745,7 +745,7 @@ export function todoSupervisorLabel(todo: Todo, status: TodoStatus, lookup?: Ses
       waitsForOwner(todo) || reviewState(todo) === "user_check" || heldDelivery(todo)?.unblock === "user") return undefined;
   let held = false;
   for (const a of todo.agents ?? []) {
-    if (a.released_at || a.start_error) continue;
+    if (a.released_at || a.dismissed_at || a.start_error) continue;
     const owner = cardOwner(a, lookup);
     if (owner === undefined) continue;
     if (owner !== "supervisor") return undefined;
@@ -781,7 +781,7 @@ export function todoStatus(todo: Todo, lookup?: SessionLookup): TodoStatus {
   // With no pending-card list, use the manager's view; a supplied list, including an empty one after resolution, wins.
   if (linkedID && !lookup?.interaction && ownerAsk) return "needs_you";
   if (todo.view?.reason === "queued") return "queued";
-  const active = (todo.agents ?? []).filter((a) => !a.released_at);
+  const active = (todo.agents ?? []).filter((a) => !a.released_at && !a.dismissed_at);
   if (active.length === 0) {
     if (todo.child_summary && todo.child_summary.working > 0) return "working";
     if (todo.view?.section === "working" && todo.view.reason !== "starting") return "working";
@@ -864,7 +864,7 @@ export function agentWaits(s: Session): boolean {
 /** What a waiting task waits for, in one line: the first waiting agent's own words for it (#3274). */
 export function waitingLine(todo: Todo, lookup?: SessionLookup): string | undefined {
   for (const a of todo.agents ?? []) {
-    if (a.released_at) continue;
+    if (a.released_at || a.dismissed_at) continue;
     const s = lookup?.(a.machine_id, a.session_id);
     if (!s || !agentWaits(s)) continue;
     const line = (s.work?.phase === "blocked" ? s.work.line || s.work.wait : undefined)?.trim();
@@ -978,7 +978,7 @@ export function mostUrgentAgent(
   todo: Todo,
   lookup?: SessionLookup,
 ): { agent: TodoAgent; session?: Session; status: AgentState | "failed" } | null {
-  const active = (todo.agents ?? []).filter((a) => !a.released_at);
+  const active = (todo.agents ?? []).filter((a) => !a.released_at && !a.dismissed_at);
   if (active.length === 0) return null;
 
   const score = (st: AgentState | "failed", s?: Session) => {
@@ -1426,7 +1426,7 @@ export function dockAgents(sessions: Session[], todos: Todo[], conversation: str
   const manual = new Set<string>();
   for (const t of todos) {
     if (!t.origin) manual.add(t.id);
-    else if (!t.done_at) for (const a of t.agents ?? []) if (!a.released_at) taskAgents.add(`${a.machine_id}/${a.session_id}`);
+    else if (!t.done_at) for (const a of t.agents ?? []) if (!a.released_at && !a.dismissed_at) taskAgents.add(`${a.machine_id}/${a.session_id}`);
   }
   const out: DockAgent[] = [];
   for (const s of sessions) {

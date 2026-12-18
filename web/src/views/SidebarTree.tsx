@@ -301,10 +301,11 @@ function keepPlaceGo(go: GoFn, s: Session): GoFn {
 }
 
 /** A single Agent is the conversation's child, with a separate route to any backing to-do. */
-export function ConversationAgentRow({ session, todo, needsYou, keyPrefix, reg, hover, go }: {
+export function ConversationAgentRow({ session, todo, needsYou, subtaskCount, keyPrefix, reg, hover, go }: {
   session: Session;
   todo?: { id: string; title: string };
   needsYou?: boolean;
+  subtaskCount?: number;
 } & Pick<TreeRowProps, "keyPrefix" | "reg" | "hover" | "go">) {
   const conversations = useStore((s) => s.assistant?.conversations);
   const rpgIcons = useRpgRoleIcons();
@@ -332,6 +333,7 @@ export function ConversationAgentRow({ session, todo, needsYou, keyPrefix, reg, 
         <StatusMark state={state} size="sm" label={false} />
         {rpgIcons ? <rpgIcons.RpgRoleIcon role={rpgIcons.sessionRpgRole(session)} size={18} decorative /> : <CodingAgentAvatar session={session} size={16} markSize={15} ring="canvas" decorative />}
         <span className="min-w-0 flex-1 truncate">{title}</span>
+        {subtaskCount && subtaskCount > 0 ? <span className="shrink-0 text-submeta tabular-nums text-ink-3">{t("sidebar.subtask_count", { count: subtaskCount })}</span> : null}
         <span className={cx("shrink-0 whitespace-nowrap text-submeta", state === "working" ? "text-orange" : state === "needs_you" ? "text-status-needs-ink" : "text-ink-3")}>{stateName(state)}</span>
       </a>
       {todoRoute && (

@@ -92,7 +92,7 @@ function ms(at: string | null | undefined): number {
 /** Unread on one session does not hide another session's live turn or background work. */
 export function hasActiveAgentWork(todo: Todo, lookup: SessionLookup | undefined): boolean {
   return (todo.agents ?? []).some((a) => {
-    if (a.released_at || a.start_error) return false;
+    if (a.released_at || a.dismissed_at || a.start_error) return false;
     const background = lookup?.(a.machine_id, a.session_id)?.background_working;
     return background || ["working", "waiting"].includes(todoStatus({ ...todo, agents: [a] }, lookup));
   });
@@ -117,7 +117,7 @@ export function lastActivity(todo: Todo, lookup?: SessionLookup, restoredAt = 0)
     restoredAt,
   );
   for (const a of todo.agents ?? []) {
-    if (a.released_at) continue;
+    if (a.released_at || a.dismissed_at) continue;
     const s = lookup?.(a.machine_id, a.session_id);
     if (s) last = Math.max(last, ms(s.updated_at), ms(s.state_since));
   }

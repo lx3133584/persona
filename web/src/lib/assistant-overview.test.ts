@@ -102,14 +102,13 @@ describe("assistant-overview", () => {
       const sessions = [makeSession({ machine_id: "m1", session_id: "s1", state: "working", updated_at: at })];
       const todos = [personal, parent, child, laterChild, queued, external, ask];
       const entries = assistantEntries({ conversation: "main", main: "main", todos, sessions, interactions: [], plans: {}, feed: [], now });
-      const input = { running: entries.running, shelved: entries.shelved, todos, sessions, now };
+      const input = { running: entries.running, shelved: entries.shelved, backlog: entries.backlog, roots: entries.runningRoots, backlogRoots: entries.backlogRoots, todos, sessions, now };
       const details = partitionRunningDetails(input);
       const rowSteps = buildRowSteps(input);
 
       expect(entries.needsYou.map((item) => item.key)).toEqual(["task:ask"]);
-      expect(details.working.map((item) => item.key).sort()).toEqual(["task:external", "task:parent"]);
-      expect(details.queued.map(({ item }) => item.todo.id)).toEqual([queued.id]);
-      expect(details.notStarted.map((item) => item.todo.id)).toEqual([personal.id]);
+      expect(details.working.map((item) => item.key)).toEqual(["task:parent"]);
+      expect(details.backlog.map((item) => item.todo.id).sort()).toEqual([external.id, personal.id, queued.id].sort());
       expect(rowSteps.get(parent.id)?.steps.map((step) => [step.todoId, step.state])).toEqual([[child.id, "working"], [laterChild.id, "not_started"]]);
       expect(rowSteps.has(child.id)).toBe(false);
       expect(rowSteps.has(ask.id)).toBe(false);
@@ -529,18 +528,20 @@ describe("assistant-overview", () => {
       });
 
       const runningIds = entries.running.filter((it) => it.kind === "task").map((it) => it.todo.id);
+      const backlogIds = entries.backlog.filter((it) => it.kind === "task").map((it) => it.todo.id);
       const parkedIds = entries.parked.filter((it) => it.kind === "task").map((it) => it.todo.id);
-      expect(runningIds).toContain("prereq-projected");
-      expect(runningIds).toContain("prereq-legacy");
+      expect(runningIds).toEqual(["dep-1"]);
+      expect(backlogIds).toContain("prereq-projected");
+      expect(backlogIds).toContain("prereq-legacy");
       expect(parkedIds).toContain("handoff-other");
       expect(parkedIds).toContain("explicit-park");
       expect(runningIds).not.toContain("explicit-park");
 
-      const details = partitionRunningDetails({ running: entries.running, shelved: entries.shelved, todos, sessions: [depSession], now });
+      const details = partitionRunningDetails({ running: entries.running, shelved: entries.shelved, backlog: entries.backlog, roots: entries.runningRoots, backlogRoots: entries.backlogRoots, todos, sessions: [depSession], now });
 
-      expect(details.queued.map((q) => q.item.todo.id)).toEqual(expect.arrayContaining(["prereq-projected", "prereq-legacy"]));
-      expect(details.queued.map((q) => q.item.todo.id)).not.toContain("explicit-park");
-      expect(details.queued.map((q) => q.item.todo.id)).not.toContain("handoff-other");
+      expect(details.backlog.map((item) => item.todo.id)).toEqual(expect.arrayContaining(["prereq-projected", "prereq-legacy"]));
+      expect(details.backlog.map((item) => item.todo.id)).not.toContain("explicit-park");
+      expect(details.backlog.map((item) => item.todo.id)).not.toContain("handoff-other");
 
       // Direct classification check: generic saved park with unmet after must stay non-queued.
       const byId = new Map(todos.map((td) => [td.id, td]));
@@ -685,26 +686,21 @@ describe("assistant-overview", () => {
         now,
       });
 
-      // 72h inactive child is in shelved, not running.
-      expect(entries.shelved.filter((it) => it.kind === "task").map((it) => it.todo.id)).toContain("child-shelved");
+      // 72h inactive child under an active parent is excluded from running and does not leak as a standalone row.
       expect(entries.running.filter((it) => it.kind === "task").map((it) => it.todo.id)).not.toContain("child-shelved");
 
-      const rowSteps = buildRowSteps({ running: entries.running, shelved: entries.shelved, todos, sessions, now });
-      const rowStepsWithoutShelvedProp = buildRowSteps({ running: entries.running, todos, sessions, now });
-      const details = partitionRunningDetails({ running: entries.running, shelved: entries.shelved, todos, sessions, now });
+      const rowSteps = buildRowSteps({ running: entries.running, shelved: entries.shelved, backlog: entries.backlog, todos, sessions, now });
+      const details = partitionRunningDetails({ running: entries.running, shelved: entries.shelved, backlog: entries.backlog, todos, sessions, now });
 
       // Legacy external wait is not queued.
       expect(details.queued.map((q) => q.item.todo.id)).not.toContain("legacy-ext");
 
       expect(details.shelved).toEqual([]);
-      expect(rowSteps.get("goal-parent")?.steps.map((s) => [s.todoId, s.state])).toEqual([
-        ["child-active", "working"], ["child-shelved", "shelved"],
-      ]);
-      // An inactive subtask outside this tray stays out of the opened row.
-      expect(rowStepsWithoutShelvedProp.get("goal-parent")?.steps.map((s) => s.todoId)).toEqual(["child-active"]);
+      expect(rowSteps.get("goal-parent")?.steps.map((s) => s.todoId)).toEqual(["child-active"]);
 
-      // Idle childless open concern is NOT misclassified as Queued.
+      // Idle childless open concern is folded to backlog, NOT misclassified as Queued.
       expect(details.queued.map((q) => q.item.todo.id)).not.toContain("concern-idle");
+      expect(details.backlog.map((item) => item.todo.id)).toContain("concern-idle");
     });
   });
 });

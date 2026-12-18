@@ -263,7 +263,7 @@ describe("Assistant Needs you / In progress trays", () => {
     await act(async () => row.querySelector<HTMLButtonElement>("button[data-needs-title]")!.click());
     expect(getPanel()).toEqual({ kind: "task", todo: step.id });
 
-    const option = [...row.querySelectorAll("button")].find((button) => button.textContent === "Stable");
+    const option = [...row.querySelectorAll("button")].find((button) => button.querySelector("[data-decision-option]")?.textContent === "Stable");
     expect(option).toBeDefined();
     await act(async () => option!.click());
     const answers = vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url).endsWith("/accept") && init?.method === "POST");
@@ -317,7 +317,7 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(row.closest("[data-needs-supervisor]")?.getAttribute("data-needs-supervisor")).toBe(supervisor === conversation ? undefined : supervisor);
     expect(host.querySelector('[data-needs-row="task:dismissed-review"]')).toBeNull();
     expect(host.querySelector('[data-needs-row="task:held-review"]')).toBeNull();
-    const option = [...row.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Release only");
+    const option = [...row.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.querySelector("[data-decision-option]")?.textContent === "Release only");
     expect(option).toBeDefined();
     await act(async () => option!.click());
     const sends = vi.mocked(fetch).mock.calls.filter(([url, init]) => String(url).endsWith("/tasks/release-review/accept") && init?.method === "POST");
@@ -611,17 +611,21 @@ describe("Assistant Needs you / In progress trays", () => {
     return titles;
   };
 
-  it("says Not started, with a still mark and no dock pill, on a to-do nobody dispatched (#7552)", async () => {
+  it("says Not started, with a still mark and no dock pill, folded behind Waiting & to-dos (#7552)", async () => {
     // a to-do of this conversation (a leader's piece, a todo_create) with no Agent, no plan and no start: nothing is starting
     moreTodos = [{ id: "own-todo", title: "Decide the release", origin: conversation, created_at: at, updated_at: at, agents: [] }];
     await act(async () => {
       await refreshTodos();
     });
     act(() => entry("running").click());
+    // Not started task is folded by default behind the secondary Waiting & to-dos row, not in active execution rows.
+    expect(trayRow("Decide the release")).toBeUndefined();
+    const disclosure = host.querySelector<HTMLButtonElement>("[data-running-waiting-and-todos] button")!;
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    act(() => disclosure.click());
     const row = trayRow("Decide the release")!;
     expect(row.querySelector("[data-task-status]")!.textContent).toBe(stateName("not_started"));
     expect(row.querySelector(".status-mark")!.getAttribute("data-state")).toBe("offline");
-    // still a row of In progress, counted open as the To-dos page counts it (#3331)
     expect(row.getAttribute("data-counts-open")).toBe("true");
     expect(dockTitles()).not.toContain("Decide the release");
   });
@@ -678,7 +682,7 @@ describe("Assistant Needs you / In progress trays", () => {
     }
   });
 
-  it("keeps an untouched personal to-do out of the In progress count and under Not started", async () => {
+  it("keeps an untouched personal to-do out of the In progress count and under Waiting & to-dos", async () => {
     mainChat = conversation;
     moreTodos = [{ id: "owner-todo", title: "Book the dentist", created_at: at, updated_at: at, agents: [] }];
     await act(async () => {
@@ -688,12 +692,14 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(entry("running").textContent).toBe(`${label.running}1`);
     act(() => entry("running").click());
     expect(trayRow("Book the dentist")).toBeUndefined();
-    const disclosure = host.querySelector<HTMLButtonElement>("[data-running-not-started] button")!;
+    const disclosure = host.querySelector<HTMLButtonElement>("[data-running-waiting-and-todos] button")!;
     expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    expect(disclosure.textContent).toContain(t("assistant-tasks.tray_waiting_and_todos", { count: 1 }));
     act(() => disclosure.click());
     const row = trayRow("Book the dentist")!;
     expect(row.querySelector("[data-task-status]")!.textContent).toBe(stateName("not_started"));
     expect(row.querySelector(".status-mark")!.getAttribute("data-state")).not.toBe("working");
+    expect(host.querySelector("[data-running-folded-open-todos]")).not.toBeNull();
   });
 
   it("keeps the two populated entries in order, collapses by default and replaces conversation cards with the dispatch's hand-off card", () => {
@@ -908,8 +914,8 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(row?.textContent).not.toContain("Waiting for a decision");
     expect(host.querySelector('[role="progressbar"] .bg-orange')).not.toBeNull();
     act(() => (host.querySelector("[data-task-slot]") as HTMLButtonElement).click());
-    // the task's side panel (#5424); set to Full page, its Agent's page (#5096)
-    expect(getPanel()).toEqual({ kind: "task", todo: todo.id });
+    // Single active Agent row opens that Agent session directly (panel or full page per setting).
+    expect(getPanel()).toEqual({ kind: "agent", mid: "demo", sid: "worker" });
     act(() => closePanel());
     setAgentOpenMode("page");
     act(() => (host.querySelector("[data-task-slot]") as HTMLButtonElement).click());

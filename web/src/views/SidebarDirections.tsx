@@ -415,6 +415,8 @@ const DirectionTasksView = memo(function DirectionTasksView({ id, name, row, nod
   }, [node.sessions, isHiddenFiledSession]);
   const hasDisclosure = convPlacement.showDirectionTodos && Boolean(
     node.tasks?.length
+    || node.folded_tasks?.length
+    || (node.folded_count ?? 0) > 0
     || (unified && visibleSessionCount > 0)
     || (showDetailLink && (visibleSessionCount > 0 || (Boolean(node.sessions?.length) && convPlacement.showDirectionDetails))),
   );

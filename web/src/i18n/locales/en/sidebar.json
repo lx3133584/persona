@@ -282,5 +282,7 @@
   "open_todo": "Open to-do",
   "locate_hidden_by_filter": "Current conversation is hidden by sidebar filters",
   "conversation_menu": "Persona chat options",
-  "open_backing_todo": "Open to-do: {title}"
+  "open_backing_todo": "Open to-do: {title}",
+  "waiting_and_todos": "Waiting & to-dos ({count})",
+  "subtask_count": "+{count}"
 }

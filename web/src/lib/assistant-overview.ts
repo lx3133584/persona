@@ -54,11 +54,13 @@ export interface OverviewStep {
   waitingOnTitles: string[];
 }
 
-/** What the In progress tray hands the helpers below: its rows (running and shelved) and the store's lists. */
+/** What the In progress tray hands the helpers below: its rows (running, shelved and folded backlog) and the store's lists. */
 export interface RunningTrayInput {
   running: readonly RunningItem[];
   shelved?: readonly RunningItem[];
+  backlog?: readonly RunningItem[];
   roots?: ReadonlyMap<string, string>;
+  backlogRoots?: ReadonlyMap<string, string>;
   todos: readonly Todo[];
   sessions: readonly Session[];
   plans?: Record<string, TaskPlan>;
@@ -76,6 +78,10 @@ export interface RunningDetailsPartition {
   queued: QueuedRunningTask[];
   notStarted: RunningTask[];
   shelved: RunningTask[];
+  /** Unified folded backlog top-level tasks (server backlog + legacy shelved + unstarted). */
+  backlog: RunningTask[];
+  /** Queued metadata indexed by todo id for both running-partitioned and server-folded backlog rows. */
+  queuedById: ReadonlyMap<string, QueuedRunningTask>;
 }
 
 /** Collapses multi-line or raw markdown text into a clean single-line summary without exposing raw session IDs. */
@@ -378,12 +384,13 @@ function stepOrder(state: OverviewStep["state"]): number {
 /**
  * Partitions the top-level In progress rows, preserving order within each group and attaching prerequisite hints.
  */
-export function partitionRunningDetails({ running, shelved = [], todos, sessions, plans, now,
+export function partitionRunningDetails({ running, shelved = [], backlog = [], todos, sessions, plans, now,
   roots = trayTaskRoots([...running, ...shelved], todos),
+  backlogRoots = trayTaskRoots(backlog, todos),
 }: RunningTrayInput): RunningDetailsPartition {
   const byId = new Map<string, Todo>();
   for (const td of todos) byId.set(td.id, td);
-  for (const item of running) {
+  for (const item of [...running, ...backlog]) {
     if (item.kind === "task" && !byId.has(item.todo.id)) byId.set(item.todo.id, item.todo);
   }
   const shelvedIds = new Set<string>();
@@ -416,8 +423,40 @@ export function partitionRunningDetails({ running, shelved = [], todos, sessions
     }
   }
 
-  return { working, queued, notStarted, shelved: shelved.filter((item): item is RunningTask =>
-    item.kind === "task" && roots.get(item.todo.id) === item.todo.id) };
+  const shelvedTop = shelved.filter((item): item is RunningTask =>
+    item.kind === "task" && roots.get(item.todo.id) === item.todo.id);
+  const seenBacklog = new Set<string>();
+  const backlogTop: RunningTask[] = [];
+  const pushBacklog = (item: RunningTask) => {
+    if (seenBacklog.has(item.todo.id)) return;
+    seenBacklog.add(item.todo.id);
+    backlogTop.push(item);
+  };
+  for (const item of backlog) {
+    if (item.kind === "task" && (backlogRoots.get(item.todo.id) ?? item.todo.id) === item.todo.id) {
+      pushBacklog(item);
+    }
+  }
+  for (const entry of queued) pushBacklog(entry.item);
+  for (const item of notStarted) pushBacklog(item);
+  for (const item of shelvedTop) pushBacklog(item);
+
+  const queuedById = new Map<string, QueuedRunningTask>();
+  for (const entry of queued) queuedById.set(entry.item.todo.id, entry);
+  for (const item of backlogTop) {
+    if (queuedById.has(item.todo.id)) continue;
+    const todo = byId.get(item.todo.id) ?? item.todo;
+    if (isQueuedTodo(todo, { runningItem: item, byId, lookup, plans, shelvedIds, now })) {
+      const waitingOnTitles = unmetPrerequisiteTitles(todo, byId);
+      queuedById.set(item.todo.id, {
+        item,
+        waitingOnTitles,
+        waitingAfter: formatWaitingAfter(waitingOnTitles),
+      });
+    }
+  }
+
+  return { working, queued, notStarted, shelved: shelvedTop, backlog: backlogTop, queuedById };
 }
 
 /** What an In progress row opens onto (#24551): its subtasks as steps, else its live Agent's checklist.
@@ -468,13 +507,14 @@ function subtaskStep(child: Todo, { byId, runningByTodoId, lookup, plans, shelve
  * The steps each root opens onto, including descendants through off-tray tasks. Other trays keep their own rows.
  * A task without subtasks shows its live Agent's checklist.
  */
-export function buildRowSteps({ running, shelved = [], todos, sessions, plans, now,
+export function buildRowSteps({ running, shelved = [], backlog = [], todos, sessions, plans, now,
   roots = trayTaskRoots([...running, ...shelved], todos),
+  backlogRoots = trayTaskRoots(backlog, todos),
 }: RunningTrayInput): ReadonlyMap<string, RowSteps> {
   const byId = new Map<string, Todo>();
   for (const td of todos) byId.set(td.id, td);
   const runningByTodoId = new Map<string, Extract<RunningItem, { kind: "task" }>>();
-  for (const item of running) {
+  for (const item of [...running, ...backlog]) {
     if (item.kind !== "task") continue;
     runningByTodoId.set(item.todo.id, item);
     if (!byId.has(item.todo.id)) byId.set(item.todo.id, item.todo);
@@ -484,6 +524,10 @@ export function buildRowSteps({ running, shelved = [], todos, sessions, plans, n
     if (item.kind !== "task") continue;
     shelvedIds.add(item.todo.id);
     if (!byId.has(item.todo.id)) byId.set(item.todo.id, item.todo);
+  }
+  const combinedRoots = new Map<string, string>(roots);
+  for (const [id, root] of backlogRoots) {
+    if (!combinedRoots.has(id)) combinedRoots.set(id, root);
   }
   const lookup = makeSessionLookup([...sessions]);
   const context: StepContext = { byId, runningByTodoId, lookup, plans, shelvedIds, now };
@@ -498,7 +542,7 @@ export function buildRowSteps({ running, shelved = [], todos, sessions, plans, n
   }
 
   const out = new Map<string, RowSteps>();
-  for (const [id, root] of roots) {
+  for (const [id, root] of combinedRoots) {
     if (id !== root) continue;
     const todo = byId.get(id);
     if (!todo) continue;
@@ -506,7 +550,7 @@ export function buildRowSteps({ running, shelved = [], todos, sessions, plans, n
     const pending = [...(childrenOf.get(id) ?? [])];
     const steps: OverviewStep[] = [];
     for (const child of pending) {
-      const childRoot = roots.get(child.id);
+      const childRoot = combinedRoots.get(child.id);
       if (visited.has(child.id) || (childRoot !== undefined && childRoot !== id)) continue;
       visited.add(child.id);
       for (const descendant of childrenOf.get(child.id) ?? []) pending.push(descendant);

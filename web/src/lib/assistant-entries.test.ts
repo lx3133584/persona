@@ -282,7 +282,8 @@ describe("steps carried by an open request", () => {
     const quietParent: Todo = { ...parent, quiet: true };
     const result = entries([quietParent, verification]);
     expect(result.needsYou).toMatchObject([{ key: "task:verify", todo: { ask: verification.ask } }]);
-    expect(result.running.map((item) => item.key)).toEqual(["task:request"]);
+    expect(result.backlog.map((item) => item.key)).toEqual(["task:request"]);
+    expect(result.running).toEqual([]);
   });
 
   it("places a parent carrying a direction user_check step in Main's own Needs you group", () => {
@@ -936,11 +937,81 @@ describe("a parked task's subtree in the Assistant's entries", () => {
     expect(keys(got.parked)).toEqual(["task:t-parent"]);
   });
 
-  it("keeps an unrelated open task In progress next to a parked tree", () => {
+  it("keeps an unrelated open task in folded backlog next to a parked tree", () => {
     const other: Todo = { id: "t-other", title: "Unrelated", origin: "main", created_at: at, updated_at: at, agents: [] };
     const got = entries([parent, first, other]);
-    expect(keys(got.running)).toEqual(["task:t-other"]);
+    expect(keys(got.running)).toEqual([]);
+    expect(keys(got.backlog)).toEqual(["task:t-other"]);
     expect(keys(got.parked)).toEqual(["task:t-first", "task:t-parent"]);
+  });
+});
+
+describe("execution-first tray filtering (backlog, dismissed agents, main convergence)", () => {
+  const now = Date.parse("2026-11-10T12:00:00Z");
+  const recent = "2026-11-10T11:45:00Z";
+  const stale = "2026-11-07T08:00:00Z";
+
+  it("excludes foreign conversations' inactive backlog and parked work from main while keeping foreign active work", () => {
+    const foreignRun: Todo = {
+      id: "t-f-run", title: "Foreign running", origin: "conv-other", created_at: recent, updated_at: recent,
+      agents: [{ machine_id: "mac", session_id: "s-f-run", linked_at: recent }],
+    };
+    const foreignPlan: Todo = { id: "t-f-plan", title: "Foreign planned", origin: "conv-other", created_at: recent, updated_at: recent, agents: [] };
+    const foreignStale: Todo = { id: "t-f-stale", title: "Foreign stale", origin: "conv-other", created_at: stale, updated_at: stale, agents: [] };
+    const foreignParked: Todo = {
+      id: "t-f-parked", title: "Foreign parked", origin: "conv-other", created_at: recent, updated_at: recent, agents: [],
+      supervision: { supervisor: "conv-other", state: "parked", parked: { reason: "Waiting on PR", until: "2026-11-12T00:00:00Z", waiting_on: "external_event", count: 1 }, reviews: [], updated_at: recent },
+    };
+    const mainPlan: Todo = { id: "t-m-plan", title: "Main planned", origin: "main", created_at: recent, updated_at: recent, agents: [] };
+    const sessions: Session[] = [{
+      machine_id: "mac", session_id: "s-f-run", title: "Runner", cwd: "/work", state: "working", status: "working", updated_at: recent,
+    } as Session];
+
+    const mainGot = assistantEntries({ conversation: "main", main: "main", todos: [foreignRun, foreignPlan, foreignStale, foreignParked, mainPlan], sessions, interactions: [], plans: {}, feed: [], now });
+    expect(mainGot.running.map((i) => i.key)).toEqual(["task:t-f-run"]);
+    expect(mainGot.backlog.map((i) => i.key)).toEqual(["task:t-m-plan"]);
+    expect(mainGot.backlogCount).toBe(1);
+    expect(mainGot.parked).toEqual([]);
+
+    const otherGot = assistantEntries({ conversation: "conv-other", main: "main", todos: [foreignRun, foreignPlan, foreignStale, foreignParked, mainPlan], sessions, interactions: [], plans: {}, feed: [], now });
+    expect(otherGot.running.map((i) => i.key)).toEqual(["task:t-f-run"]);
+    expect(otherGot.backlog.map((i) => i.key).sort()).toEqual(["task:t-f-plan", "task:t-f-stale"]);
+    expect(otherGot.parked.map((i) => i.key)).toEqual(["task:t-f-parked"]);
+  });
+
+  it("ignores dismissed historical agents so silent rework tasks fold to backlog", () => {
+    const dismissedOnly: Todo = {
+      id: "t-dis", title: "Dismissed rework", origin: "main", created_at: recent, updated_at: recent,
+      agents: [{ machine_id: "mac", session_id: "s-dis", linked_at: recent, dismissed_at: recent }],
+    };
+    const sessions: Session[] = [{
+      machine_id: "mac", session_id: "s-dis", title: "Old rework", cwd: "/work", state: "working", status: "working", updated_at: recent,
+      todo: { id: "t-dis", title: "Dismissed rework" },
+    } as Session];
+    const got = assistantEntries({ conversation: "main", main: "main", todos: [dismissedOnly], sessions, interactions: [], plans: {}, feed: [], now });
+    expect(got.running).toEqual([]);
+    expect(got.backlog.map((i) => i.key)).toEqual(["task:t-dis"]);
+    expect(got.backlogCount).toBe(1);
+  });
+
+  it("keeps queued view rows active when a foreground Agent is live and folds unstaffed queued rows", () => {
+    const queuedLive: Todo = {
+      id: "t-q-live", title: "Queued with live worker", origin: "main", created_at: recent, updated_at: recent,
+      view: { section: "waiting", phase: "waiting", reason: "queued", rank: 0 },
+      agents: [{ machine_id: "mac", session_id: "s-live", linked_at: recent }],
+    };
+    const queuedIdle: Todo = {
+      id: "t-q-idle", title: "Unstaffed queued", origin: "main", created_at: recent, updated_at: recent,
+      view: { section: "waiting", phase: "waiting", reason: "queued", rank: 0 },
+    };
+    const sessions: Session[] = [{
+      machine_id: "mac", session_id: "s-live", title: "Worker", cwd: "/work", state: "working", status: "working", updated_at: recent,
+      todo: { id: "t-q-live", title: "Queued with live worker" },
+    } as Session];
+    const got = assistantEntries({ conversation: "main", main: "main", todos: [queuedLive, queuedIdle], sessions, interactions: [], plans: {}, feed: [], now });
+    expect(got.running.map((i) => i.key)).toEqual(["task:t-q-live"]);
+    expect(got.backlog.map((i) => i.key)).toEqual(["task:t-q-idle"]);
+    expect(got.backlogCount).toBe(1);
   });
 });
 

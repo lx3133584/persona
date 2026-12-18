@@ -5,7 +5,7 @@ import { agentId, agentName } from "../lib/agent-kind";
 import { awaitsReply, justFinished, replyAsk, sessionSource, sourceName } from "../lib/agent-groups";
 import { fetchMessages, mergeMessages, personalAgentDraftKey, providerLabel, type AgentSession } from "../lib/agents";
 import { sessionHarnessLabel } from "../lib/agent-chatlist-filter";
-import { agentRef, conversationDirections, DIRECTION_STATE_TONE, directionStateName, hasConversationHomes, hasDirectionChildren, taskAgents, useDirectionTree } from "../lib/direction-tree";
+import { agentRef, allDirectionTasks, conversationDirections, DIRECTION_STATE_TONE, directionStateName, hasConversationHomes, hasDirectionChildren, taskAgents, useDirectionTree } from "../lib/direction-tree";
 import { storedPageDraft } from "../lib/drafts";
 import { backgroundWaiting, sessionCan, sessionPreview, sourceSubtitle, stateOf } from "../lib/format";
 import { executionMachineId, machineWithHub } from "../lib/mesh";
@@ -102,7 +102,7 @@ function ConversationProgress({ id }: { id: string }) {
     : undefined;
   if (!hasDirectionChildren(node)) return null;
 
-  const tasks = node.tasks ?? [];
+  const tasks = allDirectionTasks(node);
   const sessions = node.sessions ?? [];
   const taskSessions = new Set(tasks.flatMap(taskAgents).map(agentRef));
   const standalone = sessions.filter((session) => !taskSessions.has(agentRef(session)));

@@ -43,5 +43,21 @@ export function directionAgentNodes(list: readonly DirectionAgent[] | undefined,
 export function directionTaskNode(td: DirectionTask, sessions: ReadonlyMap<string, Session>, placed: Set<string>, { keyPrefix, folded, standIns }: { keyPrefix: string; folded: boolean; standIns: boolean }): TreeTodo {
   const agents = directionAgentNodes(td.agents, sessions, placed, standIns);
   const flat = (n: TreeAgent): Session[] => [n.session, ...n.children.flatMap(flat)];
-  return { key: `${keyPrefix}${td.id}`, todoId: td.id, name: td.title, state: TREE_STATE[td.state], taskState: td.state, ...(td.wait_kind ? { wait: td.wait_kind } : {}), agents, sessions: agents.flatMap(flat), folded };
+  const flatSessions = agents.flatMap(flat);
+  const leadSession = td.lead
+    ? sessions.get(agentRef(td.lead)) ?? (standIns ? standIn(td.lead) : undefined)
+    : flatSessions.length === 1 ? flatSessions[0] : undefined;
+  return {
+    key: `${keyPrefix}${td.id}`,
+    todoId: td.id,
+    name: td.title,
+    state: TREE_STATE[td.state],
+    taskState: td.state,
+    ...(td.wait_kind ? { wait: td.wait_kind } : {}),
+    ...(leadSession ? { leadSession } : {}),
+    ...(td.subtask_count ? { subtaskCount: td.subtask_count } : {}),
+    agents,
+    sessions: flatSessions,
+    folded,
+  };
 }

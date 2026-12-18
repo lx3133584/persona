@@ -73,14 +73,11 @@
   "subagents_count_running": "サブエージェント {count} 件が実行中",
   "background_running": "バックグラウンドで作業中",
   "tray_empty_pending": "対応待ちはありません",
-  "tray_shelved_other": "動きなし {count}",
-  "tray_shelved_hint": "48 時間進展がなく、動いている Agent もありません。「進行中」には数えません。データは残っています。",
   "tray_empty_progress": "進行中のものはありません",
   "plan_waiting": "開始を待っています",
   "progress_steps": "ステップ {value}/{total}",
   "progress_subtasks": "サブタスク {value}/{total}",
   "progress_done": "{value}/{total} 完了",
-  "tray_not_started": "未着手 · {count}",
   "progress_stopped": "止まったまま未完了",
   "progress_stopped_reason": "止まったまま未完了 · {reason}",
   "progress_pr": "PR #{number}",
@@ -252,7 +249,6 @@
   "overview_waiting_after": "前提タスク待ち：{title}",
   "overview_waiting_after_more": "前提タスク待ち：{title} ほか {count} 件",
   "overview_open_task_label": "「{title}」のタスク詳細を開く",
-  "overview_queued_group": "キュー待ち · {count} 件",
   "overview_plan_status_done": "完了",
   "overview_plan_status_in_progress": "進行中",
   "overview_plan_status_pending": "待機中",
@@ -315,5 +311,6 @@
   "plan_machine_pinned_local": "このコンピューターに固定されています（{reason}）。",
   "placement_headroom_memory": "空きメモリ {free}",
   "placement_headroom_active": "稼働中 {count} 件",
-  "placement_headroom_load": "負荷 {load}/{cores} コア"
+  "placement_headroom_load": "負荷 {load}/{cores} コア",
+  "tray_waiting_and_todos": "待機と ToDo ({count})"
 }

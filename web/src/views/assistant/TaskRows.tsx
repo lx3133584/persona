@@ -140,7 +140,7 @@ export function AssistantReviewRow({ item: { card, todo, countsOpen }, waitingFo
  *  `buildRowSteps`) and the Agent's own words, which its folded line leaves out; without it a click opens the task.
  *  `endSlotTaken`: the caller draws its own control over the row's end slot (the Finished rows' ×, #24596), so the row
  *  leaves the slot's room but no mark of its own. */
-export function ProgressTaskRow({ card, conversation, activity, countsOpen, supervisorReview, inFinished, fresh = false, onOpen, steps, queued, endSlotTaken = false }: { card: TaskCardMetadata; conversation: string; activity?: BackgroundWork; countsOpen: boolean; supervisorReview?: boolean; inFinished?: boolean; fresh?: boolean; onOpen?: () => void; steps?: RowSteps; queued?: QueuedRunningTask; endSlotTaken?: boolean }) {
+export function ProgressTaskRow({ card, conversation, activity, countsOpen, supervisorReview, inFinished, fresh = false, onOpen, steps, queued, directAgent, agentCount, endSlotTaken = false }: { card: TaskCardMetadata; conversation: string; activity?: BackgroundWork; countsOpen: boolean; supervisorReview?: boolean; inFinished?: boolean; fresh?: boolean; onOpen?: () => void; steps?: RowSteps; queued?: QueuedRunningTask; directAgent?: { machine_id: string; session_id: string }; agentCount?: number; endSlotTaken?: boolean }) {
   const [open, setOpen] = useState(false);
   const stepsId = useId();
   const opened = useRef<HTMLDivElement>(null);
@@ -299,6 +299,10 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
           return;
         }
         onOpen?.();
+        if (directAgent) {
+          openAgent(directAgent.machine_id, directAgent.session_id);
+          return;
+        }
         if (card.todo_id) openTask(card.todo_id);
         else window.dispatchEvent(new CustomEvent("persona:task-start", { detail: conversation }));
       }}
@@ -310,6 +314,7 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
       titleTooltip={title}
       titleAfter={<>
         {sourceTodo && <Suspense fallback={null}><TaskSourceLabel todo={sourceTodo} conversation={conversation} className={SOURCE_INLINE} /></Suspense>}
+        {agentCount !== undefined && agentCount > 1 && <span data-task-agent-count className="shrink-0 whitespace-nowrap text-submeta text-ink-3">{t("sidebar.agent_count", { count: agentCount })}</span>}
         {chip && (!rowIsFinished || chip !== stateLabel) && <Pill data-task-todo-state="" className="max-w-1/2 truncate">{todoChipLabel(chip)}</Pill>}
       </>}
       /* too narrow for it beside the title, the source label leads the subtitle line instead (#18618) */

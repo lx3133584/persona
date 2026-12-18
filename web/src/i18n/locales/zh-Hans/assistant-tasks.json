@@ -73,14 +73,11 @@
   "subagents_count_running": "有 {count} 个子 Agent 正在运行",
   "background_running": "后台任务正在运行",
   "tray_empty_pending": "暂无待你处理的任务",
-  "tray_shelved_other": "暂无进展 {count}",
-  "tray_shelved_hint": "超过 48 小时无进展且当前没有正在运行的 Agent。此类任务不计入「进行中」，但数据均会完整保留。",
   "tray_empty_progress": "暂无进行中的任务",
   "plan_waiting": "等待你点击开始",
   "progress_steps": "第 {value}/{total} 步",
   "progress_subtasks": "子任务 {value}/{total}",
   "progress_done": "已完成 {value}/{total}",
-  "tray_not_started": "未开始 · {count}",
   "progress_stopped": "已停止，尚未完成",
   "progress_stopped_reason": "已停止，尚未完成 · {reason}",
   "progress_pr": "PR #{number}",
@@ -252,7 +249,6 @@
   "overview_waiting_after": "等待前置：{title}",
   "overview_waiting_after_more": "等待前置：{title} 等 {count} 项",
   "overview_open_task_label": "打开「{title}」任务详情",
-  "overview_queued_group": "排队中 · {count} 项",
   "overview_plan_status_done": "已完成",
   "overview_plan_status_in_progress": "进行中",
   "overview_plan_status_pending": "待开始",
@@ -315,5 +311,6 @@
   "plan_machine_pinned_local": "已固定在当前电脑执行（{reason}）。",
   "placement_headroom_memory": "可用内存 {free}",
   "placement_headroom_active": "运行中 {count} 个",
-  "placement_headroom_load": "负载 {load}/{cores} 核"
+  "placement_headroom_load": "负载 {load}/{cores} 核",
+  "tray_waiting_and_todos": "等待与待办 ({count})"
 }

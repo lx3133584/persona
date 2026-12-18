@@ -348,10 +348,10 @@ describe("the main chat's opt-in disclosure", () => {
     expect(toggle!.getAttribute("aria-label")).toBe(t("sidebar.direction_tasks_collapse", { name: t("sidebar.main_chat") }));
     expect(localStorage.getItem("fold:direction:main")).toBe("0");
     const main = direction("main")!;
-    expect(main.querySelector('a[href="/todos?id=t-own"]')?.textContent).toContain("Own task");
-    expect(main.querySelector("[data-task-state]")?.textContent).toBe(t("lib-state-labels.direction_stuck"));
-    const agent = main.querySelector<HTMLAnchorElement>('a[href="/s/mac/main-worker"]');
-    expect(agent?.getAttribute("aria-label")).toBe(t("sidebar.open_task_agent", { name: "Own task" }));
+    const agent = main.querySelector<HTMLAnchorElement>('[data-conversation-agent][href="/s/mac/main-worker"]');
+    expect(agent).not.toBeNull();
+    const backingTodo = main.querySelector<HTMLAnchorElement>('[data-conversation-agent-todo][href="/todos?id=t-own"]');
+    expect(backingTodo?.getAttribute("aria-label")).toBe(t("sidebar.open_backing_todo", { title: "Own task" }));
     expect(main.querySelector(`[aria-label="${t("sidebar.task_agents", { name: "Own task" })}"]`)).toBeNull();
     act(() => agent!.click());
     expect(location.pathname).toBe("/s/mac/main-worker");
@@ -773,10 +773,11 @@ describe("ordinary conversation disclosure", () => {
     act(() => disclosure("lead-b").click());
     await flush();
 
-    const workingBadge = direction("lead-a")!.querySelector<HTMLElement>('[data-tree-branch="todo:t-working"] [data-task-state]')!;
-    expect(workingBadge.dataset.taskState).toBe("working");
-    expect(workingBadge.textContent).toBe(t("lib-state-labels.working"));
-    expect(workingBadge.className).toContain("text-orange");
+    // Active single-agent task in a pinned direction flattens into a direct agent row with orange Working state.
+    const workingRow = direction("lead-a")!.querySelector<HTMLAnchorElement>('[data-conversation-agent][href="/s/mac/s-run"]')!;
+    expect(workingRow).not.toBeNull();
+    expect(workingRow.textContent).toContain(t("lib-state-labels.working"));
+    expect(workingRow.innerHTML).toContain("text-orange");
 
     const prBadge = direction("lead-a")!.querySelector<HTMLElement>('[data-tree-branch="todo:t-parked-pr"] [data-task-state]')!;
     expect(prBadge.dataset.taskState).toBe("waiting");
@@ -789,6 +790,57 @@ describe("ordinary conversation disclosure", () => {
     expect(extBadge.textContent).toBe(t("task-wait.kind_external_event"));
     expect(extBadge.className).toContain("text-ink-2");
     expect(extBadge.className).not.toContain("text-orange");
+  });
+
+  it("folds waiting and planned tasks behind a collapsed Waiting & to-dos row and flattens single-agent pinned rows", async () => {
+    tree = {
+      directions: [
+        {
+          id: "lead-a",
+          name: "Release",
+          counts: { working: 1, waiting: 1, needs_you: 0, stuck: 0, review: 0, planned: 1 },
+          running: true,
+          tasks: [
+            {
+              id: "t-live",
+              title: "Ship build",
+              state: "working",
+              subtask_count: 2,
+              lead: { machine_id: "mac", session_id: "s-run", title: "Release bot", state: "working" },
+              agents: [{ machine_id: "mac", session_id: "s-run", title: "Release bot", state: "working" }],
+            },
+          ],
+          folded_tasks: [
+            { id: "t-wait", title: "Wait for review", state: "waiting", wait_kind: "pr_merge", agents: [] },
+            { id: "t-plan", title: "Write changelog", state: "planned", subtask_count: 3, agents: [] },
+          ],
+          folded_count: 2,
+        },
+        SECRETARY,
+      ],
+    };
+    await renderSidebar();
+    act(() => disclosure("lead-a").click());
+    await flush();
+
+    const dirA = direction("lead-a")!;
+    // Single-agent active task flattens directly to agent session in pinned mode, with subtask count and backing todo icon.
+    const directAgent = dirA.querySelector<HTMLAnchorElement>('[data-conversation-agent][href="/s/mac/s-run"]');
+    expect(directAgent?.textContent).toContain("+2");
+    expect(dirA.querySelector('[data-conversation-agent-todo][href="/todos?id=t-live"]')).not.toBeNull();
+
+    // Folded backlog row starts collapsed with accurate count.
+    const foldedToggle = dirA.querySelector<HTMLButtonElement>('[data-direction-folded-toggle="lead-a"]')!;
+    expect(foldedToggle).not.toBeNull();
+    expect(foldedToggle.getAttribute("aria-expanded")).toBe("false");
+    expect(foldedToggle.textContent).toContain(t("sidebar.waiting_and_todos", { count: 2 }));
+
+    act(() => foldedToggle.click());
+    await flush();
+    expect(foldedToggle.getAttribute("aria-expanded")).toBe("true");
+    expect(dirA.querySelector('[data-direction-folded-task="t-wait"]')?.textContent).toContain("Wait for review");
+    expect(dirA.querySelector('[data-direction-folded-task="t-plan"]')?.textContent).toContain("+3");
+    expect(dirA.querySelector('[data-direction-folded-all="lead-a"]')?.getAttribute("href")).toBe("/todos?direction=lead-a");
   });
 });
 

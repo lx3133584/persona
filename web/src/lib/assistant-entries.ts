@@ -62,9 +62,14 @@ export interface AssistantEntries {
   /** Each running or shelved task's top-level In progress row. In progress's number is the manager's
    *  (lib/conversation-tray.ts, #25810): the web counts no In progress. */
   runningRoots: ReadonlyMap<string, string>;
-  /** Open tasks with no progress for 48 hours and nothing running (the To-dos page's shelved, #3331): folded under
-   *  In progress, not counted. */
+  /** Open tasks with no progress for 48 hours and nothing running (legacy shelved slot from older hubs). */
   shelved: RunningItem[];
+  /** Secondary folded backlog tasks (not started, queued without active Agent, 48h+ inactive, or silent tasks with no active Agent). */
+  backlog: RunningItem[];
+  /** Each folded backlog task's top-level row by todo id. */
+  backlogRoots: ReadonlyMap<string, string>;
+  /** Unique top-level count of folded backlog groups. */
+  backlogCount: number;
   /** Explicit holds and fresh ready PR waits, outside In progress; still open tasks. */
   parked: RunningItem[];
   /** Tasks waiting for their supervisor's review (`pending_review`) with nothing of them running or asking, however long
@@ -222,12 +227,12 @@ export function decisionLaterKey(todo: Todo): string {
 
 /** A request's task home is shared by Needs you and the decision pager. */
 export function taskRequestRouting(todos: readonly Todo[], interactions: readonly Interaction[], lookup: SessionLookup, conversation: string, conversationMachine?: string) {
-  const activeAgents = (todo: Todo) => (todo.done_at ? [] : (todo.agents ?? []).filter((a) => !a.released_at));
+  const activeAgents = (todo: Todo) => (todo.done_at ? [] : (todo.agents ?? []).filter((a) => !a.released_at && !a.dismissed_at));
   const homeAgents = (todo: Todo) => {
     if (todo.done_at) return [];
     const linked = linkedParkInteraction(todo, interactions);
-    return (todo.agents ?? []).filter((a) => !a.released_at ||
-      (linked !== undefined && a.machine_id === linked.machine_id && a.session_id === linked.session_id));
+    return (todo.agents ?? []).filter((a) => !a.dismissed_at && (!a.released_at ||
+      (linked !== undefined && a.machine_id === linked.machine_id && a.session_id === linked.session_id)));
   };
   // One home per request (docs/design/DESIGN_SYSTEM.md 4.8): an Agent several of these tasks list asks under one of them,
   // the task the hub ties its session to (`todo`), else the first that lists it. The others neither repeat its cards nor
@@ -546,20 +551,97 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
     return steps.length > 0 || item.asks.length > 0 || taskAwaitsDecision(item.todo) ||
       heldDelivery(item.todo)?.unblock === "user" || WAITS_ON_YOU.has(item.status);
   });
-  const running = [...open.sort(newest).map((row) => row.item), ...agentsRunning];
-  const shelvedItems = shelved.sort(newest).map((row) => row.item);
-  const runningRoots = trayTaskRoots([...running, ...shelvedItems], todos);
+  const sortedOpen = open.sort(newest).map((row) => row.item);
+  const sortedShelved = shelved.sort(newest).map((row) => row.item);
+  const candidateRoots = trayTaskRoots([...sortedOpen, ...sortedShelved], todos);
+  const activeGroups = new Set<string>();
+  for (const item of sortedOpen) {
+    if (item.kind !== "task") continue;
+    if (isActiveExecutionRow(item, byTodo, plans, lookup)) {
+      activeGroups.add(candidateRoots.get(item.todo.id) ?? item.todo.id);
+    }
+  }
+  const activeOpen: RunningItem[] = [];
+  let backlogItems: RunningItem[] = [];
+  for (const item of sortedOpen) {
+    if (item.kind !== "task") {
+      activeOpen.push(item);
+      continue;
+    }
+    const root = candidateRoots.get(item.todo.id) ?? item.todo.id;
+    if (activeGroups.has(root)) activeOpen.push(item);
+    else backlogItems.push(item);
+  }
+  for (const item of sortedShelved) {
+    if (item.kind !== "task") continue;
+    const root = candidateRoots.get(item.todo.id) ?? item.todo.id;
+    if (activeGroups.has(root) && item.todo.id === root) activeOpen.push(item);
+    else if (!activeGroups.has(root)) backlogItems.push(item);
+  }
+  let parkedItems = parked.sort(newest).map((row) => row.item);
+  if (isMain) {
+    backlogItems = backlogItems.filter((item) => item.kind !== "task" || !foreignToConversation(item.todo, conversation));
+    parkedItems = parkedItems.filter((item) => item.kind !== "task" || !foreignToConversation(item.todo, conversation));
+  }
+  const running = [...activeOpen, ...agentsRunning];
+  const runningRoots = trayTaskRoots(running, todos);
+  const backlogRoots = trayTaskRoots(backlogItems, todos);
+  const backlogTop = new Set<string>();
+  for (const item of backlogItems) {
+    if (item.kind === "task") backlogTop.add(backlogRoots.get(item.todo.id) ?? item.todo.id);
+  }
   return {
     needsYou: needsYouFiltered,
     verify: verify.sort(newest).map((row) => row.item),
     running,
     runningRoots,
-    shelved: shelvedItems,
-    parked: parked.sort(newest).map((row) => row.item),
+    shelved: [],
+    backlog: backlogItems,
+    backlogRoots,
+    backlogCount: backlogTop.size,
+    parked: parkedItems,
     review: review.sort(newest).map((row) => row.item),
     // newest finished first; the same moment by id, so every client lists them in one order
     finished: finished.sort((a, b) => b.at - a.at || (a.todo.id < b.todo.id ? -1 : a.todo.id > b.todo.id ? 1 : 0)),
   };
+}
+
+/** Whether an open tray row represents live execution rather than folded backlog (mirrors Go tray.isActiveExecutionRow). */
+export function isActiveExecutionRow(item: RunningTask, byId: ReadonlyMap<string, Todo>, plans?: Record<string, TaskPlan>, lookup?: SessionLookup): boolean {
+  const todo = item.todo;
+  if (todo.result_report && todo.result_report.state !== "delivered") return true;
+  if (reviewState(todo) === "pending_review" || Boolean(item.activity)) return true;
+  switch (item.status) {
+    case "working":
+    case "waiting":
+    case "unread":
+    case "usage_limit":
+      return true;
+    case "follow_up":
+    case "needs_you":
+    case "interrupted":
+      return (todo.agents ?? []).some((a) => !a.released_at && !a.dismissed_at);
+    case "failed":
+      return item.countsOpen && Boolean(todo.supervision?.supervisor);
+    case "not_started":
+      return !isNotStartedTask(item, byId, plans) && startInFlight(todo, plans ?? {});
+    case "queued": {
+      if (!(todo.agents ?? []).some((a) => !a.released_at && !a.dismissed_at && !a.start_error)) return false;
+      if (!lookup) return false;
+      // A queued view may coexist with a live foreground Agent; only fold unstaffed/idle queued rows.
+      const liveStatus = todoStatus({ ...todo, view: undefined }, lookup);
+      return liveStatus === "working" || liveStatus === "waiting" || liveStatus === "unread" || liveStatus === "usage_limit" || liveStatus === "needs_you";
+    }
+    default:
+      return false;
+  }
+}
+
+/** Whether a task belongs to another conversation rather than this one or manual/unowned work. */
+function foreignToConversation(todo: Todo, conversation: string): boolean {
+  const sup = todo.supervision?.supervisor ?? "";
+  if (sup === conversation || todo.origin === conversation) return false;
+  return Boolean(todo.origin || sup);
 }
 
 /** Needs you's rows by conversation (#4314, docs/assistant/assistant.md "Background rounds"): review decisions

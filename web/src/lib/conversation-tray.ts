@@ -19,35 +19,65 @@ export function newerTray(kept: ConversationTray | undefined, next: Conversation
  *  A row the web has in In progress that the tray does not list stays at the foot: the owner just moved it there (an
  *  answered card) and the next tray says where it goes. Without a tray, or one that does not sort In progress, the
  *  entries are the web's and the number unknown. */
-export function withTrayRunning(entries: AssistantEntries, tray: ConversationTray | undefined): { entries: AssistantEntries; running?: number } {
+export function withTrayRunning(entries: AssistantEntries, tray: ConversationTray | undefined): { entries: AssistantEntries; running?: number; backlogCount?: number } {
   const hub = tray?.entries.running;
   if (!hub) return { entries };
   const items = new Map<string, RunningItem>();
-  for (const item of [...entries.running, ...entries.shelved, ...entries.parked, ...entries.review]) items.set(item.key, item);
+  for (const item of [...entries.running, ...entries.shelved, ...entries.backlog, ...entries.parked, ...entries.review]) items.set(item.key, item);
   const owners = new Set<string>([...entries.needsYou, ...entries.verify].map((item) => item.key));
-  const listed = new Set<string>([...(hub.rows ?? []), ...(hub.shelved ?? [])].map((row) => row.key));
+  const listed = new Set<string>([
+    ...(hub.rows ?? []),
+    ...(hub.shelved ?? []),
+    ...(hub.backlog ?? []),
+    ...(tray.entries.parked?.rows ?? []),
+    ...(tray.entries.review?.rows ?? []),
+    ...(tray.entries.verify?.rows ?? []),
+    ...(tray.entries.finished?.rows ?? []),
+  ].map((row) => row.key));
   const roots = new Map<string, string>();
-  const pick = (rows: readonly ConversationTrayRow[] = []) => rows.flatMap((row) => {
+  const backlogRoots = new Map<string, string>();
+  const pick = (rows: readonly ConversationTrayRow[] = [], targetRoots: Map<string, string>) => rows.flatMap((row) => {
     const item = owners.has(row.key) ? undefined : items.get(row.key);
     if (!item) return [];
-    if (item.kind === "task") roots.set(item.todo.id, row.root?.startsWith("task:") ? row.root.slice("task:".length) : item.todo.id);
+    if (item.kind === "task") targetRoots.set(item.todo.id, row.root?.startsWith("task:") ? row.root.slice("task:".length) : item.todo.id);
     return [item];
   });
-  const running = pick(hub.rows);
-  const shelved = pick(hub.shelved);
+  const running = pick(hub.rows, roots);
+  const shelved = pick(hub.shelved, roots);
+  const backlog = pick(hub.backlog, backlogRoots);
   for (const item of entries.running) {
     if (listed.has(item.key)) continue;
     running.push(item);
     if (item.kind === "task") roots.set(item.todo.id, entries.runningRoots.get(item.todo.id) ?? item.todo.id);
   }
-  const taken = new Set([...running, ...shelved].map((item) => item.key));
+  let addedBacklog = false;
+  for (const item of entries.backlog) {
+    if (listed.has(item.key)) continue;
+    backlog.push(item);
+    addedBacklog = true;
+    if (item.kind === "task") backlogRoots.set(item.todo.id, entries.backlogRoots.get(item.todo.id) ?? item.todo.id);
+  }
+  const taken = new Set([...running, ...shelved, ...backlog].map((item) => item.key));
+  const parked = tray.entries.parked
+    ? (tray.entries.parked.rows ?? []).flatMap((row) => {
+      if (owners.has(row.key) || taken.has(row.key)) return [];
+      const item = items.get(row.key);
+      return item ? [item] : [];
+    })
+    : entries.parked.filter((item) => !taken.has(item.key));
+  const backlogTop = new Set<string>();
+  for (const item of backlog) {
+    if (item.kind === "task") backlogTop.add(backlogRoots.get(item.todo.id) ?? item.todo.id);
+  }
+  const backlogCount = addedBacklog ? Math.max(hub.backlog_n ?? 0, backlogTop.size) : (hub.backlog_n ?? backlogTop.size);
   return {
     entries: {
-      ...entries, running, shelved, runningRoots: roots,
-      parked: entries.parked.filter((item) => !taken.has(item.key)),
+      ...entries, running, shelved, backlog, runningRoots: roots, backlogRoots, backlogCount,
+      parked,
       review: entries.review.filter((item) => !taken.has(item.key)),
     },
     running: hub.n,
+    backlogCount,
   };
 }
 

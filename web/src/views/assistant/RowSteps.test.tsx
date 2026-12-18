@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
@@ -49,7 +49,7 @@ function taskRow(todo: Todo, status: "working" | "waiting" | "not_started" = "wo
 }
 
 function trayEntries(running: AssistantEntries["running"], shelved: AssistantEntries["shelved"] = []): AssistantEntries {
-  return { needsYou: [], verify: [], running, runningRoots: trayTaskRoots([...running, ...shelved]), shelved, parked: [], review: [], finished: [] };
+  return { needsYou: [], verify: [], running, runningRoots: trayTaskRoots([...running, ...shelved]), shelved, backlog: [], backlogRoots: new Map(), backlogCount: 0, parked: [], review: [], finished: [] };
 }
 
 async function serveTodos(todos: Todo[]) {
@@ -83,8 +83,9 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
   });
 
   async function renderRunningTray(entries: AssistantEntries, openTodos: () => void = () => {}, close: () => void = () => {}) {
-    await act(async () => {
-      root.render(
+    function Harness() {
+      const [showFolded, setShowFolded] = useState(false);
+      return (
         <AssistantTrayContents
           tray="running"
           id="tray-running"
@@ -101,10 +102,13 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
           openRows={new Set()}
           toggleRow={() => {}}
           openOwn={() => {}}
-          showShelved={false}
-          toggleShelved={() => {}}
-        />,
+          showShelved={showFolded}
+          toggleShelved={() => setShowFolded((v) => !v)}
+        />
       );
+    }
+    await act(async () => {
+      root.render(<Harness />);
     });
   }
 
@@ -142,10 +146,10 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
     expect(step?.textContent).toContain("Check rail schedules");
     expect(step?.textContent).toContain(t("lib-state-labels.working"));
 
-    const footer = () => host.querySelector<HTMLButtonElement>("[data-running-not-started] button")!;
+    const footer = () => host.querySelector<HTMLButtonElement>("[data-running-waiting-and-todos] button")!;
     expect(row("personal")).toBeNull();
     expect(footer().getAttribute("aria-expanded")).toBe("false");
-    expect(footer().textContent).toBe(t("assistant-tasks.tray_not_started", { count: 1 }));
+    expect(footer().textContent).toBe(t("assistant-tasks.tray_waiting_and_todos", { count: 1 }));
     act(() => footer().click());
     expect(row("personal")?.textContent).toContain(personal.title);
 
@@ -550,7 +554,7 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
       "overview_waiting_after",
       "overview_waiting_after_more",
       "overview_open_task_label",
-      "overview_queued_group",
+      "tray_waiting_and_todos",
       "overview_plan_status_done",
       "overview_plan_status_in_progress",
       "overview_plan_status_pending",
@@ -565,7 +569,7 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
     }
   });
 
-  it("renders native Queued rows with their unmet after hint apart from Working, while 48h Shelved stays folded", async () => {
+  it("folds native Queued rows (with unmet after hint) and 48h Shelved into Waiting & to-dos while keeping Working visible", async () => {
     const nowIso = new Date().toISOString();
     const staleIso = new Date(Date.now() - 72 * 3600_000).toISOString();
     const activeTask = makeTodo({ id: "run-1", title: "Build backend API", agents: [{ machine_id: "m1", session_id: "s-api", linked_at: nowIso }], created_at: nowIso, updated_at: nowIso });
@@ -586,29 +590,37 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
       [{ ...taskRow(shelvedTask, "not_started"), countsOpen: false }],
     ));
 
-    const queued = host.querySelector("[data-details-queued]")!;
-    expect(queued.querySelector("[data-details-queued-header]")?.textContent).toContain("1");
-    expect(queued.querySelector("[data-task-slot='task:queued-1'] [data-task-status='queued']")?.textContent).toBeTruthy();
-    expect(queued.textContent).toContain("Build backend API");
     expect(row("run-1")).not.toBeNull();
     expect(row("ext-1")).not.toBeNull();
-    expect(host.querySelector("[data-progress-shelved] button")?.getAttribute("aria-expanded")).toBe("false");
+    expect(row("queued-1")).toBeNull();
     expect(row("shelved-1")).toBeNull();
+
+    const foldBtn = host.querySelector<HTMLButtonElement>("[data-running-waiting-and-todos] button")!;
+    expect(foldBtn.getAttribute("aria-expanded")).toBe("false");
+    expect(foldBtn.textContent).toBe(t("assistant-tasks.tray_waiting_and_todos", { count: 2 }));
+    act(() => foldBtn.click());
+    expect(foldBtn.getAttribute("aria-expanded")).toBe("true");
+    const folded = host.querySelector("[data-running-waiting-and-todos]")!;
+    expect(folded.querySelector("[data-task-slot='task:queued-1'] [data-task-status='queued']")?.textContent).toBeTruthy();
+    expect(folded.textContent).toContain("Build backend API");
+    expect(row("shelved-1")).not.toBeNull();
   });
 
-  it("says Queued once on a single-step, note-less queued row", async () => {
+  it("says Queued once on a single-step, note-less queued row when folded Waiting & to-dos opens", async () => {
     const nowIso = new Date().toISOString();
     const queuedTask = makeTodo({ id: "queued-plain", title: "Run queued check", origin: "main", view: { phase: "waiting", section: "waiting", reason: "queued", rank: 0 }, created_at: nowIso, updated_at: nowIso });
     await serveTodos([queuedTask]);
     await renderRunningTray(trayEntries([taskRow(queuedTask, "not_started")]));
 
+    expect(row("queued-plain")).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>("[data-running-waiting-and-todos] button")!.click());
     const queued = row("queued-plain")!;
     const queuedLabel = t("lib-state-labels.queued");
     expect(queued.querySelector("[data-task-status='queued']")?.textContent).toBe(queuedLabel);
     expect(times(queued.textContent, queuedLabel)).toBe(1);
   });
 
-  it("opens a queued parent onto its folded not started and inactive children", async () => {
+  it("opens a folded queued parent onto its not started and inactive children", async () => {
     const now = Date.now();
     const at = new Date(now).toISOString();
     const stale = new Date(now - 72 * 3_600_000).toISOString();
@@ -620,8 +632,9 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
     await renderRunningTray(trayEntries([taskRow(parent, "not_started"), taskRow(child, "not_started")],
       [{ ...taskRow(inactive, "not_started"), countsOpen: false }]));
 
-    expect(host.querySelector("[data-running-not-started]")).toBeNull();
-    expect(host.querySelector("[data-progress-shelved]")).toBeNull();
+    const foldBtn = host.querySelector<HTMLButtonElement>("[data-running-waiting-and-todos] button")!;
+    expect(foldBtn.textContent).toBe(t("assistant-tasks.tray_waiting_and_todos", { count: 1 }));
+    act(() => foldBtn.click());
     const queued = row(parent.id)!;
     expect(queued.getAttribute("aria-expanded")).toBe("false");
     expect(queued.querySelector("[data-task-status=queued]")?.textContent).toBe(t("lib-state-labels.queued"));
@@ -630,5 +643,20 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
     expect(queued.getAttribute("aria-expanded")).toBe("true");
     expect(host.querySelector("[data-overview-step=unstarted-child]")?.textContent).toContain(t("lib-state-labels.not_started"));
     expect(host.querySelector("[data-overview-step=inactive-child]")?.textContent).toContain(t("todos.section_shelved"));
+  });
+
+  it("shows server authoritative backlogCount in Waiting & to-dos header when wire rows are capped below total", async () => {
+    const at = new Date().toISOString();
+    const item = makeTodo({ id: "cap-1", title: "Backlog item", created_at: at, updated_at: at });
+    await serveTodos([item]);
+    const capped: AssistantEntries = {
+      ...trayEntries([]),
+      backlog: [taskRow(item, "not_started")],
+      backlogRoots: new Map([["cap-1", "cap-1"]]),
+      backlogCount: 250,
+    };
+    await renderRunningTray(capped);
+    const foldBtn = host.querySelector<HTMLButtonElement>("[data-running-waiting-and-todos] button")!;
+    expect(foldBtn.textContent).toBe(t("assistant-tasks.tray_waiting_and_todos", { count: 250 }));
   });
 });

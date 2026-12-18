@@ -55,6 +55,10 @@ export interface DirectionTask {
   /** Wait kind sent by the hub when `state === "waiting"`; absent on older hubs or other states. */
   wait_kind?: TodoWaitKind;
   agents?: DirectionAgent[];
+  /** Sole active Agent session for direct one-click navigation; absent on multi-agent or agentless tasks. */
+  lead?: DirectionAgent;
+  /** Count of same-group `part_of` subtasks folded under this top-level task. */
+  subtask_count?: number;
   responsible?: TodoResponsible;
 }
 
@@ -122,6 +126,10 @@ export interface Direction {
    *  working count is not shown. A hub without it: whether it counts a working task, as the rows read it before. */
   running: boolean;
   tasks?: DirectionTask[];
+  /** Secondary folded backlog tasks (not started, queued, 48h+ inactive, pure external waits); omitted on older hubs. */
+  folded_tasks?: DirectionTask[];
+  /** Total top-level folded backlog tasks (`folded_tasks.length`). */
+  folded_count?: number;
   /** Live sessions (`working` / `needs_you`) filed under this direction (#11391); omitted on older hubs. */
   sessions?: DirectionFiledSession[];
 }
@@ -182,25 +190,35 @@ function normalizeSpaceProgress(raw: unknown): SpaceSupervisorProjection["progre
 function normalizeDirections(list: unknown): Direction[] {
   if (!Array.isArray(list)) return [];
   const agent = (a: DirectionAgent): DirectionAgent => ({ ...a, title: a.title ?? "", state: a.state ?? "", children: Array.isArray(a.children) ? a.children.filter(validAgent).map(agent) : [] });
+  const normalizeTask = (td: DirectionTask): DirectionTask => {
+    const responsible = normalizeResponsible(td.responsible);
+    const state: DirectionTaskState = td.state === "planned" && (td as { reason?: unknown }).reason === "queued"
+      ? "queued" : DIRECTION_TASK_STATES.includes(td.state) ? td.state : "working";
+    const wait_kind = state === "waiting" && typeof td.wait_kind === "string" && td.wait_kind ? td.wait_kind as TodoWaitKind : undefined;
+    const lead = validAgent(td.lead) ? agent(td.lead) : undefined;
+    const subtask_count = typeof td.subtask_count === "number" && Number.isFinite(td.subtask_count) && td.subtask_count > 0 ? Math.floor(td.subtask_count) : undefined;
+    return {
+      id: td.id,
+      title: td.title ?? "",
+      state,
+      ...(wait_kind ? { wait_kind } : {}),
+      agents: (Array.isArray(td.agents) ? td.agents : []).filter(validAgent).map(agent),
+      ...(lead ? { lead } : {}),
+      ...(subtask_count ? { subtask_count } : {}),
+      ...(responsible ? { responsible } : {}),
+    };
+  };
   return list.filter((d): d is Direction => !!d && typeof d.id === "string" && Boolean(d.id)).map((d) => {
     const counts = normalizeCounts(d.counts);
     const sessions = Array.isArray(d.sessions) ? d.sessions.map(normalizeFiledSession).filter((s) => s !== undefined) : [];
     const tasks = (Array.isArray(d.tasks) ? d.tasks : [])
       .filter((td): td is DirectionTask => !!td && typeof td.id === "string")
-      .map((td): DirectionTask => {
-        const responsible = normalizeResponsible(td.responsible);
-        const state: DirectionTaskState = td.state === "planned" && (td as { reason?: unknown }).reason === "queued"
-          ? "queued" : DIRECTION_TASK_STATES.includes(td.state) ? td.state : "working";
-        const wait_kind = state === "waiting" && typeof td.wait_kind === "string" && td.wait_kind ? td.wait_kind as TodoWaitKind : undefined;
-        return {
-          id: td.id,
-          title: td.title ?? "",
-          state,
-          ...(wait_kind ? { wait_kind } : {}),
-          agents: (Array.isArray(td.agents) ? td.agents : []).filter(validAgent).map(agent),
-          ...(responsible ? { responsible } : {}),
-        };
-      });
+      .map(normalizeTask);
+    const folded_tasks = (Array.isArray(d.folded_tasks) ? d.folded_tasks : [])
+      .filter((td): td is DirectionTask => !!td && typeof td.id === "string")
+      .map(normalizeTask);
+    const rawFoldedCount = typeof d.folded_count === "number" && Number.isFinite(d.folded_count) && d.folded_count >= 0 ? Math.floor(d.folded_count) : undefined;
+    const folded_count = rawFoldedCount ?? (folded_tasks.length > 0 ? folded_tasks.length : undefined);
     return {
       id: d.id,
       name: typeof d.name === "string" ? d.name : "",
@@ -208,6 +226,8 @@ function normalizeDirections(list: unknown): Direction[] {
       counts,
       running: typeof d.running === "boolean" ? d.running : counts.working > 0,
       tasks,
+      ...(folded_tasks.length > 0 ? { folded_tasks } : {}),
+      ...(folded_count && folded_count > 0 ? { folded_count } : {}),
       ...(sessions.length > 0 ? { sessions } : {}),
     };
   });
@@ -258,14 +278,20 @@ export function conversationDirections(tree: DirectionTree | null | undefined): 
 }
 
 export function hasDirectionChildren(node: Direction | undefined): node is Direction {
-  return Boolean(node?.tasks?.length || node?.sessions?.length);
+  return Boolean(node?.tasks?.length || node?.folded_tasks?.length || (node?.folded_count ?? 0) > 0 || node?.sessions?.length);
+}
+
+/** Active and folded top-level tasks of a direction combined. */
+export function allDirectionTasks(d: Pick<Direction, "tasks" | "folded_tasks"> | undefined): DirectionTask[] {
+  if (!d) return [];
+  return [...(d.tasks ?? []), ...(d.folded_tasks ?? [])];
 }
 
 /** The secretary's group, when it is to be shown: there is at least one leader and it holds at least one task. */
 export function shownSecretary(tree: DirectionTree | null | undefined): Direction | undefined {
   if (!tree || leaderDirections(tree).length === 0) return undefined;
   const s = secretaryDirection(tree);
-  return s && (s.tasks?.length ?? 0) > 0 ? s : undefined;
+  return s && ((s.tasks?.length ?? 0) > 0 || (s.folded_tasks?.length ?? 0) > 0 || (s.folded_count ?? 0) > 0) ? s : undefined;
 }
 
 /** Whether the tree has something to group by: a hub that sends it and at least one leader. */

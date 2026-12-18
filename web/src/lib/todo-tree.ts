@@ -48,6 +48,10 @@ export interface TreeTodo {
   taskState?: DirectionTaskState;
   /** Under todos_v2 (#14831): compact done/total subtask progress when non-urgent `part_of` subtasks fold under this goal. */
   goalProgress?: { done: number; total: number };
+  /** Sole active Agent session for direct one-click navigation in sidebar direction lists. */
+  leadSession?: Session;
+  /** Count of folded same-group `part_of` subtasks under this top-level task. */
+  subtaskCount?: number;
   agents: TreeAgent[];
   sessions: Session[];
   folded: boolean;

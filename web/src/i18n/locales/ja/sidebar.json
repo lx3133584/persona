@@ -270,5 +270,7 @@
   "open_todo": "タスクを開く",
   "locate_hidden_by_filter": "現在の会話はサイドバーのフィルターで非表示になっています",
   "conversation_menu": "Personaのチャットのオプション",
-  "open_backing_todo": "ToDo を開く: {title}"
+  "open_backing_todo": "ToDo を開く: {title}",
+  "waiting_and_todos": "待機と ToDo ({count})",
+  "subtask_count": "+{count}"
 }

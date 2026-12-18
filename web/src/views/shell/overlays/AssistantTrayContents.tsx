@@ -5,7 +5,8 @@ import { summaryStatus } from "../../../lib/summary-card";
 import { LiveCard } from "../../../ui/AssistantCard";
 import { t } from "../../../i18n";
 import { needsYouBySupervisor, type AssistantEntries, type NeedsYouItem, type RunningTask } from "../../../lib/assistant-entries";
-import { buildRowSteps, partitionRunningDetails, sanitizeOneLine, type QueuedRunningTask } from "../../../lib/assistant-overview";
+import { buildRowSteps, partitionRunningDetails } from "../../../lib/assistant-overview";
+import { parkedTaskRoots } from "../../../lib/parked-task-roots";
 import { backgroundWorkLine, type BackgroundWork } from "../../../lib/background-work";
 import { field, useFeed } from "../../../lib/feed";
 import { clearFinishedBatch, unclearFinishedBatch } from "../../../lib/finished-cleared";
@@ -291,35 +292,6 @@ function RunningAgentRow({ session, activity }: { session: Session; activity?: B
   );
 }
 
-/** An open task with no active Agent waiting for a slot or unmet `after` prerequisites (Details Queued section). */
-function QueuedTaskRow({ entry }: { entry: QueuedRunningTask }) {
-  const { item, waitingAfter } = entry;
-  const detail = waitingAfter ?? sanitizeOneLine(item.todo.notes_preview ?? item.todo.notes);
-  return (
-    <button
-      type="button"
-      data-task-slot={item.card.id}
-      data-counts-open={item.countsOpen ? "true" : "false"}
-      onClick={() => openTask(item.todo.id)}
-      className="flex w-full min-w-0 items-center gap-3 px-3 py-2.5 text-left hover:bg-hover"
-    >
-      <span data-task-mark="queued" className="flex w-4 shrink-0 justify-center">
-        <StatusMark state="idle" size="sm" />
-      </span>
-      <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-semibold" title={item.todo.title}>{item.todo.title}</div>
-        {detail && <p data-task-queued-detail className="truncate text-xs text-ink-2" title={detail}>{detail}</p>}
-      </div>
-      <span data-task-status="queued" className="max-w-[40%] shrink-0 truncate text-right text-xs text-ink-2">
-        {stateName("queued")}
-      </span>
-      <span className="flex w-4 shrink-0 justify-center">
-        <Icon name="chevronRight" className="text-ink-3" />
-      </span>
-    </button>
-  );
-}
-
 /** A fold inside a tray (#24596, S06): the shared fold (DESIGN_SYSTEM.md 3.10.1, a header that names its section and
  *  how many it holds), a full-width row with a 44 px touch area; its rows mount when it opens. */
 function TrayFold({ open, onToggle, label, children }: { open: boolean; onToggle: () => void; label: string; children: React.ReactNode }) {
@@ -333,14 +305,38 @@ function TrayFold({ open, onToggle, label, children }: { open: boolean; onToggle
   );
 }
 
-/** The In progress tray's to-dos nobody has started, folded under one line at the end of the list. */
-function RunningNotStartedSection({ items, renderRow }: { items: readonly RunningTask[]; renderRow: (item: RunningTask) => React.ReactNode }) {
-  const [open, setOpen] = useState(false);
-  if (!items.length) return null;
+/** Secondary folded waiting & to-dos row at the bottom of the In progress tray: merges folded backlog (not started,
+ *  queued without active Agent, 48h+ inactive) and top-level externally waiting/parked tasks, plus a link to To-dos. */
+function RunningWaitingAndTodosSection({
+  items,
+  totalCount,
+  open,
+  onToggle,
+  renderRow,
+  openTodos,
+}: {
+  items: readonly RunningTask[];
+  totalCount: number;
+  open: boolean;
+  onToggle: () => void;
+  renderRow: (item: RunningTask) => React.ReactNode;
+  openTodos: () => void;
+}) {
+  const shownCount = Math.max(totalCount, items.length);
+  if (!shownCount) return null;
   return (
-    <div data-running-not-started>
-      <TrayFold open={open} onToggle={() => setOpen((value) => !value)} label={t("assistant-tasks.tray_not_started", { count: items.length })}>
+    <div data-running-waiting-and-todos>
+      <TrayFold open={open} onToggle={onToggle} label={t("assistant-tasks.tray_waiting_and_todos", { count: shownCount })}>
         {items.map((item) => renderRow(item))}
+        <button
+          type="button"
+          data-running-folded-open-todos
+          onClick={openTodos}
+          className="flex w-full min-w-0 items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-ink-2 hover:bg-hover hover:text-ink"
+        >
+          <span className="truncate">{t("assistant-tasks.all_tasks")}</span>
+          <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />
+        </button>
       </TrayFold>
     </div>
   );
@@ -572,18 +568,43 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
   const running = tray === "running";
   const progress = useMemo(() => {
     if (!running) return undefined;
+    const scopedTodos = manager ? todos.filter((todo) => sameManager(todo.manager, manager)) : todos;
     const input = {
-      running: entries.running, shelved: entries.shelved, roots: entries.runningRoots, plans,
-      todos: manager ? todos.filter((todo) => sameManager(todo.manager, manager)) : todos,
+      running: entries.running, shelved: entries.shelved, backlog: entries.backlog,
+      roots: entries.runningRoots, backlogRoots: entries.backlogRoots, plans,
+      todos: scopedTodos,
       sessions: manager ? sessions.filter((session) => sameManager(session.manager, manager)) : sessions,
     };
-    return { details: partitionRunningDetails(input), steps: buildRowSteps(input) };
-  }, [running, entries.running, entries.shelved, entries.runningRoots, manager, todos, sessions, plans]);
+    const details = partitionRunningDetails(input);
+    const steps = buildRowSteps(input);
+    const parkedRoots = parkedTaskRoots(entries.parked, scopedTodos);
+    const seen = new Set(details.backlog.map((item) => item.todo.id));
+    const folded = [...details.backlog];
+    let extraParked = 0;
+    for (const item of entries.parked) {
+      if (item.kind !== "task" || seen.has(item.todo.id)) continue;
+      if ((parkedRoots.get(item.todo.id) ?? item.todo.id) !== item.todo.id) continue;
+      seen.add(item.todo.id);
+      folded.push(item);
+      extraParked++;
+    }
+    const foldedCount = Math.max(Math.max(entries.backlogCount, details.backlog.length) + extraParked, folded.length);
+    return { details, steps, folded, foldedCount };
+  }, [running, entries.running, entries.shelved, entries.backlog, entries.backlogCount, entries.parked, entries.runningRoots, entries.backlogRoots, manager, todos, sessions, plans]);
   const runningDetails = progress?.details;
-  const runningRow = (item: RunningTask, queued?: QueuedRunningTask) => (
-    <ProgressTaskRow key={item.key} card={item.card} conversation={conversation} activity={item.activity}
-      countsOpen={item.countsOpen} steps={progress?.steps.get(item.todo.id)} queued={queued} />
-  );
+  const runningRow = (item: RunningTask, allowDirectAgent = false) => {
+    const active = (item.todo.agents ?? []).filter((a) => !a.released_at && !a.dismissed_at && !a.start_error);
+    const rowSteps = progress?.steps.get(item.todo.id);
+    const queuedInfo = runningDetails?.queuedById.get(item.todo.id);
+    const directAgent = allowDirectAgent && active.length === 1 && !rowSteps?.steps.length
+      ? { machine_id: active[0].machine_id, session_id: active[0].session_id }
+      : undefined;
+    return (
+      <ProgressTaskRow key={item.key} card={item.card} conversation={conversation} activity={item.activity}
+        countsOpen={item.countsOpen} steps={rowSteps} directAgent={directAgent} agentCount={active.length}
+        queued={queuedInfo} />
+    );
+  };
   const groups = foldBackground ? needsYouBySupervisor(waiting, conversation, directWaiting) : [{ supervisor: conversation, items: waiting }];
   const own = groups[0].items;
   const asking = own.filter(isAsking);
@@ -653,27 +674,17 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
       </div> : <div data-tray-list className="min-h-0 grow overflow-y-auto overscroll-contain">
         {runningDetails && <div className="divide-y divide-line">
           {runningDetails.working.map((item) => item.kind === "task"
-            ? runningRow(item)
+            ? runningRow(item, true)
             : <RunningAgentRow key={item.key} session={item.session} activity={item.activity} />)}
-          {runningDetails.queued.length > 0 && (
-            <div data-details-queued className="divide-y divide-line">
-              <div data-details-queued-header className="px-3 py-1.5 text-submeta font-medium text-ink-3">
-                {t("assistant-tasks.overview_queued_group", { count: runningDetails.queued.length })}
-              </div>
-              {runningDetails.queued.map((entry) => progress?.steps.get(entry.item.todo.id)?.steps.length
-                ? runningRow(entry.item, entry)
-                : <QueuedTaskRow key={entry.item.key} entry={entry} />)}
-            </div>
-          )}
-          {!count && !runningDetails.working.length && !runningDetails.queued.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_progress")}</p>}
-          {runningDetails.shelved.length > 0 && (
-            <div data-progress-shelved title={t("assistant-tasks.tray_shelved_hint")}>
-              <TrayFold open={showShelved} onToggle={toggleShelved} label={t("assistant-tasks.tray_shelved", { count: runningDetails.shelved.length })}>
-                {runningDetails.shelved.map((item) => runningRow(item))}
-              </TrayFold>
-            </div>
-          )}
-          <RunningNotStartedSection items={runningDetails.notStarted} renderRow={runningRow} />
+          {!count && !runningDetails.working.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_progress")}</p>}
+          <RunningWaitingAndTodosSection
+            items={progress?.folded ?? []}
+            totalCount={progress?.foldedCount ?? 0}
+            open={showShelved}
+            onToggle={toggleShelved}
+            renderRow={(item) => runningRow(item, false)}
+            openTodos={openTodos}
+          />
         </div>}
         {/* how a task ended, instead of a card in the chat (#8237): what finished in the last 24 hours, newest first, seen
             or not; one nobody opened yet says Just finished (#10922) */}

@@ -31,8 +31,8 @@ function needsTask(todo: Todo, status: TodoStatus): Extract<NeedsYouItem, { kind
 }
 
 function entriesWith(partial: Partial<AssistantEntries>): AssistantEntries {
-  const { running = [], shelved = [], runningRoots = trayTaskRoots([...running, ...shelved]), ...rest } = partial;
-  return { needsYou: [], verify: [], running, runningRoots, shelved, parked: [], review: [], finished: [], ...rest };
+  const { running = [], shelved = [], backlog = [], runningRoots = trayTaskRoots([...running, ...shelved]), backlogRoots = trayTaskRoots(backlog), ...rest } = partial;
+  return { needsYou: [], verify: [], running, runningRoots, shelved, backlog, backlogRoots, backlogCount: new Set(backlogRoots.values()).size, parked: [], review: [], finished: [], ...rest };
 }
 
 describe("tray row and fold shapes (#24596)", () => {
@@ -142,7 +142,7 @@ describe("tray row and fold shapes (#24596)", () => {
     expect(card.querySelector("[data-needs-open-entry]")).not.toBeNull();
   });
 
-  it("uses the shared fold for Shelved and Not started, with a 44 px header (S06)", async () => {
+  it("uses the shared fold for Waiting & to-dos (shelved and not started), with a 44 px header (S06)", async () => {
     const shelved = makeTodo({ id: "old", title: "Stale work" });
     await serveTodos([shelved]);
     await renderTray("running", entriesWith({
@@ -150,10 +150,10 @@ describe("tray row and fold shapes (#24596)", () => {
       shelved: [{ kind: "task", key: "task:old", card: { id: "task:old", todo_id: "old", state: "not_started", at, updated_at: at }, todo: shelved, status: "not_started", countsOpen: false }],
     }));
 
-    const fold = host.querySelector("[data-progress-shelved] button")!;
+    const fold = host.querySelector("[data-running-waiting-and-todos] button")!;
     expect(fold.getAttribute("aria-expanded")).toBe("false");
     expect(fold.className).toContain("touch-hit");
-    expect(fold.textContent).toBe(t("assistant-tasks.tray_shelved", { count: 1 }));
+    expect(fold.textContent).toBe(t("assistant-tasks.tray_waiting_and_todos", { count: 1 }));
     // the shared chevron, not a swapped icon: one <svg> that turns
     expect(fold.querySelectorAll("svg")).toHaveLength(1);
   });

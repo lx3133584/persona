@@ -17,7 +17,7 @@ beforeAll(() => loadPages(), 60_000);
 const at = "2026-12-01T01:00:00Z";
 
 function entriesWith(partial: Partial<AssistantEntries> = {}): AssistantEntries {
-  return { needsYou: [], verify: [], running: [], runningRoots: new Map(), shelved: [], parked: [], review: [], finished: [], ...partial };
+  return { needsYou: [], verify: [], running: [], runningRoots: new Map(), shelved: [], backlog: [], backlogRoots: new Map(), backlogCount: 0, parked: [], review: [], finished: [], ...partial };
 }
 
 function handed(id: string, title: string, patch: Partial<InboxItem> = {}): InboxItem {

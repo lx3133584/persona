@@ -53,6 +53,9 @@ func (c *Component) CheckModelProvider(ctx context.Context, provider ModelProvid
 	if err := c.LauncherScopeErr(ctx, machine, name); err != nil {
 		return "", proto.LauncherCheck{}, err
 	}
+	if err := c.CheckMachineRouteReady(ctx, machine, name); err != nil {
+		return "", proto.LauncherCheck{}, err
+	}
 	observed, _ := c.LauncherHealth(ctx, machine, name)
 	var res proto.LauncherCheck
 	params := map[string]any{"name": name}

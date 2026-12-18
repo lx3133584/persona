@@ -137,6 +137,14 @@ func (n *Node) claudeModelAliasSettings(ctx context.Context, launcher, cwd, sett
 	var disableSuffix bool
 	var preserveModelClears bool
 	if managed, ok := n.managedLauncher(launcher); ok {
+		if managed.Route != nil {
+			requested = managed.Route.ModelID(requested)
+			routed := make(proto.ModelAliases, len(aliases))
+			for key, model := range aliases {
+				routed[key] = managed.Route.ModelID(model)
+			}
+			aliases = routed
+		}
 		disableSuffix = managed.DisableOneMillionSuffix
 		launchEnv := managedEnv(managed)
 		defaults = managedClaudeModelDefaults(managed, launchEnv)
@@ -763,6 +771,12 @@ func (n *Node) mergeManagedStartSettings(launcher string, l proto.ManagedLaunche
 		}
 	}
 	launcherEnv := managedSettingsEnv(l)
+	if l.Route != nil {
+		// Route credentials are delivered in the child process environment only. The generated settings carry routing,
+		// not the locally read token; the launch command refreshes it at exec time.
+		delete(env, "ANTHROPIC_AUTH_TOKEN")
+		delete(launcherEnv, "ANTHROPIC_AUTH_TOKEN")
+	}
 	for k, v := range launcherEnv {
 		env[k] = v
 	}

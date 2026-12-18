@@ -99,6 +99,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "Appearance and placement of controls by screen. Get entry IDs, recommendations and legal choices.",
 			Value: `set {"operations":[{"op":"set_visibility","target":{"scope":"…","region_id":"…","id":"…"},"visibility":"more"}]}. Reset with a target or {"all":true}.`,
 		},
+		"launchers.machine_routes": localizeLauncherMachineRoutes(assistantwire.Setting{Key: "launchers.machine_routes"}, i18n.En),
 		"web.fonts.sans": {
 			Title: "Shared Web interface font",
 			About: "Interface font in Appearance. The serif preset affects reading text only. Browser-specific overrides take precedence.",
@@ -1368,6 +1369,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.relay_queue_alert_minutes":           "title_relay_queue_alert_minutes",
 	"model_profiles.bindings":                       "title_model_bindings",
 	"model_profiles.tiers":                          "title_model_tiers",
+	"launchers.machine_routes":                      "title_launcher_machine_routes",
 	DiscoveredOptInKey:                              "title_execution_discovered_opt_in",
 	"assistant.supervision_triage":                  "title_supervision_triage",
 	PromptContextDedupKey:                           "title_prompt_context_dedup",
@@ -1410,9 +1412,19 @@ var CardTitleKeys = map[string]string{
 	UrgentCallAutoTighteningsKey:                    "title_urgent_call_auto_tightenings",
 }
 
+func localizeLauncherMachineRoutes(entry assistantwire.Setting, lang i18n.Lang) assistantwire.Setting {
+	entry.Category = "models"
+	entry.Title = i18n.T(lang, "assistant-settings_tool.title_launcher_machine_routes")
+	entry.About = i18n.T(lang, "assistant-settings_tool.about_launcher_machine_routes")
+	entry.Value = `{machine_id: {launcher_or_channel: {base_url, credential_ref, model_prefix?, model_map?, disable_one_million_suffix?}}}`
+	return entry
+}
+
 func LocalizeAgentKnowledgeSetting(entry assistantwire.Setting, lang i18n.Lang) assistantwire.Setting {
 	const prefix = "assistant-settings_tool."
 	switch entry.Key {
+	case "launchers.machine_routes":
+		return localizeLauncherMachineRoutes(entry, lang)
 	case AgentNotesDispatchKey:
 		entry.Title = i18n.T(lang, prefix+"title_agent_notes_dispatch")
 		entry.About = i18n.T(lang, prefix+"about_agent_notes_dispatch")

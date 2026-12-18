@@ -482,6 +482,44 @@ A key bought for one computer (an isolated container the assistant runs on) shou
 - iOS / Mac: Settings › Model Providers › a provider › Computers (`apple/Persona/Views/Settings/ProviderComputersPage.swift`, the form and what a save sends in `apple/Persona/Views/Settings/ProviderScopeForm.swift`), a row next to Proxy in the wizard's Advanced, on the preset key step and in the older form; the detail page says the scope and how many computers have a key of their own, and the list groups by harness when there is more than one. Demo Mode takes scopes too. `-openProviderComputers all|selected|none|legacy|keys|api` opens a made-up provider's page on the hub's computers (`new` with `-openProviderWizard models`); `via` opens an API connection that sends through the first computer at Connect (Send Through, `docs/assistant/model-config.md` "Sending through a computer").
 - Android: Settings › Model providers › a provider › Edit, or its “Computers” row (`android/feature/settings/src/main/kotlin/persona/feature/settings/ProviderEditScreens.kt`, the form in `ProviderScopeState.kt`); a new provider's “Computers” is under “Advanced” (“More options” on the key step). Grouped by harness in the list.
 
+### Gateway route overrides for managed Claude Code and Codex
+
+Advanced operators can replace the route on selected computers without changing model-profile or conversation bindings. Use
+`persona_settings` to `get` or `set` `launchers.machine_routes`. The owner approves the entire replacement map:
+
+```json
+{
+  "work-computer": {
+    "channel.example-gateway": {
+      "base_url": "https://relay.example.com/v1",
+      "credential_ref": "work-relay",
+      "model_prefix": "bridge/"
+    },
+    "example-claude-launcher": {
+      "base_url": "https://relay.example.com",
+      "credential_ref": "work-relay",
+      "model_map": {"family/old-model": "native/new-model"},
+      "disable_one_million_suffix": true
+    }
+  }
+}
+```
+
+A shared channel entry applies to its managed Claude Code and Codex launch aliases. An exact launcher entry wins. This setting does
+not route direct APIs or expand device scope. A model map wins over a prefix; its value is exact. A map from a bare model ID also
+matches that ID with `[1m]`. Set `disable_one_million_suffix` when the replacement does not accept Persona's automatically appended
+`[1m]`. Use original model IDs as sources; replacements cannot themselves map to a different ID. Computers not in the map keep
+their current gateway and credentials. Read and preserve other entries before writing; `{}` clears all overrides.
+
+The Node service's `PERSONA_LAUNCHER_CREDENTIALS` environment variable describes the node's authorized credential references. It
+holds only metadata: `{"work-relay":{"origin":"https://relay.example.com","file":"~/private/relay.key","codex_provider":"work-relay"}}`.
+Claude Code reads the private regular file (0600) at launch and uses a Bearer token. The token is not put in the generated settings.
+Codex selects the named provider already in the node's `~/.codex/config.toml`; that provider must name the exact Responses base URL
+and its own local auth command. Persona does not write that file, pass the gateway URL in a flag, or run a manager-supplied helper.
+The replacement does not inherit the original launcher's headers, extra environment or explicit proxy. Restore the previous route
+map before reverting binaries. A routed computer needs both an updated Node and local launch binary; requests from older builds are
+refused rather than given the original gateway key.
+
 ## Parameters on the launcher page (`node/launcherprobe.go`)
 
 Reading only the text of a ~/.zshrc function cannot reveal what helpers such as `_claude_proxy URL TOKEN MODEL WINDOW` or local variables ultimately set. node therefore actually runs the launcher in a

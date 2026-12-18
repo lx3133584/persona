@@ -53,8 +53,28 @@ func (n *Node) launcherCheck(ctx context.Context, name string, models ...string)
 // with the CLI's error line as its answer (agy with its quota used up, from the shell or from its runtime) fails with
 // that line (#18444): "an answer came back" is not "the launcher works".
 func (n *Node) launcherCheckWith(ctx context.Context, name string, o launcherCheckOpts) proto.LauncherCheck {
+	initial, _ := n.managedCatalog(name)
 	res := n.launcherCheckRun(ctx, name, o)
 	res.FailOnCLIError()
+	latest, _ := n.managedCatalog(name)
+	if initial.MachineRouteRequired || latest.MachineRouteRequired {
+		if initial.Rev != latest.Rev {
+			res.OK = false
+		}
+		// A gateway can echo request material, including a helper's credential or a concurrently rotated token.
+		// The routed check needs only success and the selected model, never the raw reply or diagnostic text.
+		res.Answer, res.Error, res.Model = "", "", ""
+		if !res.OK {
+			res.Error = "the routed launcher check failed; verify its gateway, credentials and model on this node"
+		}
+		if l, ok := n.managedLauncher(name); ok && l.Route != nil {
+			if o.model == "" {
+				res.Model = l.Model
+			} else {
+				res.Model = l.Route.ModelID(o.model)
+			}
+		}
+	}
 	return res
 }
 
@@ -215,7 +235,11 @@ func (n *Node) launcherCheckRun(ctx context.Context, name string, o launcherChec
 		} // nil (the node's own) but for an assistant turn
 		killGroupOnCancel(cmd)
 		out, err := cmd.CombinedOutput()
-		return strings.TrimSpace(string(out)), err
+		text := strings.TrimSpace(string(out))
+		if l, ok := n.managedLauncher(name); ok && l.Route != nil && l.APIKey != "" {
+			text = strings.ReplaceAll(text, l.APIKey, "•••") // before parsing, clipping or returning any CLI output
+		}
+		return text, err
 	}
 	start := time.Now()
 	flag := ""

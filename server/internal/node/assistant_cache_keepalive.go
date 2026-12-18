@@ -260,6 +260,9 @@ func (n *Node) startCacheWarmWith(id, launcher, cwd, settings, configPath string
 
 // cacheWarmResources gives local and hosted starts identical scope, breaker checks, and precedence.
 func (n *Node) cacheWarmResources(id, launcher, cwd, settings, configPath string, c assistantCompaction, e modelExecution, excluded bool) (runnerproto.Resources, cacheWarmRoute, string, bool) {
+	if l, ok := n.managedLauncher(launcher); ok && l.MachineRouteRequired {
+		return runnerproto.Resources{}, cacheWarmRoute{}, "", false // machine-routed credentials only go to their explicit gateway
+	}
 	if h := n.assistantRuntime(launcher); h != nil && h.agent() == agyAgent {
 		return n.agyCacheWarmResources(h, launcher, c, e, excluded)
 	}

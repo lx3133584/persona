@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -53,7 +54,7 @@ func (n *Node) codexAssistantCommand(shell, launcher string, args []string) *exe
 		if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
 			catalog, _ := n.codexCatalogFor(provider)
 			managed := managedEnv(provider)
-			prefix := launchArgv("codex", nil, provider.Args, launcherDefaultEffort(provider), provider.Model, managed, catalog)
+			prefix := launchArgv("codex", nil, routedCodexArgs(provider.Args, provider.RouteCodexProvider), launcherDefaultEffort(provider), provider.Model, managed, catalog)
 			args = append(append(prefix[1:], args...), "app-server")
 			env = identity.Environment(withoutEnv(env, envClearFor(provider)), managed...)
 			command = "& 'codex'"
@@ -74,22 +75,22 @@ func (n *Node) codexAssistantCommand(shell, launcher string, args []string) *exe
 	if provider, ok := n.managedLauncher(launcher); ok && provider.AgentType() == "codex" {
 		catalog, _ := n.codexCatalogFor(provider)
 		managed := managedEnv(provider)
-		prefix := launchArgv("codex", nil, provider.Args, launcherDefaultEffort(provider), provider.Model, managed, catalog)
+		prefix := launchArgv("codex", nil, routedCodexArgs(provider.Args, provider.RouteCodexProvider), launcherDefaultEffort(provider), provider.Model, managed, catalog)
 		// Keep the assistant's process and provider flags before app-server. Running
 		// personad launch here bypasses the shell's codex wrapper and starts a TUI.
 		args = append(append(prefix[1:], args...), "app-server")
 		script = `if [[ -n "${PERSONA_MODEL_SOURCE_BIN-}" && -n "${PERSONA_MODEL_SOURCE_HOSTS-}" ]]; then "${PERSONA_MODEL_SOURCE_BIN}" model-source codex "$@"; else builtin command codex "$@"; fi`
 		env = identity.Environment(withoutEnv(env, envClearFor(provider)), managed...)
-		var proxies []string
+		var restore []string
 		for _, assignment := range managed {
 			key, _, _ := strings.Cut(assignment, "=")
-			if len(otherSpelling(key)) > 0 {
-				proxies = append(proxies, assignment)
+			if provider.RouteCodexProvider != "" || len(otherSpelling(key)) > 0 {
+				restore = append(restore, assignment)
 			}
 		}
-		if len(proxies) > 0 {
-			// The interactive shell can export a proxy or bypass list of its own. Restore the managed values after its rc files.
-			carriers, extraEnv := codexShellEnvCarriers(proxies)
+		if len(restore) > 0 {
+			// The interactive shell can replace CODEX_HOME or a proxy. Restore the route after its rc files.
+			carriers, extraEnv := codexShellEnvCarriers(restore)
 			env = append(env, extraEnv...)
 			args = append(carriers, args...)
 			script = codexShellRestoreEnv + script
@@ -168,7 +169,26 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 		if procOrigin != originInbox {
 			writePolicy = n.launchWritePolicy(context.Background(), id, execution)
 		}
+		if route, ok := n.managedLauncher(launcher); ok && route.RouteCodexProvider != "" {
+			if source.home != "" && !sameDir(source.home, route.RouteCodexHome) {
+				return nil, errors.New("the Codex conversation uses a different local provider configuration")
+			}
+			if err := checkMachineCodexProvider(route.Args, route.RouteCodexHome, root, n.home, route.RouteCodexProvider, route.LaunchBaseURL()); err != nil {
+				return nil, err
+			}
+		}
 		cmd = n.codexAssistantCommand(shell, launcher, n.codexAssistantArgs(key, !writePolicy.IsZero()))
+		if route, ok := n.managedLauncher(launcher); ok && route.RouteCodexProvider != "" {
+			bin, err := agentExecutable("codex")
+			if err != nil || !codexCLIExecutable(bin) {
+				return nil, errors.New("a machine-routed Codex launcher needs the native CLI or its official launcher")
+			}
+			managed := managedEnv(route)
+			prefix := launchArgv("codex", nil, routedCodexArgs(route.Args, route.RouteCodexProvider), "", route.Model, managed, "")
+			args := append(append(prefix[1:], n.codexAssistantArgs(key, !writePolicy.IsZero())...), "app-server")
+			cmd = exec.Command(bin, args...)
+			cmd.Env = withOpGuardEnv(identity.Environment(withoutEnv(os.Environ(), []string{categoriesEnv}), append(managed, "PERSONA_ASSISTANT=1")...), n.dir)
+		}
 		if source.home != "" {
 			cmd.Env = identity.Environment(cmd.Env, "CODEX_HOME="+source.home)
 		}

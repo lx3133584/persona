@@ -66,6 +66,13 @@ func (n *Node) launcherEnvFor(req sockRequest) map[string]any {
 	if refused := n.launchKeyRefusal(req); refused != nil {
 		return refused
 	}
+	return n.launcherEnvForCompatibleCommand(req)
+}
+
+func (n *Node) launcherEnvForCompatibleCommand(req sockRequest) map[string]any {
+	if l, ok := n.managedCatalog(req.Name); ok && l.MachineRouteRequired && !req.MachineLauncherRoute {
+		return map[string]any{"error": "this launcher needs a Persona launch command that supports machine routes"}
+	}
 	return n.launcherEnv(req.Name)
 }
 
@@ -90,5 +97,5 @@ func (n *Node) launchKeyRefusal(req sockRequest) map[string]any {
 // process can read it. When it cannot, the request goes without one and the node's answer says why.
 func launcherEnvRequest(name string) sockRequest {
 	key, _ := readLaunchKey(nodeclient.LaunchKeyPath())
-	return sockRequest{Kind: "launcher.env", Name: name, LaunchKey: key}
+	return sockRequest{Kind: "launcher.env", Name: name, LaunchKey: key, MachineLauncherRoute: true}
 }

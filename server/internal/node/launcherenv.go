@@ -413,6 +413,9 @@ func withoutTierAliases(env, ours map[string]string, disableSuffix bool) {
 // tier's, as providerEnv reads it), or "" (no --model: the provider's default) when it gives none, default and inherit
 // included. Anthropic's own API keeps the alias: Claude Code resolves it to a model that API serves.
 func providerModelArg(l proto.ManagedLauncher, model string) string {
+	if l.Route != nil {
+		model = l.Route.ModelID(model)
+	}
 	if !isTierAlias(model) || l.AgentType() != "claude" || anthropicEndpoint(managedBaseURL(l)) {
 		return model
 	}
@@ -708,7 +711,7 @@ func lacksRefusalFallback(l proto.ManagedLauncher) bool {
 // providerShaped: a provider as #2455 models it (an API provider, or any of its fields set), which gets a gateway's
 // extras (no nonessential traffic, a long timeout). A launcher from before gets exactly the env it always had.
 func providerShaped(l proto.ManagedLauncher) bool {
-	return l.Kind == "api" || len(l.Models) > 0 || l.OpusModel != "" || l.SonnetModel != "" || l.HaikuModel != "" ||
+	return l.Route != nil || l.Kind == "api" || len(l.Models) > 0 || l.OpusModel != "" || l.SonnetModel != "" || l.HaikuModel != "" ||
 		l.FableModel != "" || l.SubagentForce || l.Headers != "" || l.HasHeaders || l.Proxy != "" || l.NoProxy != "" ||
 		l.Env != "" || l.HasEnv ||
 		l.TimeoutMS != 0 || l.CompactWindow != 0 || l.MaxContext != 0 || l.Effort != "" || l.Source != ""
@@ -810,6 +813,9 @@ func providerEnv(l proto.ManagedLauncher, model, effort string, mainConversation
 		}
 	}
 	set("ANTHROPIC_CUSTOM_HEADERS", headers)
+	if l.Route != nil && headers == "" {
+		env["ANTHROPIC_CUSTOM_HEADERS"] = "" // do not inherit headers for the previous gateway
+	}
 	for _, kv := range launcherProxyVars(l) {
 		env[kv[0]] = kv[1]
 	}

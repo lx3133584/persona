@@ -116,8 +116,8 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 			params["approvalPolicy"], params["sandbox"] = "on-request", "workspace-write"
 		}
 	}
-	if c.p.model.Model != "" {
-		params["model"] = c.p.model.Model
+	if model := n.routedModel(c.p.launcher, c.p.model.Model); model != "" {
+		params["model"] = model
 	}
 	// AGENTS.md supplies the bounded entry. Codex has no native .agents/rules loader, so the exact remainder
 	// travels on both start and resume through its authoritative developer-instruction channel.
@@ -337,6 +337,7 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 	isMain := c.p.model.IsMain
 	useEffort, modelEffort := c.p.model.UseEffort, c.p.model.Effort
 	c.p.mu.Unlock()
+	model = n.routedModel(c.p.launcher, model)
 	c.mu.Lock()
 	thread, turn := c.threadID, c.turnID
 	waiting := len(c.asks) != 0

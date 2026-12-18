@@ -605,6 +605,27 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 			set: s.setMachineFallbackMinutes},
 		{Setting: settings.ManagerEntry(modelProfileBindingsKey, getSet), get: s.getModelProfileBindings, set: s.setModelProfileBindings},
 		{Setting: settings.ManagerEntry("model_profiles.tiers", getSet), get: s.getModelTiers, set: s.setModelTiers},
+		{Setting: settings.ManagerEntry(models.LauncherMachineRoutesKey, getSet), get: s.models().GetLauncherMachineRoutes,
+			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+				before, after, apply, err := s.models().PrepareLauncherMachineRoutes(ctx, raw)
+				if err != nil {
+					return nil, err
+				}
+				if apply == nil {
+					return &ownChange{summary: "Machine launcher routes are unchanged."}, nil
+				}
+				return &ownChange{applyChecksProposal: true, apply: func(ctx context.Context) (string, error) {
+					saved, err := apply(ctx)
+					if err != nil {
+						return "", err
+					}
+					return i18n.T(s.lang(ctx), "assistant-settings_tool.saved_launcher_machine_routes") + "\n" + saved, nil
+				},
+					preview: &settingChangePreview{before: before, after: after},
+					cardText: func(l i18n.Lang) string {
+						return i18n.T(l, "assistant-settings_tool.change_launcher_machine_routes")
+					}}, nil
+			}},
 		{Setting: settings.ManagerEntry(models.DiscoveredOptInKey, getSet), get: s.models().GetDiscoveredOptInSetting,
 			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 				p, err := s.models().PrepareDiscoveredOptInSetting(ctx, raw)

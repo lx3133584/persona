@@ -25,6 +25,9 @@ func (c *Component) ProbeLauncherHealth(ctx context.Context, machine, launcher s
 	if proto.IsExternalLauncher(launcher) || c.LauncherScopeErr(ctx, machine, launcher) != nil {
 		return HealthResult{}, false
 	}
+	if err := c.CheckMachineRouteReady(ctx, machine, launcher); err != nil {
+		return HealthResult{}, false
+	}
 	ctx, cancel := context.WithTimeout(ctx, HealthCheckTimeout)
 	defer cancel()
 	observed, _ := c.LauncherHealth(ctx, machine, launcher)

@@ -148,19 +148,33 @@ func (n *Node) ensureManaged(ctx context.Context, name string) error {
 	mu.(*sync.Mutex).Lock()
 	defer mu.(*sync.Mutex).Unlock()
 	if got, _ := n.managedLauncher(name); !got.Withheld {
-		return nil // another pull brought them meanwhile
+		if got.Route == nil {
+			return nil // another pull brought them meanwhile
+		}
+		updated, err := n.resolveMachineLauncher(got, *got.Route)
+		if err != nil {
+			return err
+		}
+		n.managed.mu.Lock()
+		defer n.managed.mu.Unlock()
+		if current, ok := n.managed.byID[name]; !ok || current.Rev != got.Rev {
+			return errors.New("machine launcher route changed while loading credentials; try again")
+		}
+		n.managed.full[name] = updated
+		return nil
 	}
 	peer := n.peer
 	if peer == nil {
 		return errManagerAway(name)
 	}
-	params := map[string]any{"name": name}
+	params := map[string]any{"name": name, "machine_route": true}
 	if l.SkipsOwnService() { // the manager decides with what this computer has of its own
 		st := n.ownService(ctx, l.AgentType())
 		params["own_service"] = st
 	}
 	var res struct {
-		Launcher proto.ManagedLauncher `json:"launcher"`
+		Launcher proto.ManagedLauncher       `json:"launcher"`
+		Route    *proto.LauncherMachineRoute `json:"route"`
 	}
 	if err := peer.Call(ctx, "launchers.pull", params, &res); err != nil {
 		var re *rpc.Error
@@ -176,6 +190,18 @@ func (n *Node) ensureManaged(ctx context.Context, name string) error {
 	if f.Name != name {
 		return fmt.Errorf("fetch the settings of %s: the hub answered for %q", name, f.Name)
 	}
+	if res.Route != nil {
+		if f.Rev != l.Rev {
+			return errors.New("machine launcher route changed while fetching settings; catalog update required")
+		}
+		var err error
+		f, err = n.resolveMachineLauncher(f, *res.Route)
+		if err != nil {
+			return err
+		}
+	} else if l.MachineRouteRequired {
+		return errors.New("machine launcher route changed while fetching settings; catalog update required")
+	}
 	f.Withheld, f.Rev = false, l.Rev
 	n.managed.mu.Lock()
 	defer n.managed.mu.Unlock()
@@ -184,6 +210,8 @@ func (n *Node) ensureManaged(ctx context.Context, name string) error {
 			n.managed.full = map[string]proto.ManagedLauncher{}
 		}
 		n.managed.full[name] = f
+	} else if res.Route != nil || l.MachineRouteRequired {
+		return errors.New("machine launcher route changed while fetching settings; try again")
 	}
 	return nil
 }
@@ -297,6 +325,9 @@ func codexHeaderBindings(env []string) map[string]string {
 func managedEnv(l proto.ManagedLauncher) []string {
 	switch l.AgentType() {
 	case "codex":
+		if l.RouteCodexProvider != "" {
+			return []string{"CODEX_HOME=" + l.RouteCodexHome, "OPENAI_API_KEY=", "CODEX_API_KEY=", "OPENAI_BASE_URL="}
+		}
 		var env []string
 		if base := l.LaunchBaseURL(); base != "" {
 			env = append(env, "OPENAI_BASE_URL="+base)
@@ -543,10 +574,19 @@ type launcherEnvResponse struct {
 	// does not send it: the process's own, as before.
 	ModelSourceHosts string `json:"model_source_hosts"`
 	// DisableOneMillionSuffix keeps bare gateway model IDs unmarked when resolving [1m] tier aliases at launch.
-	DisableOneMillionSuffix bool `json:"disable_one_million_suffix"`
+	DisableOneMillionSuffix bool                        `json:"disable_one_million_suffix"`
+	Route                   *proto.LauncherMachineRoute `json:"machine_route"`
+	CodexProvider           string                      `json:"route_codex_provider"`
 }
 
 func (resp *launcherEnvResponse) claudeArgs(args []string, nodeDir string, warn func(string)) ([]string, error) {
+	if resp.Route != nil {
+		var err error
+		args, err = resp.routeClaudeSettings(args, nodeDir)
+		if err != nil {
+			return nil, err
+		}
+	}
 	// Translate gateway tiers before assembling the command, then use the arguments Claude will actually see.
 	args = gatewayModelArgsFor(args, resp.Env, resp.DisableOneMillionSuffix, warn)
 	launcherArgs := gatewayModelArgsFor(resp.Args, resp.Env, resp.DisableOneMillionSuffix, warn)
@@ -597,6 +637,9 @@ func Launch(ctx context.Context, name string, args []string, ticket string) erro
 			return fmt.Errorf("personad launch: %w", err)
 		}
 	}
+	if resp.Route != nil {
+		args = routeModelArgs(args, resp.Route)
+	}
 	var argv, env []string
 	nodeDir := nodeclient.DataDir()
 	if agent == "claude" {
@@ -645,6 +688,21 @@ func Launch(ctx context.Context, name string, args []string, ticket string) erro
 			}
 		}
 		env = append(withoutEnv(env, envNames(secrets)), secrets...)
+	}
+	if resp.CodexProvider != "" {
+		if !codexCLIExecutable(exe) {
+			return errors.New("a machine-routed Codex launcher needs the native CLI or its official launcher")
+		}
+		if resp.Route == nil || codexChoosesProvider(args) || codexOnRemote(args) {
+			return errors.New("a machine-routed Codex launcher cannot use a different provider or remote host")
+		}
+		cwd, _ := os.Getwd()
+		home, _ := os.UserHomeDir()
+		base := (proto.ManagedLauncher{Agent: "codex", BaseURL: resp.Route.BaseURL}).LaunchBaseURL()
+		if err := checkMachineCodexProvider(append(slices.Clone(resp.Args), args...), envValue(resp.Env, "CODEX_HOME"), cwd, home, resp.CodexProvider, base); err != nil {
+			return err
+		}
+		resp.Args = routedCodexArgs(resp.Args, resp.CodexProvider)
 	}
 	catalog := resp.CodexCatalogURL
 	// The node checked another codex than this one (another PATH): this one is asked, within codexVersionTimeout. That
@@ -1082,7 +1140,7 @@ func (n *Node) launcherEnv(name string) map[string]any {
 	if !ok {
 		return map[string]any{"error": "no launcher " + name + " in Persona (设置 › 模型), or the hub has not sent it yet"}
 	}
-	if l.Withheld {
+	if l.Withheld || l.Route != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		var err error
 		l, err = n.readyManagedLauncher(ctx, name)
@@ -1099,6 +1157,10 @@ func (n *Node) launcherEnv(name string) map[string]any {
 	}
 	env := managedEnv(l)
 	out := map[string]any{"env": env, "clear": envClearFor(l), "args": l.Args, "agent": l.AgentType(), "model": l.Model}
+	if l.Route != nil {
+		out["machine_route"] = l.Route
+		out["route_codex_provider"] = l.RouteCodexProvider
+	}
 	if l.AgentType() == "claude" {
 		out["config_fingerprint"] = managedClaudeFingerprint(l)
 		out["model_defaults"] = managedClaudeModelDefaults(l, env)
@@ -1115,8 +1177,10 @@ func (n *Node) launcherEnv(name string) map[string]any {
 	if limits := outputLimits(l); limits != nil && l.AgentType() == "claude" { // the session model's limit (sessionOutput)
 		out["max_output_tokens"] = limits
 	}
-	if catalog, codex := n.codexCatalogFor(l); catalog != "" { // waited for briefly: it never holds a start long
-		out["codex_catalog_url"], out["codex_catalog_codex"] = catalog, codex
+	if l.RouteCodexProvider == "" {
+		if catalog, codex := n.codexCatalogFor(l); catalog != "" { // waited for briefly: it never holds a start long
+			out["codex_catalog_url"], out["codex_catalog_codex"] = catalog, codex
+		}
 	}
 	if mergesNoProxy(l) {
 		out["no_proxy_merge"] = n.userNoProxy(l)

@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -292,7 +293,18 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 		}
 		managed := managedEnv(provider)
 		env := append(withoutEnv(os.Environ(), envNames(managed)), managed...)
-		argv := launchArgv("codex", args, provider.Args, "", provider.Model, managed, "")
+		if provider.RouteCodexProvider != "" {
+			if !codexCLIExecutable(bin) {
+				return nil, errors.New("a machine-routed Codex launcher needs the native CLI or its official launcher")
+			}
+			if err := checkMachineCodexProvider(append(slices.Clone(provider.Args), args...), provider.RouteCodexHome, dir, n.home, provider.RouteCodexProvider, provider.LaunchBaseURL()); err != nil {
+				return nil, err
+			}
+			if err := checkIsolatedCodexProvider(provider.RouteCodexHome, provider.RouteCodexProvider, provider.LaunchBaseURL()); err != nil {
+				return nil, err
+			}
+		}
+		argv := launchArgv("codex", routeModelArgs(args, provider.Route), routedCodexArgs(provider.Args, provider.RouteCodexProvider), "", provider.Model, managed, "")
 		return n.resolvedCodexCommand(ctx, bin, argv, withOpGuardEnv(env, n.dir), dir, input)
 	}
 	if cmd, handled, err := n.nativeModelRunCodexCommand(ctx, launcher, args, dir, input); handled {

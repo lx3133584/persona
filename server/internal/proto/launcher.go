@@ -446,6 +446,12 @@ type ManagedLauncher struct {
 	// Base URL, headers, proxy and scope are the channel's, shared by every runtime the channel runs. "" is a launcher
 	// of its own, as before channels.
 	Channel string `json:"channel,omitempty"`
+	// MachineRouteRequired marks a withheld catalog entry whose pull needs machine route support.
+	MachineRouteRequired bool `json:"machine_route_required,omitempty"`
+	// Resolved node-local launch state; never carried in the managed provider or its catalog.
+	Route              *LauncherMachineRoute `json:"-"`
+	RouteCodexProvider string                `json:"-"`
+	RouteCodexHome     string                `json:"-"`
 }
 
 // The values of ManagedLauncher.Delivery and OwnService.

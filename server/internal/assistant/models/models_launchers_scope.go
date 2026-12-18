@@ -362,11 +362,20 @@ func (c *Component) keySealedFor(l StoredLauncher, keys []MachineKey, machine st
 // service). A provider whose secrets do not open is left out of legacy (err says which went wrong).
 func (c *Component) NodeLaunchersFor(ctx context.Context, stored []StoredLauncher, keys []MachineKey, machine string) (catalog, legacy []proto.ManagedLauncher, err error) {
 	catalog, legacy = []proto.ManagedLauncher{}, []proto.ManagedLauncher{}
+	routes, err := c.machineRoutes(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
 	for _, l := range stored {
 		if l.Kind == "api" && !MessagesAPI(l.API) {
 			continue
 		}
 		if c.ScopeReason(l, machine) != "" {
+			continue
+		}
+		if r, ok := c.machineRoute(routes, machine, l); ok {
+			// Old catalog nodes will be refused at pull; pre-catalog nodes must not receive the original gateway.
+			catalog = append(catalog, machineRoutedLauncher(l, r))
 			continue
 		}
 		pub := l.ManagedLauncher
@@ -400,19 +409,26 @@ func IsUnknownMethod(err error) bool {
 
 // giveNodeLaunchers tells one online machine its providers: the catalog, or launchers.managed for an older node.
 func (c *Component) giveNodeLaunchers(ctx context.Context, machine string, stored []StoredLauncher, keys []MachineKey) {
+	if err := c.deliverNodeLaunchers(ctx, machine, stored, keys, false); err != nil {
+		c.host.Logf("launchers: give %s its providers: %v", machine, err)
+	}
+}
+
+func (c *Component) deliverNodeLaunchers(ctx context.Context, machine string, stored []StoredLauncher, keys []MachineKey, requireCatalog bool) error {
 	catalog, legacy, err := c.NodeLaunchersFor(ctx, stored, keys, machine)
+	if err != nil && (catalog == nil || requireCatalog) {
+		return err
+	}
 	if err != nil {
 		c.host.Logf("launchers: %s: a provider's secrets do not open: %v", machine, err)
 	}
 	cctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	err = c.host.Call(cctx, machine, DeviceLaunchersCatalog, map[string]any{"launchers": catalog}, nil)
-	if IsUnknownMethod(err) {
+	if IsUnknownMethod(err) && !requireCatalog {
 		err = c.host.Call(cctx, machine, assistantwire.DeviceLaunchersManaged, map[string]any{"launchers": legacy}, nil)
 	}
-	if err != nil {
-		c.host.Logf("launchers: give %s its providers: %v", machine, err)
-	}
+	return err
 }
 
 // ---- the node's pull ----
@@ -421,8 +437,9 @@ func (c *Component) giveNodeLaunchers(ctx context.Context, machine string, store
 // is in that computer's scope and, for one that skips a computer with its own service, the node says it has none.
 func (c *Component) PullLauncher(ctx context.Context, machine string, params json.RawMessage) (any, error) {
 	var p struct {
-		Name       string                 `json:"name"`
-		OwnService *proto.OwnServiceState `json:"own_service"`
+		Name         string                 `json:"name"`
+		OwnService   *proto.OwnServiceState `json:"own_service"`
+		MachineRoute bool                   `json:"machine_route"`
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, err
@@ -450,6 +467,18 @@ func (c *Component) PullLauncher(ctx context.Context, machine string, params jso
 	}
 	if l.SkipsOwnService() && p.OwnService != nil && p.OwnService.Known && p.OwnService.Own {
 		return nil, c.ownServiceErr(ctx, lang, l, machine)
+	}
+	routes, err := c.machineRoutes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if r, ok := c.machineRoute(routes, machine, l); ok {
+		if !p.MachineRoute {
+			return nil, &rpc.Error{Code: proto.CodeLauncherKeyUnresolved, Message: "This computer needs a Persona node that supports machine launcher routes."}
+		}
+		full := machineRoutedLauncher(l, r)
+		full.Withheld = false
+		return map[string]any{"launcher": full, "route": r}, nil
 	}
 	keys, err := c.ReadMachineKeys(ctx)
 	if err != nil {

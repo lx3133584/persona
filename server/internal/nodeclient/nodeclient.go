@@ -86,12 +86,14 @@ type Request struct {
 	Kind                 string                          `json:"kind"`
 	// Locale is an optional display language for reports such as kind=preflight. Older nodes ignore it; absent keeps
 	// their legacy zh-Hans wording. Machine protocol fields never use it.
-	Locale    string          `json:"locale,omitempty"`
-	Input     json.RawMessage `json:"input,omitempty"`
-	Pane      string          `json:"pane,omitempty"`
-	Name      string          `json:"name,omitempty"`
-	Args      json.RawMessage `json:"args,omitempty"`
-	SessionID string          `json:"session_id,omitempty"`
+	Locale string          `json:"locale,omitempty"`
+	Input  json.RawMessage `json:"input,omitempty"`
+	Pane   string          `json:"pane,omitempty"`
+	Name   string          `json:"name,omitempty"`
+	// MachineLauncherRoute lets the node refuse old local launch commands for a routed launcher.
+	MachineLauncherRoute bool            `json:"machine_launcher_route,omitempty"`
+	Args                 json.RawMessage `json:"args,omitempty"`
+	SessionID            string          `json:"session_id,omitempty"`
 	// CodexThreadID is the tool process's CODEX_THREAD_ID; the node resolves it in its own Codex registry.
 	CodexThreadID string `json:"codex_thread_id,omitempty"`
 	// MCPConversationID is an optional per-call conversation/cascade ID from MCP tools/call _meta;

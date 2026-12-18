@@ -133,6 +133,28 @@ func prepareCodexExec(ctx context.Context, run *exec.Cmd, home string, p proto.M
 	return os.WriteFile(filepath.Join(home, "config.toml"), raw, 0o600)
 }
 
+func checkIsolatedCodexProvider(home, id, base string) error {
+	// model.run copies the user file's top-level provider, not a profile/system merge. Check precisely what will be copied.
+	var cfg struct {
+		Providers map[string]struct {
+			BaseURL string `toml:"base_url"`
+			WireAPI string `toml:"wire_api"`
+			Auth    struct {
+				Command string `toml:"command"`
+			} `toml:"auth"`
+		} `toml:"model_providers"`
+	}
+	raw, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	if err != nil || toml.Unmarshal(raw, &cfg) != nil {
+		return errors.New("cannot read the isolated Codex provider source")
+	}
+	p := cfg.Providers[id]
+	if strings.TrimRight(p.BaseURL, "/") != base || p.WireAPI != "responses" || p.Auth.Command == "" {
+		return errors.New("the isolated Codex provider does not match the machine route")
+	}
+	return nil
+}
+
 func codexRunProvider(run *exec.Cmd, profile string) (map[string]any, error) {
 	settings := map[string]any{}
 	if envValue(run.Env, "CODEX_HOME") != "" || codexChoosesProvider(run.Args) {

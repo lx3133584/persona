@@ -196,6 +196,17 @@ var probeCache = struct {
 // fetches a token), so opening its page again should not repeat that. Past that it reads the kept probe (keptProbe). The
 // error is the caller's or the probe's failure as it came (Error words it), so a start can tell one that ran out of time.
 func (n *Node) launcherProbeCached(ctx context.Context, name string) (proto.LauncherDetail, error) {
+	if l, managed := n.managedLauncher(name); managed && (l.Route != nil || l.MachineRouteRequired) {
+		l, err := n.readyManagedLauncher(ctx, name)
+		if err != nil {
+			return proto.LauncherDetail{Error: err.Error()}, err
+		}
+		if l.AgentType() == "codex" {
+			return proto.LauncherDetail{Agent: "codex", BaseURL: l.LaunchBaseURL(), Auth: "configured Codex provider",
+				Models: []proto.LauncherModel{{Role: "model", Model: l.Model}}}, nil
+		}
+		return LauncherDetail(Probe{Agent: l.AgentType(), Args: l.Args, Env: providerEnv(l, "", "", false)}), nil
+	}
 	if err := ctx.Err(); err != nil {
 		return proto.LauncherDetail{Error: err.Error()}, err
 	}

@@ -47,6 +47,15 @@ func (n *Node) launcherModelCheck(ctx context.Context, name, model string) (stri
 		return res.Agent, nil
 	}
 	if m, managed := n.managedLauncher(name); managed {
+		if m.Route != nil || m.MachineRouteRequired {
+			l, err := n.readyManagedLauncher(ctx, name)
+			if err != nil {
+				return "", err
+			}
+			if l.Route == nil || !proto.ValidModelID(l.Route.ModelID(model)) {
+				return "", errors.New("invalid routed launcher model")
+			}
+		}
 		return m.AgentType(), nil
 	}
 	if _, ok := n.codexLauncher(ctx, name); ok {

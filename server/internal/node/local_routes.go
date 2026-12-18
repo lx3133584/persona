@@ -225,7 +225,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 					resp = map[string]any{"error": asideScriptRefusal}
 					break
 				}
-				resp = n.launcherEnv(req.Name)
+				resp = n.launcherEnvForCompatibleCommand(req)
 				break
 			}
 			resp = n.launcherEnvFor(req)

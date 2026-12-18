@@ -62,7 +62,7 @@ func managedLaunchStamp(name, config, settings, nodeDir string) string {
 
 func (n *Node) readyManagedLauncher(ctx context.Context, name string) (proto.ManagedLauncher, error) {
 	l, _ := n.managedLauncher(name)
-	if !l.Withheld {
+	if !l.Withheld && l.Route == nil {
 		return l, nil
 	}
 	if err := n.ensureManaged(ctx, name); err != nil {
@@ -160,7 +160,7 @@ func (n *Node) refreshManagedLauncher(ctx context.Context, id, pane string) (boo
 	}
 	pctx, cancel := context.WithTimeout(ctx, switchProbeWait)
 	defer cancel()
-	if l.Withheld {
+	if l.Withheld || l.Route != nil {
 		if n.switchBusy(pctx, id) != "" {
 			return false, nil
 		}

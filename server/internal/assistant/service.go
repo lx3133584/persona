@@ -1169,7 +1169,11 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			if id, _ := p["session_id"].(string); id != "" {
 				scopeMachine = s.logicalExecutionMachine(ctx, device, id)
 			}
-			if err := s.models().LauncherScopeErr(ctx, scopeMachine, name); err != nil {
+			err := s.models().LauncherScopeErr(ctx, scopeMachine, name)
+			if err == nil {
+				err = s.models().CheckMachineRouteReady(ctx, scopeMachine, name)
+			}
+			if err != nil {
 				if method == DeviceAssistantSend {
 					s.northStar().RecordManagerSend(device, p, nil, err) // a failed start or resume all the same (northstar/north_star.go)
 				}

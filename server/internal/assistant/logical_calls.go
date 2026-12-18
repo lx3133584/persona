@@ -182,6 +182,9 @@ func (s *Service) logicalPhysical(pc PhysicalCtx, machine, method string, params
 			if err := s.models().LauncherScopeErr(ctx, machine, execution.Launcher); err != nil {
 				return nil, err
 			}
+			if err := s.models().CheckMachineRouteReady(ctx, machine, execution.Launcher); err != nil {
+				return nil, err
+			}
 		}
 	}
 	ctx = context.WithValue(ctx, logicalSourceKey{}, true)

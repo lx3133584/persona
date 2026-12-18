@@ -36,7 +36,10 @@ final class AssistantEntriesFixtureTests: XCTestCase {
         /// Calm To Verify (`user_check`) rows separated from urgent Needs You (#23511, parity with Web).
         var web_verify: [String]?
         var running: [String]
+        var backlog: [String]?
         var shelved: [String]
+        var web_review: [String]?
+        var tray: ConversationTrayEntries?
         var activity: [String: Activity?]?
         /// The In Progress rows that say their supervisor is reviewing them; nil in a case with none.
         var supervisor_review: [String]?
@@ -67,17 +70,32 @@ final class AssistantEntriesFixtureTests: XCTestCase {
             let expectedNeeds = c.expected.needs_you.filter { !expectedVerify.contains($0) }
             XCTAssertEqual(got.needsYou.map(\.id), expectedNeeds, "\(c.name): needs you")
             XCTAssertEqual(got.verify.map(\.id), expectedVerify, "\(c.name): verify")
-            XCTAssertEqual(got.running.map(\.id), c.expected.running, "\(c.name): running")
-            XCTAssertEqual(got.shelved.map(\.id), c.expected.shelved, "\(c.name): shelved")
+            let expectedRunning = c.expected.tray?.running?.rows?.map(\.key.rawValue) ?? c.expected.running
+            let expectedBacklog = c.expected.tray?.running?.backlog?.map(\.key.rawValue) ?? c.expected.backlog ?? c.expected.shelved
+            let expectedParked = c.expected.tray?.parked?.rows?.map(\.key.rawValue) ?? []
+            let expectedReview = c.expected.supervisor_review ?? []
+            XCTAssertEqual(got.running.map(\.id), expectedRunning, "\(c.name): running")
+            XCTAssertEqual(got.backlog.map(\.id), expectedBacklog, "\(c.name): backlog")
+            XCTAssertEqual(got.parked.map(\.id), expectedParked, "\(c.name): parked")
+            XCTAssertEqual(got.review.map(\.id), expectedReview, "\(c.name): review")
             XCTAssertEqual(got.finished.map(\.id), c.expected.finished ?? [], "\(c.name): finished")
             XCTAssertEqual(got.finished.filter(\.fresh).map(\.id), c.expected.finished_new ?? [], "\(c.name): finished, new")
-            // each thing once, and each count is its rows
-            let all = (got.needsYou + got.verify + got.running + got.shelved).map(\.id) + got.finished.map(\.id)
+            // each thing once, and each count matches its top-level rows
+            let all = (got.needsYou + got.verify + got.running + got.backlog + got.parked + got.review).map(\.id) + got.finished.map(\.id)
             XCTAssertEqual(Set(all).count, all.count, "\(c.name): a thing in two places: \(all)")
-            let content = ActionTrayContent(got)
+            var content = ActionTrayContent(got)
+            let todosByID = Dictionary(i.todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+            content.foldRunning { todosByID[$0]?.partOf }
+            if let hubEntries = c.expected.tray {
+                let lookup = TodosLogic.makeSessionLookup(i.sessions)
+                let hubTray = ConversationTray(epoch: ConversationTrayEpoch("fixture"), rev: 1, asOf: 0, entries: hubEntries)
+                content.applyServerTray(hubTray, todos: todosByID, going: DockAgent.going(i.sessions), lookup: lookup, plans: i.plans, group: "")
+                if let hubRunning = hubEntries.running {
+                    XCTAssertEqual(content.count(.running), hubRunning.n, "\(c.name): server running count")
+                    XCTAssertEqual(content.running.count, hubRunning.n, "\(c.name): top-level running rows equal count")
+                }
+            }
             XCTAssertEqual(content.count(.needsYou), expectedNeeds.count, c.name)
-            XCTAssertEqual(content.count(.verify), expectedVerify.count, c.name)
-            XCTAssertEqual(content.count(.running), c.expected.running.count, c.name)
             // Finished counts its new rows only (#25668, the web's): the hub's seen_at, not every row listed
             XCTAssertEqual(content.count(.finished), (c.expected.finished_new ?? []).count, c.name)
             // the badge is the list: grouped by supervising conversation (the main chat folding background rounds), the
@@ -87,11 +105,7 @@ final class AssistantEntriesFixtureTests: XCTestCase {
             if !groups.isEmpty {
                 XCTAssertEqual(groups.flatMap(\.rows).map(\.id).sorted(), content.needsYou.map(\.id).sorted(), "\(c.name): grouped rows")
             }
-            let reviewing = got.running.filter { row in
-                guard case .task(let id, let status, _) = row, let todo = i.todos.first(where: { $0.id == id }) else { return false }
-                return AssistantEntries.saysSupervisorReview(todo, status: status, now: now)
-            }
-            XCTAssertEqual(reviewing.map(\.id), c.expected.supervisor_review ?? [], "\(c.name): rows saying Supervisor reviewing")
+            XCTAssertEqual(got.review.map(\.id), expectedReview, "\(c.name): rows saying Supervisor reviewing")
             if let expected = c.expected.activity {
                 for row in got.running where expected.keys.contains(row.id) {
                     let sessions: [Session]

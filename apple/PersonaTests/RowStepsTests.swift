@@ -103,12 +103,12 @@ struct RowStepsTests {
         #expect(ActionTrayContent.taskRoots(["b"], parent: { parent[$0] }) == ["b": "b"], "its parent not in the tray: its own row")
     }
 
-    /// Folded rows leave the In Progress list but stay in its count (the hub is to give the number of groups).
-    @Test func foldKeepsTheCount() {
+    /// Folded subtasks leave the In Progress list and its count stays strictly equal to top-level active rows.
+    @Test func foldMatchesTopLevelCount() {
         var content = ActionTrayContent()
         content.running = ["a", "b", "c"].map { .entry(.task(id: $0, status: .working, agents: 1)) }
         content.foldRunning { ["b": "a", "c": "b"][$0] }
         #expect(content.running.map(\.id) == ["task:a"])
-        #expect(content.count(.running) == 3)
+        #expect(content.count(.running) == 1)
     }
 }

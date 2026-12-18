@@ -122,6 +122,7 @@ nonisolated enum ServerEvent: Sendable {
     /// `extension_ui` with extension `-pages`.
     case assistantPages
     case assistantFeed(FeedItem)
+    case assistantTray(conversation: String, tray: ConversationTray)
     case assistantView(ExtensionAssistantView)
     case assistantViewAction(conversation: String, action: ExtensionViewAction)
     case assistantViewBlock(conversation: String, key: String)
@@ -292,6 +293,10 @@ nonisolated enum ServerEvent: Sendable {
     }
 
     private struct AssistantViewFrame: Decodable { var view: ExtensionAssistantView }
+    private struct AssistantTrayFrame: Decodable {
+        var conversation: String?
+        var tray: ConversationTray?
+    }
 
     /// The hello's `mesh`; anything else there is no mesh rather than a lost hello.
     private struct MeshField: Decodable {
@@ -432,6 +437,11 @@ nonisolated enum ServerEvent: Sendable {
         case "navigation": return .navigation(data)
         case "assistant_pages": return .assistantPages
         case "assistant_feed": return e.item.map { .assistantFeed($0) }
+        case "assistant_tray":
+            guard let frame = try? JSON.decoder.decode(AssistantTrayFrame.self, from: data),
+                  let conversation = frame.conversation, !conversation.isEmpty,
+                  let tray = frame.tray else { return nil }
+            return .assistantTray(conversation: conversation, tray: tray)
         case "assistant_view":
             guard let view = (try? JSON.decoder.decode(AssistantViewFrame.self, from: data))?.view, !view.id.isEmpty, view.version > 0,
                   !view.conversation.isEmpty, view.conversation == e.conversation else { return nil }
@@ -517,7 +527,7 @@ nonisolated extension ServerEvent {
             return .sessionsDelta(machineID: machine, upsert: upsert.map { var s = $0; s.group = group; return s }, remove: remove)
         case .sendReceipt(let receipt): var receipt = receipt; receipt.key.group = group; return .sendReceipt(receipt)
         case .sessionsList, .hello, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
-             .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantView, .assistantViewAction, .assistantViewBlock, .assistantSurfaceStream, .taskPlan, .pluginBadge,
+             .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantTray, .assistantView, .assistantViewAction, .assistantViewBlock, .assistantSurfaceStream, .taskPlan, .pluginBadge,
              .webBundleRevoked, .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings, .modelProfile,
              .conversationTopics, .textLookupChanged, .navigation, .uiPlacementsChanged, .readSettings: return self
         }

@@ -48,7 +48,7 @@ nonisolated struct DirectionAgentSections: Sendable {
         var entries: [Entry] = []
         for d in tree.withTasks {
             var tasks: [TaskRows] = []
-            for t in d.tasks {
+            for t in d.allTasks {
                 var lines: [Line] = []
                 for l in t.agentLines() {
                     let key = l.node.key(group: group)

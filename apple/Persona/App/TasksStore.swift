@@ -18,6 +18,8 @@ final class TasksStore {
     private(set) var plans: [String: TaskPlan] = [:]
     /// Conversation id → its feed, oldest first.
     private(set) var feeds: [String: [FeedItem]] = [:]
+    /// Conversation id → its server-authoritative tray projection (`assistant_tray` and `FeedResponse.tray`).
+    private(set) var trays: [String: ConversationTray] = [:]
     /// Conversation id → the task the next message goes straight to (Message “xx”), set by @ or Message.
     var routes: [String: String] = [:]
     /// The task whose detail sheet is open, and whether the board is.
@@ -102,6 +104,7 @@ final class TasksStore {
         viewStore.forget()
         plans = [:]
         feeds = [:]
+        trays = [:]
         routes = [:]
         detailTask = nil
         detailAgent = nil
@@ -316,10 +319,23 @@ final class TasksStore {
 
     nonisolated private enum EarlierFeedError: Error { case windowChanged, incomplete }
 
+    /// Whether `incoming` supersedes `current`: a new non-empty epoch replaces, and within one epoch only a higher rev wins.
+    nonisolated static func newerTray(_ incoming: ConversationTray, than current: ConversationTray?) -> Bool {
+        guard !incoming.epoch.rawValue.isEmpty else { return false }
+        guard let current else { return true }
+        return incoming.epoch != current.epoch || incoming.rev > current.rev
+    }
+
+    func received(tray: ConversationTray, conversation: String) {
+        guard !conversation.isEmpty, Self.newerTray(tray, than: trays[conversation]) else { return }
+        if trays[conversation] != tray { trays[conversation] = tray }
+    }
+
     private func receiveSnapshot(_ res: APIClient.FeedResponse, conversation: String, group: String) {
         viewStore.receive(res.views ?? [:], conversation: conversation, group: group)
         viewStore.receiveActions(res.viewActions ?? [:], conversation: conversation, group: group)
         viewStore.receiveBlocks(res.viewBlocks ?? [], conversation: conversation, group: group)
+        if let tray = res.tray { received(tray: tray, conversation: conversation) }
     }
 
     private func incompleteFeed() {

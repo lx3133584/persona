@@ -952,7 +952,7 @@ struct TodoRow: View {
         let computedStatus: TaskState = (rawStatus == .notStarted && hasActiveSubtasks) ? (effectiveSubtaskState ?? .working) : rawStatus
         let status: TaskState = supersededInfo != nil ? .done : computedStatus
         let urgent = TodosLogic.mostUrgentAgent(todo, lookup: lookup)
-        let activeAgents = todo.agents.filter { $0.releasedAt == nil }
+        let activeAgents = todo.activeAgents
         let lead = TodosLogic.taskLeadAgent(todo, lookup: lookup)
         let ultracode = Ultracode.todoShown(todo, lookup: lookup)
         // a failed start waiting on the owner reads open, not done, and says why in red (#3713, DESIGN_SYSTEM 5.6)

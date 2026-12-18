@@ -251,7 +251,7 @@ struct DirectionPage: View {
         let _ = PerfTrace.body("DirectionPage")
         #endif
         let direction = model.directionTree?.leader(id)
-        let tasks = direction?.tasks ?? []
+        let tasks = direction?.allTasks ?? []
         // Each state carries its own identifier (`direction-page…`); none on the Group, whose identifier would cover them.
         Group {
             if page.status == .gone {

@@ -40,6 +40,7 @@ struct AssistantSidebarDirection<Head: View>: View {
     @StoredValue private var open: Bool
     @State private var openTasks: Set<String> = []
     @State private var openAgents: Set<String> = []
+    @State private var foldedOpen = false
     @State private var shownTodo: TodoDetailRoute?
 
     init(direction: DirectionTree.Direction?, id: String, name: String, isShell: Bool, openAgent: @escaping (SessionKey) -> Void,
@@ -86,7 +87,10 @@ struct AssistantSidebarDirection<Head: View>: View {
                         .padding(.vertical, Theme.Sidebar.rowPadding)
                         .scaledFrame(minHeight: Theme.Sidebar.row)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                } tasks: { taskRows(direction.tasks) }
+                } tasks: {
+                    taskRows(direction.tasks)
+                    foldedTodosSection(direction)
+                }
                 .moveDisabled(true)
             } else if fixedHeader {
                 ViewThatFits(in: .vertical) {
@@ -111,22 +115,71 @@ struct AssistantSidebarDirection<Head: View>: View {
                 DirectionAgentRow(line: .init(node: node, depth: 0), inset: taskInset, unfolded: false,
                                   toggle: {}, open: agent.assistant == true ? onOpenChat ?? onOpenAgent : onOpenAgent)
             }
+            foldedTodosSection(direction)
+        }
+    }
+
+    @ViewBuilder private func foldedTodosSection(_ direction: DirectionTree.Direction) -> some View {
+        let foldedCount = max(direction.foldedCount, direction.foldedTasks.count)
+        if foldedCount > 0 {
+            Button {
+                withAnimation(reduceMotion ? nil : Theme.Motion.state) { foldedOpen.toggle() }
+            } label: {
+                HStack(spacing: Theme.Space.xs) {
+                    DisclosureChevron(open: foldedOpen, style: .besideNavigation)
+                        .font(Theme.Font.caption).foregroundStyle(.tertiary)
+                    Text(String(localized: "sidebar.waitingAndTodos", defaultValue: "Waiting & to-dos (\(foldedCount))"))
+                        .font(Theme.Font.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, taskInset)
+                .padding(.vertical, Theme.Sidebar.rowPadding)
+                .scaledFrame(minHeight: Theme.Sidebar.row)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, Theme.Space.m)
+            .accessibilityValue(foldedOpen ? String(localized: "Expanded") : String(localized: "Collapsed [Assistant Sidebar e64447]"))
+            .accessibilityIdentifier("sidebar-direction-folded-toggle")
+            if foldedOpen {
+                ForEach(direction.foldedTasks) { task in
+                    DirectionTaskRow(task: task, inset: taskInset + Theme.Space.s, unfolded: false,
+                                     toggle: {}, open: { shownTodo = TodoDetailRoute(id: task.id) })
+                }
+                Button {
+                    TasksStore.shared.showBoard = true
+                } label: {
+                    HStack(spacing: Theme.Space.xs) {
+                        Text("All Tasks [Action Tray]").font(Theme.Font.caption).lineLimit(1)
+                        ThemedIcon(Theme.Icon.forward).font(Theme.Font.caption)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(.leading, taskInset + Theme.Space.s)
+                    .padding(.vertical, Theme.Sidebar.rowPadding)
+                    .scaledFrame(minHeight: Theme.Sidebar.row)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, Theme.Space.m)
+                .accessibilityIdentifier("sidebar-direction-folded-open-todos")
+            }
         }
     }
 
     @ViewBuilder private func taskRows(_ tasks: [DirectionTree.TaskNode]) -> some View {
         ForEach(tasks) { task in
-            let shortcut = home == .pinned ? nil : SidebarConversationTaskPresentation.singleAgent(task)
-            if home == .conversation, let shortcut {
+            if let shortcut = SidebarConversationTaskPresentation.singleAgent(task) {
                 DirectionAgentRow(line: .init(node: shortcut, depth: 0), inset: taskInset, unfolded: false,
                                   toggle: {}, open: onOpenAgent, backingTask: task,
                                   onOpenTask: { shownTodo = TodoDetailRoute(id: task.id) })
             } else {
                 DirectionTaskRow(task: task, inset: taskInset, unfolded: openTasks.contains(task.id),
                                  toggle: { openTasks.formSymmetricDifference([task.id]) },
-                                 open: { shownTodo = TodoDetailRoute(id: task.id) },
-                                 openSingleAgent: shortcut.map { agent in { onOpenAgent(model.inHub(agent.key(group: ""))) } })
-                if shortcut == nil, openTasks.contains(task.id) {
+                                 open: { shownTodo = TodoDetailRoute(id: task.id) })
+                if openTasks.contains(task.id) {
                     ForEach(task.agentLines(opened: openAgents)) { line in
                         DirectionAgentRow(line: line, inset: taskInset, unfolded: openAgents.contains(line.id),
                                           toggle: { openAgents.formSymmetricDifference([line.id]) }, open: onOpenAgent)
@@ -194,6 +247,10 @@ struct DirectionTaskRow: View {
             Button(action: open) {
                 HStack(spacing: Theme.Space.s) {
                     Text(title).font(Theme.Font.secondary).foregroundStyle(Color.primary).lineLimit(1)
+                    if task.subtaskCount > 0 {
+                        Text(verbatim: "+\(task.subtaskCount)")
+                            .font(Theme.Font.caption).foregroundStyle(.tertiary).monospacedDigit().lineLimit(1)
+                    }
                     Spacer(minLength: Theme.Space.xs)
                     DirectionTaskStateWord(state: task.state)
                 }
@@ -244,7 +301,8 @@ struct DirectionAgentRow: View {
             Button {
                 open(key)
             } label: {
-                DirectionSessionLine(state: state, title: title, word: state.label, tone: state.tone.text)
+                DirectionSessionLine(state: state, title: title, subtaskCount: backingTask?.subtaskCount ?? 0,
+                                     word: state.label, tone: state.tone.text)
                     .padding(.leading, inset + (backingTask == nil ? Theme.Space.l * CGFloat(line.depth + 1) : 0))
                     .padding(.vertical, Theme.Sidebar.rowPadding)
                     .scaledFrame(minHeight: Theme.Sidebar.row)
@@ -294,6 +352,7 @@ private struct DirectionTreeLink: View {
 struct DirectionSessionLine: View {
     var state: AgentState
     var title: String
+    var subtaskCount: Int = 0
     var word: String?
     var tone: Color
 
@@ -301,6 +360,10 @@ struct DirectionSessionLine: View {
         HStack(spacing: Theme.Space.s) {
             StatusDot(state: state)
             Text(title).font(Theme.Font.secondary).foregroundStyle(Color.primary).lineLimit(1)
+            if subtaskCount > 0 {
+                Text(verbatim: "+\(subtaskCount)")
+                    .font(Theme.Font.caption).foregroundStyle(.tertiary).monospacedDigit().lineLimit(1)
+            }
             Spacer(minLength: Theme.Space.xs)
             if let word {
                 Text(word).font(Theme.Font.caption).foregroundStyle(tone).lineLimit(1)
@@ -356,10 +419,13 @@ nonisolated enum SidebarConversationTaskPresentation {
     }
 
     static func hasChildren(_ node: DirectionTree.Direction) -> Bool {
-        !node.tasks.isEmpty || !node.sessions.isEmpty
+        !node.tasks.isEmpty || !node.foldedTasks.isEmpty || node.foldedCount > 0 || !node.sessions.isEmpty
     }
 
     static func singleAgent(_ task: DirectionTree.TaskNode) -> DirectionTree.AgentNode? {
+        if let lead = task.lead, !lead.machineID.isEmpty, !lead.sessionID.isEmpty {
+            return lead
+        }
         guard task.agents.count == 1, let agent = task.agents.first, agent.children.isEmpty,
               !agent.machineID.isEmpty, !agent.sessionID.isEmpty else { return nil }
         return agent
@@ -367,7 +433,7 @@ nonisolated enum SidebarConversationTaskPresentation {
 
     static func looseAgents(_ node: DirectionTree.Direction) -> [DirectionTree.FiledSession] {
         guard !node.sessions.isEmpty else { return [] }
-        var shown = Set(agentIDs(node.tasks))
+        var shown = Set(agentIDs(node.allTasks))
         return node.sessions.filter { session in
             !session.machineID.isEmpty && !session.sessionID.isEmpty && shown.insert(session.id).inserted
         }
@@ -471,7 +537,7 @@ struct DirectionFiledRows<Empty: View, Tasks: View>: View {
         // The tree's filed sessions are kept apart from it (`DirectionFilings.takeFiled`): read here, per direction.
         let rows = shows ? filings.rows(filings.filedLive(direction.id), in: direction.id, group: model.hub?.group ?? "",
                                         live: true) : []
-        if direction.tasks.isEmpty && rows.isEmpty { empty }
+        if direction.tasks.isEmpty && direction.foldedTasks.isEmpty && direction.foldedCount == 0 && rows.isEmpty { empty }
         tasks
         if shows {
             ForEach(rows) { row in

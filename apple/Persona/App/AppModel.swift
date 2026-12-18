@@ -5225,6 +5225,8 @@ final class AppModel {
             break // Older hubs may still send these events.
         case .assistantFeed(let item):
             if isHub { TasksStore.shared.received(item, group: group) }
+        case .assistantTray(let conversation, let tray):
+            if isHub { TasksStore.shared.received(tray: tray, conversation: conversation) }
         case .assistantView(let view):
             AssistantViewsStore.shared.receive(view, conversation: view.conversation, group: group)
         case .assistantViewBlock(let conversation, let key):
@@ -5480,6 +5482,7 @@ final class AppModel {
         case .navigation: "navigation"
         case .uiPlacementsChanged: UIPlacementHello.invalidationType
         case .assistantFeed: "assistant_feed"
+        case .assistantTray: "assistant_tray"
         case .assistantView: "assistant_view"
         case .assistantViewAction: "assistant_view_action"
         case .assistantViewBlock: "assistant_view_block"

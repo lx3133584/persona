@@ -66,14 +66,16 @@ struct AssistantActionBarTests {
 
     private func ids(_ rows: [AssistantEntries.Row]) -> [String] { rows.map(\.id) }
 
-    /// Needs You and In Progress are always visible on the bar; To Verify appears while `user_check` rows exist (or its
-    /// tray is open); Finished appears on the bar only while its tray is open, reachable from any open tray's header.
+    /// Needs You and In Progress are always visible on the bar; To Verify, Waiting and Persona Reviewing appear while
+    /// they have rows (or their tray is open); Finished appears on the bar only while its tray is open.
     @Test func finishedIsNotPersistentOnCollapsedBar() {
-        #expect(ActionTray.allCases == [.needsYou, .running, .verify, .finished, .summary])
+        #expect(ActionTray.allCases == [.needsYou, .running, .verify, .parked, .review, .finished, .summary])
         let empty = ActionTrayContent(split([]))
         #expect(empty.entries(open: nil) == [.needsYou, .running])
         #expect(empty.entries(open: .running) == [.needsYou, .running])
         #expect(empty.entries(open: .verify) == [.needsYou, .running, .verify])
+        #expect(empty.entries(open: .parked) == [.needsYou, .running, .parked])
+        #expect(empty.entries(open: .review) == [.needsYou, .running, .review])
         #expect(empty.entries(open: .finished) == [.needsYou, .running, .finished])
         #expect(!empty.offersFinishedLink(for: .needsYou))
         #expect(!empty.offersFinishedLink(for: .running))
@@ -113,26 +115,101 @@ struct AssistantActionBarTests {
         #expect(r.running.first == .task(id: "run", status: .working, agents: 1))
     }
 
-    /// A to-do nobody dispatched stays open and counted, with the not-started rank; a real pending start keeps that rank too.
-    @Test func plainTodosKeepTheirOpenRowsAndNotStartedRank() {
+    /// Unstarted personal/leader to-dos fold into backlog without inflating In Progress; a real pending start stays active.
+    @Test func plainTodosFoldIntoBacklogWhileStartingAndWorkingStayActive() {
         let own = todo("own", origin: "")
         let leader = todo("leader")
         var pending = todo("pending")
         pending.planID = "plan-not-loaded"
         let working = todo("working", agent: "w")
-        let r = split([own, leader, pending, working], [session("w", "working", todo: "working")])
+        let foreign = todo("foreign", origin: "other-chat")
+        let foreignSupervisedOnly: TodoItem = decode([
+            "id": "foreign-sup", "title": "Foreign supervised", "origin": "", "created_at": iso(30), "updated_at": iso(30),
+            "supervision": ["supervisor": "other-chat", "state": ""],
+        ])
+        let r = split([own, leader, pending, working, foreign, foreignSupervisedOnly], [session("w", "working", todo: "working")])
         #expect(r.needsYou.isEmpty)
-        #expect(Set(ids(r.running)) == ["task:own", "task:leader", "task:pending", "task:working"])
-        #expect(r.running.contains(.task(id: "own", status: .notStarted, agents: 0)))
-        #expect(r.running.contains(.task(id: "leader", status: .notStarted, agents: 0)))
-        #expect(r.running.contains(.task(id: "pending", status: .notStarted, agents: 0)))
-        #expect(r.running.contains(.task(id: "working", status: .working, agents: 1)))
-        #expect(ActionTrayContent(r).count(.running) == 4)
+        #expect(Set(ids(r.running)) == ["task:pending", "task:working"])
+        #expect(Set(ids(r.backlog)) == ["task:own", "task:leader"])
+        #expect(!ids(r.backlog).contains("task:foreign"), "main trims foreign-origin inactive backlog")
+        #expect(!ids(r.backlog).contains("task:foreign-sup"), "main trims foreign-supervisor inactive backlog even when origin is empty")
+        let content = ActionTrayContent(r)
+        #expect(content.count(.running) == 2)
+        #expect(content.backlogCount == 2)
         for task in [own, leader, pending] {
             #expect(AssistantEntries.rank(task, .notStarted) == AssistantEntries.Status.notStarted.rank)
             #expect(AssistantEntries.rank(task, .notStarted) != AssistantEntries.Status.working.rank)
         }
         #expect(AssistantEntries.rank(working, .working) == AssistantEntries.Status.working.rank)
+    }
+
+    @Test func dismissedHistoricalAgentIsNotActiveAndServerTrayBindsAuthoritativeCounts() {
+        let dismissedTodo: TodoItem = decode([
+            "id": "t-dis", "title": "Reworked", "origin": "main", "created_at": iso(30), "updated_at": iso(30),
+            "agents": [["machine_id": "mac", "session_id": "old-dis", "linked_at": iso(30), "dismissed_at": iso(10)]],
+        ])
+        #expect(dismissedTodo.activeAgents.isEmpty)
+        let activeTodo = todo("t-run", agent: "w")
+        let backlogTodo = todo("t-plan")
+        let todosByID = [activeTodo.id: activeTodo, backlogTodo.id: backlogTodo, dismissedTodo.id: dismissedTodo]
+        let sessions = [session("w", "working", todo: "t-run"), session("old-dis", "working")]
+        let lookup = TodosLogic.makeSessionLookup(sessions)
+        var content = ActionTrayContent(split(Array(todosByID.values), sessions))
+        let hubTray = ConversationTray(
+            epoch: ConversationTrayEpoch("e1"), rev: 3, asOf: 1000,
+            entries: ConversationTrayEntries(
+                running: ConversationTrayEntry(
+                    n: 1,
+                    rows: [ConversationTrayRow(key: ConversationTrayRowKey("task:t-run"))],
+                    backlog: [ConversationTrayRow(key: ConversationTrayRowKey("task:t-plan")),
+                              ConversationTrayRow(key: ConversationTrayRowKey("task:t-dis"))],
+                    backlogN: 2
+                ),
+                parked: ConversationTrayEntry(n: 0),
+                review: ConversationTrayEntry(n: 0)
+            )
+        )
+        content.applyServerTray(hubTray, todos: todosByID, going: [], lookup: lookup, plans: [:], group: "")
+        #expect(content.count(.running) == 1)
+        #expect(content.running.map(\.id) == ["task:t-run"])
+        #expect(content.foldedBacklog.map(\.id) == ["task:t-plan", "task:t-dis"])
+        #expect(content.backlogCount == 2)
+        #expect(TasksStore.newerTray(hubTray, than: nil))
+        #expect(!TasksStore.newerTray(ConversationTray(epoch: ConversationTrayEpoch("e1"), rev: 2), than: hubTray))
+        #expect(TasksStore.newerTray(ConversationTray(epoch: ConversationTrayEpoch("e2"), rev: 1), than: hubTray))
+    }
+
+    @Test func serverTrayExcludesLocalOwnersAndDoesNotInflateCappedBacklogCount() {
+        let localNeeds = todo("t-needs", agent: "w", ask: ["verdict": "Choose option", "asked_at": iso(2), "outcome": "decide"])
+        let localVerify = todo("t-verify", supervision: "user_check")
+        let b1 = todo("b1")
+        let b2 = todo("b2")
+        let b3 = todo("b3")
+        let todosByID = [localNeeds.id: localNeeds, localVerify.id: localVerify, b1.id: b1, b2.id: b2, b3.id: b3]
+        let sessions = [session("w", "working", todo: "t-needs")]
+        let lookup = TodosLogic.makeSessionLookup(sessions)
+        var content = ActionTrayContent(split(Array(todosByID.values), sessions))
+        #expect(content.needsYou.map(\.id) == ["task:t-needs"])
+        #expect(content.verify.map(\.id) == ["task:t-verify"])
+        // Older tray rev still lists t-needs in running, omits t-verify from verify (n=0), and caps backlog below 250.
+        let cappedTray = ConversationTray(
+            epoch: ConversationTrayEpoch("e1"), rev: 1, asOf: 1000,
+            entries: ConversationTrayEntries(
+                running: ConversationTrayEntry(
+                    n: 1,
+                    rows: [ConversationTrayRow(key: ConversationTrayRowKey("task:t-needs"))],
+                    backlog: [ConversationTrayRow(key: ConversationTrayRowKey("task:b1"))],
+                    backlogN: 250
+                ),
+                verify: ConversationTrayEntry(n: 0, rows: [])
+            )
+        )
+        content.applyServerTray(cappedTray, todos: todosByID, going: [], lookup: lookup, plans: [:], group: "")
+        #expect(content.needsYou.map(\.id) == ["task:t-needs"])
+        #expect(!content.running.map(\.id).contains("task:t-needs"), "local Needs You owner must not duplicate in running")
+        #expect(content.verify.map(\.id) == ["task:t-verify"], "older tray rev with empty verify must not drop local To Verify owner")
+        #expect(content.count(.verify) == 1)
+        #expect(content.backlogCount == 250, "uncapped local items must not inflate authoritative backlogN beyond 250")
     }
 
     /// The web's startInFlight (#7552): plan_id is enough before its plan loads; a takeover may have none.

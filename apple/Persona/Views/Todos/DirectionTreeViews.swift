@@ -12,7 +12,7 @@ extension DirectionTree.TaskState {
         case .needsYou: StatusPalette.needsYou.text
         case .working: StatusPalette.working.text
         case .stuck, .review: Theme.cautionText
-        case .planned: StatusPalette.idle.text
+        case .waiting, .planned: StatusPalette.idle.text
         }
     }
 }
@@ -69,7 +69,7 @@ nonisolated enum DirectionTodoSections {
     /// and a direction left with none.
     static func build(_ tree: DirectionTree, todos: [String: TodoItem], keep: (TodoItem) -> Bool = { _ in true }) -> [Section] {
         tree.withTasks.compactMap { d in
-            let rows = d.tasks.compactMap { todos[$0.id] }.filter { !$0.isCancelled }.filter(keep)
+            let rows = d.allTasks.compactMap { todos[$0.id] }.filter { !$0.isCancelled }.filter(keep)
             return rows.isEmpty ? nil : Section(direction: d, todos: rows)
         }
     }

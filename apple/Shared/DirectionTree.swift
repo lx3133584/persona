@@ -37,15 +37,18 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
         var review: Int
         /// The subset of `review` that is awaiting optional owner verification.
         var userCheck: Int
+        /// Open to-dos waiting externally or parked without an active running Agent.
+        var waiting: Int
         /// Open to-dos no Agent has ever worked on (#5860); 0 from an older hub, which omits the field.
         var planned: Int
 
-        init(working: Int = 0, needsYou: Int = 0, stuck: Int = 0, review: Int = 0, userCheck: Int = 0, planned: Int = 0) {
+        init(working: Int = 0, needsYou: Int = 0, stuck: Int = 0, review: Int = 0, userCheck: Int = 0, waiting: Int = 0, planned: Int = 0) {
             self.working = working
             self.needsYou = needsYou
             self.stuck = stuck
             self.review = review
             self.userCheck = userCheck
+            self.waiting = waiting
             self.planned = planned
         }
 
@@ -56,32 +59,34 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
             stuck = try c.decodeIfPresent(Int.self, forKey: .stuck) ?? 0
             review = try c.decodeIfPresent(Int.self, forKey: .review) ?? 0
             userCheck = (try? c.decodeIfPresent(Int.self, forKey: .userCheck)) ?? 0
+            waiting = (try? c.decodeIfPresent(Int.self, forKey: .waiting)) ?? 0
             planned = try c.decodeIfPresent(Int.self, forKey: .planned) ?? 0
         }
 
         private enum CodingKeys: String, CodingKey {
-            case working, stuck, review, planned
+            case working, stuck, review, waiting, planned
             case needsYou = "needs_you"
             case userCheck = "user_check"
         }
     }
 
-    /// A to-do's one state, as the hub decides it (precedence needs_you, review, planned, stuck, working). A state this
-    /// app does not know reads as working: the to-do is open either way.
+    /// A to-do's one state, as the hub decides it (precedence needs_you, review, stuck, working, waiting, planned). A
+    /// state this app does not know reads as working: the to-do is open either way.
     nonisolated enum TaskState: String, Codable, Hashable, Sendable, CaseIterable {
-        case needsYou = "needs_you", review, stuck, working, planned
+        case needsYou = "needs_you", review, stuck, working, waiting, planned
 
         init(from decoder: Decoder) throws {
             self = TaskState(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .working
         }
 
-        /// Needs you / to verify / stuck / working / not started (`StateName`).
+        /// Needs you / to verify / stuck / working / waiting / not started (`StateName`).
         var text: String {
             switch self {
             case .needsYou: StateName.taskNeedsYou
             case .review: StateName.taskToVerify
             case .stuck: StateName.taskStuck
             case .working: StateName.taskWorking
+            case .waiting: StateName.taskWaiting.text
             case .planned: StateName.taskNotStarted
             }
         }
@@ -138,12 +143,19 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
         var title: String
         var state: TaskState
         var agents: [AgentNode]
+        /// Server-computed single active Agent target for direct-to-session rows; nil when 0 or >1 active Agents.
+        var lead: AgentNode?
+        /// Number of `part_of` subtasks folded under this top-level task.
+        var subtaskCount: Int
 
-        init(id: String, title: String = "", state: TaskState = .working, agents: [AgentNode] = []) {
+        init(id: String, title: String = "", state: TaskState = .working, agents: [AgentNode] = [],
+             lead: AgentNode? = nil, subtaskCount: Int = 0) {
             self.id = id
             self.title = title
             self.state = state
             self.agents = agents
+            self.lead = lead
+            self.subtaskCount = subtaskCount
         }
 
         init(from decoder: Decoder) throws {
@@ -152,9 +164,14 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
             title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
             state = try c.decodeIfPresent(TaskState.self, forKey: .state) ?? .working
             agents = try c.decodeIfPresent([AgentNode].self, forKey: .agents) ?? []
+            lead = (try? c.decodeIfPresent(AgentNode.self, forKey: .lead)) ?? nil
+            subtaskCount = (try? c.decodeIfPresent(Int.self, forKey: .subtaskCount)) ?? 0
         }
 
-        private enum CodingKeys: String, CodingKey { case id, title, state, agents }
+        private enum CodingKeys: String, CodingKey {
+            case id, title, state, agents, lead
+            case subtaskCount = "subtask_count"
+        }
 
         /// Its title, or Untitled To-do for one without.
         var displayTitle: String { title.isEmpty ? String(localized: "Untitled To-do") : title }
@@ -234,7 +251,12 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
         /// Work is running under this home. Opt-in responses also include live sessions opened outside a task.
         /// Older hubs without `running` fall back to the working to-do count.
         var running: Bool
+        /// Active execution top-level tasks shown by default when the home expands.
         var tasks: [TaskNode]
+        /// Secondary folded top-level tasks (waiting/parked, not started, queued without active Agent, 48h+ inactive).
+        var foldedTasks: [TaskNode]
+        /// Total folded top-level tasks (equals `foldedTasks.count` when provided by the hub).
+        var foldedCount: Int
         /// An outside direction reports through the tree without owning a Persona conversation. Missing or malformed
         /// on an older hub, where every direction is conversation-backed.
         var external: Bool?
@@ -246,7 +268,8 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
         var sessions: [FiledSession]
 
         init(id: String, name: String = "", secretary: Bool = false, counts: Counts = Counts(), running: Bool = false,
-             tasks: [TaskNode] = [], sessions: [FiledSession] = [], external: Bool? = nil, machineID: String? = nil,
+             tasks: [TaskNode] = [], foldedTasks: [TaskNode] = [], foldedCount: Int? = nil,
+             sessions: [FiledSession] = [], external: Bool? = nil, machineID: String? = nil,
              sessionID: String? = nil) {
             self.id = id
             self.name = name
@@ -254,6 +277,8 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
             self.counts = counts
             self.running = running
             self.tasks = tasks
+            self.foldedTasks = foldedTasks
+            self.foldedCount = foldedCount ?? foldedTasks.count
             self.external = external
             self.machineID = machineID
             self.sessionID = sessionID
@@ -268,6 +293,8 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
             counts = try c.decodeIfPresent(Counts.self, forKey: .counts) ?? Counts()
             running = try c.decodeIfPresent(Bool.self, forKey: .running) ?? (counts.working > 0)
             tasks = try c.decodeIfPresent([TaskNode].self, forKey: .tasks) ?? []
+            foldedTasks = (try? c.decodeIfPresent([TaskNode].self, forKey: .foldedTasks)) ?? []
+            foldedCount = (try? c.decodeIfPresent(Int.self, forKey: .foldedCount)) ?? foldedTasks.count
             // The new optional values are independently lossy: one bad value must not reject the whole tree (#8236).
             external = (try? c.decodeIfPresent(Bool.self, forKey: .external)) ?? nil
             machineID = (try? c.decodeIfPresent(String.self, forKey: .machineID)) ?? nil
@@ -278,8 +305,12 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
 
         private enum CodingKeys: String, CodingKey {
             case id, name, secretary, counts, running, tasks, sessions, external
+            case foldedTasks = "folded_tasks", foldedCount = "folded_count"
             case machineID = "machine_id", sessionID = "session_id"
         }
+
+        /// Both active and folded top-level tasks in server order, for surfaces like the To-dos page.
+        var allTasks: [TaskNode] { tasks + foldedTasks }
 
         var isExternal: Bool { external == true }
 
@@ -348,8 +379,8 @@ nonisolated extension DirectionTree {
         Set(leaders.lazy.filter { !$0.isExternal && !known.contains($0.id) }.map(\.id))
     }
 
-    /// All homes with a to-do in wire order, including work that moved out of the secretary group when opted in.
-    var withTasks: [Direction] { directions.filter { !$0.tasks.isEmpty } + conversations.filter { !$0.tasks.isEmpty } }
+    /// All homes with a to-do (active or folded) in wire order, including work that moved out of the secretary group when opted in.
+    var withTasks: [Direction] { directions.filter { !$0.allTasks.isEmpty } + conversations.filter { !$0.allTasks.isEmpty } }
 }
 
 nonisolated extension DirectionTree {

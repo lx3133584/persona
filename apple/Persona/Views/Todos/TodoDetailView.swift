@@ -215,8 +215,8 @@ struct TodoDetailView: View {
         let rawStatus = TodosLogic.todoStatus(todo, lookup: lookup)
         let computedStatus: TaskState = (rawStatus == .notStarted && hasActiveSubtasks) ? (rolledSubtaskState ?? .working) : rawStatus
         let status: TaskState = supersededInfo != nil ? .done : computedStatus
-        let activeAgents = todo.agents.filter { $0.releasedAt == nil }
-        let releasedAgents = todo.agents.filter { $0.releasedAt != nil }
+        let activeAgents = todo.activeAgents
+        let releasedAgents = todo.agents.filter { !$0.isActive }
 
         return ScrollViewReader { proxy in List {
             Section {

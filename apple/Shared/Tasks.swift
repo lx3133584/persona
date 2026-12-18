@@ -878,7 +878,7 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
                  releasedAt = "released_at", linkedAt = "linked_at", dismissedAt = "dismissed_at"
         }
 
-        var isActive: Bool { releasedAt == nil }
+        var isActive: Bool { releasedAt == nil && dismissedAt == nil }
         var isDismissed: Bool { dismissedAt != nil }
     }
 
@@ -1642,12 +1642,14 @@ nonisolated extension APIClient {
         var views: [String: ExtensionAssistantView]?
         var viewActions: [String: ExtensionViewAction]?
         var viewBlocks: [String]?
+        /// Server-authoritative tray projection for this conversation (`assistantwire.ConversationTray`).
+        var tray: ConversationTray?
         /// nil: legacy hub; empty: the frozen recovery window is complete.
         var nextCursor: String?
         var clearFloorAt: Date?
 
         enum CodingKeys: String, CodingKey {
-            case items, plans, views
+            case items, plans, views, tray
             case nextCursor = "next_cursor", clearFloorAt = "clear_floor_at"
             case viewActions = "view_actions"
             case viewBlocks = "view_blocks"

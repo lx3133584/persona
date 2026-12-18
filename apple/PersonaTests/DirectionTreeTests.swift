@@ -110,9 +110,10 @@ struct DirectionTreeTests {
     /// The hub's state values as the wire spells them (`working`, not the old `doing`).
     @Test func decodesEachStateValue() throws {
         let states = try JSON.decoder.decode([DirectionTree.TaskState].self,
-                                             from: Data(#"["needs_you","review","stuck","working","planned"]"#.utf8))
-        #expect(states == [.needsYou, .review, .stuck, .working, .planned])
+                                             from: Data(#"["needs_you","review","stuck","working","waiting","planned"]"#.utf8))
+        #expect(states == [.needsYou, .review, .stuck, .working, .waiting, .planned])
         #expect(DirectionTree.TaskState.working.rawValue == "working")
+        #expect(DirectionTree.TaskState.waiting.rawValue == "waiting")
         #expect(DirectionTree.TaskState.planned.rawValue == "planned")
     }
 
@@ -403,6 +404,44 @@ struct DirectionTreeTests {
         #expect(rows([]) == ["s1", "s4", "loose"])
         #expect(rows(["direction:lead-a"]) == ["s4", "loose"])
         #expect(rows(["todo:none"]) == ["s1", "s4"])
+    }
+
+    @Test func decodesFoldedTasksLeadAndSubtaskCount() throws {
+        let raw = #"""
+        {"directions":[
+          {"id":"lead-a","name":"Product","counts":{"working":1,"waiting":1,"planned":1},"running":true,
+           "tasks":[
+             {"id":"t-run","title":"Ship","state":"working","subtask_count":2,
+              "lead":{"machine_id":"m","session_id":"s-lead","title":"Worker","agent":"claude","state":"working"},
+              "agents":[{"machine_id":"m","session_id":"s-lead","title":"Worker","agent":"claude","state":"working"}]}],
+           "folded_tasks":[
+             {"id":"t-wait","title":"Await PR","state":"waiting","subtask_count":1},
+             {"id":"t-plan","title":"Backlog","state":"planned"}],
+           "folded_count":2},
+          {"id":"lead-folded-only","name":"Quiet","counts":{"planned":1},"running":false,
+           "tasks":[],
+           "folded_tasks":[{"id":"t-only","title":"Someday","state":"planned"}],
+           "folded_count":1}]}
+        """#
+        let tree = try JSON.decoder.decode(DirectionTree.self, from: Data(raw.utf8))
+        let a = try #require(tree.leader("lead-a"))
+        #expect(a.counts.waiting == 1 && a.counts.planned == 1)
+        #expect(a.tasks.count == 1 && a.tasks[0].subtaskCount == 2)
+        #expect(SidebarConversationTaskPresentation.singleAgent(a.tasks[0])?.sessionID == "s-lead")
+        #expect(a.foldedTasks.map(\.id) == ["t-wait", "t-plan"])
+        #expect(a.foldedTasks.map(\.state) == [.waiting, .planned])
+        #expect(a.foldedTasks[0].subtaskCount == 1)
+        #expect(a.foldedCount == 2)
+        #expect(a.allTasks.map(\.id) == ["t-run", "t-wait", "t-plan"])
+
+        let quiet = try #require(tree.leader("lead-folded-only"))
+        #expect(SidebarConversationTaskPresentation.hasChildren(quiet))
+        #expect(tree.withTasks.map(\.id) == ["lead-a", "lead-folded-only"])
+        let todos = Dictionary(uniqueKeysWithValues: ["t-run", "t-wait", "t-plan", "t-only"].map { ($0, TodoItem(id: $0, title: $0)) })
+        let sections = DirectionTodoSections.build(tree, todos: todos)
+        #expect(sections.map(\.id) == ["lead-a", "lead-folded-only"])
+        #expect(sections[0].todos.map(\.id) == ["t-run", "t-wait", "t-plan"])
+        #expect(sections[1].todos.map(\.id) == ["t-only"])
     }
 
     @Test func byPinnedIsOfferedOnlyWithATree() {

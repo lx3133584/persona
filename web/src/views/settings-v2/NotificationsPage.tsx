@@ -9,8 +9,6 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { formatDate, t } from "../../i18n";
 import { api, errorText, isAbort, onCredentialChange } from "../../lib/api";
 import { setAttentionSoundEnabled, useAttentionSoundSetting } from "../../lib/attention";
-import { setIslandOn } from "../../lib/desktop-island";
-import type { DesktopIsland } from "../../lib/desktop-types";
 import { lazyPage } from "../../lib/lazy-page";
 import {
   DEFAULT_QUIET,
@@ -277,8 +275,6 @@ export function NotificationsPage() {
           state={push}
           permission={system.permission}
         />
-
-        <DesktopIslandRow />
       </Group>
 
       <Group title={t("settings-v2.section_notify_sound_quiet")} anchor="notify-sound-quiet">
@@ -486,60 +482,6 @@ export function NotificationsPage() {
         </Suspense>
       </Group>
     </>
-  );
-}
-
-function DesktopIslandRow() {
-  const desktop = typeof window === "undefined" ? undefined : window.personaDesktop;
-  const [island, setIsland] = useState<DesktopIsland | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!desktop?.getIsland) return;
-    let live = true;
-    desktop.getIsland().then(
-      (v: DesktopIsland) => {
-        if (!live) return;
-        setIsland(v);
-        setIslandOn(v.enabled);
-      },
-      () => {},
-    );
-    return () => {
-      live = false;
-    };
-  }, [desktop]);
-
-  if (!island?.supported || !desktop?.setIslandEnabled) return null;
-
-  const toggle = async (on: boolean) => {
-    setBusy(true);
-    try {
-      const next = await desktop.setIslandEnabled!(on);
-      setIsland(next);
-      setIslandOn(next.enabled);
-    } catch (e) {
-      toast(t("settings-notifications.island_failed", { error: errorText(e) }), "error");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  return (
-    <Row
-      icon="machine"
-      anchor="notify-island"
-      label={t("settings-notifications.island")}
-      hint={t("settings-notifications.island_hint")}
-      wrapHint
-    >
-      <Switch
-        on={island.enabled}
-        onChange={(on) => void toggle(on)}
-        disabled={busy}
-        label={t("settings-notifications.island")}
-      />
-    </Row>
   );
 }
 

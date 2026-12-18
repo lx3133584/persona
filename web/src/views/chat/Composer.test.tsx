@@ -1675,7 +1675,7 @@ it.each([
   ["speech-denied", "speech_permission"],
   ["audio-capture", "no_mic"],
 ])("shows the specific message for dictation error %s", async (code, key) => {
-  type Event = import("../../../../spec/desktop-bridge").DesktopDictationEvent;
+  type Event = import("../../lib/desktop-types").DesktopDictationEvent;
   let emit!: (event: Event) => void;
   vi.stubGlobal("personaDesktop", {
     dictationSupported: () => true,

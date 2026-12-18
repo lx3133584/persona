@@ -1,4 +1,4 @@
-import type { DesktopBridge } from "../../../../spec/desktop-bridge";
+import type { DesktopBridge } from "../../lib/desktop-types";
 import { getDictationConfig, hubDictationAvailable } from "../../lib/dictation-config";
 import { HubDictationSession } from "./dictation-hub";
 export type DictationPhase = "idle" | "starting" | "listening" | "finishing";

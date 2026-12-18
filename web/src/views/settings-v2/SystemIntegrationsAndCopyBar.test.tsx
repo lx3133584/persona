@@ -336,9 +336,9 @@ describe("Settings v2 System & Integrations pages", () => {
     }
   });
 
-  it("renders Devices with paired tokens, DesktopSettings, This Browser, and local preferences guidance", async () => {
+  it("renders Devices with paired tokens, This Browser, and local preferences guidance", async () => {
     const openLocal = vi.fn();
-    (window as { personaDesktop?: { openLocalSettings: () => void } }).personaDesktop = {
+    (window as { personaDesktop?: unknown }).personaDesktop = {
       openLocalSettings: openLocal,
     };
 
@@ -370,15 +370,11 @@ describe("Settings v2 System & Integrations pages", () => {
     await flush();
 
     expect(host.querySelector('[data-settings-v2-page="devices"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-group="desktop-options"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-group="desktop-options"]')).toBeNull();
     expect(host.querySelector('[data-settings-group="this-browser"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-group="device-local-prefs"]')).not.toBeNull();
 
-    // Clicking DesktopSettings row triggers desktop shell handler.
-    const desktopRow = host.querySelector<HTMLButtonElement>('[data-settings-group="desktop-options"] button');
-    expect(desktopRow).not.toBeNull();
-    await act(async () => desktopRow!.click());
-    expect(openLocal).toHaveBeenCalledTimes(1);
+    expect(openLocal).not.toHaveBeenCalled();
 
     // Clicking local appearance guidance navigates to Appearance.
     const localAppearanceRow = host.querySelector<HTMLButtonElement>('[data-settings-row="device-local-appearance"]');

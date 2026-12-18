@@ -307,6 +307,12 @@ export function clearDesktopBadge(): void {
   } catch {
     // A closing desktop bridge must not interrupt sign-out.
   }
+  try {
+    // Clear private titles left by earlier Web clients in a legacy host.
+    window.personaDesktop?.setIslandState?.({ needsYou: 0, working: 0, unread: 0, rows: [], summary: "" });
+  } catch {
+    // The host may already have closed.
+  }
 }
 
 /** What leads the tab title while something is live, set by the module that keeps it going (a voice call, #20700). */

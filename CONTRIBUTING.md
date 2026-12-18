@@ -22,7 +22,6 @@ Before any design decision, ask who it serves. See [the architecture](docs/serve
   - the hub and nodes: [`docs/server/server.md`](docs/server/server.md)
   - the web app: [`docs/web/web.md`](docs/web/web.md) (needs Node.js and Go)
   - iPhone, Watch and Vision Pro: [`docs/apple/ios.md`](docs/apple/ios.md) (Xcode 26.0 or later)
-  - desktop: [`docs/desktop/desktop.md`](docs/desktop/desktop.md)
   - extensions and Agent runtimes: [`docs/extensions/extensions.md`](docs/extensions/extensions.md),
     [`docs/integrations/runtimes.md`](docs/integrations/runtimes.md)
 - Where things live: the "Layout" table in [`docs/README.md`](docs/README.md#layout); every maintained doc is in its "Docs index".

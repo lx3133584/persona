@@ -5,8 +5,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { initI18n, t } from "../i18n";
 import { setToken } from "../lib/api";
 import { readAssistantSnapshot } from "../lib/assistant-snapshot";
-import { TERMINAL_RENDERER_KEY, writeTerminalLocalOutput } from "../lib/labs";
-import { LABS_CATALOG, TERMINAL_LOCAL_OUTPUT_LABS_ID } from "../lib/labs-catalog";
+import { TERMINAL_RENDERER_KEY } from "../lib/labs";
+import { LABS_CATALOG } from "../lib/labs-catalog";
 import { loadPages } from "../lib/lazy-page";
 import { MANAGER_HEADER, setRosterDefault } from "../lib/manager-choice";
 import { connect, getState, refreshAssistant, reset } from "../lib/store";
@@ -118,7 +118,7 @@ describe("the Labs read receipt", () => {
 
     await act(async () => labs().click());
     const newOnEntry = ["assistant-timeline-highlights", "assistant-agents-highlights", "assistant-collaboration-workspace",
-      "focused_directions", "task_detail_tabs", "rpg_role_icons", "assistant-main-context-menu", "hide-leader-view-bar", "todo-detail-layout", "terminal", TERMINAL_LOCAL_OUTPUT_LABS_ID, "sidebar-keep-place", "code-projects", "verify-drawer", "review-report"];
+      "focused_directions", "task_detail_tabs", "rpg_role_icons", "assistant-main-context-menu", "hide-leader-view-bar", "todo-detail-layout", "terminal", "sidebar-keep-place", "code-projects", "verify-drawer", "review-report"];
     await vi.waitFor(() => expect(newCards().sort()).toEqual([...newOnEntry].sort()));
     await expectNoSettingsIndicator();
     expect(labs().getAttribute("aria-label")).toBeNull();
@@ -169,7 +169,7 @@ describe("the Labs read receipt", () => {
     await render();
     await expectNoSettingsIndicator();
     await act(async () => labs().click());
-    await vi.waitFor(() => expect(newCards()).toEqual(["terminal", TERMINAL_LOCAL_OUTPUT_LABS_ID]));
+    await vi.waitFor(() => expect(newCards()).toEqual(["terminal"]));
     await expectNoSettingsIndicator();
     expect(writes()).toHaveLength(0);
     await act(async () => root.unmount());
@@ -202,7 +202,6 @@ describe("the Labs read receipt", () => {
 
   it("keeps the terminal opt-out available without marking default WebGL as new", async () => {
     view = { manager, machine_id: "example", conversations: [] };
-    writeTerminalLocalOutput(true);
     await render();
     expect(labs().getAttribute("aria-label")).toBeNull();
     await act(async () => labs().click());

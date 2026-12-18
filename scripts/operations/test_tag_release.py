@@ -837,7 +837,7 @@ class TagReleaseTests(unittest.TestCase):
         self.assertIn("--once", prompt)
         self.assertIn("store_verified", prompt)
         self.assertIn("<owner>/<name>", prompt)
-        self.assertIn("frozen native Mac", prompt)
+        self.assertIn("web app and Persona Link", prompt)
 
     def test_drop_missing_helpers_accepts_empty_helpers_dict(self):
         assets = self.release_receipt()

@@ -3,10 +3,8 @@
 // (Document Picture-in-Picture, Chrome and Edge 116+) that the call bar's ⋯ opens, and the browser may open as the tab is
 // left (the `enterpictureinpicture` action). calls.ts tells it the live call each time the call changes; all of it goes
 // when no call is live. Each browser API is used only where it is there: an action a browser does not know is skipped.
-// The desktop app is told too (its tray's Mute and Hang Up, lib/desktop-live.ts, #21379).
 import { t } from "../../i18n";
 import { setTitleLead } from "../../lib/attention-signals";
-import { setDesktopCall } from "../../lib/desktop-live";
 import { avatarAspect, pipAvatarWindow } from "./avatar-layout";
 import type { VoiceConversation } from "./conversation";
 import { liveClock } from "./live-clock";
@@ -64,12 +62,6 @@ function resizePipWindow(w: Window, target: { width: number; height: number }): 
 export function showOutside(o: Outside | null): void {
   const changed = o?.call !== shown?.call;
   shown = o;
-  // the desktop app's tray: who, muted, and Mute / Unmute / Hang Up (#21379; sent only on a change)
-  setDesktopCall(o && { name: o.label, muted: o.call.getSnapshot().muted, since: o.since }, {
-    mute: () => shown?.call.setMuted(true),
-    unmute: () => shown?.call.setMuted(false),
-    "hang-up": () => shown?.end(),
-  });
   if (!o) {
     if (tick !== null) clearInterval(tick);
     tick = null;

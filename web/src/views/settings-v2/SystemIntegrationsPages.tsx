@@ -1,6 +1,6 @@
 // Settings v2 System & Integrations domain pages (#23508 PR 4):
 // - IntegrationsPage: preserves lazy Integrations boundary, split-pane layout, onPageWide reset, and back callbacks.
-// - DevicesPage: integrates paired Devices, DesktopSettings, This Browser (About), and local device preference guidance.
+// - DevicesPage: integrates paired Devices, This Browser (About), and local device preference guidance.
 // - HubPage: integrates HubSettings, HubList, RecoverySettings subpage, and AgentGroup.
 import { Suspense, useEffect } from "react";
 import { t } from "../../i18n";
@@ -13,7 +13,6 @@ import { About } from "../settings/About";
 import { Devices } from "../settings/Devices";
 import { AgentGroup } from "../settings/AgentGroup";
 import { ReadGroup } from "../settings/ReadGroup";
-import { DesktopSettings } from "../settings/DesktopSettings";
 import { HubSettings } from "../settings/HubSettings";
 import { decodeIntegrationsRoute } from "../settings/integrations/compat/legacy-routes";
 import { RecoverySettings } from "../settings/RecoverySettings";
@@ -82,7 +81,6 @@ export function DevicesPage({ onNavigate }: { onNavigate: (cat: V2CategoryId) =>
   return (
     <div data-settings-v2-page="devices">
       <Devices />
-      <DesktopSettings />
       <About />
       <Group anchor="device-local-prefs" title={t("settings-v2.devices_local_title")}>
         <Row

@@ -3,7 +3,7 @@ import { onCredentialChange } from "./api";
 import { BASE } from "./base";
 import { feedCacheScope, scopedKey } from "./feed-cache";
 import { LABS_CATALOG, isUnseenLab, type LabId } from "./labs-catalog";
-import { readTerminalRenderer, subscribeTerminalLocalOutput, subscribeTerminalRenderer, terminalLocalOutputEnabled } from "./labs";
+import { readTerminalRenderer, subscribeTerminalRenderer } from "./labs";
 import { useShownManager } from "./manager-choice";
 import { useStore } from "./store";
 import type { AssistantInfo } from "./types";
@@ -96,8 +96,7 @@ export function useLabsInputs(manager: string, legacy: boolean) {
   const fallback = fallbackIds(useSyncExternalStore(subscribe, () => key ? readFallbackRaw(key) : "", () => ""));
   const waiting = useSyncExternalStore(subscribe, () => pending.get(manager) ?? EMPTY, () => EMPTY);
   const webgl = useSyncExternalStore(subscribeTerminalRenderer, webglEnabled, () => false);
-  const localOutput = useSyncExternalStore(subscribeTerminalLocalOutput, terminalLocalOutputEnabled, () => false);
-  return { fallback, waiting, terminal: { webgl, localOutput } };
+  return { fallback, waiting, terminal: { webgl } };
 }
 
 export function useHasUnseenLabs(): boolean {

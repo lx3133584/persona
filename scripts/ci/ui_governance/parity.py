@@ -20,14 +20,7 @@ APPLE_HEADER = APPLE + "ConversationHeaderPlacement.swift"
 APPLE_ACTIONS = APPLE + "ConversationActionPlacements.swift"
 APPLE_PROCESS = APPLE + "MessageProcessPlacement.swift"
 APPLE_SECONDARY = APPLE + "SecondaryPagePlacements.swift"
-APPLE_READERS = {"ios": "apple/Persona/App/HubLinks.swift", "macos": "apple/Mac/Sources/PersonaMac/AppController.swift"}
-ANDROID_CHAT = "android/feature/chat/src/main/kotlin/persona/feature/chat/"
-ANDROID_HEADER = ANDROID_CHAT + "ConversationHeaderPlacement.kt"
-ANDROID_ACTIONS = ANDROID_CHAT + "ChatActionPlacement.kt"
-ANDROID_SECONDARY = "android/core/moduleapi/src/main/kotlin/persona/core/moduleapi/SecondaryPlacement.kt"
-HARMONY = "harmony/entry/src/main/ets/core/"
-HARMONY_CHAT = HARMONY + "ConversationPlacements.ts"
-HARMONY_SECONDARY = HARMONY + "SecondaryPlacements.ts"
+APPLE_READERS = {"ios": "apple/Persona/App/HubLinks.swift"}
 SOURCES = {BEHAVIOR, WEB, WEB_LEGACY, WEB_SIDEBAR, NAV_PREFS,
            APPLE_HEADER, APPLE_ACTIONS, APPLE_PROCESS, APPLE_SECONDARY, *APPLE_READERS.values()}
 VISIBILITIES = ("hidden", "more", "pinned")
@@ -377,8 +370,7 @@ def swift_defaults(enum, device):
 
 def apple_registry(sources, host, size):
     reader = body(r"UIPlacementReader\s*\(", sources[APPLE_READERS[host]])
-    mac = host == "macos"
-    device = "mac" if mac else "iPhone" if size == "compact" else "iPad"
+    device = "iPhone" if size == "compact" else "iPad"
     for path in (APPLE_HEADER, APPLE_ACTIONS, APPLE_PROCESS):
         for match, enum in blocks(r"\benum\s+(\w+)[^{]*\{", sources[path]):
             registration = match[1] + r"\.(?:region\b|registration\s*\()"
@@ -398,9 +390,6 @@ def apple_registry(sources, host, size):
                                              body(r"func\s+isHosted\b[^{]*\{", enum), re.S))
                 names = hosted_cases(cases, predicates[device])
             elif path == APPLE_PROCESS:
-                if mac:
-                    selected = body(r"scope\s*==\s*\.mac\s*\?\s*\[", enum)
-                    names = re.findall(r"\.(\w+)", selected)
                 if re.search(r"protectedEntries\s*:\s*Set\s*\(\s*blocks\.filter\s*\{\s*!\s*\$0\.canHide\s*\}", enum):
                     protected = cases.keys() - hosted_cases(cases, body(r"var\s+canHide\b[^{]*\{", enum))
             elif re.search(r"entries\s*:\s*\[", enum):
@@ -421,14 +410,6 @@ def apple_registry(sources, host, size):
         cases = swift_cases(enum)
         names = cases.keys()
         defaults = swift_defaults(enum, device)
-        if mac:
-            predicate = re.search(r"var isHostedOnMac:\s*Bool\s*\{([^}]+)\}", enum)
-            names = hosted_cases(cases, predicate[1]) if predicate else []
-            if mac_default == "macDefaultVisibility":
-                if override := re.search(r"var macDefaultVisibility:\s*UIPlacementVisibility\s*\{\s*\.(\w+)\s*\}", enum):
-                    defaults = dict.fromkeys(names, visibility(override[1]))
-            else:
-                defaults = dict.fromkeys(names, visibility(mac_default[1:]))
         for action in names:
             yield regions[key], cases[action], Default(True, defaults[action])
 

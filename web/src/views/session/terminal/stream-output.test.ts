@@ -13,8 +13,6 @@ function fixture(canReplay = true, render?: (bytes: Uint8Array, full: boolean, d
   const parsed: (() => void)[] = [];
   const sentReplay = vi.fn((_request: ReplayRequest) => canReplay);
   const resubscribe = vi.fn();
-  const stopLocal = vi.fn();
-  const dropLocal = vi.fn();
   const output = new TerminalStreamOutput({
     write: (item, done) => {
       if (render) render(item.bytes, item.full, done);
@@ -23,31 +21,26 @@ function fixture(canReplay = true, render?: (bytes: Uint8Array, full: boolean, d
         parsed.push(done);
       }
     },
-    confirmEpoch: () => {},
-    sentReplay, resubscribe, stopLocal, dropLocal,
+    sentReplay, resubscribe,
   });
   const reply = (status: string, end_seq: number, frames: TerminalFrame[], epoch?: string, request_id?: string) => {
     output.onReplay({ status, epoch, end_seq, frames, request_id: request_id ?? sentReplay.mock.lastCall?.[0].request_id });
   };
   output.subscribe(false);
-  return { output, writes, parsed, sentReplay, resubscribe, stopLocal, dropLocal, reply };
+  return { output, writes, parsed, sentReplay, resubscribe, reply };
 }
 
 describe("Single pane stream merge and serial xterm writes", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it("renders Hub first and merges a Hub frame arriving ahead of local output", () => {
+  it("keeps an out-of-order Hub frame while the missing frame arrives", () => {
     const { output, writes, parsed, sentReplay, reply } = fixture();
-    const generation = output.generation;
-    expect(output.local(frame(1, "wrong first frame", true), generation)).toBe(false);
     expect(output.hub(frame(1, "first screen", true))).toBe(true);
-    expect(output.localEpoch).toBeNull();
     parsed.shift()!();
-    expect(output.localEpoch).toBe("first");
     output.hub(frame(3));
     expect(sentReplay).toHaveBeenCalledWith({ epoch: "first", after_seq: 1, request_id: expect.any(String) });
-    expect(output.local(frame(2), generation)).toBe(true);
+    expect(output.hub(frame(2))).toBe(true);
     expect(output.retained).toEqual({ epoch: "first", seq: 3 });
     expect(output.parsed).toEqual({ epoch: "first", seq: 1 });
     expect(writes).toEqual(["first screen", "output 2"]);
@@ -62,8 +55,8 @@ describe("Single pane stream merge and serial xterm writes", () => {
     const { output, writes, parsed } = fixture();
     output.hub(frame(1, "Hub", true));
     parsed.shift()!();
-    output.local(frame(2, "fresh snapshot", true), output.generation);
-    output.local(frame(3, "current output"), output.generation);
+    output.hub(frame(2, "fresh snapshot", true));
+    output.hub(frame(3, "current output"));
     output.hub(frame(2, "late snapshot", true));
     parsed.shift()!();
     parsed.shift()!();
@@ -72,21 +65,18 @@ describe("Single pane stream merge and serial xterm writes", () => {
     expect(writes).toEqual(["Hub", "fresh snapshot", "current output", "new epoch"]);
   });
 
-  it("rejects an old subscription generation and retains valid bytes across a disconnect", () => {
+  it("retains valid bytes across a disconnect", () => {
     const { output, parsed, writes } = fixture();
-    const old = output.generation;
     output.hub(frame(1, "screen", true));
-    output.local(frame(2), old);
+    output.hub(frame(2));
     expect(output.subscribe(true)).toEqual({ epoch: "first", seq: 2 });
-    expect(output.local(frame(3, "old generation"), old)).toBe(false);
-    expect(output.local(frame(3, "no Hub confirmation"), output.generation)).toBe(false);
     output.hub(frame(3));
     parsed.shift()!();
     parsed.shift()!();
     expect(writes).toEqual(["screen", "output 2", "output 3"]);
   });
 
-  it("preserves UTF-8 and VT fragments across transports and aborts a fragment for a rebuild", async () => {
+  it("preserves UTF-8 and VT fragments across terminal frames and aborts a fragment for a rebuild", async () => {
     const term = new Terminal({ allowProposedApi: true });
     const { output } = fixture(true, (bytes, full, done) => {
       if (full) term.reset();
@@ -95,9 +85,9 @@ describe("Single pane stream merge and serial xterm writes", () => {
     try {
       output.hub(frame(1, "", true));
       await vi.advanceTimersByTimeAsync(20);
-      output.local(frame(2, "\xe7\x8c"), output.generation);
+      output.hub(frame(2, "\xe7\x8c"));
       output.hub(frame(3, "\xab\x1b[2;")); // the tail of 猫 and the start of a CSI position
-      output.local(frame(4, "4HX"), output.generation);
+      output.hub(frame(4, "4HX"));
       await vi.advanceTimersByTimeAsync(20);
       expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("猫");
       expect(term.buffer.active.getLine(1)?.translateToString(true)).toBe("   X");
@@ -111,15 +101,13 @@ describe("Single pane stream merge and serial xterm writes", () => {
     }
   });
 
-  it("bounds paused output, drops local overflow, and replays from the last retained frame on resume", () => {
+  it("bounds paused output, drops overflow, and replays from the last retained frame on resume", () => {
     const { output, writes, parsed, sentReplay, reply } = fixture();
     output.hub(frame(1, "Hub", true));
     parsed.shift()!();
     output.pause();
-    for (let seq = 2; seq <= 4097; seq++) expect(output.local(frame(seq, ""), output.generation)).toBe(true);
-    expect(output.local(frame(4098, "overflow"), output.generation)).toBe(false);
-    output.localDropped();
-    expect(output.localEpoch).toBeNull();
+    for (let seq = 2; seq <= 4097; seq++) expect(output.hub(frame(seq, ""))).toBe(true);
+    output.hub(frame(4098, "overflow"));
     expect(output.retained).toEqual({ epoch: "first", seq: 4097 });
     expect(output.parsed).toEqual({ epoch: "first", seq: 1 });
     expect(writes).toEqual(["Hub"]);
@@ -133,12 +121,11 @@ describe("Single pane stream merge and serial xterm writes", () => {
     expect(output.parsed).toEqual({ epoch: "first", seq: 4098 });
   });
 
-  it("keeps the screen during local EOF and uses live Hub data to fill the missing tail", () => {
+  it("ignores duplicate writes while receiving live output", () => {
     const { output, writes, parsed, sentReplay, resubscribe } = fixture();
     output.hub(frame(1, "screen", true));
     parsed.shift()!();
-    output.local(frame(2), output.generation);
-    output.localDropped();
+    output.hub(frame(2));
     output.hub(frame(2, "duplicate"));
     output.hub(frame(3));
     parsed.shift()!();
@@ -147,11 +134,10 @@ describe("Single pane stream merge and serial xterm writes", () => {
     expect(resubscribe).not.toHaveBeenCalled();
   });
 
-  it("accepts an empty caught-up reply while Hub is still behind the reported local gap", () => {
+  it("accepts an empty caught-up reply while live frames are out of order", () => {
     const { output, reply, sentReplay, resubscribe } = fixture();
     output.hub(frame(1, "screen", true));
-    expect(output.local(frame(3), output.generation)).toBe(false);
-    output.localDropped();
+    output.hub(frame(3));
     reply("caught_up", 1, [], "first");
     vi.advanceTimersByTime(2000);
     expect(sentReplay).toHaveBeenCalledTimes(1);
@@ -161,12 +147,11 @@ describe("Single pane stream merge and serial xterm writes", () => {
     expect(output.retained?.seq).toBe(3);
   });
 
-  it("keeps the parsed/retained screen when a stale full rebuild trails a local-ahead cursor", () => {
+  it("keeps the parsed/retained screen when a stale full rebuild trails the current cursor", () => {
     const { output, writes, parsed, reply } = fixture();
     output.hub(frame(1, "screen", true));
-    output.local(frame(2), output.generation);
-    output.local(frame(4), output.generation);
-    output.localDropped();
+    output.hub(frame(2));
+    output.hub(frame(4));
     reply("full_rebuild", 1, [frame(1, "stale screen", true)], "first");
     parsed.shift()!();
     expect(writes).toEqual(["screen", "output 2"]);

@@ -10,7 +10,7 @@ import { navigate } from "../../lib/router";
 import type { ConfigurationDocument, ConfigurationGroup, ConfigurationSource } from "../../lib/configuration/contract";
 import { ConfigurationController, type FormState } from "../../lib/configuration/controller";
 import type { ConfigurationGuidance } from "../../lib/configuration/guidance";
-import { TERMINAL_LABS_ID, TERMINAL_LOCAL_OUTPUT_LABS_ID, unseenLabs, visibleLabs, type LabId } from "../../lib/labs-catalog";
+import { TERMINAL_LABS_ID, unseenLabs, visibleLabs, type LabId } from "../../lib/labs-catalog";
 import { labsProfileMatches, useLabsInputs } from "../../lib/labs-seen";
 import { markLabsSeen } from "../../lib/labs-seen-write";
 import { agentsHighlightsLabsSource } from "../../lib/labs-agents-highlights";
@@ -40,7 +40,7 @@ import { selectionMenuLabsSource } from "../../lib/labs-selection-menu";
 import { leaderTimelineLabsSource } from "./labs-leader-timeline";
 import { meetingAutoJoinLabsSource } from "./labs-meeting-auto-join";
 import { onlineMeetingsLabsSource } from "./labs-online-meetings";
-import { TERMINAL_LABS_FIELD, TERMINAL_LOCAL_OUTPUT_FIELD, terminalLabsSource, terminalLocalOutputLabsSource } from "../../lib/labs-terminal";
+import { TERMINAL_LABS_FIELD, terminalLabsSource } from "../../lib/labs-terminal";
 import { Icon } from "../../ui/icons";
 import { StatusMark } from "../../ui/StatusMark";
 import { Button, cx, Dialog, Loading } from "../../ui/atoms";
@@ -58,7 +58,6 @@ export interface LabsModule {
 }
 
 const terminal = terminalLabsSource();
-const terminalLocalOutput = terminalLocalOutputLabsSource();
 const kbTopicTree = kbTopicTreeLabsSource();
 const sideWorkspace = workspaceLabsSource();
 const sessionInsights = sessionInsightsLabsSource();
@@ -457,7 +456,6 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     readable_work_rows: manager && anchored("readable-work-rows-lab", form(readableWorkRowsLabsSource(manager))),
     todo_detail_layout: anchored("todo-detail-layout-lab", form(todoDetailLayoutLabsSource(manager), { fieldBadge: badge("todo_detail_layout", "layout") })),
     terminal: form(terminal, { fieldBadge: badge(TERMINAL_LABS_ID, TERMINAL_LABS_FIELD) }),
-    terminal_local_output: form(terminalLocalOutput, { fieldBadge: badge(TERMINAL_LOCAL_OUTPUT_LABS_ID, TERMINAL_LOCAL_OUTPUT_FIELD) }),
     sidebar_keep_place: form(sidebarKeepPlaceLabsSource(manager), { fieldBadge: badge("sidebar_keep_place", "keep_place") }),
     kb_topic_tree: form(kbTopicTree),
     code_projects: form(codeProjectsLabsSource(manager), { fieldBadge: badge("code_projects", "enabled") }),
@@ -490,7 +488,7 @@ function LabCards({ manager, newIds = [], labCard }: { manager: string; newIds?:
     assistant: ["timeline_highlights", "main_context_menu", "session_insights", "selection_menu", "selection_autofocus"],
     knowledge: ["kb_topic_tree"],
     automation: ["collaboration_workspace", "covered_by_task", "review_report"],
-    agents: ["agents_highlights", "terminal", "terminal_local_output"],
+    agents: ["agents_highlights", "terminal"],
     integrations: ["meeting_auto_join", "online_meetings"],
   };
   return (

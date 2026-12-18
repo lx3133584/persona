@@ -21,7 +21,7 @@ count (`docs/design/PRINCIPLES.md`, "Consistency first" and "Rules are checkable
 
 | Field | Meaning |
 | --- | --- |
-| `client` | Whose code computes the number: `ios` (the Apple apps, the watch and the widgets included), `android`, `web`, `desktop`, `server` (the manager or the hub, drawn as sent) or `harmony` |
+| `client` | Whose code computes the number: `ios` (the Apple apps, the watch and the widgets included), `web`, `server` (the manager or the hub, drawn as sent) |
 | `surface` | The place, the same name on every client that has it (`agents_tab`, `agents_section`, `switcher`, …) |
 | `label` | What people read the number as. `matches` rows with one label draw one count |
 | `shown_on` | Where it is drawn |
@@ -35,10 +35,10 @@ count (`docs/design/PRINCIPLES.md`, "Consistency first" and "Rules are checkable
 | `why` | In a sentence, what the client counts that the count does not, or why it matches |
 | `view` | Only once the client draws the view (the plan's steps 8 to 10): `{"fallback": {file, symbol}}`, the frozen fallback that today's rule moves into |
 
-`differs` rows today: 27 (26 recorded at step 4, and the web's assistant switcher since D11). They may only go down: a
+`differs` rows today: 18. They may only go down: a
 row that comes to match leaves the list, and the guard refuses a new one, except in the change that records a decided
 refinement of a count the row draws (`refined_by`), where a row may come to differ naming it. Of the 32 rows, the 5 that
-match are the roster's Inbox part, the Inbox tab on iOS, Android and the web, and the manager's To-dos counts
+match are the roster's Inbox part, the Inbox tab on iOS and the web, and the manager's To-dos counts
 (`GET /api/v1/todos`). When D11 was recorded, every row that draws `agents_needs_you` counted a session whose only cards
 are held, so each names D11 (the web's switcher, which matched before, by it alone).
 
@@ -88,7 +88,6 @@ On, it also writes one JSON line per case and surface to `<directory>/<lane>.jso
 the section's rows). The directory is
 `PERSONA_COUNTS_REPORT`, absolute or relative to the repository root:
 
-- Android: `cd android && PERSONA_COUNTS_REPORT=<directory> ./gradlew :core:domain:test --tests '*AgentsNeedsYouFixtureTest*' --max-workers=4`.
   The build passes it to the test as `persona.counts.report`; a run with the switch on always runs and stores nothing
   in the build cache (`android/core/domain/build.gradle.kts`).
 - iOS: `xcodebuild test … -only-testing:PersonaTests/AgentsNeedsYouFixtureTests` with

@@ -122,8 +122,6 @@ async function signedIn(base, { theme, width, lang, textSize = "standard", accen
         onOpenNotification: () => () => {},
         desktopPresence: () => ({ active: true, notifies: true }),
         onPresenceChange: () => () => {},
-        setLaunchAtLogin: async (enabled) => ({ enabled }),
-        getLaunchAtLogin: async () => ({ enabled: false }),
       };
     });
   }

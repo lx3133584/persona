@@ -143,6 +143,14 @@ class MainArgumentTests(unittest.TestCase):
     def setUp(self):
         self.addCleanup(setattr, tf, "PLATFORM", tf.PLATFORM)
 
+    def test_retired_mac_build_never_contacts_the_store(self):
+        with patch.object(sys, "argv", ["asc_testflight.py", "--platform", "mac", "status"]), \
+                patch.object(tf, "request") as request, patch.object(tf, "get_all") as get_all:
+            with self.assertRaisesRegex(SystemExit, "one of ios"):
+                tf.main()
+            request.assert_not_called()
+            get_all.assert_not_called()
+
     def test_an_unknown_command_or_option_exits_with_the_usage_and_calls_nothing(self):
         for argv in (["nex-build"], ["--platfrom", "mac", "status"]):
             with self.subTest(argv=argv), patch.object(sys, "argv", ["asc_testflight.py", *argv]), \

@@ -120,10 +120,7 @@ export function downloadFor(data, platform, arch) {
   if (!latest) return null;
   const stable = data.releases.filter((r) => !r.prerelease).sort((a, b) => compareVersions(b.version, a.version));
   for (const r of stable) {
-    // A Windows release may carry both the desktop installer (.exe) and the older CLI archive (.zip): the installer
-    // is what the Windows card describes, so it goes first.
-    const found = r.assets.filter((a) => matches(a, platform, arch));
-    const asset = found.find((a) => /\.exe$/.test(a.name)) || found[0];
+    const asset = r.assets.find((a) => matches(a, platform, arch));
     if (asset) return { asset, tag: r.tag, current: r.tag === latest.tag };
   }
   return null;

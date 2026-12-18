@@ -599,7 +599,7 @@ persona-link only relays the summary into its status: it shows nothing itself, a
 
 ## Presence
 
-The Electron desktop decides presence from lock, idle and notification state and sends `register_desktop` over its authenticated web socket. It does not delegate this to Link ([desktop.md](../desktop/desktop.md)). The compatibility parent-presence protocol below is retained for older helper integrations; an independent CLI service sends neither message and cannot mute the phone by itself. Active mode only: a passive-mode connector is no desktop.
+The compatibility parent-presence protocol below is retained for older helper integrations; an independent CLI service sends neither message and cannot mute the phone by itself. Active mode only: a passive-mode connector is no desktop.
 
 **Compatibility parent protocol**
 - An older parent can provide presence and notification confirmations; the retired menu bar's rules are in [the archive](../archive/operations/link-menu-tray.md). The independent Link service does not send either.

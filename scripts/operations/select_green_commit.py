@@ -40,12 +40,6 @@ REQUIRED_JOBS = (
     "iOS and Watch / Core-only iOS build (Xcode 26.0)",
     "core / Shared Rust core",
     "runtimes / Runtime integrations and TypeScript SDK",
-    "desktop / Linux tests",
-    "desktop / macOS universal package",
-    "desktop / Windows package and smoke test",
-    "desktop / Update from a local feed (Linux)",
-    "desktop / Update from a local feed (macOS)",
-    "desktop / Update from a local feed (Windows)",
     "scripts / Scripts and guards shard 0",
     "scripts / Scripts and guards shard 1",
 )

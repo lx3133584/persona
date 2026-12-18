@@ -60,12 +60,6 @@ export function signOutHere(unrevoked = "") {
     } catch {
       // desktop bridge failures must not prevent clearing local credentials and signing out
     }
-    try {
-      // and the notch island's counts and agent titles (#7669); the page leaves before lib/desktop-island.ts could
-      window.personaDesktop?.setIslandState?.({ needsYou: 0, working: 0, unread: 0, rows: [], summary: "" });
-    } catch {
-      // best-effort desktop cleanup
-    }
   }
   try {
     setToken("");

@@ -8,7 +8,6 @@ function bridgeMock(overrides: Partial<DesktopBridge>): DesktopBridge {
     notificationPermission: () => "granted", setBadge: vi.fn(), notify: () => true,
     closeNotification: vi.fn(), clearNotifications: vi.fn(), onOpenNotification: vi.fn(),
     desktopPresence: () => ({ active: true, notifies: true }), onPresenceChange: () => () => {},
-    setLaunchAtLogin: async () => ({ enabled: false }), getLaunchAtLogin: async () => ({ enabled: false }),
     ...overrides,
   };
 }

@@ -403,7 +403,7 @@ describe("Settings v2 GeneralPage", () => {
     expect(location.search).toContain("purpose=translate");
   });
 
-  it("includes Desktop app local options inside About Persona when running in Persona Desktop", async () => {
+  it("keeps About Persona web-only even when a legacy shell advertises local settings", async () => {
     const openLocalSettings = vi.fn();
     (window as { personaDesktop?: unknown }).personaDesktop = { openLocalSettings };
 
@@ -417,12 +417,9 @@ describe("Settings v2 GeneralPage", () => {
     });
     await flush();
 
-    // Still 4 titled cards — Desktop options lives cleanly inside About Persona.
     expect(host.querySelectorAll("[data-group]")).toHaveLength(4);
     await revealGroup("about-persona");
-    const desktopBtn = host.querySelector<HTMLButtonElement>('[data-settings-row="desktop-options"]')!;
-    expect(desktopBtn).not.toBeNull();
-    await act(async () => desktopBtn.click());
-    expect(openLocalSettings).toHaveBeenCalledOnce();
+    expect(host.querySelector('[data-settings-row="desktop-options"]')).toBeNull();
+    expect(openLocalSettings).not.toHaveBeenCalled();
   });
 });

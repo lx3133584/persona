@@ -191,17 +191,6 @@ checks; none of them is ever written by the hub's link builder.
   card as before (#9928). The web sign-in page's `persona://browser-login` code, read by the Camera app, only says where to scan it (the Settings-root **Scan to sign in on the web** row, #26595; the Devices page keeps the same entry, #10293); approving a browser happens only in that scanner.
 - **Web**: links to its own hub go through the router's own `parse` and open in place; app links and older forms in
   messages and cards open the same pages (#9930).
-- **Desktop**: the packaged app registers `persona://`. An app link's path is handed to the web app in the window,
-  which applies the table; the desktop app itself only refuses malformed links and drops query keys no row lists, in
-  both app-link forms (`persona://open<path>` and `persona://open?route=`; #9931, #10281). It hands `text` on only for
-  the three Persona conversation paths, one value of at most 8,192 characters (`desktop/src/urls.ts`).
-- **Android**: `core/navigation` `HubLinks` reads paired hubs' web links, canonical and older app links, every
-  route-table row, and Android's additional registered native screens (`/overview`, `/starred`, `/workspace-board`,
-  `/routines`, `/personal-todos`, `/space/<machine>/<space>`, `/terminal`, `/terminal/<machine>/<id>`, and
-  `/subscriptions`). `AndroidManifest.xml` declares every `persona://` page host (`open`, `session`, `task`, `kb`,
-  `settings`, `extension`) alongside action hosts. Cold starts and links in messages use the same native destinations.
-  An app link's `hub` selects its paired group; the page opens after that group's session is ready. Action links keep
-  their own parsers (#9932).
 - **The hub**: one builder writes every path in the table, and the web link from `public_url` (#9927). Push payloads
   keep their typed keys (`machine_id`, `session_id`, `todo`, …), which each app maps to the same pages.
 
@@ -211,4 +200,4 @@ checks; none of them is ever written by the hub's link builder.
 
 - `build`: a page to its canonical path, and the web and app links for a hub address (the hub's builder).
 - `parse`: a link and a set of paired hubs to the page it opens, or to why it opens none (`external`, `not-a-page`,
-  `unsafe`). The iPhone, the web and Android read every case; the desktop app reads the app-link cases.
+  `unsafe`). The iPhone and the web read every case.

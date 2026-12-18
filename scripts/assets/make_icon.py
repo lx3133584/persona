@@ -2,14 +2,12 @@
 """App icon: "Paper", the hand-drawn helper waving on warm paper (#709, picked by the user in 2026-11). The art was
 generated and chosen, not drawn here: the iPhone set's icon.png (light) and icon-dark.png (dark) are it, 1024, RGB,
 no alpha. This derives the rest from them: the tinted look, the watch icon (the light one; the system masks it round),
-the Mac sizes, the desktop app's icons (write_desktop) and a temporary icon preview:
+Persona Link icons and a temporary icon preview:
   python3 scripts/assets/make_icon.py
-  python3 scripts/assets/make_icon.py mac      # only the Mac sizes
-  python3 scripts/assets/make_icon.py desktop  # only the desktop app's icons
   python3 scripts/assets/make_icon.py link     # only Persona Link's tray and menu bar icons
 
-The Mac icon is the same picture on macOS's icon grid: the system does not mask a Mac icon, so it carries its own
-rounded square (824 of 1024, centered) and shadow, at every size the Mac App Store asks for (16 to 512, 1x and 2x).
+The Persona Link icon is the same picture on macOS's icon grid: the system does not mask a Mac icon, so it carries its own
+rounded square (824 of 1024, centered) and shadow.
 Replacing the icon is overwriting the two PNGs and rerunning this (and scripts/assets/make_alt_icons.py for the
 settings preview).
 """
@@ -24,7 +22,6 @@ S = 1024
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 IOS = os.path.join(ROOT, "apple/Persona/Resources/Assets.xcassets/AppIcon.appiconset")
 WATCH = os.path.join(ROOT, "apple/PersonaWatch/Assets.xcassets/AppIcon.appiconset")
-MAC_SIZES = (16, 32, 128, 256, 512)
 
 
 def tinted_from(dark):
@@ -52,23 +49,6 @@ def mac_icon(picture):
     art = picture.convert("RGBA").resize((body * big, body * big), Image.LANCZOS)
     canvas.paste(art, (left * big, top * big), mask)
     return canvas.resize((S, S), Image.LANCZOS)
-
-
-def write_mac(picture):
-    """The Mac sizes into the iPhone icon's set (the Mac app builds the same asset catalog; iOS ignores idiom mac)."""
-    icon = mac_icon(picture)
-    path = os.path.join(IOS, "Contents.json")
-    with open(path) as f:
-        contents = json.load(f)
-    contents["images"] = [i for i in contents["images"] if i.get("idiom") != "mac"]
-    for size in MAC_SIZES:
-        for scale in (1, 2):
-            name = f"mac-{size}{'@2x' if scale == 2 else ''}.png"
-            icon.resize((size * scale, size * scale), Image.LANCZOS).save(os.path.join(IOS, name))
-            contents["images"].append({"filename": name, "idiom": "mac", "scale": f"{scale}x", "size": f"{size}x{size}"})
-    with open(path, "w") as f:
-        json.dump(contents, f, indent=2)
-        f.write("\n")
 
 
 def write_set(folder, images, contents):
@@ -106,7 +86,7 @@ def art_layers(picture):
 
 
 def tray_marks(picture):
-    """The helper alone, for the desktop app's tray, from the drawing's layer (art_layers): its outline, eyes, cheek
+    """The helper alone, for Persona Link's tray, from the drawing's layer (art_layers): its outline, eyes, cheek
     and white body, without the floor shadow under it (mid-tone, neither white nor ink), on a square around it. Gives
     (crop box, colour drawing, menu bar mark): the colour one is the drawing with its body filled in; the menu bar
     one is a template (black, the system colours it): the ink strokes thickened to read at 16-18 points, the waving
@@ -134,33 +114,6 @@ def tray_marks(picture):
     mark = Image.new("RGBA", picture.size, (0, 0, 0, 0))
     mark.putalpha(strokes.filter(ImageFilter.GaussianBlur(3)))
     return colour.crop(box), mark.crop(box)
-
-
-def write_desktop(picture):
-    """The desktop app's icons (desktop/, docs/desktop/desktop.md "Icons"): the app icon electron-builder packs (macOS:
-    the Mac icon above, from which it makes the .icns; Windows: the art in a rounded square, all the sizes an .ico
-    holds), and the tray's: macOS's menu bar template at 1x and 2x (Electron picks @2x and takes a name ending in
-    Template as a template image), Windows' colour helper in an .ico of the notification area's sizes (16 at 100 % to
-    32 at 200 %), and a colour PNG for development runs elsewhere."""
-    build = os.path.join(ROOT, "desktop/build")
-    assets = os.path.join(ROOT, "desktop/src/assets")
-    os.makedirs(build, exist_ok=True)
-    os.makedirs(assets, exist_ok=True)
-    mac_icon(picture).save(os.path.join(build, "icon.png"))
-    big = 4
-    mask = Image.new("L", (S * big, S * big), 0)
-    inset = 32 * big
-    ImageDraw.Draw(mask).rounded_rectangle([inset, inset, S * big - inset - 1, S * big - inset - 1], radius=180 * big, fill=255)
-    win = Image.new("RGBA", (S * big, S * big), (0, 0, 0, 0))
-    win.paste(picture.convert("RGBA").resize((S * big, S * big), Image.LANCZOS), (0, 0), mask)
-    win = win.resize((256, 256), Image.LANCZOS)
-    win.save(os.path.join(build, "icon.ico"), sizes=[(s, s) for s in (16, 24, 32, 48, 64, 128, 256)])
-    colour, mark = tray_marks(picture)
-    mark.resize((18, 18), Image.LANCZOS).save(os.path.join(assets, "trayTemplate.png"))
-    mark.resize((36, 36), Image.LANCZOS).save(os.path.join(assets, "trayTemplate@2x.png"))
-    tray = colour.resize((256, 256), Image.LANCZOS)
-    tray.save(os.path.join(assets, "tray.ico"), sizes=[(s, s) for s in (16, 20, 24, 32, 40, 48)])
-    colour.resize((32, 32), Image.LANCZOS).save(os.path.join(assets, "tray.png"))
 
 
 def write_link(picture):
@@ -197,8 +150,6 @@ def main():
         ],
         "info": {"author": "xcode", "version": 1},
     })
-    write_mac(light)
-    write_desktop(light)
     write_link(light)
     write_set(WATCH, {"icon.png": light}, {
         "images": [{"filename": "icon.png", "idiom": "universal", "platform": "watchos", "size": "1024x1024"}],
@@ -214,13 +165,7 @@ def main():
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["mac"]:
-        write_mac(Image.open(os.path.join(IOS, "icon.png")))
-        print("mac icons written")
-    elif sys.argv[1:] == ["desktop"]:
-        write_desktop(Image.open(os.path.join(IOS, "icon.png")).convert("RGB"))
-        print("desktop icons written")
-    elif sys.argv[1:] == ["link"]:
+    if sys.argv[1:] == ["link"]:
         write_link(Image.open(os.path.join(IOS, "icon.png")).convert("RGB"))
         print("link icons written")
     else:

@@ -42,7 +42,7 @@ ROOT = Path(__file__).resolve().parents[2]
 # frozen reader index needs only the standard library and tracked Git matches.
 
 # CI's platform lanes. scripts is "**" in CI, so it is left out of the lane comparison.
-LANES = ("server", "web", "apple", "core", "runtimes", "desktop", "image")
+LANES = ("server", "web", "apple", "core", "runtimes", "image")
 
 # The check-fast lines that cover a lane: a queued check that runs a fast part of the lane's work. A SKIP or INFO line
 # runs nothing, so it covers nothing.
@@ -90,7 +90,6 @@ def ALLOWED_ROWS(lane_paths):
     # Lanes check-fast never runs: they need a toolchain or a build that takes minutes.
     ("apple", "ci", ("**",), "check-fast never runs Xcode; " + _NAMED),
     ("core", "ci", ("**",), "check-fast never runs cargo; " + _NAMED),
-    ("desktop", "ci", ("**",), "check-fast never installs Electron; " + _NAMED),
     ("image", "ci", ("**",), "check-fast never builds the hub image (CI builds it for releases)"),
     ("image", "watcher", ("**",), "the watcher never builds the hub image (CI builds it for releases)"),
     ("apple", "watcher", ("**",), "the watcher has no Mac; it records a policy line for the apple lane instead"),

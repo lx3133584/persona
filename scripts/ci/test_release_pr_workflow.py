@@ -162,16 +162,15 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('cd "$PERSONA_RELEASE_SOURCE"', release)
         self.assertLess(release.index('cd "$PERSONA_RELEASE_SOURCE"'), release.index('python3 scripts/persona_config.py xcconfig'))
 
-    def test_windows_requires_native_execution_and_authenticode(self):
+    def test_windows_requires_native_cli_execution_only(self):
         text = PR.read_text()
         for program in ("persona-link", "personad", "persona-node"):
             self.assertIn(program + "-windows-amd64.exe.gz", text)
-        self.assertIn("PERSONA_DESKTOP_REQUIRE_SIGNING", text)
-        self.assertIn("Get-AuthenticodeSignature", text)
-        self.assertIn("beta.yml", text)
-        self.assertIn("latest.yml", text)
+        self.assertNotIn("PERSONA_DESKTOP_REQUIRE_SIGNING", text)
+        self.assertNotIn("beta.yml", text)
+        self.assertNotIn("latest.yml", text)
         # Native Windows checks must still run when Apple signing fails. Apple is a separate dependency of the
-        # final aggregate, not an input to the Windows executables or desktop package.
+        # final aggregate, not an input to the Windows executables.
         windows = self.pr["jobs"]["windows"]
         self.assertNotIn("apple", windows["needs"])
         self.assertNotIn("release-pr-apple", str(windows))

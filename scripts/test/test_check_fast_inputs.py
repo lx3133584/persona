@@ -1183,7 +1183,6 @@ class CheckFastPlanTests(unittest.TestCase):
         self.write("server/internal/foo/foo.go", "package foo\n")
         self.write("spec/tokens/dimension.json", "{}\n")
         self.write("scripts/assets/test_gen_tokens.py", "import unittest\nclass Tokens(unittest.TestCase):\n    pass\n")
-        self.write("desktop/src/main.ts", "\n")
         self.write("spec/fixtures/input-clip/cases.json", "[]\n")
         self.write("spec/fixtures/other/cases.json", "[]\n")
         self.write("schema/extension/examples/Manifest.x.json", "{}\n")
@@ -1288,8 +1287,6 @@ class CheckFastPlanTests(unittest.TestCase):
         self.check_fast("--dry-run", "--changed-from", "-", "--each", stdin="server/go.mod\n", code=2)
 
     def test_the_ci_lanes_it_runs_no_part_of_are_named(self):
-        out = self.check_fast("--dry-run", "--changed-from", "-", stdin="desktop/src/main.ts\n")
-        self.assertIn("INFO  CI lanes this change selects that check-fast does not run: desktop (", out)
         out = self.check_fast("--dry-run", "--changed-from", "-", stdin="server/internal/foo/foo.go\n")
         self.assertNotIn("CI lanes this change selects", out)
         # A shared fixture: CI's server, apple and runtimes lanes; check-fast runs the runtime package

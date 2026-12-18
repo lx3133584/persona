@@ -1,7 +1,7 @@
 // The feature modules (docs/web/web.md "Modules"): registered before any route is read. Their descriptors only; each
 // module's code and strings load when its page first opens.
 import "./modules";
-import { Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { ApiError, clearTemporaryViewToken, errorText, getToken, handleUnauthorized, isTemporaryViewSession, latestHttp401Diagnostics, setToken } from "./lib/api";
 import { isViewLinkToken, openLinkedToken, takeToken } from "./lib/auth";
 import { useCloseOnBack } from "./lib/back-close";
@@ -59,7 +59,7 @@ import { CloseSpaceHost } from "./views/shell/overlays/CloseSpaceHost";
 import { WorktreeActionsHost } from "./views/WorktreeActions";
 import { openWorktreeActions } from "./lib/worktree-actions";
 import { selectWorkspace } from "./lib/workspace-selection";
-import { locateInSidebar, onSidebarLocate, setAgentGrouping, sidebarLocateTarget } from "./lib/sidebar-api";
+import { onSidebarLocate, setAgentGrouping, sidebarLocateTarget } from "./lib/sidebar-api";
 import type { WorkspaceTarget } from "./lib/workspace-target";
 import { ForwardHost } from "./views/shell/chat/ForwardHost";
 import { onOpenNewAgent, type NewAgentPreset } from "./lib/new-agent";
@@ -83,7 +83,6 @@ import { registerPhoneTabBarView, type PhoneTabBarPreviewProps } from "./ui/phon
 import { ExtensionNavPage } from "./views/extensions/ExtensionSlots";
 import { useExtensionPlace } from "./lib/extension-slots";
 import { AttentionSignals } from "./lib/attention-signals";
-import { clearDesktopIsland, DesktopIslandSignals } from "./lib/desktop-island";
 import { TextLookupHost } from "./views/shell/overlays/TextLookupHost";
 import { openStartPage } from "./lib/start-page";
 import { conversationRoute, spacePage } from "./lib/conversation-page";
@@ -239,9 +238,6 @@ function openWorkspaceInTree(target: WorkspaceTarget) {
 export { openMergePRs, supersededFailedStarts, triage };
 registerTodoTriageLoader(async () => ({ triage, supersededFailedStarts, openMergePRs }));
 
-// What the desktop app's tray can start (#21379): its own chunk, loaded only in an app that has the bridge's setLive.
-if (typeof window !== "undefined" && window.personaDesktop?.setLive) void import("./lib/desktop-live-offers").then((m) => m.startDesktopOffers());
-
 export function App() {
   const route = useRoute();
   const isArtifactSignIn = route.name === "artifact-sign-in";
@@ -308,8 +304,6 @@ export function App() {
       if (reason === "http_401") setToken("", undefined, reason, latestHttp401Diagnostics());
       else setToken("", undefined, reason);
       reset();
-      // and the notch island's agents (#7669), as signing out clears them: not left to the shell's unmount
-      clearDesktopIsland();
       // say why the sign-in page is back: a temporary view link expired, or this browser's credential was revoked
       setLinkError(t(wasTemporary ? "app.view_link_expired" : "app.signed_out"));
       setAuthed(false);
@@ -319,7 +313,6 @@ export function App() {
   const exitReadOnlyView = useCallback(() => {
     clearTemporaryViewToken();
     reset();
-    clearDesktopIsland();
     setLinkError("");
     setAuthed(false);
   }, []);
@@ -719,11 +712,6 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
     : route.name === "persona" ? sidebarLocateTarget({ mid: route.mid ?? "", sid: route.sid ?? "", assistant: true, mainId: personaMain })
     : pane ? sidebarLocateTarget(pane) : null;
   useShortcuts({ route, pane, narrow, toggleDrawer: toggle, closeDrawer: close, workPaneAvailable, locateTarget });
-  const locateFromMenu = useEffectEvent(() => {
-    if (locateTarget) locateInSidebar(locateTarget);
-  });
-  useEffect(() => window.personaDesktop?.onLocateInSidebar?.(() => locateFromMenu()), []);
-
   // Mod+Shift+M opens or exits Split Stage without colliding with reserved browser shortcuts.
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1079,8 +1067,6 @@ function Shell({ onSignIn }: { onSignIn: () => void }) {
       {/* tab title with the "Needs you" count, favicon badge, optional sounds (#2332): a leaf, so a sessions push re-renders
           only it, not the whole shell */}
       <AttentionSignals label={title} pane={pane} />
-      {/* the counts for the desktop app's island at the MacBook notch (#7669), only in a desktop app that has it */}
-      {window.personaDesktop?.setIslandState && <DesktopIslandSignals />}
       <TextLookupHost />
       <NodePrompt />
     </div>

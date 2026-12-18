@@ -216,7 +216,7 @@ def scoped_test_checks(worktree, base, head, names):
 
 # The CI lanes the watcher runs, each as scripts/ci/<lane>.sh. CI's image lane builds the release image, and the
 # apple lane needs a Mac (persona_checks records a policy line for it instead).
-WATCHER_LANES = ("server", "web", "runtimes", "scripts", "core", "desktop")
+WATCHER_LANES = ("server", "web", "runtimes", "scripts", "core")
 
 
 def watcher_lanes(selected, names, focused=False):

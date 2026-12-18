@@ -4,12 +4,11 @@
 // is checked here, and is answered with the Document as committed.
 import { t } from "../i18n";
 import { checkUpdate, CONFIGURATION_VERSION, ConfigurationError, type ConfigurationDocument, type ConfigurationSource, type ConfigurationUpdate } from "./configuration/contract";
-import { DEFAULT_TERMINAL_RENDERER, readTerminalRenderer, resetTerminalRenderer, subscribeTerminalLocalOutput, subscribeTerminalRenderer, terminalLocalOutputEnabled, writeTerminalLocalOutput, writeTerminalRenderer, type TerminalRenderer } from "./labs";
-import { TERMINAL_LABS_ID, TERMINAL_LOCAL_OUTPUT_LABS_ID } from "./labs-catalog";
+import { DEFAULT_TERMINAL_RENDERER, readTerminalRenderer, resetTerminalRenderer, subscribeTerminalRenderer, writeTerminalRenderer, type TerminalRenderer } from "./labs";
+import { TERMINAL_LABS_ID } from "./labs-catalog";
 
 export { TERMINAL_LABS_ID } from "./labs-catalog";
 export const TERMINAL_LABS_FIELD = "renderer";
-export const TERMINAL_LOCAL_OUTPUT_FIELD = "local_output";
 
 /** The revision: what is stored (another tab writing changes it too). */
 function revision(state: ReturnType<typeof readTerminalRenderer>): string {
@@ -74,48 +73,5 @@ export function terminalLabsSource(): ConfigurationSource {
     read: async () => document(),
     update: async (u) => update(u),
     subscribe: subscribeTerminalRenderer,
-  };
-}
-
-function localOutputDocument(): ConfigurationDocument {
-  const enabled = terminalLocalOutputEnabled();
-  return {
-    schema_version: CONFIGURATION_VERSION,
-    id: TERMINAL_LOCAL_OUTPUT_LABS_ID,
-    revision: String(enabled),
-    title: t("settings-labs.area_agents"),
-    groups: [{
-      id: "terminal",
-      title: t("settings-labs.trial"),
-      fields: [{
-        id: TERMINAL_LOCAL_OUTPUT_FIELD,
-        kind: "toggle",
-        title: t("settings-labs.terminal_local_output_title"),
-        description: t("settings-labs.terminal_local_output_hint"),
-        default: false,
-        details: [
-          { title: t("settings-labs.scope"), description: t("settings-labs.terminal_local_output_scope") },
-          { title: t("settings-labs.activation"), description: t("settings-labs.terminal_local_output_activation") },
-          { title: t("settings-labs.rollback"), description: t("settings-labs.terminal_local_output_rollback") },
-        ],
-      }],
-    }],
-    values: { [TERMINAL_LOCAL_OUTPUT_FIELD]: enabled },
-  };
-}
-
-export function terminalLocalOutputLabsSource(): ConfigurationSource {
-  return {
-    key: `labs:${TERMINAL_LOCAL_OUTPUT_LABS_ID}`,
-    read: async () => localOutputDocument(),
-    update: async (update) => {
-      const refused = checkUpdate(localOutputDocument(), update);
-      if (refused) throw refused;
-      if (!writeTerminalLocalOutput(update.changes?.[TERMINAL_LOCAL_OUTPUT_FIELD] === true)) {
-        throw new ConfigurationError("storage_failed", t("settings-labs.save_failed"));
-      }
-      return localOutputDocument();
-    },
-    subscribe: subscribeTerminalLocalOutput,
   };
 }

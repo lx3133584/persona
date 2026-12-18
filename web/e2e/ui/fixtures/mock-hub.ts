@@ -165,8 +165,6 @@ export const test = base.extend<{ openApp: OpenAppFn }>({
               onOpenNotification: () => () => {},
               desktopPresence: () => ({ active: true, notifies: true }),
               onPresenceChange: () => () => {},
-              setLaunchAtLogin: async (enabled: boolean) => ({ enabled }),
-              getLaunchAtLogin: async () => ({ enabled: false }),
               windowChrome: () => ({ unifiedTitlebar: true, fullScreen: false, focused: true }),
               onWindowChromeChange: () => () => {},
               setSurfaceStyle: () => {},

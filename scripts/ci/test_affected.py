@@ -81,8 +81,7 @@ class FullTests(unittest.TestCase):
                 self.assertEqual(affected.gate_groups(plan), ["all"])
 
     def test_inert_unmapped_resources_and_owned_platform_code_stay_narrow(self):
-        for path in ("new-area/icon.png", "new-area/data.bin", "browser-extension/icons/icon.png",
-                     "desktop/src/main.ts"):
+        for path in ("new-area/icon.png", "new-area/data.bin", "browser-extension/icons/icon.png",):
             with self.subTest(path=path):
                 plan = affected.make_plan([path], graph=GRAPH, fast=fast())
                 self.assertFalse(plan["full"], plan["reason"])

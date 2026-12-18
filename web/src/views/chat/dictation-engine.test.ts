@@ -102,7 +102,7 @@ describe("dictation", () => {
 });
 
 it("forwards native events and preserves the final transcript", async () => {
-  type Event = import("../../../../spec/desktop-bridge").DesktopDictationEvent;
+  type Event = import("../../lib/desktop-types").DesktopDictationEvent;
   let emit!: (event: Event) => void;
   const bridge = {
     dictationSupported: () => true,

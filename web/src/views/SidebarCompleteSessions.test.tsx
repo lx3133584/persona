@@ -266,13 +266,10 @@ describe("the complete catalog on the main first screen", () => {
     const route = parse(path);
     gate.openFirstScreenGateForRoute(route);
     hub({ several: true });
-    const { DesktopIslandSignals, setIslandOn } = await import("../lib/desktop-island");
     const { AttentionSignals } = await import("../lib/attention-signals");
     const features = ["sessions_list", "sessions_lookup", "agent_view"];
-    const setIslandState = vi.fn();
-    vi.stubGlobal("personaDesktop", { setIslandState, setBadge: vi.fn() });
-    setIslandOn(true);
-    await mount(<>{sidebarAt(route)}<AttentionSignals label="Persona" pane={undefined} /><DesktopIslandSignals /></>);
+    vi.stubGlobal("personaDesktop", { setBadge: vi.fn() });
+    await mount(<>{sidebarAt(route)}<AttentionSignals label="Persona" pane={undefined} /></>);
     expect(reads).toEqual([]);
     await hello(features);
     expect(gate.isFirstScreenGateOpen()).toBe(false);
@@ -281,7 +278,6 @@ describe("the complete catalog on the main first screen", () => {
     expect(host.textContent).not.toContain(tail.title);
     expect(host.textContent).toContain(i18n.t("sidebar.loading"));
     expect(host.querySelector("[data-avatar-waiting]")).not.toBeNull(); // the roster's known Inbox count
-    expect(setIslandState).toHaveBeenLastCalledWith(expect.objectContaining({ working: 1, rows: [expect.objectContaining({ title: summary.title })] }));
 
     const heard = vi.fn();
     const off = store.onHubEvent("hello", heard);

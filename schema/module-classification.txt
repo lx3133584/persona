@@ -1066,7 +1066,6 @@ apple apple/AboutVersionAccessibilityUITests core
 apple apple/AboutVersionSupport core
 apple apple/IslandPeer core
 apple apple/LiveActivity core
-apple apple/Mac core
 apple apple/Modules core
 apple apple/Modules/ScreenShare screen-share
 apple apple/Modules/Voice voice

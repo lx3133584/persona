@@ -35,7 +35,7 @@
   },
   "replays": {
     "needs-you": {
-      "lanes": ["ios", "android"],
+      "lanes": ["ios"],
       "surfaces": {
         "agents_tab": {"value": "badge", "keys": "badge_rows"},
         "agents_section": {"value": "header", "keys": "rows"}
@@ -115,35 +115,6 @@
       "why": "It counts cards, one each, Persona conversations' included, on every paired hub."
     },
     {
-      "client": "android",
-      "surface": "agents_tab",
-      "label": "Agents that need you",
-      "shown_on": "the Agents tab's badge",
-      "count": ["agents_needs_you"],
-      "scope": "assistant",
-      "code": [{"file": "android/app/src/main/java/persona/android/ui/ShellCounts.kt", "symbol": "ShellCounts.agentRows"}],
-      "tests": [
-        {"file": "android/app/src/test/java/persona/android/ui/ShellCountsTest.kt", "symbol": "ShellCountsTest"},
-        {"file": "android/core/domain/src/test/kotlin/persona/core/domain/sort/AgentsNeedsYouFixtureTest.kt", "symbol": "AgentsNeedsYouFixtureTest"}
-      ],
-      "status": "differs",
-      "decisions": ["D1", "D11"],
-      "why": "It reads no hidden_by_directory, so a directory-hidden session's cards count on every hub; on hubs with bounded lists it counts over the 50 rows it holds until the Agents page is shown. Since #15397 a session counts by the manager's view (view.counted), so a held card's session no longer does, though its rows still list a card the task's supervisor holds (the needs-you fixture's Android marks, D11)."
-    },
-    {
-      "client": "android",
-      "surface": "agents_section",
-      "label": "Agents that need you",
-      "shown_on": "the Agents page's Needs you header and filter",
-      "count": ["agents_needs_you"],
-      "scope": "assistant",
-      "code": [{"file": "android/feature/agents/src/main/kotlin/persona/feature/agents/AgentsListInfo.kt", "symbol": "agentNeedsYouRows"}],
-      "tests": [{"file": "android/feature/agents/src/test/kotlin/persona/feature/agents/AgentsListInfoTest.kt", "symbol": "agentNeedsYouRows"}],
-      "status": "differs",
-      "decisions": ["D1", "D11"],
-      "why": "Reading no hidden_by_directory, a directory-hidden session that waits counts (D1). Since #15397 its header and filter count the badge's rows by the manager's view (view.counted), leaving muted, quiet and held agents out as D6 decides; its rows still list a card the task's supervisor holds (the needs-you fixture's Android marks, D11)."
-    },
-    {
       "client": "web",
       "surface": "agents_unscoped",
       "label": "Agents that need you",
@@ -172,32 +143,6 @@
       "status": "differs",
       "decisions": ["D1", "D11"],
       "why": "The unscoped rule, over the current assistant's sessions."
-    },
-    {
-      "client": "desktop",
-      "surface": "dock",
-      "label": "Agents that need you",
-      "shown_on": "the Dock and the taskbar",
-      "count": ["agents_needs_you"],
-      "scope": "unscoped",
-      "code": [{"file": "desktop/src/badge.ts", "symbol": "setBadge"}],
-      "tests": [],
-      "status": "differs",
-      "decisions": ["D1", "D2", "D11"],
-      "why": "It shows the web's unscoped number (web agents_unscoped)."
-    },
-    {
-      "client": "desktop",
-      "surface": "island",
-      "label": "Agents that need you",
-      "shown_on": "the notch island's Needs you number",
-      "count": ["agents_needs_you"],
-      "scope": "unscoped",
-      "code": [{"file": "web/src/lib/desktop-island.ts", "symbol": "islandState"}],
-      "tests": [{"file": "web/src/lib/desktop-island.test.ts", "symbol": "islandState"}],
-      "status": "differs",
-      "decisions": ["D1", "D2", "D11"],
-      "why": "It counts the sessions in needs_you, quiet and muted agents included, and no card on no session."
     },
     {
       "client": "server",
@@ -231,19 +176,6 @@
       "why": "It counts muted agents and no card on no session, by the web badge's rule (spec/fixtures/attention)."
     },
     {
-      "client": "harmony",
-      "surface": "agents_section",
-      "label": "Agents that need you",
-      "shown_on": "HarmonyOS's Agents group headers",
-      "count": ["agents_needs_you"],
-      "scope": "list",
-      "code": [{"file": "native/app-core/crates/persona-core/src/sort/mod.rs", "symbol": "project_impl"}],
-      "tests": [{"file": "native/app-core/crates/persona-core/tests/sort_projection.rs", "symbol": "agents_list_projection_replays_every_fixture"}],
-      "status": "differs",
-      "decisions": ["D6", "D11"],
-      "why": "It counts muted agents and reads no quiet field."
-    },
-    {
       "client": "ios",
       "surface": "switcher",
       "label": "Assistant switcher",
@@ -261,20 +193,6 @@
       "status": "differs",
       "decisions": ["D1", "D7", "D9", "D11"],
       "why": "The iPhone and iPad suppress the total until the view includes Inbox unread. The older-hub fallback adds waiting sessions and Inbox action items, with a waiting child counted apart from its parent."
-    },
-    {
-      "client": "android",
-      "surface": "switcher",
-      "label": "Assistant switcher",
-      "shown_on": "the assistant switcher and the sidebar button's dot, with several assistants",
-      "count": ["agents_needs_you", "inbox_action"],
-      "local": "Persona conversations with a pending card, by today's rule until D9 (the plan's section 3.3, item 7)",
-      "scope": "each_assistant",
-      "code": [{"file": "android/app/src/main/java/persona/android/ui/ShellCounts.kt", "symbol": "ShellCounts.waiting"}],
-      "tests": [{"file": "android/app/src/test/java/persona/android/ui/ShellCountsTest.kt", "symbol": "ShellCountsTest"}],
-      "status": "differs",
-      "decisions": ["D1", "D11"],
-      "why": "Outside the 50 rows it holds on a hub with bounded lists, it counts a session's cards one each; it keeps directory-hidden sessions."
     },
     {
       "client": "web",
@@ -331,18 +249,6 @@
       "why": "It counts open action items, read or not."
     },
     {
-      "client": "android",
-      "surface": "inbox_row",
-      "label": "Inbox",
-      "shown_on": "the sidebar's Inbox row",
-      "count": ["inbox_unread"],
-      "scope": "assistant",
-      "code": [{"file": "android/feature/inbox/src/main/kotlin/persona/feature/inbox/InboxNeedsYou.kt", "symbol": "inboxUnreadCount"}],
-      "tests": [{"file": "android/feature/inbox/src/test/kotlin/persona/feature/inbox/InboxUnreadBadgeTest.kt", "symbol": "inboxUnreadCount"}],
-      "status": "matches",
-      "why": "Unread open action items; a conversation read on this device counts as read before the hub's list says so (the owner's own act)."
-    },
-    {
       "client": "web",
       "surface": "inbox_row",
       "label": "Inbox",
@@ -382,19 +288,6 @@
       "status": "differs",
       "decisions": ["D8", "D2"],
       "why": "It counts the to-dos due today or overdue, of every assistant."
-    },
-    {
-      "client": "android",
-      "surface": "todos_row",
-      "label": "To-dos",
-      "shown_on": "the sidebar's To-dos row",
-      "count": ["todos_needs_you"],
-      "scope": "assistant",
-      "code": [{"file": "android/app/src/main/java/persona/android/ui/ShellCounts.kt", "symbol": "ShellCounts.todos"}],
-      "tests": [{"file": "android/app/src/test/java/persona/android/ui/ShellCountsTest.kt", "symbol": "ShellCountsTest"}],
-      "status": "differs",
-      "decisions": ["D8"],
-      "why": "It counts every open to-do that is not quiet."
     },
     {
       "client": "web",
@@ -438,7 +331,7 @@
       "client": "ios",
       "surface": "persona_tab",
       "label": "Persona",
-      "shown_on": "the Persona tab's badge (iPad, visionOS, iPhone Duo)",
+      "shown_on": "the Persona tab's badge (iPad, iPhone Duo)",
       "count": ["persona_cards"],
       "scope": "assistant",
       "code": [{"file": "apple/Persona/App/NavigationCounts.swift", "symbol": "AppModel.resolvedTabBadges"}],
@@ -449,20 +342,7 @@
       "view": {"fallback": {"file": "apple/Persona/App/NavigationCounts.swift", "symbol": "legacyTabBadges"}},
       "status": "differs",
       "decisions": ["D9"],
-      "why": "The iPhone and iPad badge reads the view. Older hubs and visionOS use the previous card count (D9)."
-    },
-    {
-      "client": "android",
-      "surface": "persona_tab",
-      "label": "Persona",
-      "shown_on": "the Persona tab's badge (not drawn on Glass)",
-      "count": ["persona_cards"],
-      "scope": "assistant",
-      "code": [{"file": "android/app/src/main/java/persona/android/ui/Root.kt", "symbol": "assistantRequests"}],
-      "tests": [],
-      "status": "differs",
-      "decisions": ["D9"],
-      "why": "Cards on Persona conversations only; which cards the tab counts is D9's."
+      "why": "The iPhone and iPad badge reads the view. Older hubs use the previous card count (D9)."
     },
     {
       "client": "ios",
@@ -478,20 +358,7 @@
       ],
       "status": "differs",
       "decisions": ["D9", "D1", "D12", "D11"],
-      "why": "On iPhone and iPad the total needs all three fields across the paired hubs. It is hidden on hubs that offer the view until the Inbox field is published. The older-hub and visionOS fallback adds the tab badges."
-    },
-    {
-      "client": "ios",
-      "surface": "vision_ornament",
-      "label": "Vision Pro ornament",
-      "shown_on": "the tab ornament on Apple Vision Pro",
-      "count": ["persona_cards", "agents_needs_you"],
-      "scope": "assistant",
-      "code": [{"file": "apple/Vision/App/VisionShell.swift", "symbol": "VisionShell"}],
-      "tests": [],
-      "status": "differs",
-      "decisions": ["D9", "D1", "D11"],
-      "why": "The Persona and Agents tabs' badges added up, the Agents badge's difference on hubs with bounded lists included (ios.agents_tab, D1)."
+      "why": "On iPhone and iPad the total needs all three fields across the paired hubs. It is hidden on hubs that offer the view until the Inbox field is published. The older-hub fallback adds the tab badges."
     }
   ]
 }

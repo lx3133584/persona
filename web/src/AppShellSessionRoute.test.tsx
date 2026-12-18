@@ -41,7 +41,7 @@ vi.mock("./views/shell/overlays/SidePanel", () => ({ SidePanel: () => null }));
 vi.mock("./views/shell/overlays/ShortcutHelp", () => ({ ShortcutHelp: () => null }));
 vi.mock("./lib/store", async (load) => ({ ...(await load<typeof import("./lib/store")>()), connect: () => {}, disconnect: () => {} }));
 vi.mock("./lib/first-screen-gate", { spy: true });
-import { getState, refresh, refreshAssistant, reset, upsertSession } from "./lib/store";
+import { getState, refresh, reset, upsertSession } from "./lib/store";
 import { openFirstScreenGate, openFirstScreenGateForRoute } from "./lib/first-screen-gate";
 import { navigate } from "./lib/router";
 import { doneSubagentPanelAsk, useSubagentPanelAsk, type SubagentPanelAsk } from "./lib/subagent-link";
@@ -146,46 +146,7 @@ describe("locating the active conversation from the shell", () => {
     notificationPermission: () => "denied", setBadge: () => {}, notify: () => false,
     closeNotification: () => {}, clearNotifications: () => {}, onOpenNotification: () => () => {},
     desktopPresence: () => ({ active: true, notifies: false }), onPresenceChange: () => () => {},
-    setLaunchAtLogin: async () => ({ enabled: false }), getLaunchAtLogin: async () => ({ enabled: false }),
   };
-
-  it("uses the latest active conversation for the desktop View action and unsubscribes", async () => {
-    const unsubscribe = vi.fn();
-    const subscribe = vi.fn((_callback: () => void) => unsubscribe);
-    vi.stubGlobal("personaDesktop", { ...olderBridge, onLocateInSidebar: subscribe });
-    await open("/s/mac/s1");
-    const selectMenuItem = subscribe.mock.calls[0]![0];
-    act(selectMenuItem);
-    expect(getPendingSidebarLocate()).toMatchObject({
-      key: "s:mac/s1", session: { machineId: "mac", sessionId: "s1" },
-    });
-    clearSidebarLocate();
-
-    await act(async () => navigate({ name: "persona" }));
-    act(selectMenuItem);
-    expect(getPendingSidebarLocate()).toMatchObject({ key: "persona" });
-    clearSidebarLocate();
-
-    await act(() => refreshAssistant());
-    await act(async () => navigate({ name: "persona", sid: "asst-parent" }));
-    act(selectMenuItem);
-    expect(getPendingSidebarLocate()).toMatchObject({ key: "persona" });
-    clearSidebarLocate();
-
-    await act(async () => navigate({ name: "persona", sid: "thread-1" }));
-    act(selectMenuItem);
-    expect(getPendingSidebarLocate()).toMatchObject({ key: "j:thread-1" });
-    clearSidebarLocate();
-
-    for (const name of ["settings", "inbox"] as const) {
-      await act(async () => navigate({ name }));
-      act(selectMenuItem);
-      expect(getPendingSidebarLocate()).toBeNull();
-    }
-    expect(subscribe).toHaveBeenCalledTimes(1);
-    act(() => root.render(null));
-    expect(unsubscribe).toHaveBeenCalledTimes(1);
-  });
 
   it("supports the keyboard and command palette with an older desktop bridge", async () => {
     vi.stubGlobal("personaDesktop", olderBridge);

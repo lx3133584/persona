@@ -7,7 +7,7 @@ on:
         type: boolean
         default: true
       lanes:
-        description: 'When full is false: all, auto (diff against origin/main), or comma-separated server,web,apple,core,runtimes,desktop,scripts'
+        description: 'When full is false: all, auto (diff against origin/main), or comma-separated server,web,apple,core,runtimes,scripts'
         type: string
         default: auto
       base:
@@ -36,7 +36,6 @@ jobs:
       apple: ${{ steps.paths.outputs.apple }}
       core: ${{ steps.paths.outputs.core }}
       runtimes: ${{ steps.paths.outputs.runtimes }}
-      desktop: ${{ steps.paths.outputs.desktop }}
       scripts: ${{ steps.paths.outputs.scripts }}
     steps:
       # Every branch's history but file contents only at the tip (blob:none): path selection reads commits and trees,
@@ -107,10 +106,6 @@ jobs:
     needs: changes
     if: needs.changes.outputs.runtimes == 'true'
     uses: ./.github/workflows/runtimes-test.yml
-  desktop:
-    needs: changes
-    if: needs.changes.outputs.desktop == 'true'
-    uses: ./.github/workflows/desktop-test.yml
   scripts:
     needs: changes
     if: needs.changes.outputs.scripts == 'true'
@@ -118,7 +113,7 @@ jobs:
   # An unselected manual lane is never represented as a passed platform test.
   required:
     name: CI required
-    needs: [changes, guards, server, web, apple, core, runtimes, desktop, scripts]
+    needs: [changes, guards, server, web, apple, core, runtimes, scripts]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 12

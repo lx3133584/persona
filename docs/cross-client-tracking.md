@@ -10,7 +10,7 @@
 ## Scope and status legend
 
 - **Scope**: Active cross-client features, API migrations, sync fixes, and architecture migrations that require multi-client alignment. One verifiable goal per row. Single-client experiments do not need to be registered here (see [Labs](web/web.md#labs) and [PRINCIPLES.md](design/PRINCIPLES.md#reversible-rollout-for-existing-ui-interaction-changes)).
-- **Baseline**: Web defines the normal-use functional baseline, Server contracts govern read/write, permission, and compatibility semantics, and Desktop inherits Web unless an item includes an explicit Desktop note for Electron shell differences.
+- **Baseline**: Web defines the normal-use functional baseline, Server contracts govern read/write, permission, and compatibility semantics.
 - **Statuses**: `shipped` (default available, including default-on with opt-out) · `experiment` (available when an opt-in flag is explicitly enabled) · `gap` (missing, partial, or wire-only) · `n/a` (not applicable, with a required reason in the profile below).
 - **Kinds**: `feature` · `api-migration` · `sync-fix` · `arch-migration`.
 - **Priorities**: `P0` (evidenced severe service degradation or hard legacy-retirement blocker; empty unless proven) · `P1` (active high-priority alignment gap or migration) · `P2` (secondary alignment or convergence).
@@ -609,7 +609,7 @@
 3. **Rollout**: Staged platform cutover gated by shadow-comparison telemetry and shared continuity fixtures; each platform switches independently with zero wire format changes.
 4. **Client status**:
    - **Server** (`n/a`): Server owns HTTP/WebSocket event streams and replay contracts; `native/app-core` is a shared client-side Rust core library for mobile platforms.
-   - **Web** (`n/a`): Web runs TypeScript in the browser/Electron renderer and does not embed the native mobile `native/app-core` FFI library.
+   - **Web** (`n/a`): Web runs TypeScript in the browser and does not embed the native mobile `native/app-core` FFI library.
    - **iOS** (`gap`): `ProductionContinuityShadow.swift` links `PersonaCore` in `#if DEBUG && os(iOS)` shadow mode only; Release builds remain on Swift continuity code.
 5. **Exit bar**: iOS, Android, and Harmony Release builds drive production chat continuity and recovery through `native/app-core` with zero shadow parity regressions.
 6. **Evidence**:
@@ -629,7 +629,6 @@
    - **Server** (`shipped`): The manager negotiates discovery and page routing, and projects the selected release's client platforms.
    - **Web** (`shipped`): The marketplace and installed details show supported clients, and direct links display the hub's unsupported-device notice.
    - **iOS** (`shipped`): `ExtensionClientSupport.swift`, `ExtensionMarketModel.swift`, `ExtensionMarketViews.swift`, `ExtensionsModel.swift`, and `ExtensionsViews.swift` decode declared `clients` in canonical `ExtensionPlatform` order, render localized platform badges in marketplace and installed rows/details/previews, and display the unsupported-device notice while preserving all install and management actions.
-   - **Desktop**: The desktop shell uses the Web platform. The contract accepts mac for native Mac renderer requests.
 5. **Exit bar**: Native clients display platform support while preserving their existing install and management actions.
 6. **Evidence**:
    - Issues: [#22675](https://github.com/nwverse/persona/issues/22675), [#23620](https://github.com/nwverse/persona/issues/23620), [#31671](https://github.com/nwverse/persona/issues/31671), [#31701](https://github.com/nwverse/persona/issues/31701)
@@ -1179,11 +1178,10 @@
    - **Server** (`shipped`): Supports independent direction pins, migrates existing leads once and keeps legacy conversion atomic (#31313, #32533).
    - **Web** (`shipped`): Sidebar, All Chats and Forward use manager pins instead of browser-local pins (#31358).
    - **iOS** (`shipped`): iOS and iPadOS separate the sidebar and Forward sections and keep pinned chats ordinary in the Home widget (#31365).
-   - **Desktop**: Standalone macOS shipped separate Directions and Pinned sections in the Loom sidebar (#31365). Electron follows Web (#31358).
 5. **Exit bar**: Pins sync within one manager without changing supervision. Existing leaders stay directions on upgrade, and a failed conversion never falls back to ending a direction.
 6. **Evidence**:
    - Issues: [#31269](https://github.com/nwverse/persona/issues/31269), [#31313](https://github.com/nwverse/persona/issues/31313), [#31358](https://github.com/nwverse/persona/issues/31358), [#31365](https://github.com/nwverse/persona/issues/31365), [#31372](https://github.com/nwverse/persona/issues/31372), [#31350](https://github.com/nwverse/persona/issues/31350), [#32533](https://github.com/nwverse/persona/issues/32533)
-   - Paths: `server/internal/assistant/convpins/integration/service_test.go`, `server/internal/assistant/convpins/integration/postgres_test.go`, `web/src/views/SidebarConversationPins.test.tsx`, `apple/PersonaTests/ConversationPinsTests.swift`, `apple/Mac/Tests/PersonaMacLoomTests/ConversationSidebarTests.swift`
+   - Paths: `server/internal/assistant/convpins/integration/service_test.go`, `server/internal/assistant/convpins/integration/postgres_test.go`, `web/src/views/SidebarConversationPins.test.tsx`, `apple/PersonaTests/ConversationPinsTests.swift`
 
 ### new-conversation-call
 

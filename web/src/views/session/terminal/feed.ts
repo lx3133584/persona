@@ -74,14 +74,13 @@ import {
 } from "../../../lib/terminal-details";
 import { FIND_LIMIT, findIndex, findInLines, marksFor, stepFind, type FindMarks, type FindPos, type RowMatch } from "../../../lib/terminal-search";
 import { subscribeAppearance } from "../../../lib/terminal-appearance";
-import { readTerminalRenderer, subscribeTerminalLocalOutput, terminalLocalOutputEnabled, type TerminalRenderer } from "../../../lib/labs";
+import { readTerminalRenderer, type TerminalRenderer } from "../../../lib/labs";
 import { toast } from "../../../ui/atoms";
 import { copyNotice, copyWith, osc52Text, transferFiles } from "../../../lib/terminal-clipboard";
 import { cjkFontStack, terminalFontReady } from "./cjk";
 import { browserClipboard, clipboardFiles } from "./clipboard";
 import { findDecorations, observePageColors, terminalColors } from "./colors";
 import { FileTransfer } from "./transfer";
-import { LocalTerminalOutput, terminalLocalProbes } from "./local-output";
 import { TerminalStreamOutput } from "./stream-output";
 import { TerminalWebgl, type TerminalRendererState } from "./webgl-manager";
 import { t } from "../../../i18n";
@@ -215,7 +214,6 @@ export class TerminalFeed {
   private fit: XFit | null = null;
   private cleanup: (() => void)[] = [];
   private disposed = false;
-  private localOutput: LocalTerminalOutput | null = null;
   private output = new TerminalStreamOutput({
     write: (item, parsed) => {
       const term = this.term!;
@@ -223,9 +221,6 @@ export class TerminalFeed {
       if (item.cols && item.rows) this.resize(item.cols, item.rows);
       term.write(item.bytes, parsed);
     },
-    confirmEpoch: () => this.refreshLocalOutput(),
-    stopLocal: () => this.localOutput?.stop(),
-    dropLocal: () => this.localOutput?.drop(),
     sentReplay: (request) => {
       if (!this.subscribed || !this.live() || !this.has("terminal_replay")) return false;
       send({ type: "terminal_replay", ...this.ids(), ...request });
@@ -502,37 +497,18 @@ export class TerminalFeed {
     });
     this.mountedAt = Date.now();
     sizes.observe(viewport);
-    let localEnabled = terminalLocalOutputEnabled();
-    this.localOutput = new LocalTerminalOutput({
-      machineId: this.mid,
-      sessionId: this.sid,
-      ...(this.paneAddress ? { paneAddress: this.sid.slice("pane:".length) } : {}),
-      probes: terminalLocalProbes(),
-      eligible: () => localEnabled && this.subscribed && this.live() && this.has("terminal_local_output")
-        && !getState().readOnlySession && !document.hidden && host.isConnected && !host.closest("[inert], [hidden]")
-        && (host.checkVisibility?.({ visibilityProperty: true }) ?? getComputedStyle(host).visibility !== "hidden"),
-      sendAuth: (request) => send({ ...request }),
-      offer: (frame, generation) => this.output.local(frame, generation),
-      onDrop: this.output.localDropped,
-    });
     const offs = [
       onHubEvent("terminal", this.onTerminal), onHubEvent("terminal_control", this.onControl), onHubEvent("hello", this.onHello),
-      onHubEvent("terminal_output_auth", (msg) => this.localOutput?.onAuth(msg)),
       onHubEvent("terminal_replay", (msg) => {
         if (msg.machine_id === this.mid && msg.session_id === this.sid) this.output.onReplay(msg);
       }),
       onAppSocket((connected) => { if (!connected) this.hubDisconnected(); }),
-      subscribeTerminalLocalOutput(() => {
-        localEnabled = terminalLocalOutputEnabled();
-        this.refreshLocalOutput();
-      }),
     ];
     const tick = window.setInterval(this.tick, TICK_MS);
     // The page closing (or going into the back-forward cache) lets go of the terminal, as leaving the panel does: the
     // pane goes back to the computer's size at once rather than when the hub notices the socket went.
     window.addEventListener("pagehide", this.pageHide);
     window.addEventListener("pageshow", this.pageShow);
-    document.addEventListener("visibilitychange", this.refreshLocalOutput);
     this.cleanup.push(
       () => data.dispose(),
       () => resized.dispose(),
@@ -558,7 +534,6 @@ export class TerminalFeed {
       () => clearInterval(tick),
       () => window.removeEventListener("pagehide", this.pageHide),
       () => window.removeEventListener("pageshow", this.pageShow),
-      () => document.removeEventListener("visibilitychange", this.refreshLocalOutput),
     );
 
     this.measure(true); // the first grid sizes the empty terminal and is what driving asks for
@@ -652,7 +627,6 @@ export class TerminalFeed {
         if (this.asked !== null && now - this.asked > ANSWER_LIMIT_MS) this.unanswered();
         else if (!this.subscribed && now >= this.nextTry) this.subscribeNow(true);
         else if (this.subscribed && this.view.loaded && !this.view.failure) this.lastOK = now;
-        this.refreshLocalOutput();
       }
     } else {
       this.fitTick(now);
@@ -826,8 +800,6 @@ export class TerminalFeed {
     this.subscribed = false;
     this.linkLost();
   }
-
-  private refreshLocalOutput = () => this.localOutput?.refresh(this.output.generation, this.output.localEpoch);
 
   // ── frames ────────────────────────────────────────────
 

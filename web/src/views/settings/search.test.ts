@@ -44,7 +44,6 @@ const PAGES = [
 const WRAPPERS: Record<string, string> = { text: "settings-knowledge.", word: "settings-assistantsettings.trust_" };
 // Row labels that are not settings, with why.
 const NOT_SETTINGS: Record<string, string> = {
-  "settings-desktop.open": "opens the native Desktop app's local options window",
   "settings-notifications.load_failed": "the row that says the page could not be read, with its retry",
   "settings-assistantsettings.cache_keepalive": "a recovery row mounted only while a persisted cache keepalive value differs from the Hub default",
   "settings-assistantsettings.work_guide": "a recovery row mounted only while the persisted work_guide value differs from the Hub default",
@@ -113,7 +112,6 @@ const [english, chinese] = languages;
 
 const { LOCAL_SHORTCUTS, SHORTCUTS } = await import("../../lib/shortcuts");
 const { TERMINAL_LABS_ID } = await import("../../lib/labs-terminal");
-const terminalLocalOutputAnchor = "configuration-terminal-local-output-local_output";
 // PromptSlimRows draws one row per field of PROMPT_SLIM_FIELDS, anchored from its own table. Each field's anchors are read
 // from what it draws with only that switch reported, not listed here: a hand list here missed new switches (#30661, #30660).
 const { PROMPT_SLIM_FIELDS, PromptSlimRows } = await import("./PromptSlimSwitches");
@@ -355,15 +353,6 @@ describe("the settings search's index", () => {
     }));
   });
 
-  it.each(languages)("finds the local terminal output trial in Labs in $lang", ({ t, searchSettings }) => {
-    const title = t("settings-labs.terminal_local_output_title");
-    expect(searchSettings(title).groups).toContainEqual(expect.objectContaining({
-      tab: "labs",
-      anchor: terminalLocalOutputAnchor,
-      group: `${t("settings-labs.area_agents")} › ${title}`,
-    }));
-  });
-
   it.each(languages)("finds both the to-do detail and verification drawer trials in $lang", ({ t, searchSettings }) => {
     expect(searchSettings(t("settings-labs.todo_detail_title")).groups).toContainEqual(expect.objectContaining({
       tab: "labs", anchor: "todo-detail-layout-lab",
@@ -431,7 +420,7 @@ describe("the settings search's index", () => {
       [/^triage-(.+)$/, 'anchor={`triage-${field.replaceAll("_", "-")}`}', (name) => triageFields.some((f) => f.replaceAll("_", "-") === name)],
       // Labs' anchored(group, child) draws its first argument as the card's data-settings-group.
       [/^(.+-lab)$/, "data-settings-group={group}", (group) => sources.includes(`anchored("${group}",`)],
-      [/^configuration-(.+)$/, "data-settings-row={`configuration-${doc.id}-${field.id}`}", (id) => id === `${TERMINAL_LABS_ID}-renderer` || `configuration-${id}` === terminalLocalOutputAnchor || id === "sidebar-derived-nav-derived_nav" || /^channel-routing-feishu-thread_(mode|idle_hours)$/.test(id) || id === "assistant-main-context-menu-main_context_menu" || id === "hide-leader-view-bar-hide_leader_view_bar" || id === "assistant-timeline-highlights-timeline_highlights" || id === "assistant-agents-highlights-agents_highlights" || id === "kb-topic-tree-topic_tree"],
+      [/^configuration-(.+)$/, "data-settings-row={`configuration-${doc.id}-${field.id}`}", (id) => id === `${TERMINAL_LABS_ID}-renderer` || id === "sidebar-derived-nav-derived_nav" || /^channel-routing-feishu-thread_(mode|idle_hours)$/.test(id) || id === "assistant-main-context-menu-main_context_menu" || id === "hide-leader-view-bar-hide_leader_view_bar" || id === "assistant-timeline-highlights-timeline_highlights" || id === "assistant-agents-highlights-agents_highlights" || id === "kb-topic-tree-topic_tree"],
     ];
     const drawn = (anchor: string) =>
       literals.has(anchor) ||

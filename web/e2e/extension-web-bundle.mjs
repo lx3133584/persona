@@ -1,16 +1,13 @@
-// node web/e2e/extension-web-bundle.mjs <loopback Web origin> <screenshot directory> [chromium|webkit|electron]
+// node web/e2e/extension-web-bundle.mjs <loopback Web origin> <screenshot directory> [chromium|webkit]
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { chromium, webkit, _electron } from "playwright-core";
+import { chromium, webkit } from "playwright-core";
 
 const [base, directory, engine = "chromium"] = process.argv.slice(2);
 const { origin, hostname } = new URL(base);
 assert.ok(["127.0.0.1", "localhost", "[::1]"].includes(hostname), "use a local Web server");
-assert.ok(["chromium", "webkit", "electron"].includes(engine));
+assert.ok(["chromium", "webkit"].includes(engine));
 await mkdir(directory, { recursive: true });
 
 const extension = "example-workbench";
@@ -77,8 +74,7 @@ const empty = { machines: [], sessions: [], agents: [], groups: [], items: [], i
   extensions: [], conversations: [], providers: [], channels: [], personas: [], count: 0, total: 0 };
 
 async function verify(browser, width, theme, textSize, provenance) {
-  const electron = engine === "electron";
-  const context = electron ? browser.context() : await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme,
+  const context = await browser.newContext({ viewport: { width, height: 900 }, colorScheme: theme,
     locale: "en-US", reducedMotion: "reduce", serviceWorkers: "block" });
   await context.addInitScript(({ theme, textSize }) => {
     if (window.top !== window) return;
@@ -174,19 +170,17 @@ async function verify(browser, width, theme, textSize, provenance) {
     if (message.type === "client_hello") {
       push = (event) => socket.send(JSON.stringify(event));
       const features = ["extensions", "extension_ui_slots", "managers"];
-      if (electron) features.push("desktop_unregister");
       push({ type: "hello", server_version: "fixture", features });
       push({ type: "machines", machines: [] });
       push({ type: "sessions", sessions: [] });
     } else if (message.type === "app_ping") socket.send(JSON.stringify({ type: "pong" }));
   }));
 
-  const view = electron ? await browser.firstWindow() : await context.newPage();
+  const view = await context.newPage();
   view.setDefaultTimeout(20_000);
   view.on("pageerror", (error) => errors.push(error.message));
   view.on("console", (message) => {
     if (/fixture-private-value|test-reference/.test(message.text())) errors.push("Protected copy leaked to the console");
-    if (electron && message.text().includes("Unsafe attempt to initiate navigation") && message.text().includes("allow-top-navigation")) return;
     if (message.text().includes("https://example.com") && /Content Security Policy|connect-src/i.test(message.text())) {
       blocked.push(message.text());
       return;
@@ -196,7 +190,7 @@ async function verify(browser, width, theme, textSize, provenance) {
     if (message.type() === "error") errors.push(message.text());
   });
   const outer = view.locator("[data-extension-web-sandbox] iframe");
-  const frame = electron ? outer.contentFrame() : outer.contentFrame().frameLocator("iframe");
+  const frame = outer.contentFrame().frameLocator("iframe");
   const risk = view.locator("[data-extension-web-risk-card]");
   const dialog = view.getByRole("dialog");
   const name = `${engine}-${width}-${theme}-${textSize}-${provenance}`;
@@ -221,14 +215,6 @@ async function verify(browser, width, theme, textSize, provenance) {
     assert.match(await outer.getAttribute("name"), /^persona-html-sandbox:/);
     await frame.getByText("Monthly activity").waitFor();
     await frame.getByText("1: 32768").waitFor();
-    if (electron) {
-      assert.equal(await view.evaluate(() => window.personaDesktop.htmlSandbox.verified), true);
-      const imports = await frame.locator('script[type="importmap"]').evaluate(el => JSON.parse(el.textContent).imports);
-      assert.deepEqual(Object.keys(imports).sort(), ["module:assets/labels.json", "module:assets/title.js", "module:assets/workbench.js"]);
-      for (const url of Object.values(imports)) assert.match(url, /^blob:null\//);
-      assert.equal(await browser.evaluate((_, urls) => globalThis.bundleSandbox.replayModulePolicy(urls), Object.values(imports)), true);
-      console.log("Electron verified; policy replay passed for guest import map", imports);
-    }
     assert.equal(await frame.locator("img").evaluate(async image => { await image.decode(); return image.naturalWidth; }), 64);
     assert.equal(await frame.locator("main").evaluate(async () => (await document.fonts.load("16px Local")).length), 1);
     assert.equal(await frame.locator("main").evaluate(() => Object.isFrozen(persona) && !persona.reply && !persona.open && !persona.host &&
@@ -329,14 +315,6 @@ async function verify(browser, width, theme, textSize, provenance) {
     await shot("disabled");
     await risk.getByRole("button", { name: "Enable again" }).click();
     await frame.getByText("Offline content", { exact: true }).waitFor();
-    if (electron) {
-      assert.equal(await frame.locator("main").evaluate(() => {
-        try { top.location.href = "https://example.com/top"; } catch (error) { return error.name; }
-      }), "SecurityError");
-      await frame.locator("main").evaluate(() => { location.href = "https://example.com/escape"; });
-      assert.equal(new URL(view.url()).pathname, `${appPath}/${page}`);
-      assert.equal(await frame.locator("main").evaluate(() => location.href), "about:srcdoc");
-    }
     if (engine === "chromium" && provenance === "official_signed") {
       await frame.locator("main").evaluate(() => { location.href = "https://example.com/escape"; });
       await view.locator('[data-sandbox-reason="crash"]').waitFor();
@@ -355,58 +333,19 @@ async function verify(browser, width, theme, textSize, provenance) {
     console.error({ errors, outside, queries, frames: view.frames().map(frame => frame.url()), body: (await view.locator("body").innerText()).slice(-600) });
     throw error;
   } finally {
-    if (!electron) await context.close();
+    await context.close();
   }
 }
 
-async function verifyElectron(theme) {
-  const entry = fileURLToPath(new URL("../../desktop/scripts/e2e-html-sandbox.mjs", import.meta.url));
-  const profile = await mkdtemp(join(tmpdir(), "persona-bundle-"));
-  let electron;
-  try {
-    electron = await _electron.launch({
-      executablePath: createRequire(entry)("electron"),
-      args: ["--no-sandbox", "--disable-gpu", "--no-proxy-server", "--host-resolver-rules=MAP example.com ~NOTFOUND", `--user-data-dir=${profile}`, entry],
-      env: { ...process.env, PERSONA_HTML_SANDBOX_E2E_CHILD: "1", PERSONA_WEB_BUNDLE_E2E_ORIGIN: origin },
-    });
-    await verify(electron, 1440, theme, "standard", "third_party_signed");
-    const view = await electron.firstWindow();
-    await view.evaluate(() => {
-      const probe = document.createElement("iframe");
-      probe.name = "persona-html-sandbox:web-bundle";
-      probe.sandbox = "allow-scripts";
-      probe.srcdoc = "<main>Without CSP</main>";
-      document.body.append(probe);
-    });
-    const probe = view.frameLocator('iframe[name="persona-html-sandbox:web-bundle"]').locator("main");
-    assert.equal(await probe.evaluate(() => fetch("https://example.com").then(() => "escaped", () => "blocked")), "blocked");
-    const trace = await electron.evaluate(() => globalThis.bundleSandbox.trace);
-    console.log("Electron guards", JSON.stringify(trace));
-    const fetches = trace.requests.filter(request => request.url === "https://example.com/");
-    assert.ok(fetches.length && fetches.every(request => request.resourceType === "xhr" && request.cancel &&
-      request.frame?.origin === "null" && request.frame.url === "about:srcdoc" && request.frame.name === "persona-html-sandbox:web-bundle"));
-    assert.ok(trace.navigations.some(nav => nav.url === "https://example.com/escape"));
-    assert.ok(trace.navigations.every(nav => nav.blocked));
-    console.log("PASS Electron: CSP blocked bundle fetch; webRequest cancelled the no-CSP probe; top and frame navigation blocked");
-  } finally {
-    await electron?.close();
-    await rm(profile, { recursive: true, force: true });
-  }
-}
-
-if (engine === "electron") {
-  for (const theme of ["light", "dark"]) await verifyElectron(theme);
-} else {
-  const browser = await (engine === "webkit" ? webkit : chromium).launch({ ...(process.env.PERSONA_E2E_BROWSER ? { executablePath: process.env.PERSONA_E2E_BROWSER } : {}) });
-  try {
-    for (const width of [1440, 390]) {
-      for (const theme of ["light", "dark"]) {
-        for (const textSize of ["standard", "large"]) await verify(browser, width, theme, textSize, "third_party_signed");
-      }
+const browser = await (engine === "webkit" ? webkit : chromium).launch({ ...(process.env.PERSONA_E2E_BROWSER ? { executablePath: process.env.PERSONA_E2E_BROWSER } : {}) });
+try {
+  for (const width of [1440, 390]) {
+    for (const theme of ["light", "dark"]) {
+      for (const textSize of ["standard", "large"]) await verify(browser, width, theme, textSize, "third_party_signed");
     }
-    await verify(browser, 1440, "light", "standard", "official_signed");
-    await verify(browser, 390, "dark", "large", "unsigned");
-  } finally {
-    await browser.close();
   }
+  await verify(browser, 1440, "light", "standard", "official_signed");
+  await verify(browser, 390, "dark", "large", "unsigned");
+} finally {
+  await browser.close();
 }

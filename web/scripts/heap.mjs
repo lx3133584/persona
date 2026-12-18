@@ -2,7 +2,7 @@
 // cap at HEAP_MB, unless NODE_OPTIONS already sets a cap, which then wins (a machine with less memory, or a CI job that
 // needs more, sets its own). The whole web type graph no longer fits Node's default cap of about 4 GB (docs/web/web.md,
 // "Type-check and build memory"). A launcher rather than `export NODE_OPTIONS=…` in package.json: npm runs scripts
-// through cmd.exe on Windows, where the desktop release builds the web bundle.
+// through cmd.exe on Windows.
 import { spawnSync } from "node:child_process";
 import { statSync } from "node:fs";
 import { constants } from "node:os";

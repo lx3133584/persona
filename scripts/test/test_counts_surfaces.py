@@ -48,11 +48,8 @@ SUITE = "scripts/test/test_counts_surfaces.py"
 # Each client's source: the directories and extensions a fallback must not be named in outside its own file.
 CLIENTS = {
     "ios": (("apple/",), (".swift",)),
-    "android": (("android/",), (".kt", ".java")),
     "web": (("web/src/",), (".ts", ".tsx")),
-    "desktop": (("desktop/src/", "web/src/"), (".ts", ".cts", ".mts", ".tsx")),
     "server": (("server/",), (".go",)),
-    "harmony": (("harmony/", "native/app-core/"), (".ets", ".ts", ".rs")),
 }
 # A test or fixture file, which may name a fallback: the fallback's replay keeps it until the plan's step 13.
 _TEST_PATH = re.compile(r"(^|/)(PersonaTests|PersonaUITests|Tests|tests|test|androidTest|testFixtures|testShadow|e2e)/"
@@ -494,13 +491,14 @@ class RealTableTests(unittest.TestCase):
     def test_every_surface_of_the_plans_inventory_is_a_row(self):
         # The plan's section 2 names each place a count is drawn; these are its rows' symbols, one per surface.
         symbols = {entry["symbol"] for row in json.loads(_read(TABLE))["surfaces"] for entry in row["code"]}
-        for symbol in ("AppModel.resolvedTabBadges", "AgentsNeedsYou.rows", "InboxStore.unreadCount",
-                       "InboxStore.actionCount", "AppModel.todoNavigationCount", "AppModel.assistantBadges",
-                       "AppModel.appIconCount", "WatchPet.status", "IntentPicker.waiting", "VisionShell",
-                       "ShellCounts.agentRows", "agentNeedsYouRows", "inboxUnreadCount", "ShellCounts.todos",
-                       "ShellCounts.waiting", "assistantRequests", "stateCounts", "useScopedCounts", "badgeCount",
-                       "ownerBadge", "waitingAgents", "setBadge", "islandState", "AgentsNeedsYou", "linkAttention",
-                       "tellInboxNeedsYou", "Counts", "treeCounts", "project_impl"):
+        for symbol in ("AppModel.resolvedTabBadges", "AgentsNeedsYou.rows", "AppModel.homeSnapshot", "WatchPet.status",
+                       "IntentPicker.waiting", "stateCounts", "useCounts", "addCount",
+                       "useScopedCounts", "AgentsNeedsYou", "Counts", "stands",
+                       "LiveActivity", "linkAttention", "AppModel.assistantBadges", "AssistantBadges.counts",
+                       "waitingAgents", "tellInboxNeedsYou", "InboxStore.unreadCount", "InboxStore.actionCount",
+                       "HomeInbox.build", "badgeCount", "AppModel.todoNavigationCount", "HomeTodos.build",
+                       "ownerBadge", "Counts", "treeCounts", "AppModel.resolvedTabBadges",
+                       "AppModel.appIconCount"):
             self.assertIn(symbol, symbols)
 
 

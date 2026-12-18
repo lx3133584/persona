@@ -69,7 +69,7 @@ class SelectGreenCommitTests(unittest.TestCase):
         self.assertEqual(selected["workflow"], "ci.yml")
 
     def test_rejects_partial_run_even_without_top_level_skipped_stub(self):
-        jobs = [job for job in make_full_green_jobs() if not job["name"].startswith("desktop / ")]
+        jobs = [job for job in make_full_green_jobs() if not job["name"].startswith("web / ")]
         self.assertFalse(selector.is_full_green_run(make_run(200, SHA_NEW_GREEN), jobs))
 
     def test_rejects_the_routine_compile_only_run(self):

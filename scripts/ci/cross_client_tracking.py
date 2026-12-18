@@ -41,7 +41,7 @@ ITEM_REQUIRED_KEYS = frozenset({
     "exit_bar",
     "evidence",
 })
-ITEM_OPTIONAL_KEYS = frozenset({"desktop_note"})
+ITEM_OPTIONAL_KEYS = frozenset()
 ITEM_ALLOWED_KEYS = ITEM_REQUIRED_KEYS | ITEM_OPTIONAL_KEYS
 CLIENT_ENTRY_KEYS = frozenset({"status", "note"})
 EVIDENCE_KEYS = frozenset({"issues", "paths"})
@@ -186,8 +186,6 @@ def validate_data(data, root=ROOT):
             if field in item and not _is_non_empty_str(item[field]):
                 errors.append(f"{where}.{field}: must be a non-empty string")
 
-        if "desktop_note" in item and not _is_non_empty_str(item["desktop_note"]):
-            errors.append(f"{where}.desktop_note: optional desktop_note must be a non-empty string when present")
 
         clients = item.get("clients")
         if not isinstance(clients, dict):
@@ -289,8 +287,7 @@ def render_markdown(data):
         "registered here (see [Labs](web/web.md#labs) and "
         "[PRINCIPLES.md](design/PRINCIPLES.md#reversible-rollout-for-existing-ui-interaction-changes)).",
         "- **Baseline**: Web defines the normal-use functional baseline, Server contracts govern read/write, "
-        "permission, and compatibility semantics, and Desktop inherits Web unless an item includes an explicit "
-        "Desktop note for Electron shell differences.",
+        "permission, and compatibility semantics.",
         "- **Statuses**: `shipped` (default available, including default-on with opt-out) · `experiment` (available "
         "when an opt-in flag is explicitly enabled) · `gap` (missing, partial, or wire-only) · `n/a` (not applicable, "
         "with a required reason in the profile below).",
@@ -337,8 +334,6 @@ def render_markdown(data):
         for key, label in PLATFORMS:
             entry = item["clients"][key]
             lines.append(f"   - **{label}** (`{entry['status']}`): {_clean_single_line(entry['note'])}")
-        if "desktop_note" in item:
-            lines.append(f"   - **Desktop**: {_clean_single_line(item['desktop_note'])}")
         lines.append(f"5. **Exit bar**: {_clean_single_line(item['exit_bar'])}")
         issue_links = ", ".join(f"[#{num}]({ISSUE_URL_BASE}/{num})" for num in item["evidence"]["issues"])
         path_refs = ", ".join(f"`{path}`" for path in item["evidence"]["paths"])

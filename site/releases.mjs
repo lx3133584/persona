@@ -51,16 +51,11 @@ export function compareTags(a, b) {
 // ---------- files ----------
 
 const OS = { darwin: "macos", linux: "linux", windows: "windows" };
-// electron-builder names the Windows desktop installer Persona-${version}-${os}-${arch}.exe with its own os and arch
-// words (desktop/electron-builder.yml, artifactName): "win" and "x64" / "arm64".
-const WIN_ARCH = { x64: "amd64", arm64: "arm64" };
 const COMPONENTS = ["personad", "persona-hub", "persona-manager", "persona-node", "persona-link"];
 const CHECKSUMS = new Set(["SHA256SUMS", "latest.json", "BUILD.json", "ARTIFACTS.md", "VERSION"]);
 
 // classifyAsset says what a release file is, from its name alone:
 //   computer   Persona-<v>-<os>-<arch>.tar.gz / .zip       { platform: "macos" | "linux" | "windows", arch }
-//              Persona-<v>-win-<x64|arm64>.exe              { platform: "windows", arch } (the desktop installer;
-//              its .exe.blockmap and windows-desktop-release.json stay "other")
 //   web        Persona-<v>-web.tar.gz                      { platform: "web" }
 //   component  <component>-<os>-<arch>[.exe].gz / .zip     { component, platform, arch }
 //   checksum   SHA256SUMS, latest.json …
@@ -72,9 +67,6 @@ export function classifyAsset(name, version) {
   if (name === `Persona-${version}-web.tar.gz`) return { kind: "web", platform: "web" };
   if ((m = new RegExp(`^Persona-${v}-(darwin|linux|windows)-(amd64|arm64)\\.(tar\\.gz|zip)$`).exec(name))) {
     return { kind: "computer", platform: OS[m[1]], arch: m[2] };
-  }
-  if ((m = new RegExp(`^Persona-${v}-win-(x64|arm64)\\.exe$`).exec(name))) {
-    return { kind: "computer", platform: "windows", arch: WIN_ARCH[m[1]] };
   }
   if ((m = /^([a-z-]+)-(darwin|linux|windows)-(amd64|arm64)(?:\.exe)?\.(gz|zip)$/.exec(name)) && COMPONENTS.includes(m[1])) {
     return { kind: "component", component: m[1], platform: OS[m[2]], arch: m[3] };
@@ -91,6 +83,8 @@ function slimAsset(a, tag, version) {
   if (typeof name !== "string" || !FILE_NAME.test(name)) return null;
   // Older upstream tags can still carry retired native mobile packages.
   if (/\.(?:apk|hap)$/i.test(name) || name === "android.json") return null;
+  if (/^Persona-.*-(?:win|mac)-(?:x64|arm64|universal)\.(?:exe|dmg|zip)(?:\.blockmap)?$/i.test(name) ||
+      /^(?:latest|beta)(?:-mac)?\.yml$/.test(name) || name === "windows-desktop-release.json") return null;
   if (!Number.isSafeInteger(size) || size < 0) return null;
   const url = DOWNLOAD_ORIGIN + encodeURIComponent(tag) + "/" + encodeURIComponent(name);
   if (a.browser_download_url !== url) return null; // only GitHub's own address for this repository, tag and file

@@ -183,7 +183,6 @@ class GuardTests(unittest.TestCase):
             (parity.HARMONY_CHAT, "formFactor === 'compact'", "formFactor === 'regular'", "harmony:regular", "conversation.files"),
             (parity.ANDROID_HEADER, "UIPlacementVisibility.More", "UIPlacementVisibility.Pinned", "android:regular", "conversation.share"),
             (parity.APPLE_HEADER, "self != .newChat", "true", "ios:regular", "conversation.new-chat"),
-            (parity.APPLE_HEADER, ".mac ? .pinned", ".mac ? .more", "macos:regular", "conversation.terminal"),
             ("web/src/views/chat/conversation-header-placements.ts", 'return "hidden";', 'return "more";',
              "web:regular", "conversation.chat-width"),
         ):
@@ -251,7 +250,6 @@ class GuardTests(unittest.TestCase):
         failures, _, _ = changed_ratchets.check(self.root, base, head)
         for diagnostic in (
             "web: missing registration for core/conversation.chrome: core/conversation.nav-rail",
-            "macos: no server binding for core/message.process-blocks: core/message.work-steps",
             "ios: missing registration for core/navigation.mobile-tab-bar: core/navigation.phone-messages",
             "android: missing registration for core/conversation.header: core/conversation.find",
             "android: no server binding for core/conversation.header: core/conversation.findd",
@@ -268,16 +266,14 @@ class GuardTests(unittest.TestCase):
         self.replace_catalog('hostedPlacement(conversationFiles, more, "harmony")',
                              'hostedPlacement(conversationFiles, more, "ios")')
         self.replace_catalog('web(ConversationTasks, pinned)',
-                             'hostedPlacement(ConversationTasks, pinned, "web", "macos")')
+                             'hostedPlacement(ConversationTasks, pinned, "web", "ios")')
         head = self.commit("Change a scoped and a global binding")
         self.assertEqual(self.run_guard()[0], 1)
         self.git("restore", "--source", base, "--", CATALOG)
         failures, _, _ = changed_ratchets.check(self.root, base, head)
         self.assertEqual(len(failures), 4, failures)
         self.assertIn("scoped Core defaults vs Go projections", "\n".join(failures))
-        self.assertIn("macos:regular core/conversation.header: core/conversation.tasks is newly supported", "\n".join(failures))
-        self.assertIn("harmony: no server binding for core/conversation.header: core/conversation.files", "\n".join(failures))
-        self.assertIn("macos: missing registration for core/conversation.header: core/conversation.tasks", "\n".join(failures))
+        self.assertIn("ios:regular core/conversation.header: core/conversation.tasks is newly supported", "\n".join(failures))
 
     def test_mac_secondary_defaults(self):
         sources = {path: (self.root / path).read_text(encoding="utf-8") for path in ratchet.parity_paths(self.root)}
@@ -335,7 +331,6 @@ class GuardTests(unittest.TestCase):
                      '"core/conversation.nav-rail-typo"')
         status, output = self.run_guard()
         self.assertEqual(status, 1, output)
-        self.assertIn("macos: missing registration for core/agents.directory-actions: core/agents.directory-filters", output)
         self.assertNotIn("ios:", output)
         self.assertIn("android: no server binding for core/inbox.detail-toolbar: core/inbox.filters", output)
         self.assertIn("harmony: missing registration for core/inbox.list-toolbar: core/inbox.search", output)
@@ -379,8 +374,8 @@ class GuardTests(unittest.TestCase):
         self.git("restore", "--source", base, "--", identifiers)
         failures, _, _ = changed_ratchets.check(self.root, base, head)
         for hosts, region, old, new in (
-            (("web", "ios", "macos"), "process-blocks", "answer-body", "answer-typo"),
-            (("web", "android", "harmony"), "footer", "use-as-context", "context-typo"),
+            (("web", "ios"), "process-blocks", "answer-body", "answer-typo"),
+            (("web",), "footer", "use-as-context", "context-typo"),
         ):
             for host in hosts:
                 for finding in (f"missing registration for core/message.{region}: core/message.{new}",

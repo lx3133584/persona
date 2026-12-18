@@ -54,8 +54,6 @@ function desktopMock(overrides: Partial<DesktopBridge> = {}): DesktopBridge {
       changePresence = (value) => { active = value; callback({ active: value, notifies: value }); };
       return () => { changePresence = undefined; };
     },
-    setLaunchAtLogin: async () => ({ enabled: false }),
-    getLaunchAtLogin: async () => ({ enabled: false }),
     ...overrides,
   };
 }

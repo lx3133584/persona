@@ -221,15 +221,12 @@ The App Group ID itself has no team prefix, so the Info.plist writes `$(PERSONA_
   export expands the App's `$(PERSONA_BUNDLE_ID)` to empty and the extensions get no groups at all (that's what happened in build 92: the Dynamic Island avatar didn't follow the setting, `docs/apple/live-activity.md`).
 - **Check after export**: `python3 scripts/release/entitlements.py check <ipa>` lists every problem and exits non-zero; it reports 9 issues on build 92's ipa.
   App Groups are checked the same way: every bundle's signature has its target's group, and the Info.plist's `PersonaAppGroup` is one of them.
-  In the exported ipa / pkg, the push entitlement (`aps-environment`; on Mac `com.apple.developer.aps-environment`) must be `production`. A Mac .pkg can be checked too.
+  In the exported IPA, the push entitlement (`aps-environment`) must be `production`.
 - **Time-sensitive notifications** (`com.apple.developer.usernotifications.time-sensitive`, #1572): the hub's "Needs you" pushes and plugins' urgent alerts carry `interruption-level: time-sensitive`.
   If the App's signature lacks this entitlement, the system shows them all as `active`: they don't break through Focus, so with Focus on the phone doesn't ring and the watch doesn't get them either, and nothing reports an error. The App ID must first enable `USERNOTIFICATIONS_TIMESENSITIVE`
   (`asc_signing.py` enables it; afterwards the old profiles are invalid and need one rerun to rebuild); `entitlements.py check` errors if the exported App lacks it.
   **After merging #1572 and before the next release, run `python3 scripts/release/asc_signing.py` once** (if you sign development builds, add `--dev` to rebuild the Development profiles).
   `release.sh` runs `asc_signing.py --check` at the start, so a missing capability or invalid profile stops it before archiving rather than failing at export.
-  The Mac App also requests this entitlement (#1655, PersonaMac in `project.yml`): Mac and iPhone share one App ID (UNIVERSAL), so the capability enabled above covers the Mac too;
-  `entitlements.py check` requires it for the Mac .pkg / archive as well (checked whenever the target requests it, `scripts/release/test_entitlements.py`).
-  No .pkg has been exported and checked yet in an environment that can ship the Mac version, and no banner has been seen on a Mac with Focus on; close #1655 after that's done.
 
 ## App Group (2026-11-02)
 
@@ -337,7 +334,6 @@ Renaming doesn't replace the app record: Bundle IDs, test groups, public links, 
 Internal testers must be team members; friends use external testing in the "Friends" group (`app_store.external.group`). On 2026-10-30 the user chose a **public link**
 (`public_link: true`): share `https://testflight.apple.com/join/…` in a group, and anyone who clicks can install. Since 2026-11-03 there is **no tester cap** (`public_link_limit: 0`, previously 50, after which the link stopped accepting people): 0 or an omitted `public_link_limit` disables the cap, subject only to Apple's limit of 10,000 external testers per App; a positive number sets the cap.
 Current public link: <https://testflight.apple.com/join/vsjfy3hE> (`asc_testflight.py external` prints it every time; update this if it changes; checked 2026-11-03, it belongs to the earliest Friends group).
-iPhone and Mac use the same link (the same Friends group); opening it in TestFlight on a Mac gives the Mac version.
 Since 2026-11-03 this link may be written in plain text in the repo (requested; README's installation instructions include it). Ask separately before putting it on the website (`site/`); it isn't there now. If the link changes (for example, the group is recreated), update both README and this doc.
 No email collection needed; `app_store.external.testers` still works, and listed emails also get invitations. With `public_link: false`, only those emails can join.
 
@@ -352,7 +348,7 @@ python3 scripts/release/asc_testflight.py external   # create the group, enable/
   and submit for review (inviting listed testers if any). A failure here only prints one line (with the retry command `external`) and doesn't fail the release.
 - **A new build can't be submitted while another build of the same version is in review** (422 `ANOTHER_BUILD_IN_REVIEW`, "submit after review finishes"), and nothing used to submit it later:
   while Mac 110 was in review, 111–127 were all attached to Friends but stuck in `READY_FOR_BETA_SUBMISSION`; external testers never got them (2026-11-03, #792).
-  `asc_testflight.py [--platform mac] catch-up`: if the latest VALID build hasn't been submitted, attach it to Friends and submit (without changing its What to Test);
+  `asc_testflight.py catch-up`: if the latest VALID build hasn't been submitted, attach it to Friends and submit (without changing its What to Test);
   if another is in review, say to wait for the next run; if already submitted / approved / rejected, write nothing. Each local auto-tf round (every 10 minutes while waiting for a new commit) runs this once for iPhone and once for Mac.
 - **The review submission limit**: when App Store Connect's limit on Beta App Review submissions is used up (422 `SUBMISSION_LIMIT_REACHED`), `wait`, `info`, `external`
   and `catch-up` print one line saying so, leave the build in Friends unsubmitted and don't invite testers; a later `catch-up` round submits it. It is never retried at once.
@@ -374,42 +370,6 @@ python3 scripts/release/asc_testflight.py external   # create the group, enable/
   needs no account or server, and uses bundled fictional data with canned replies; external operations are not performed
   (`docs/apple/ios.md`, "Demo mode"). Review notes (`review.notes`) must give that entry and its limits, and explain that full use
   requires the user's own self-hosted hub. Never give reviewers access to a developer's personal hub or private data.
-
-## Retired native Mac version (2026-11-02)
-
-**This native `PersonaMac` distribution path is retired (#6770). Do not run it for new desktop releases.** The Electron desktop's universal macOS DMG/ZIP, unsigned development configuration and separate signing/notarization gates are in [desktop.md](../desktop/desktop.md). The former TestFlight Mac build process is retained below only as a historical record; it is not evidence that an Electron Developer ID or Windows signing identity exists.
-
-The Mac App (target and scheme `PersonaMac`) shares the iPhone's bundle id, so it is **the same app record** in App Store Connect (macOS platform added, version 1.0),
-and uses the same TestFlight: the same Internal / Friends groups and public link. Testers install TestFlight on a Mac to see Mac builds.
-
-- **Build numbers**: a number can only be used once per platform; different platforms can reuse it. Rule: **the Mac build and iPhone build in one release use the same number**
-  (same number = same commit, easy to match when investigating); iPhone builds and standalone Mac builds use **the largest number across both platforms plus one**
-  (`python3 scripts/release/asc_testflight.py next-build`), so one number never identifies two different commits on the two platforms.
-- **`asc_testflight.py --platform mac`**: `status` / `wait` / `info` / `external` / `catch-up` only consider Mac builds; without it, only iPhone builds.
-  Previously platforms weren't distinguished; after Mac builds appeared, "the latest VALID build" could be on the other platform, and What to Test would be written to the wrong build.
-- **Icon**: the system doesn't round Mac icon corners; the icon itself has a rounded square and shadow (the macOS grid: a centered 824 square within 1024). Besides the single-size iOS image in `AppIcon`,
-  there are `idiom: mac` sizes 16–512 (1x / 2x), generated from the iPhone image by `python3 scripts/assets/make_icon.py mac` (also written when regenerating everything).
-  Without these the Mac package has no icon and the Mac App Store rejects it. Xcode 26's `AppIcon.icns` only has sizes 16 and 128; the full set is in `Assets.car`
-  (the system reads it using `CFBundleIconName`), so the check looks for 512 and 512@2x in `Assets.car` (`xcrun assetutil --info`).
-- **Info.plist**: `LSApplicationCategoryType` (productivity) and all permission descriptions are defined in the `PersonaMac` target in `apple/project.yml`.
-- **Sandbox**: `com.apple.security.app-sandbox`, plus networking (client and local server for port forwarding), user-selected files, contacts / calendar / location / photos,
-  microphone / camera (entitlements in `project.yml`).
-- **Push** (historical, since 2026-11-02): `com.apple.developer.aps-environment` (the macOS name; iOS uses `aps-environment`).
-  The App ID is UNIVERSAL and already has Push Notifications enabled, so no developer-account change is needed; the archive has `development`, and cloud signing at App Store export changes it to `production`.
-  The package also includes notification service extension `PersonaNotify.appex` (target `PersonaMacNotify`, module / notification main class still `PersonaNotify`, in `Contents/PlugIns/`, sandbox + `.push` keychain group, #432).
-  Its bundle id is the same as the iPhone extension's (UNIVERSAL App ID); cloud signing creates its Mac profile at export. `entitlements.py sign / check` signs and checks it too.
-- **Pre-release checks** match the iPhone's: permission descriptions (`check_bundle_strings.py`), privacy scan (`check_bundle_privacy.py`, recognizes Mac's
-  `Contents/` layout, skips `embedded.provisionprofile`, scans the entire universal binary), no DEBUG switches in Release; also checks the category and 512 / 512@2x icons.
-- Export produces a `.pkg` (ExportOptions `method` is also `app-store-connect`), cloud-signed like the iPhone: the App uses Apple Distribution,
-  the `.pkg` uses 3rd Party Mac Developer Installer (`pkgutil --check-signature` says "issued by Apple (Development)"; all certificates of this type do).
-  Upload with `altool -t macos`. The local release script runs `entitlements.py sign` before export, as for the iPhone, then `entitlements.py check <.pkg>` afterwards:
-  every bundle has its target's entitlements, and push is `production` (`check` recognizes Mac's `Contents/` layout and `.pkg`; it checks the push environment in iPhone ipas too).
-- **Package files must be readable by other users** (Mac 110, 2026-11-02): files in the `.pkg` were owner-readable only, causing ITMS-90255 at upload,
-  "files that are only readable by the root user" (macOS verifies signatures as the user running the App). auto-tf's umask is 077;
-  the script's `cp -R` made the copied archive entirely 0700 / 0600, which never showed up when testing in an interactive shell (umask 022). The release script now starts with `umask 022` and copies archives with `ditto` (preserves permissions).
-  It checks the `.app` before export and the App unpacked from the `.pkg` afterwards: every file a+r, every directory a+rx, otherwise no upload. The iPhone script was changed too (ipas aren't checked for this; 110 passed there).
-- **Automatic release (historical)**: after releasing the iPhone build, if a commit included changes used by the Mac App (its native-Mac source directory, `apple/Shared`, `apple/Persona` except a few iOS-only
-  files, `apple/Packages`, `project.yml`, `Package.resolved`), the former process released Mac next with the same number. This step is retired with `PersonaMac`; use the Electron packaging workflow.
 
 ## Publishing personad (`scripts/release/publish.sh`, 2026-10-31)
 
@@ -529,18 +489,14 @@ The `darwin-cli-sign` job signs `personad`, `persona-node`, `persona-link`, `per
 
 The job builds the tag's programs, signs them under fixed identifiers, verifies each Developer ID signature, recompresses the signed binaries, rebuilds `SHA256SUMS` and `latest.json` from those downloads, verifies that manifest, and attaches the darwin archives and metadata to the same Release. If either certificate secret is missing, the gate reports `Darwin CLI signing blocked` with the missing secret names and the job does not build or upload; there is no ad-hoc fallback. A missing Developer ID identity also stops the job before upload.
 
-Prerelease CLI artifacts do not change the desktop package channel policy or GitHub's `releases/latest` selection. The `latest.json` attached to a prerelease is that Release's version manifest, not a move of the stable Release pointer.
+Prerelease CLI artifacts do not change GitHub's `releases/latest` selection. The `latest.json` attached to a prerelease is that Release's version manifest, not a move of the stable Release pointer.
 
-### Desktop packages on version tags
+### Persona Link on version tags
 
-The same workflow attaches the Electron desktop packages (`docs/desktop/desktop.md`, "Updates") and, when Persona Link signing and Sparkle secrets are configured (`mac_link`), the notarized `Persona Link.app` ZIP/DMG and Sparkle `appcast.xml` / `appcast-beta.xml` feed to the Release; installed apps update from them.
-
-- Nothing extra to run: push the stable tag as above. After the `authorize` job, `desktop-gate` checks which signing secrets are configured, `desktop-mac`, `desktop-win`, and `persona-link-mac` build and verify signed packages on native runners with the tag's version, and `desktop-publish` attaches them after the Release exists: packages and block maps first, `latest-mac.yml`, `latest.yml`, and `appcast*.xml` last.
-- **Without the signing secrets the release still succeeds and has no desktop packages.** The run's summary says which platform was skipped and which secrets are missing. This is the state today: no Developer ID or Windows code-signing certificate has been supplied (`docs/desktop/desktop.md`, "What the owner must provide", lists the eight secrets and what each must contain).
-- Each platform stands alone: with only the macOS secrets configured, the Release gets the macOS packages and the summary says Windows was skipped.
-- Prerelease `vX.Y.Z-beta.N` tags publish signed desktop packages when the same signing prerequisites exist. electron-updater reads the prerelease channel (`beta.yml` / `beta-mac.yml`); stable packages continue to read `latest.yml` / `latest-mac.yml` and never opt into prereleases. The prerelease's own immutable Release owns its metadata. Other prerelease spellings and manual dispatches publish no desktop packages.
-- If a desktop job fails after the Release was created, rerun the failed jobs for the same tag; uploads replace assets of the same name. The hub image and the Release itself are not affected by a desktop failure.
-- After the first signed release, check on a real Mac and a real Windows PC that an installed older version offers "Restart to update" and reopens as the new one. That path is not covered by any automated test (the update test uses an unsigned build and a local feed).
+`darwin-gate` checks signing prerequisites for the Darwin binaries and Persona Link.
+When the Link signing and Sparkle secrets are available, `persona-link-mac` builds and notarizes the ZIP and DMG.
+`link-publish` attaches them and the matching Sparkle feed to the release. The existing signing environment
+`persona-desktop-release` also holds the Darwin command-line signing credentials.
 
 ### Private version-tag consumers
 
@@ -593,8 +549,7 @@ A private configuration has only these fields, with no secrets:
   TestFlight; it never substitutes an unsigned APK or development archive.
 - `ios` uses the existing resumable TestFlight action and verifies its exact
   commit's build is VALID and in Internal. The embedded Watch app shares that
-  archive. The frozen native Mac app is not restarted by a generic release;
-  desktop uses the web artifact and Persona Link.
+  archive. Desktop users receive the web app and Persona Link.
 - `hub` uses `publish.sh`, its publication lock, and live download verification;
   `web` is carried by that verified artifact. GitHub asset upload does not
   independently prove a production deployment or TestFlight processing is done.

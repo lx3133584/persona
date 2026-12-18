@@ -4,7 +4,7 @@
 // 1. Language (UI + assistant/hub reply language)
 // 2. Translation (auto-translate, model, reply display, target language, mail & Lark chats in one card)
 // 3. Start & Main Chat (start page, reply animation, starred messages, Needs you auto-open, return position)
-// 4. About Persona (desktop app local options when available, source code, Developing Persona diagnostics)
+// 4. About Persona (source code, Developing Persona diagnostics)
 import { useEffect, useMemo, useState } from "react";
 import { t } from "../../i18n";
 import { errorText, getToken } from "../../lib/api";
@@ -500,20 +500,8 @@ function StartAndChatCard() {
 }
 
 function AboutPersonaCard() {
-  const openDesktopSettings =
-    typeof window !== "undefined" ? window.personaDesktop?.openLocalSettings : undefined;
-
   return (
     <Group title={t("settings.about_persona")} anchor="about-persona" collapsible>
-      {typeof openDesktopSettings === "function" && (
-        <Row
-          anchor="desktop-options"
-          label={t("settings-desktop.open")}
-          hint={t("settings-desktop.hint")}
-          onClick={() => openDesktopSettings.call(window.personaDesktop)}
-          wrapHint
-        />
-      )}
       <Row label={t("settings.source_code")} stackOnNarrow anchor="source-code">
         <a
           href="https://github.com/nwverse/persona"

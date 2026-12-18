@@ -59,7 +59,7 @@ class DevelopmentFixtures(unittest.TestCase):
             "server/internal/upgrade/hub-preflight.json": "not a compiled declaration",
             "scripts/privacy_check.py": (ROOT / "scripts/privacy_check.py").read_text(),
             "sdk/go/go.mod": "module example.com/fixture", "browser-extension/runtime-files.json": "[]",
-            "spec/desktop-bridge.d.ts": "export {}", "spec/fixtures/example.json": "{}",
+            "spec/fixtures/example.json": "{}",
             "schema/configuration/example.json": "{}", "schema/extension/view.schema.json": "{}",
             "integrations/runtime-sdk/index.js": "export {}", "integrations/claude-code-plugin/plugin.json": "{}",
         }

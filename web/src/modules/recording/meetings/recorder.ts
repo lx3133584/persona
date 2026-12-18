@@ -26,7 +26,6 @@ import { t } from "../../../i18n";
 import { api } from "../../../lib/api";
 import { BASE } from "../../../lib/base";
 import { openSignedSocket } from "../../../lib/url-sign";
-import { setDesktopRecording } from "../../../lib/desktop-live";
 import { holdReload } from "../../../lib/new-version";
 import { browserKeptSound, finalRefusal, finishKept, RATE, sendKept, uploadBody, type FinishOutcome, type KeptMeeting, type KeptSound } from "./kept-sound";
 import { MEETINGS_CHANNEL, meetingLockName } from "./meeting-parts";
@@ -186,19 +185,6 @@ listeners.add(() => {
     releaseReload();
     releaseReload = null;
   }
-});
-
-// The desktop app's tray (#21379, lib/desktop-live.ts): the meeting being recorded, named as the meeting page names it,
-// and Stop Recording, once it records (stopRecording, like the page's Stop, does nothing while it is still starting);
-// nothing once it is ending, over or failed. Sent only on a change.
-listeners.add(() => {
-  const r = current;
-  const live = r && (r.phase === "recording" || r.phase === "paused");
-  setDesktopRecording(live ? { name: r.title || t("recording.meet_meeting_now"), paused: r.phase === "paused" } : null, {
-    "stop-recording": () => void stopRecording(),
-    "pause-recording": () => pauseRecording(true), // the island's Pause and Resume (#21418)
-    "resume-recording": () => pauseRecording(false),
-  });
 });
 
 /** Tests: other ways to hear, talk to the hub, and tell time. */

@@ -27,7 +27,7 @@ class TerminalWrites {
   paused = false;
   parsed: Cursor | null = null;
 
-  constructor(private readonly write: (item: Write, parsed: () => void) => void, private readonly onSpace: (changedEpoch: boolean) => void) {}
+  constructor(private readonly write: (item: Write, parsed: () => void) => void, private readonly onSpace: () => void) {}
 
   retain(item: Write): boolean {
     if (item.full) this.clear(); // a snapshot supersedes any writes that have not started
@@ -51,10 +51,9 @@ class TerminalWrites {
     this.active = true;
     const write = item.full ? { ...item, bytes: cancelPartialInput(item.bytes) } : item;
     this.write(write, () => {
-      const previousEpoch = this.parsed?.epoch;
       this.parsed = "epoch" in item ? { epoch: item.epoch, seq: item.seq } : null;
       this.active = false;
-      this.onSpace(previousEpoch !== this.parsed?.epoch);
+      this.onSpace();
       this.pump();
     });
   }
@@ -65,9 +64,6 @@ type Replay = { id: string; cursor: Cursor; timer: ReturnType<typeof setTimeout>
 
 interface OutputOptions {
   write: (item: Write, parsed: () => void) => void;
-  confirmEpoch: () => void;
-  stopLocal: () => void;
-  dropLocal: () => void;
   sentReplay: (request: ReplayRequest) => boolean;
   resubscribe: (watchGone: boolean) => void;
 }
@@ -115,8 +111,8 @@ export class TerminalStreamOutput {
   private waitingSince: number | null = null;
   private recovering = false;
   private needsSnapshot = false;
-  generation = 0;
-  hubEpoch: string | null = null;
+  private generation = 0;
+  private hubEpoch: string | null = null;
 
   constructor(private readonly options: OutputOptions) {
     this.writes = new TerminalWrites(options.write, this.onSpace);
@@ -128,10 +124,6 @@ export class TerminalStreamOutput {
 
   get parsed(): Cursor | null { return this.writes.parsed; }
 
-  get localEpoch(): string | null {
-    return !this.backlogged && this.parsed?.epoch === this.hubEpoch ? this.hubEpoch : null;
-  }
-
   /** Stop this generation on close or resubscribe. Accepted output can still be parsed and resumed. */
   stop() {
     this.generation++;
@@ -139,7 +131,6 @@ export class TerminalStreamOutput {
     this.received = this.order.seq;
     this.clearPending();
     this.cancelReplay();
-    this.options.stopLocal();
   }
 
   subscribe(continuing: boolean, recovering = false): Cursor | null {
@@ -212,7 +203,7 @@ export class TerminalStreamOutput {
     }
     this.received = Math.max(this.received, frame.seq);
     if (follows) {
-      if (!this.retain(write)) this.options.dropLocal();
+      this.retain(write);
       this.flushPending();
     } else if (!this.pendingHub.has(frame.seq) && this.pendingHub.size < MAX_WAITING_FRAMES
       && this.pendingBytes + write.bytes.length <= MAX_WAITING_BYTES) {
@@ -224,22 +215,6 @@ export class TerminalStreamOutput {
     this.writes.pump();
     return this.generation === generation && !this.recovering;
   }
-
-  /** Only the bound generation and an epoch already seen on the Hub may contribute local bytes. */
-  local(frame: TerminalFrame, generation: number): boolean {
-    if (generation !== this.generation || frame.epoch !== this.hubEpoch || !sequence(frame.seq)) return false;
-    if (frame.seq <= this.order.seq) return true;
-    this.received = Math.max(this.received, frame.seq);
-    if (frame.seq !== this.order.seq + 1) return false;
-    const write = decode(frame);
-    if (!write || !this.retain(write)) return false;
-    this.flushPending();
-    this.writes.pump();
-    return true;
-  }
-
-  /** EOF, loss of eligibility or invalid local output only closes the local path. */
-  localDropped = () => { this.recover(); };
 
   onReplay(msg: Record<string, unknown>) {
     const replay = this.replay;
@@ -263,12 +238,9 @@ export class TerminalStreamOutput {
     }
     this.received = Math.max(this.received, msg.end_seq as number);
     for (const frame of frames) {
-      // Earlier snapshots can overlap already-retained local output, including a full frame in the same epoch.
+      // Earlier snapshots can overlap already-retained output, including a full frame in the same epoch.
       if (frame.epoch === this.order.epoch && frame.seq <= this.order.seq) continue;
-      if (!this.retain(frame)) {
-        this.options.dropLocal();
-        break;
-      }
+      if (!this.retain(frame)) break;
     }
     this.confirm(epoch);
     this.flushPending();
@@ -276,11 +248,7 @@ export class TerminalStreamOutput {
   }
 
   private confirm(epoch: string) {
-    if (epoch !== this.hubEpoch) {
-      if (this.hubEpoch) this.options.stopLocal();
-      this.hubEpoch = epoch;
-      this.options.confirmEpoch();
-    }
+    this.hubEpoch = epoch;
     this.waitingSince = null;
     this.recovering = false;
   }
@@ -313,8 +281,7 @@ export class TerminalStreamOutput {
     this.pendingBytes = 0;
   }
 
-  private onSpace = (changedEpoch: boolean) => {
-    if (changedEpoch) this.options.confirmEpoch();
+  private onSpace = () => {
     if (!this.backlogged || this.writes.paused) return;
     this.backlogged = false;
     this.flushPending();

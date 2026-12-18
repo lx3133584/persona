@@ -82,7 +82,6 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     "configuration-assistant-agents-highlights-agents_highlights",
     "configuration-kb-topic-tree-topic_tree",
     "configuration-terminal-renderer",
-    "configuration-terminal-local-output-local_output",
     "configuration-sidebar-derived-nav-derived_nav",
   ]],
   ["devices", { category: "devices" }, ["devices", "browser-extension"]],

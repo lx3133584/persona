@@ -96,23 +96,6 @@ class PathTests(unittest.TestCase):
         self.assertTrue(paths.select(["scripts/mock/inbox_events.json"])["web"])
         self.assertTrue(paths.select(["schema/extension/example.json"])["apple"])
 
-    def test_desktop_inputs_select_the_desktop_lane(self):
-        for filename in ["desktop/src/main.ts", "web/src/main.tsx", "scripts/mock/mock_hub.py", "scripts/mock/mock_domains.py",
-                         "scripts/mock/desktops_mock.py", "scripts/mock/github_mock.py", "scripts/mock/kb_selection_mock.py",
-                         "scripts/mock/mail_mock.py", "scripts/mock/hub_update_mock.py", "scripts/mock/imessage_mock.py",
-                         "scripts/mock/saved_prompts_mock.py", "scripts/mock/test_desktops_mock.py", "scripts/mock/stream_trace.py",
-                         "spec/desktop-bridge.d.ts",
-                         "server/cmd/password-wasm/main.go", "server/internal/passwordpake/pake.go", "server/go.mod", "server/go.sum"]:
-            self.assertTrue(paths.select([filename])["desktop"], filename)
-        self.assertFalse(paths.select(["server/internal/hub/hub.go"])["desktop"])
-        # The synthetic hub loads every module of mock_domains.DOMAINS as it starts, so each one is a lane input too.
-        registry = ast.parse((Path(paths.ROOT) / "scripts/mock/mock_domains.py").read_text())
-        domains = next(ast.literal_eval(node.value) for node in registry.body if isinstance(node, ast.Assign)
-                       and [getattr(t, "id", None) for t in node.targets] == ["DOMAINS"])
-        self.assertIn("desktops_mock", domains)
-        for name in domains:
-            self.assertTrue(paths.select(["scripts/mock/%s.py" % name])["desktop"], name)
-
     def test_sdk_ts_sources_also_select_the_server_lane(self):
         # The trusted Deno adapter and the extension page tests bundle sdk/ts/src (#4221); the rest of sdk/ts is not.
         self.assertTrue(paths.select(["sdk/ts/src/wire.ts"])["server"])
@@ -166,7 +149,7 @@ class PathTests(unittest.TestCase):
         self.assertTrue(all(paths.select_lanes([], all_platforms=True).values()))
 
     def test_unrelated_client_screens_do_not_start_server(self):
-        for filename in ("apple/Mac/Screen.swift",):
+        for filename in ("apple/Persona/Views/Screen.swift",):
             self.assertFalse(paths.select([filename])["server"], filename)
         for filename in ("apple/Shared/Models.swift", "apple/Persona/Views/Interactions/InteractionViews.swift"):
             self.assertTrue(paths.select([filename])["server"], filename)
@@ -189,7 +172,7 @@ class PathTests(unittest.TestCase):
     def test_cross_client_tracking_yaml_selects_scripts_only_while_spec_fixtures_keep_platform_lanes(self):
         tracking_only = paths.select(["spec/cross-client-tracking.yaml"])
         self.assertTrue(tracking_only["scripts"])
-        for lane in ("server", "web", "apple", "core", "runtimes", "desktop", "image"):
+        for lane in ("server", "web", "apple", "core", "runtimes", "image"):
             self.assertFalse(tracking_only[lane], lane)
 
         fixture = paths.select(["spec/fixtures/input-clip/cases.json"])
@@ -455,7 +438,7 @@ class ManualWorkflowTests(unittest.TestCase):
         self.assertIn('CI_FULL: ${{ inputs.full }}', selection)
         self.assertIn('if [ "$CI_FULL" = true ]; then', selection)
         self.assertIn('python3 scripts/ci/paths.py --all', selection)
-        for name in ('server', 'web', 'apple', 'core', 'runtimes', 'desktop', 'scripts'):
+        for name in ('server', 'web', 'apple', 'core', 'runtimes', 'scripts'):
             block = re.split(r'\n  [a-z_]+:\n', ci.split('\n  ' + name + ':\n', 1)[1], maxsplit=1)[0]
             self.assertIn('needs: changes', block)
             self.assertIn('needs.changes.outputs.', block)
@@ -468,7 +451,7 @@ class ManualWorkflowTests(unittest.TestCase):
     def test_a_guard_failure_never_skips_a_platform_lane(self):
         root = Path(__file__).resolve().parents[2]
         jobs = yaml.load((root / '.github/workflows/ci.yml').read_text(), Loader=yaml.BaseLoader)['jobs']
-        platforms = ('server', 'web', 'apple', 'core', 'runtimes', 'desktop', 'scripts')
+        platforms = ('server', 'web', 'apple', 'core', 'runtimes', 'scripts')
         # Display names other tools and people look for stay as they were; the old combined job is split in two.
         self.assertEqual({name: jobs[name].get('name') for name in ('changes', 'guards', 'apple', 'required')},
                          {'changes': 'Manual path selection', 'guards': 'Manual repository guards',
@@ -634,7 +617,7 @@ class ManualWorkflowTests(unittest.TestCase):
         release = yaml.load((root / '.github/workflows/release.yml').read_text(), Loader=yaml.BaseLoader)
         # When Darwin signing is enabled, its CI job is the complete hub artifact producer. Neither it nor desktop
         # package attachment owns the stable Latest pointer; verified hub coordination owns that after reuse.
-        for job in ('darwin-cli-sign', 'desktop-publish'):
+        for job in ('darwin-cli-sign', 'link-publish'):
             text = yaml.dump(release['jobs'][job])
             self.assertNotIn('release edit', text)
             self.assertNotIn('--latest', text)
@@ -746,7 +729,7 @@ raise SystemExit(2)
 
 class RequiredTests(unittest.TestCase):
     def needs(self):
-        outputs = {name: "false" for name in ("server", "web", "apple", "core", "runtimes", "desktop", "scripts")}
+        outputs = {name: "false" for name in ("server", "web", "apple", "core", "runtimes", "scripts")}
         outputs["scripts"] = "true"
         needs = {name: {"result": "skipped"} for name in outputs}
         needs["scripts"] = {"result": "success"}
@@ -801,37 +784,6 @@ class RequiredTests(unittest.TestCase):
                          ["repository guards did not succeed: failure", "scripts: selected but failure"])
 
 
-class DesktopWorkflowTests(unittest.TestCase):
-    def test_desktop_lane_and_explicit_unsigned_default(self):
-        root = Path(__file__).resolve().parents[2]
-        ci = (root / '.github/workflows/ci.yml').read_text()
-        self.assertIn('uses: ./.github/workflows/desktop-test.yml', ci)
-        self.assertIn('desktop: ${{ steps.paths.outputs.desktop }}', ci)
-        self.assertIn('needs: [changes, guards, server, web, apple, core, runtimes, desktop, scripts]', ci)
-        workflow = yaml.load((root / '.github/workflows/desktop-test.yml').read_text(), Loader=yaml.BaseLoader)
-        self.assertEqual(set(workflow['jobs']), {'linux', 'macos', 'windows', 'update'})
-        self.assertEqual(workflow['on']['workflow_call'], '')
-        self.assertEqual(workflow['on']['workflow_dispatch'], '')
-        text = (root / '.github/workflows/desktop-test.yml').read_text()
-        self.assertNotIn('inputs.signed', text)
-        self.assertNotIn('CSC_LINK', text)
-        unsigned = yaml.load((root / 'desktop/electron-builder.unsigned.yml').read_text(), Loader=yaml.BaseLoader)
-        self.assertEqual(unsigned['appId'], 'com.example.persona.desktop')
-        self.assertEqual(unsigned['mac']['identity'], 'null')
-        self.assertEqual(unsigned['mac']['notarize'], 'false')
-        self.assertEqual(unsigned['forceCodeSigning'], 'false')
-        self.assertEqual(unsigned['publish'], 'null')
-        production = (root / 'desktop/electron-builder.yml').read_text()
-        for fuse in ('runAsNode: false', 'enableCookieEncryption: true', 'enableNodeOptionsEnvironmentVariable: false',
-                     'enableNodeCliInspectArguments: false', 'enableEmbeddedAsarIntegrityValidation: true',
-                     'onlyLoadAppFromAsar: true', 'grantFileProtocolExtraPrivileges: false'):
-            self.assertIn(fuse, production)
-        self.assertIn('arch: [universal]', production)
-        self.assertIn('target: nsis', production)
-        for platform in ('server', 'web', 'apple', 'core', 'runtimes', 'desktop', 'scripts'):
-            self.assertIn(f'"{platform}"', (root / 'scripts/ci/required.py').read_text())
-
-
 class AppleWorkflowTests(unittest.TestCase):
     def test_native_mac_is_removed_and_ios_stays_required(self):
         root = Path(__file__).resolve().parents[2]
@@ -843,7 +795,7 @@ class AppleWorkflowTests(unittest.TestCase):
         self.assertIn('      lane: ios', ios)
         self.assertNotIn('apple_macos', workflow)
         gate = workflow.split('\n  required:\n', 1)[1]
-        self.assertIn('needs: [changes, guards, server, web, apple, core, runtimes, desktop, scripts]', gate)
+        self.assertIn('needs: [changes, guards, server, web, apple, core, runtimes, scripts]', gate)
         self.assertNotIn('apple_macos', gate)
         self.assertNotIn('continue-on-error:', workflow)
 

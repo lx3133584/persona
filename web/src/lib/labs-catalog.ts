@@ -19,14 +19,12 @@ export function localUILabChoice(id: UILabId): boolean | null {
 }
 
 export const TERMINAL_LABS_ID = "terminal";
-export const TERMINAL_LOCAL_OUTPUT_LABS_ID = "terminal-local-output";
-export const LABS_CATALOG = [...ASSISTANT_LABS, ...UI_LABS, TERMINAL_LABS_ID, TERMINAL_LOCAL_OUTPUT_LABS_ID] as const;
+export const LABS_CATALOG = [...ASSISTANT_LABS, ...UI_LABS, TERMINAL_LABS_ID] as const;
 export type LabId = (typeof LABS_CATALOG)[number];
 export type LabSettings = Pick<AssistantInfo, "timeline_highlights" | "collaboration_roles" | "agents_highlights" | UILabId>
   & Partial<Pick<AssistantInfo, "workspace_checkpoint_rewind" | "worktree_build_cache">>;
 export interface TerminalLabsSettings {
   webgl: boolean;
-  localOutput: boolean;
 }
 
 function isAvailable(id: LabId, settings: LabSettings): boolean {
@@ -35,7 +33,7 @@ function isAvailable(id: LabId, settings: LabSettings): boolean {
       || typeof settings.workspace_checkpoint_rewind === "boolean"
       || typeof settings.worktree_build_cache === "boolean";
   }
-  return id === TERMINAL_LABS_ID || id === TERMINAL_LOCAL_OUTPUT_LABS_ID || settings[id] !== undefined;
+  return id === TERMINAL_LABS_ID || settings[id] !== undefined;
 }
 
 export function visibleLabs(settings: LabSettings): LabId[] {
@@ -49,7 +47,6 @@ export function unseenLabs(settings: LabSettings, terminal: TerminalLabsSettings
 export function isUnseenLab(id: LabId, settings: LabSettings, terminal: TerminalLabsSettings, seen: readonly string[], pending: readonly string[]): boolean {
   if (!isAvailable(id, settings) || seen.includes(id) || pending.includes(id)) return false;
   if (id === TERMINAL_LABS_ID) return !terminal.webgl;
-  if (id === TERMINAL_LOCAL_OUTPUT_LABS_ID) return !terminal.localOutput;
   if (id === COLLABORATION_WORKSPACE_LABS_ID) {
     return settings.collaboration_roles !== true
       && settings.workspace_checkpoint_rewind !== true

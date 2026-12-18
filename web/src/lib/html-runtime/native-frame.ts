@@ -64,10 +64,7 @@ export interface DesktopHtmlSandbox extends DesktopHtmlSandboxStatus {
   onEvent(callback: (event: DesktopHtmlSandboxEvent) => void): () => void;
 }
 
-/**
- * Safely narrows the optional `window.personaDesktop?.htmlSandbox` bridge without requiring
- * `spec/desktop-bridge.d.ts` changes on stacked branches.
- */
+/** Inspect the optional sandbox independently of the other host capabilities. */
 export function getDesktopHtmlSandbox(): Partial<DesktopHtmlSandbox> | undefined {
   if (typeof window === "undefined") return undefined;
   const desktop = window.personaDesktop as { readonly htmlSandbox?: Partial<DesktopHtmlSandbox> } | undefined;

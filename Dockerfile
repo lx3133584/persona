@@ -59,9 +59,6 @@ COPY server/cmd/password-wasm/ /src/server/cmd/password-wasm/
 # the build checks the tests too. The whole folder (about 2 MB, this stage only), so a test reading a new case folder
 # needs no line here; four image builds broke on a missing line before (#5197).
 COPY spec/fixtures/ /src/spec/fixtures/
-# The desktop bridge's types (src/lib/desktop-types.d.ts re-exports them): without it they were any, and tsc -b failed once a
-# test read a field of one (TS7006, #9626).
-COPY spec/desktop-bridge.d.ts /src/spec/desktop-bridge.d.ts
 # The extension schema, which the web app builds in: src/lib/extension-ui-stream.ts imports its *.schema.json (?raw),
 # the admin page's assistant card preview and the showcase glob its examples (import.meta.glob, which comes out empty
 # without them), and tests import example JSON (TS2307 in tsc -b without it).

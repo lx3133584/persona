@@ -118,7 +118,7 @@ class TrackingValidationTests(unittest.TestCase):
         spec_path = self.root / tracking.DEFAULT_SPEC
         doc_path = self.root / tracking.DEFAULT_DOC
         spec_path.parent.mkdir(parents=True, exist_ok=True)
-        item = _sample_item(desktop_note="Desktop Electron shell adds native menu integration.")
+        item = _sample_item()
         import yaml
 
         spec_path.write_text(yaml.safe_dump(_sample_doc([item]), sort_keys=False), encoding="utf-8")
@@ -126,7 +126,6 @@ class TrackingValidationTests(unittest.TestCase):
         self.assertEqual([], tracking.write_doc(root=self.root))
         self.assertEqual([], tracking.check_files(root=self.root))
         rendered = doc_path.read_text(encoding="utf-8")
-        self.assertIn("**Desktop**: Desktop Electron shell adds native menu integration.", rendered)
         self.assertIn("| [sample-item](#sample-item) | `P1` | `feature` | `shipped` | `shipped` | `gap` |", rendered)
 
         # Hand-editing the generated Markdown causes --check to fail until regenerated.

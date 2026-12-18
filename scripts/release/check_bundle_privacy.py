@@ -2,7 +2,6 @@
 """Fail when a built app bundle holds this person's private values: anyone with the TestFlight public link can install it.
 
     python3 scripts/release/check_bundle_privacy.py <Persona.app>     # the watch app and extensions inside are scanned too
-    python3 scripts/release/check_bundle_privacy.py <Mac Persona.app> # the Mac app (Contents/…), same rules
     python3 scripts/release/check_bundle_privacy.py --whole-short <dir>  # published personad builds (scripts/release/publish.sh)
 
 The values are scripts/privacy_check.py's (config, private-words.txt, CLAUDE.local.md, the home directory), plus private

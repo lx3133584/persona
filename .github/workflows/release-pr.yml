@@ -416,7 +416,7 @@ jobs:
           retention-days: 2
 
   windows:
-    name: Verify Windows programs natively and sign the desktop package
+    name: Verify Windows programs natively
     # Windows consumes only CLI/Web artifacts. An unrelated Apple failure must not hide a native Windows
     # execution or signing regression; the final aggregate still requires every platform to succeed.
     needs: [plan, cli-web]
@@ -456,36 +456,6 @@ jobs:
           @{commit=$plan.commit; assets=$assets} | ConvertTo-Json -Depth 5 | Set-Content release/receipt.json -NoNewline
           python -B -c "import sys; sys.path.insert(0, 'scripts/operations'); from windows_release import check_windows_artifacts; import json; data=json.load(open('release/receipt.json')); check_windows_artifacts(data['assets'], '$($plan.version)', '$architecture')"
           python scripts/operations/release_pr.py --repository '${{ github.repository }}' --channel '${{ needs.plan.outputs.channel }}' verify-artifacts --plan release/plan.json --commit '${{ needs.plan.outputs.commit }}' --merge-commit '${{ needs.plan.outputs.merge_commit }}' --add release/downloads
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: web/.nvmrc
-          cache: npm
-          cache-dependency-path: desktop/package-lock.json
-      - name: Build the signed Windows desktop package for the immutable version
-        shell: bash
-        env:
-          PERSONA_DESKTOP_VERSION: ${{ needs.plan.outputs.version }}
-          PERSONA_DESKTOP_REQUIRE_SIGNING: '1'
-          PERSONA_DESKTOP_APP_ID: ${{ secrets.PERSONA_DESKTOP_APP_ID }}
-          CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
-          CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
-        run: scripts/ci/desktop-package.sh win
-      - name: Verify Authenticode and beta/stable updater metadata
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $installer = Get-ChildItem desktop/release/*.exe | Select-Object -First 1
-          $signature = Get-AuthenticodeSignature -LiteralPath $installer.FullName
-          if ($signature.Status -ne 'Valid') { throw 'Windows desktop is not Authenticode-signed' }
-          $metadata = if ('${{ needs.plan.outputs.channel }}' -eq 'beta') { 'beta.yml' } else { 'latest.yml' }
-          if (-not (Test-Path "desktop/release/$metadata")) { throw "Missing $metadata" }
-          Copy-Item "desktop/release/$metadata" "release/downloads/$metadata"
-      - name: Collect signed desktop and native verification receipts
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Copy-Item desktop/release/*.exe release/downloads/
-          Copy-Item desktop/release/*.blockmap release/downloads/
       - uses: actions/upload-artifact@v4
         with:
           name: release-pr-windows-${{ needs.plan.outputs.pr }}-${{ needs.plan.outputs.commit }}

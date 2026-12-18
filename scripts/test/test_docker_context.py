@@ -91,7 +91,7 @@ class DockerContextTests(unittest.TestCase):
     def test_finds_what_it_checks(self):
         self.assertIn("integrations/runtime-sdk/", runtimepkg_paths())
         self.assertIn("integrations/claude-code-plugin/", runtimepkg_paths())
-        self.assertIn("spec/desktop-bridge.d.ts", web_outside_paths())
+        self.assertNotIn("spec/desktop-bridge.d.ts", web_outside_paths())
 
     def test_runtimepkg_sources_reach_the_build_stage(self):
         self.assert_reaches(runtimepkg_paths(), "build")

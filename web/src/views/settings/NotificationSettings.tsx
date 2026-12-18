@@ -3,8 +3,8 @@
 // (GET / PUT /devices/{id}/prefs, lib/notify.ts), as the phone's are. One "Browser notifications" switch owns both the page's
 // notifications and, where this browser and hub support it, their Web Push subscription (#18024). A push failure leaves the
 // page's notifications on and says why. The "Alert sound" switch sits here too (#4057): it is this browser's alone
-// (lib/attention.ts), so it shows while the hub's prefs load, and it follows them. In the desktop app on a Mac,
-// "Show at the MacBook notch" follows (#7669, DesktopIslandSettings.tsx). Last, after the note that the rest is this browser's:
+// (lib/attention.ts), so it shows while the hub's prefs load, and it follows them.
+// Last, after the note that the rest is this browser's:
 // low-distraction mode, the hub's switch for every device (#8157, LowDistractionSettings.tsx), and the hub-wide
 // Extension alerts per category (#13402, ExtensionAlertSettings.tsx), shown only when the hub announces the feature.
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -20,7 +20,6 @@ import { Group, Pill, Row, Switch } from "./SettingsParts";
 // Keep Web Push after LowDistractionSettings: their lazy preload order also changes App's measured first-screen bytes.
 import { loadWebPush, turnOffWebPush, turnOnWebPush, useWebPush, WebPushError, webPushFlag, webPushSupport } from "../../lib/web-push";
 import { WebPushSettings } from "./WebPushSettings";
-import { DesktopIslandSettings } from "./DesktopIslandSettings";
 import { UrgentCallRingSettings } from "./UrgentCallRingSettings";
 
 const DONE: { v: DonePref; key: string }[] = [
@@ -173,8 +172,6 @@ export function NotificationSettings() {
         </Row>
         <WebPushSettings active={browserActive} support={pushSupport} state={push} permission={system.permission} />
       </Group>
-
-      <DesktopIslandSettings />
 
       <UrgentCallRingSettings />
 

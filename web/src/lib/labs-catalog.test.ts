@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { COLLABORATION_WORKSPACE_LABS_ID, LABS_CATALOG, TERMINAL_LOCAL_OUTPUT_LABS_ID, unseenLabs, visibleLabs } from "./labs-catalog";
+import { COLLABORATION_WORKSPACE_LABS_ID, LABS_CATALOG, unseenLabs, visibleLabs } from "./labs-catalog";
 
-const defaults = { webgl: true, localOutput: false };
+const defaults = { webgl: true };
 
 describe("the Labs catalog", () => {
   it("offers supported experiments and ignores retired flags even when false", () => {
-    expect(visibleLabs({})).toEqual(["terminal", TERMINAL_LOCAL_OUTPUT_LABS_ID]);
+    expect(visibleLabs({})).toEqual(["terminal"]);
     const profile = { focused_directions: null, task_detail_tabs: null, rpg_role_icons: null, main_context_menu: null, hide_leader_view_bar: null, todos_v2: false, tasks_kernel: false, integrations_v2: false, timeline_highlights: false, collaboration_roles: false, workspace_checkpoint_rewind: false, worktree_build_cache: false, agents_highlights: false, settings_v2: false,
       todo_detail_layout: null, verify_drawer: true, review_report: false, sidebar_keep_place: null, code_projects: false };
     expect(visibleLabs(profile)).toEqual(LABS_CATALOG);
@@ -17,7 +17,7 @@ describe("the Labs catalog", () => {
     expect(visibleLabs(profile)).not.toContain("settings_v2");
     expect(unseenLabs(profile, { ...defaults, webgl: false }, [])).toEqual(LABS_CATALOG.filter((id) => id !== "verify_drawer"));
     const retiredOnly = { todos_v2: false, tasks_kernel: false, settings_v2: false, timeline_highlights: true };
-    expect(unseenLabs(retiredOnly, defaults, [TERMINAL_LOCAL_OUTPUT_LABS_ID])).toEqual([]);
+    expect(unseenLabs(retiredOnly, defaults, ["terminal-local-output"])).toEqual([]);
   });
 
   it("offers the combined card when any of its three switches is known", () => {
@@ -47,7 +47,7 @@ describe("the Labs catalog", () => {
 
   it("excludes enabled, seen and pending experiments", () => {
     const settings = { focused_directions: true, task_detail_tabs: true, timeline_highlights: false, agents_highlights: true };
-    expect(unseenLabs(settings, defaults, ["todos_v2", "tasks_kernel", "retired_trial"])).toEqual(["timeline_highlights", TERMINAL_LOCAL_OUTPUT_LABS_ID]);
-    expect(unseenLabs(settings, { webgl: false, localOutput: true }, ["terminal"], ["todos_v2", "tasks_kernel", "integrations_v2", "timeline_highlights"])).toEqual([]);
+    expect(unseenLabs(settings, defaults, ["todos_v2", "tasks_kernel", "retired_trial"])).toEqual(["timeline_highlights"]);
+    expect(unseenLabs(settings, { webgl: false }, ["terminal"], ["todos_v2", "tasks_kernel", "integrations_v2", "timeline_highlights"])).toEqual([]);
   });
 });

@@ -28,7 +28,7 @@ import paths  # noqa: E402
 import pr_watch_verify  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-_NAMED = re.compile(r"(?<![\w/.-])((?:\.github|apple|deploy|desktop|docs|integrations|native|schema|"
+_NAMED = re.compile(r"(?<![\w/.-])((?:\.github|apple|deploy|docs|integrations|native|schema|"
                     r"scripts|sdk|server|site|spec|web)/[\w./{},*-]+)")
 
 
@@ -228,8 +228,7 @@ class WatcherLaneTests(unittest.TestCase):
 
     def test_a_test_only_pr_runs_its_tests_instead_of_the_web_scripts_and_server_lanes(self):
         names = ["server/internal/hub/hub_test.go", "web/src/App.test.tsx"]
-        # The desktop lane loads the web client, so a web test still runs it.
-        self.assertEqual(["desktop"], pr_watch_verify.watcher_lanes(paths.select(names), names, focused=True))
+        self.assertEqual([], pr_watch_verify.watcher_lanes(paths.select(names), names, focused=True))
 
 
 class FrozenReaderPlanTests(unittest.TestCase):

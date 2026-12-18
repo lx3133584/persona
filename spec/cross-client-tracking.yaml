@@ -950,7 +950,7 @@ items:
         note: Server owns HTTP/WebSocket event streams and replay contracts; `native/app-core` is a shared client-side Rust core library for mobile platforms.
       web:
         status: "n/a"
-        note: Web runs TypeScript in the browser/Electron renderer and does not embed the native mobile `native/app-core` FFI library.
+        note: Web runs TypeScript in the browser and does not embed the native mobile `native/app-core` FFI library.
       ios:
         status: gap
         note: "`ProductionContinuityShadow.swift` links `PersonaCore` in `#if DEBUG && os(iOS)` shadow mode only; Release builds remain on Swift continuity code."
@@ -982,7 +982,6 @@ items:
       ios:
         status: shipped
         note: "`ExtensionClientSupport.swift`, `ExtensionMarketModel.swift`, `ExtensionMarketViews.swift`, `ExtensionsModel.swift`, and `ExtensionsViews.swift` decode declared `clients` in canonical `ExtensionPlatform` order, render localized platform badges in marketplace and installed rows/details/previews, and display the unsupported-device notice while preserving all install and management actions."
-    desktop_note: The desktop shell uses the Web platform. The contract accepts mac for native Mac renderer requests.
     exit_bar: Native clients display platform support while preserving their existing install and management actions.
     evidence:
       issues: [22675, 23620, 31671, 31701]
@@ -1886,7 +1885,6 @@ items:
       ios:
         status: shipped
         note: "iOS and iPadOS separate the sidebar and Forward sections and keep pinned chats ordinary in the Home widget (#31365)."
-    desktop_note: "Standalone macOS shipped separate Directions and Pinned sections in the Loom sidebar (#31365). Electron follows Web (#31358)."
     exit_bar: Pins sync within one manager without changing supervision. Existing leaders stay directions on upgrade, and a failed conversion never falls back to ending a direction.
     evidence:
       issues: [31269, 31313, 31358, 31365, 31372, 31350, 32533]
@@ -1895,7 +1893,6 @@ items:
         - server/internal/assistant/convpins/integration/postgres_test.go
         - web/src/views/SidebarConversationPins.test.tsx
         - apple/PersonaTests/ConversationPinsTests.swift
-        - apple/Mac/Tests/PersonaMacLoomTests/ConversationSidebarTests.swift
   - id: new-conversation-call
     title: Call Persona from the new-conversation screen
     priority: P2

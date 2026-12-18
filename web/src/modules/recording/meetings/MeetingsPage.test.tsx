@@ -70,8 +70,6 @@ function stubDesktopBridge(supported: boolean) {
         if (listener === cb) listener = null;
       };
     }),
-    setLive: vi.fn(),
-    onLiveAction: vi.fn(() => () => {}),
   };
   Object.defineProperty(window, "personaDesktop", { value: bridge, configurable: true, writable: true });
   return {

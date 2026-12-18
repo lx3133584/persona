@@ -1,7 +1,7 @@
 """No macOS branch in the Apple app targets, Shared/ or their tests (#13399).
 
-The native Mac app is retired (#6770, docs/desktop/desktop.md): apple/project.yml has iOS, visionOS and watchOS targets
-only, so an `#if os(macOS)` or `canImport(AppKit)` branch there is never compiled (UIKit, never AppKit, on all three),
+The native Mac app is retired (#6770): apple/project.yml has iOS and watchOS targets
+only, so an `#if os(macOS)` or `canImport(AppKit)` branch there is never compiled (UIKit, never AppKit, on both),
 and new code copying one only adds lines nobody builds or tests. A source scan, so it runs before any build: every
 `#if` / `#elseif` line of the Swift files under apple/ that names os(macOS) or canImport(AppKit), and every
 `import AppKit`, outside multi-line string literals (a test's fixture source may hold one).
@@ -68,7 +68,7 @@ class NoMacOSBranchesTests(unittest.TestCase):
     def test_apple_targets_have_no_macos_branches(self):
         hits = scan(APPLE)
         self.assertEqual(hits, [], "a macOS branch in an Apple app target is never compiled (no macOS target, #13399): "
-                         "drop it and keep what iOS, visionOS and watchOS build:\n" + "\n".join(hits))
+                         "drop it and keep what iOS and watchOS build:\n" + "\n".join(hits))
 
     def test_the_link_helpers_package_is_left_out(self):
         live = {p.relative_to(APPLE).as_posix() for p in macos_packages(APPLE)}

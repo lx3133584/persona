@@ -10,7 +10,6 @@ import { forgetModuleSwitches } from "../../core/module-switch";
 import { t } from "../../i18n";
 import { allTypes } from "../../lib/configuration/fixtures/shared";
 import type { ConfigurationUpdate } from "../../lib/configuration/contract";
-import { TERMINAL_LOCAL_OUTPUT_KEY, terminalLocalOutputEnabled } from "../../lib/labs";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice, setRosterDefault } from "../../lib/manager-choice";
 import { resetRoster } from "../../lib/managers";
 import { MODEL_ROLES_FEATURE } from "../../lib/model-profiles";
@@ -90,10 +89,10 @@ describe("Settings › Labs", () => {
       ["assistant-timeline-highlights", "assistant-main-context-menu", "session-insights", "selection-menu", "selection-autofocus"],
       ["kb-topic-tree"],
       ["assistant-collaboration-workspace", "assistant-covered-by-task", "review-report"],
-      ["assistant-agents-highlights", "terminal", "terminal-local-output"],
+      ["assistant-agents-highlights", "terminal"],
       ["meeting-auto-join", "online-meetings"],
     ]);
-    expect(host.querySelectorAll("[data-configuration]")).toHaveLength(28);
+    expect(host.querySelectorAll("[data-configuration]")).toHaveLength(27);
     expect(host.querySelectorAll("[data-configuration] h2")).toHaveLength(0);
     expect([...host.querySelectorAll("[data-configuration] h3")].map((heading) => heading.textContent)).toEqual([
       t("settings-labs.visual_answers_group"),
@@ -105,7 +104,7 @@ describe("Settings › Labs", () => {
     }
 
     const disclosures = [...host.querySelectorAll<HTMLElement>("[data-configuration-details]")];
-    expect(disclosures).toHaveLength(32);
+    expect(disclosures).toHaveLength(31);
     expect(disclosures.every((item) => item.querySelector('button[aria-expanded="false"]'))).toBe(true);
     expect(host.querySelector("details, [data-configuration] dl")).toBeNull();
     act(() => disclosures.forEach((item) => item.querySelector("button")!.click()));
@@ -198,26 +197,11 @@ describe("Settings › Labs", () => {
     expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
   });
 
-  it("offers faster local terminal output as a default-off Desktop trial", async () => {
+  it("keeps only the browser terminal renderer even with an old desktop preference", async () => {
+    localStorage.setItem("persona.labs.terminal_local_output", "1");
     await render();
-    const row = host.querySelector('[data-settings-row="configuration-terminal-local-output-local_output"]')!;
-    const label = t("settings-labs.terminal_local_output_title");
-    const toggle = row.querySelector<HTMLButtonElement>(`[role="switch"][aria-label="${label}"]`)!;
-    expect(row.textContent).toContain(t("settings-labs.terminal_local_output_hint"));
-    await click(detailsButton(row));
-    expect([...row.querySelectorAll("dd")].map((d) => d.textContent)).toEqual([
-      t("settings-labs.terminal_local_output_scope"),
-      t("settings-labs.terminal_local_output_activation"),
-      t("settings-labs.terminal_local_output_rollback"),
-    ]);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    await click(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    expect(terminalLocalOutputEnabled()).toBe(true);
+    expect(host.querySelector('[data-configuration="terminal-local-output"]')).toBeNull();
     expect(chosen()).toBe(t("settings-labs.terminal_renderer_webgl"));
-    await click(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe("false");
-    expect(localStorage.getItem(TERMINAL_LOCAL_OUTPUT_KEY)).toBeNull();
   });
 
   it("keeps the sidebar conversation tree switch out of Labs", async () => {

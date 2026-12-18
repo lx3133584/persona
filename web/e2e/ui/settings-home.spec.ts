@@ -12,7 +12,7 @@ for (const theme of ["light", "dark"] as const) {
         machine_id: "demo",
         settings_v2: theme === "light" ? false : undefined,
         tasks_kernel: false,
-        labs_seen: ["settings_v2", "tasks_kernel", "terminal", "terminal-local-output"],
+        labs_seen: ["settings_v2", "tasks_kernel", "terminal"],
       };
       page.on("requestfailed", (req) => {
         const error = req.failure()?.errorText;

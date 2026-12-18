@@ -8,10 +8,6 @@ name: cli-web-release
 # (scripts/release/publish.sh with the public config, NO_DEPLOY=1); it does not deploy
 # the hub update site or create the GitHub Release. A native windows-latest job runs
 # the same Windows CLI verification as the coupled release-PR Windows job.
-#
-# The Authenticode-signed Electron desktop installer is NOT built here: it remains
-# blocked on the WIN_CSC_LINK / WIN_CSC_KEY_PASSWORD / PERSONA_DESKTOP_APP_ID secrets
-# decision tracked in #14422.
 on:
   workflow_dispatch:
     inputs:

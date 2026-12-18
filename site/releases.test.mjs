@@ -363,31 +363,14 @@ test("each device gets the latest stable file, or the newest stable release that
   assert.deepEqual([downloadFor(done, "windows", "amd64").tag, downloadFor(done, "windows", "amd64").current], ["v0.4.0", true]);
 });
 
-// The Windows desktop installer as the release workflow uploads it (desktop/electron-builder.yml artifactName,
-// .github/workflows/windows-desktop-release.yml): electron-builder's "win" / "x64" words, with its blockmap and evidence.
-const windowsDesktop = (tag, v, arches = ["x64"]) => arches.flatMap((x) => [
-  asset(tag, `Persona-${v}-win-${x}.exe`, 98000000),
-  asset(tag, `Persona-${v}-win-${x}.exe.blockmap`, 100000),
-]).concat([asset(tag, "windows-desktop-release.json", 500)]);
-
-test("the Windows desktop installer is a Windows computer download, for stable and beta tags alike", () => {
-  for (const v of ["0.13.0", "0.13.0-beta.4", "1.2.3-rc.1+build.7"]) {
-    assert.deepEqual(classifyAsset(`Persona-${v}-win-x64.exe`, v), { kind: "computer", platform: "windows", arch: "amd64" }, v);
-    assert.deepEqual(classifyAsset(`Persona-${v}-win-arm64.exe`, v), { kind: "computer", platform: "windows", arch: "arm64" }, v);
-    // Never a main download: the updater's blockmap and the release evidence.
-    assert.equal(classifyAsset(`Persona-${v}-win-x64.exe.blockmap`, v).kind, "other", v);
-    assert.equal(classifyAsset(`Persona-${v}-win-arm64.exe.blockmap`, v).kind, "other", v);
-  }
-  for (const name of [
-    "windows-desktop-release.json", "cli-web-release.json", "android-release.json", "beta.yml", "latest.yml",
-    "Persona-0.13.0-win-ia32.exe", "Persona-0.13.0-win-x64.msi", "Persona-0.13.0-win-x64.exe.zip", "Persona-0.13.0-windows-x64.exe",
-    "persona-0.13.0-win-x64.exe", "Persona-0.13.0-win-x64.EXE", "Persona-0.13.0-win-amd64.exe",
-    "Persona-0.1.0-win-x64.exe", // another version's installer left on a release (v0.9.1) is not this one's
-    "Persona-0.13.0-beta.4-win-x64.exe", // a beta's installer is not the stable 0.13.0's
-  ]) assert.equal(classifyAsset(name, "0.13.0").kind, "other", name);
-  assert.equal(classifyAsset("Persona-0.13.0-win-x64.exe", "0.13.0-beta.4").kind, "other");
-  // The installer's own name escapes the version: "0.13.0" is not a pattern that matches "0a13b0".
-  assert.equal(classifyAsset("Persona-0a13b0-win-x64.exe", "0.13.0").kind, "other");
+test("legacy desktop packages stay hidden while Windows CLI archives remain available", () => {
+  const tag = "v0.14.0";
+  const files = ["Persona-0.14.0-win-x64.exe", "Persona-0.14.0-mac-universal.dmg",
+    "Persona-0.14.0-mac-universal.zip", "windows-desktop-release.json", "latest.yml", "beta-mac.yml",
+    "Persona-0.14.0-windows-amd64.zip"];
+  const result = slimReleases([release(tag, { assets: files.map((name) => asset(tag, name)) })]);
+  assert.deepEqual(result.releases[0].assets.map((a) => a.name), [files.at(-1)]);
+  assert.equal(downloadFor(result, "windows", "amd64").asset.name, files.at(-1));
   // Components keep their own .exe.gz form.
   assert.deepEqual(classifyAsset("persona-node-windows-arm64.exe.gz", "0.13.0"),
     { kind: "component", component: "persona-node", platform: "windows", arch: "arm64" });
@@ -395,52 +378,6 @@ test("the Windows desktop installer is a Windows computer download, for stable a
   assert.deepEqual(classifyAsset("Persona-0.13.0-windows-amd64.zip", "0.13.0"), { kind: "computer", platform: "windows", arch: "amd64" });
   assert.deepEqual(classifyAsset("Persona-0.13.0-darwin-arm64.tar.gz", "0.13.0"), { kind: "computer", platform: "macos", arch: "arm64" });
   assert.deepEqual(classifyAsset("Persona-0.13.0-linux-amd64.tar.gz", "0.13.0"), { kind: "computer", platform: "linux", arch: "amd64" });
-});
-
-test("the Windows card and the /releases/ page offer the installer, never its blockmap or evidence", () => {
-  const data = slimReleases([
-    release("v0.13.0-beta.4", { published_at: "2026-12-09T14:29:10Z", prerelease: true,
-      assets: windowsDesktop("v0.13.0-beta.4", "0.13.0-beta.4", ["x64", "arm64"]) }),
-    release("v0.13.0", { published_at: "2026-12-09T01:58:21Z", assets: [
-      asset("v0.13.0", "Persona-0.13.0-android.apk"), ...windowsDesktop("v0.13.0", "0.13.0"),
-      asset("v0.13.0", "personad-windows-amd64.exe.gz"), asset("v0.13.0", "SHA256SUMS"),
-    ] }),
-  ]);
-  const stable = data.releases.find((r) => r.tag === "v0.13.0");
-  const beta = data.releases.find((r) => r.tag === "v0.13.0-beta.4");
-  for (const r of [stable, beta]) {
-    for (const a of r.assets) assert.ok(isDirectDownload(a), a.name);
-    // What the history row lists as packages (page.js historyItem): only computer installers.
-    const main = r.assets.filter((a) => a.kind === "computer").map((a) => a.name);
-    assert.ok(main.every((n) => n.endsWith(".exe")), main.join());
-    assert.ok(!main.some((n) => n.endsWith(".blockmap") || n === "windows-desktop-release.json"), main.join());
-  }
-  assert.deepEqual(beta.assets.filter((a) => a.kind === "computer").map((a) => [a.name, a.platform, a.arch]), [
-    ["Persona-0.13.0-beta.4-win-x64.exe", "windows", "amd64"],
-    ["Persona-0.13.0-beta.4-win-arm64.exe", "windows", "arm64"],
-  ]);
-
-  const x64 = downloadFor(data, "windows", "amd64");
-  assert.deepEqual([x64.asset.name, x64.tag, x64.current], ["Persona-0.13.0-win-x64.exe", "v0.13.0", true]);
-  assert.equal(x64.asset.url, `${DL}v0.13.0/Persona-0.13.0-win-x64.exe`);
-  assert.equal(downloadFor(data, "windows", "arm64"), null, "no stable ARM installer yet, and a beta is never offered");
-  assert.equal(archLabel("windows", x64.asset.arch), "x64");
-
-  // An ARM installer in a later stable release is offered for ARM, the x64 one for x64.
-  const both = slimReleases([release("v0.14.0", { assets: windowsDesktop("v0.14.0", "0.14.0", ["x64", "arm64"]) })]);
-  assert.equal(downloadFor(both, "windows", "arm64").asset.name, "Persona-0.14.0-win-arm64.exe");
-  assert.equal(downloadFor(both, "windows", "amd64").asset.name, "Persona-0.14.0-win-x64.exe");
-});
-
-test("when a release has both the Windows installer and the older archive, the installer is offered", () => {
-  for (const order of [["zip", "exe"], ["exe", "zip"]]) {
-    const files = { zip: asset("v0.14.0", "Persona-0.14.0-windows-amd64.zip"), exe: asset("v0.14.0", "Persona-0.14.0-win-x64.exe") };
-    const data = slimReleases([release("v0.14.0", { assets: order.map((k) => files[k]) })]);
-    assert.equal(downloadFor(data, "windows", "amd64").asset.name, "Persona-0.14.0-win-x64.exe", order.join());
-  }
-  // A release with only the archive still offers it (earlier releases).
-  const old = slimReleases([release("v0.5.3", { assets: [asset("v0.5.3", "Persona-0.5.3-windows-arm64.zip")] })]);
-  assert.equal(downloadFor(old, "windows", "arm64").asset.name, "Persona-0.5.3-windows-arm64.zip");
 });
 
 test("the page links only to GitHub's own download addresses", () => {

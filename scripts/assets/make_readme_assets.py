@@ -121,7 +121,6 @@ BADGES = [
     ("ipad", "client", "iPad"),
     ("web", "client", "Web"),
     ("apple-watch", "client", "Apple Watch"),
-    ("mac", "client", "Mac"),
     ("carplay", "client", "CarPlay voice"),
     ("claude-code", "agent", "Claude Code"),
     ("codex", "agent", "Codex"),

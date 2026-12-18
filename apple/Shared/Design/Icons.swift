@@ -753,11 +753,8 @@ extension Theme {
         /// What a closeout names besides a pull request, a branch, a document or a link (#3612): a commit, a build.
         static let commit = "dot.circle"
         static let build = "hammer"
-        /// GitHub's thread page: a merged pull request, an open issue, a review asking for changes, a check skipped
-        /// or cancelled, a label.
+        /// Marks for merged pull requests, skipped checks and labels.
         static let merged = "arrow.triangle.merge"
-        static let issueOpen = "smallcircle.filled.circle"
-        static let changesRequested = "plusminus.circle"
         static let skipped = "minus.circle"
         static let label = "tag"
         /// A group chat (Group chat).

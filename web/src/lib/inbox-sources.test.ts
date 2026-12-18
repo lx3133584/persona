@@ -8,7 +8,8 @@ describe("inboxSources", () => {
   it("is not connected with no mail, no Feishu and no signed-in connector, and offers mail, Feishu and the sign-ins", () => {
     const r = inboxSources({ mail: 0, lark: false, connectors: [c({}), c({ id: "github", name: "GitHub", status: "not_configured", capabilities: ["login", "inbox"] })] });
     expect(r.connected).toBe(false);
-    expect(r.offers.map((o) => o.id)).toEqual(["mail", "lark", "telegram", "github"]);
+    expect(r.offers.map((o) => o.id)).toEqual(["mail", "lark", "telegram"]);
+    expect(inboxSources({ connectors: [c({ id: "github", status: "ok" })] }).connected).toBe(false);
     expect(r.offers[2]!.href).toBe("/settings?tab=integrations&integration=connector%3Atelegram");
   });
 

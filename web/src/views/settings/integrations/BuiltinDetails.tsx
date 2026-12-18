@@ -1,6 +1,6 @@
 // Dedicated L1-L4 built-in service detail compositions for integrations_v2 (Phase 3 PR 4, #18077 / Refs #14802):
 //   - PersonaAppDetail: Persona (`kind === "app"`) system built-in channel
-//   - GitHubBuiltinDetail: GitHub connector with dynamic connected/disconnected L2 priority + bottom DangerZone
+//   - GitHubBuiltinDetail: GitHub account access, repository settings and connected work
 //   - MailBuiltinDetail: Mail accounts with Hero CTA, compact Inbox & Sync card, and L3 ConnectedWorkGroup
 //   - LarkGatewayDetail: Lark gateway without duplicate status/refresh, L2 accounts/display/policy, L3 work, L4 folded USES
 //   - LarkCLIIntegratedBanner: Gentle deep-link notice when opening standalone `connector:larkcli` alongside `feishu-bot`
@@ -15,10 +15,10 @@ import { mailSummary, type MailAccount } from "../../../lib/agent-settings";
 import { errorText } from "../../../lib/api";
 import { capabilityText, channelStateText, settingsTarget, type ChannelDetail } from "../../../lib/channels";
 import {
-  connectorState, connectorTone, deleteConnectorArchive, deleteConnectorData, deletedLine,
-  feedsFooter, githubAuth, githubMachineLine, githubMachineWarns, githubOptions, githubScopeAdvice,
+  connectorState, connectorTone,
+  feedsFooter, githubAuth, githubMachineLine, githubMachineWarns, githubScopeAdvice,
   imessageAIFooter, isCalmConnectorNotice, isEnabled, isSignedIn, setConnector, setGitHubAuth,
-  signsInHere, storesData, switchFooter, switchLabel, undescribed,
+  signsInHere, switchFooter, switchLabel, undescribed,
   type ConnectorTone, type GitHubAuth, type HubConnector,
 } from "../../../lib/connectors";
 import { ago } from "../../../lib/format";
@@ -28,15 +28,15 @@ import { ownedAssistant } from "../../../lib/scoped-assistant-api";
 import { countsOf, useSubscriptionSummary } from "../../../lib/subscriptions";
 import { Button, cx, Dialog, Loading, Spinner, toast } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
-import { GitHubInbox, useActions } from "./ConnectorControls";
+import { useActions } from "./ConnectorControls";
 import { SignInSteps } from "./ConnectorSignIn";
 import { Group, Row, SettingsHint, Switch } from "../SettingsParts";
 import { useChannelController } from "./ChannelSection";
 import { showHubSideNote } from "./ConnectorSection";
 import {
   BuiltinMark, ConnectorReadError, IntegrationDetailShell, IntegrationSubscriptionsRow,
-  KnowledgeScopeRow, KnowledgeScopeShortcut, LastChannelEvent, openSettingsTarget,
-  originBadgeLabel, IntegrationStatus, SavedRepositoriesRow, type IntegrationDetailSlots,
+  KnowledgeScopeRow, LastChannelEvent, openSettingsTarget,
+  originBadgeLabel, IntegrationStatus, SavedRepositoriesShortcut, type IntegrationDetailSlots,
 } from "./DetailShell";
 import type { IntegrationTarget } from "./model";
 import { DangerZone, DisclosureRow, INSET_BANNER_CLASS, SectionHeading } from "./primitives";
@@ -252,7 +252,7 @@ export function GitHubBuiltinDetail({
   onOpenSources,
 }: BuiltinDetailCommonProps) {
   const { client } = useScopedAssistant(ownedAssistant(manager), "connector", "github");
-  const { connectors, loaded: connectorsLoaded, load: loadConnector, loading: connectorLoading, error: connectorReadError, onSaved } =
+  const { connectors, loaded: connectorsLoaded, load: loadConnector, loading: connectorLoading, error: connectorReadError } =
     useDetailConnectors(model.relatedIds("connection", "connector", ["github"]), manager, model.readConnectors);
   const connector: HubConnector | undefined = connectors[0];
   const connectorError = connectorReadError || (connectorsLoaded && !connector ? t("settings-hubconnector.not_on_hub") : "");
@@ -261,15 +261,12 @@ export function GitHubBuiltinDetail({
   const actions = useActions(reloadFresh, client);
 
   const editConnection = model.canEdit("connection", "connector", "github");
-  const editInbox = model.canEdit("inbox_and_sync", "connector", "github");
   const showExternalSources = model.canEdit("external_sources");
 
   const [auth, setAuth] = useState<GitHubAuth | null>(null);
   const [authError, setAuthError] = useState("");
   const [choosing, setChoosing] = useState<string | null>(null);
   const [signInKey, setSignInKey] = useState(0);
-  const [confirmAction, setConfirmAction] = useState<"" | "deleteData" | "deleteArchive">("");
-  const [deletedNotice, setDeletedNotice] = useState("");
 
   const canSignInHere = Boolean(connector && signsInHere(connector));
   const loadAuth = useCallback(() => {
@@ -304,7 +301,6 @@ export function GitHubBuiltinDetail({
   };
 
   const connected = Boolean(connector && isSignedIn(connector));
-  const ghOpts = connector ? githubOptions(connector.options) : null;
   const missing = auth?.missing ?? [];
   const rateLimited = connector?.status === "rate_limited";
   const startingState = connector?.status === "starting";
@@ -326,7 +322,6 @@ export function GitHubBuiltinDetail({
         connectorState(connector),
         connector.account || "",
         viaSummary,
-        connector.last_sync ? ago(connector.last_sync) : "",
       ].filter(Boolean)
     : [];
 
@@ -432,15 +427,6 @@ export function GitHubBuiltinDetail({
     </button>
   );
 
-  const hasSyncPolicyOtherRows = Boolean(
-    connector && (
-      (editInbox && (connector.inbox !== undefined || connector.archive !== undefined)) ||
-      subscriptions
-    ),
-  );
-  const hasSyncPolicyCard = Boolean(connector && (hasSyncPolicyOtherRows || showExternalSources));
-  const showKnowledgeScope = Boolean(connector && (connector.archive !== undefined || connector.capabilities?.includes("history")));
-  const showDanger = Boolean(editConnection && connector && (storesData(connector) || connector.archive !== undefined));
   const readOnlyNotice = model.canShow("connection", "connector") && !editConnection
     ? `${t("settings-integrations.projection_read_only")} · ${t("settings-integrations.read_only_admin_hint")}`
     : undefined;
@@ -493,76 +479,6 @@ export function GitHubBuiltinDetail({
     </>
   ) : null;
 
-  const inboxSlot = (model.canShow("inbox_and_sync") || showExternalSources) ? (
-    <>
-      {hasSyncPolicyCard && connector && (
-        <PolicySummaryGroup
-          manager={manager}
-          anchor="github-sync-policy"
-          title={t("settings-integrations.github_sync_policy_title")}
-          footer={editInbox ? feedsFooter(connector) || undefined : undefined}
-          hasOtherRows={hasSyncPolicyOtherRows}
-          leadingRows={(
-            <>
-              {editInbox && connector.inbox !== undefined && (
-                <div className="flex items-center gap-3 px-4 py-2.5">
-                  <span className="min-w-0 flex-1 truncate text-meta text-ink">{t("settings-hubconnector.to_inbox")}</span>
-                  {actions.busy === "inbox" && <Spinner />}
-                  <Switch
-                    on={connector.inbox}
-                    disabled={!!actions.busy}
-                    label={t("settings-hubconnector.to_inbox")}
-                    onChange={(v) => void actions.run("inbox", () => setConnector(connector.id, { inbox: v }, connector.manager, client))}
-                  />
-                </div>
-              )}
-              {editInbox && connector.archive !== undefined && (
-                <div className="flex items-center gap-3 px-4 py-2.5">
-                  <span className="min-w-0 flex-1 truncate text-meta text-ink">{t("settings-hubconnector.to_knowledge")}</span>
-                  {actions.busy === "archive" && <Spinner />}
-                  <Switch
-                    on={connector.archive}
-                    disabled={!!actions.busy}
-                    label={t("settings-hubconnector.to_knowledge")}
-                    onChange={(v) => void actions.run("archive", () => setConnector(connector.id, { archive: v }, connector.manager, client))}
-                  />
-                </div>
-              )}
-            </>
-          )}
-          items={showExternalSources ? [{
-            externalRef: { provider: "github" },
-            fixedProvider: "github",
-            label: t("external-sources.channel_defaults"),
-            icon: "sliders",
-          }] : []}
-          extraRows={subscriptions ? (
-            <IntegrationSubscriptionsRow
-              counts={subscriptions}
-              scope={{ c: "github" }}
-              onOpen={onOpenSources ? (st) => onOpenSources(st, manager) : undefined}
-            />
-          ) : undefined}
-        />
-      )}
-
-      {editInbox && ghOpts ? (
-        <GitHubInbox
-          key={JSON.stringify(connector?.options)}
-          options={ghOpts}
-          onSaved={onSaved}
-          client={client}
-          title={t("settings-integrations.github_repo_ci_title")}
-          extraRows={<SavedRepositoriesRow manager={manager} onSettings={onSettings} />}
-        />
-      ) : (
-        <Group anchor="integration-saved-repositories" title={t("settings-integrations.github_repo_ci_title")}>
-          <SavedRepositoriesRow manager={manager} onSettings={onSettings} />
-        </Group>
-      )}
-    </>
-  ) : undefined;
-
   const connectionSlot = (
     <>
       {connectorError && (
@@ -577,6 +493,28 @@ export function GitHubBuiltinDetail({
           {t("settings-hubconnector.hub_side_note")}
         </p>
       )}
+      {(model.canShow("connection", "connector") || showExternalSources) && (
+        <SavedRepositoriesShortcut manager={manager} onSettings={onSettings} />
+      )}
+      {connector && (showExternalSources || (model.canShow("inbox_and_sync") && subscriptions)) && (
+        <PolicySummaryGroup
+          manager={manager}
+          items={showExternalSources ? [{
+            externalRef: { provider: "github" },
+            fixedProvider: "github",
+            label: t("external-sources.channel_defaults"),
+            icon: "sliders",
+          }] : []}
+          hasOtherRows={!!subscriptions}
+          extraRows={subscriptions ? (
+            <IntegrationSubscriptionsRow
+              counts={subscriptions}
+              scope={{ c: "github" }}
+              onOpen={onOpenSources ? (st) => onOpenSources(st, manager) : undefined}
+            />
+          ) : undefined}
+        />
+      )}
       {showExternalSources && !isExternalSourcesUnsupported(bindingSummary.error) && (
         <ConnectedWorkGroup
           manager={manager}
@@ -586,105 +524,8 @@ export function GitHubBuiltinDetail({
           separateFinishedSection
         />
       )}
-      {showKnowledgeScope && <KnowledgeScopeShortcut manager={manager} onSettings={onSettings} />}
     </>
   );
-
-  const dangerSlot = showDanger && connector ? (
-    <DangerZone
-      title={t("settings-integrations.danger_data_title")}
-      footer={deletedNotice || (storesData(connector) ? t("settings-hubconnector.data_footer") : undefined)}
-    >
-      {storesData(connector) && (
-        <Row label={t("settings-hubconnector.delete_data")}>
-          <Button
-            tone="quiet"
-            size="sm"
-            disabled={!!actions.busy}
-            className="whitespace-nowrap text-red"
-            onClick={() => setConfirmAction("deleteData")}
-          >
-            {t("settings-hubconnector.delete")}
-          </Button>
-        </Row>
-      )}
-      {connector.archive !== undefined && (
-        <Row label={t("settings-hubconnector.delete_archive")}>
-          <Button
-            tone="quiet"
-            size="sm"
-            disabled={!!actions.busy}
-            className="whitespace-nowrap text-red"
-            onClick={() => setConfirmAction("deleteArchive")}
-          >
-            {t("settings-hubconnector.delete")}
-          </Button>
-        </Row>
-      )}
-    </DangerZone>
-  ) : undefined;
-
-  const dialogs = connector ? (
-    <>
-      <Dialog
-        open={confirmAction === "deleteData"}
-        onClose={() => actions.busy !== "delete" && setConfirmAction("")}
-        title={t("settings-hubconnector.delete_data_title", { name: connector.name })}
-        width={420}
-        footer={
-          <>
-            <Button tone="quiet" onClick={() => setConfirmAction("")} disabled={actions.busy === "delete"}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              tone="danger"
-              busy={actions.busy === "delete"}
-              onClick={() =>
-                void actions.run("delete", () => deleteConnectorData(connector.id, client), (r) => {
-                  setDeletedNotice(deletedLine(r as object));
-                  setConfirmAction("");
-                })}
-            >
-              {t("settings-hubconnector.delete")}
-            </Button>
-          </>
-        }
-      >
-        <p className="text-meta leading-relaxed text-ink-2">
-          {t("settings-hubconnector.delete_data_message", { name: connector.name })}
-        </p>
-      </Dialog>
-
-      <Dialog
-        open={confirmAction === "deleteArchive"}
-        onClose={() => actions.busy !== "deleteArchive" && setConfirmAction("")}
-        title={t("settings-hubconnector.delete_archive_title", { name: connector.name })}
-        width={420}
-        footer={
-          <>
-            <Button tone="quiet" onClick={() => setConfirmAction("")} disabled={actions.busy === "deleteArchive"}>
-              {t("common.cancel")}
-            </Button>
-            <Button
-              tone="danger"
-              busy={actions.busy === "deleteArchive"}
-              onClick={() =>
-                void actions.run("deleteArchive", () => deleteConnectorArchive(connector.id, client), (r) => {
-                  setDeletedNotice(deletedLine(r as object, false));
-                  setConfirmAction("");
-                })}
-            >
-              {t("settings-hubconnector.delete")}
-            </Button>
-          </>
-        }
-      >
-        <p className="text-meta leading-relaxed text-ink-2">
-          {t("settings-hubconnector.delete_archive_message", { name: connector.name })}
-        </p>
-      </Dialog>
-    </>
-  ) : undefined;
 
   return (
     <IntegrationDetailShell
@@ -706,20 +547,12 @@ export function GitHubBuiltinDetail({
       heroActionTone={heroActionTone}
       readOnlyNotice={readOnlyNotice}
       model={model}
-      slots={{
-        connection: connectionSlot,
-        inbox: inboxSlot,
-        danger: dangerSlot,
-      }}
-      slotOrder={connected ? ["inbox", "connection"] : ["connection", "inbox"]}
+      slots={{ connection: connectionSlot }}
       sectionTitles={{
-        inbox: t("settings-integrations.github_section_rules"),
         connection: connected
           ? t("settings-integrations.github_section_account_work")
           : t("settings-integrations.section_connection"),
-        management: "",
       }}
-      dialogs={dialogs}
     />
   );
 }

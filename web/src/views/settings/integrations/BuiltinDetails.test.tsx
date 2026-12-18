@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Targeted unit & component tests for Phase 3 PR 4 built-in service detail refinements (#18077 / Refs #14802):
 //   - Persona (kind === "app"): green "Available by default", direct Notifications/Devices shortcuts, conditional L3 recent, folded L4 capabilities
-//   - GitHub: L1 Hero master switch + integrated status/alert strip, dynamic L2 priority (disconnected vs connected), PolicySummaryRow refresh, adjacent Saved repos, bottom DangerZone with Dialog
+//   - GitHub: account selection, permission advice, connected work and saved repositories
 //   - Mail: L1 Hero "+ Add email" CTA without duplicates, compact L2 Inbox & Sync card with PolicySummaryRow, L3 ConnectedWorkGroup slot fix
 //   - Lark Gateway & standalone connector:larkcli: no duplicate status/refresh, L2 accounts/display/policy, L3 ConnectedWorkGroup, L4 folded USES, larkcli jump hint to feishu-bot
 import { installedMailbox, preloadMailbox } from "../../../test/installed-mailbox";
@@ -180,12 +180,6 @@ beforeEach(() => {
     if (url.includes("/connectors/github/auth")) {
       return ok(ghAuth);
     }
-    if (url.includes("/connectors/github/data") && method === "DELETE") {
-      return ok({ chats: 3, people: 2, inbox: 4 });
-    }
-    if (url.includes("/connectors/github/archive") && method === "DELETE") {
-      return ok({ chats: 1, people: 1 });
-    }
     if (url.includes("/connectors/") && url.endsWith("/settings") && method === "PUT") {
       const cid = decodeURIComponent(/\/connectors\/([^/]+)\/settings/.exec(url)?.[1] ?? "");
       const found = connectors.find((c) => c.id === cid);
@@ -349,9 +343,9 @@ describe("Persona (kind === 'app') built-in detail & status", () => {
   });
 });
 
-describe("GitHub built-in dynamic L1-L4 detail", () => {
-  it("elevates Inbox & rules (with PolicySummaryRow & adjacent Saved repos) when connected, removes duplicate status card, and isolates destructive actions in L4 DangerZone", async () => {
-    ghAuth.missing = [{ scope: "repo", affects: ["Private repository notifications"] }];
+describe("GitHub account and repository settings", () => {
+  it("keeps account access and repository links without offering the old feed or archive controls", async () => {
+    ghAuth.missing = [{ scope: "repo", affects: ["Private repository access"] }];
     bindingsByProvider.github = [
       { source: "explicit", binding_id: "b1", target_kind: "todo", target_id: "t1", target_title: "Ship PR 4", external_ref: { provider: "github", container: { kind: "repo", id: "nwverse/persona" } } },
     ];
@@ -361,25 +355,22 @@ describe("GitHub built-in dynamic L1-L4 detail", () => {
     });
     await flush();
 
-    // L1 Hero: sole master switch + integrated account/via/last_sync + missing-scopes alert strip; NO duplicate Connection status card.
+    // L1 Hero: sole master switch + integrated account/via + missing-scopes alert strip; NO duplicate Connection status card.
     const hero = host.querySelector("[data-integration-hero]")!;
     expect(hero.textContent).toContain("@octocat");
     expect(hero.textContent).toContain("MacBook Pro (gh)");
     expect(hero.querySelector('[data-integration-hero-control] [role="switch"]')).not.toBeNull();
-    expect(hero.querySelector("[data-github-alert-strip]")?.textContent).toContain("Private repository notifications");
+    expect(hero.querySelector("[data-github-alert-strip]")?.textContent).toContain("Private repository access");
     expect(host.textContent).not.toContain(t("settings-integrations.connector_status_title"));
 
-    // Dynamic order when connected: inbox (L2) -> connection (L3) -> management/danger (L4).
-    expect(sectionIds()).toEqual(["inbox", "connection", "management"]);
-
-    // L2 Card A (Sync & policy): inbox + archive switches + PolicySummaryRow (live summary, no inline delete archive!).
-    const syncCard = section("inbox")!.querySelector('[data-settings-group="github-sync-policy"]')!;
-    expect(syncCard.textContent).toContain(t("settings-hubconnector.to_inbox"));
-    expect(syncCard.textContent).toContain(t("settings-hubconnector.to_knowledge"));
-    const policyRow = syncCard.querySelector<HTMLElement>('[data-policy-provider="github"]')!;
+    expect(sectionIds()).toEqual(["connection"]);
+    const account = section("connection")!;
+    expect(account.textContent).not.toContain(t("settings-hubconnector.to_inbox"));
+    expect(account.textContent).not.toContain(t("settings-hubconnector.to_knowledge"));
+    const policyRow = account.querySelector<HTMLElement>('[data-policy-provider="github"]')!;
     expect(policyRow.textContent).toContain(policyOptionLabel("realtime"));
     expect(policyRow.textContent).toContain(policyOptionLabel("owner"));
-    expect(syncCard.textContent).not.toContain(t("settings-hubconnector.delete_archive"));
+    expect(account.textContent).not.toContain(t("settings-hubconnector.delete_archive"));
 
     // Clicking PolicySummaryRow opens ChannelDefaultsDialog, saves a change, and immediately refreshes summary.
     act(() => policyRow.querySelector<HTMLButtonElement>("button")!.click());
@@ -395,36 +386,17 @@ describe("GitHub built-in dynamic L1-L4 detail", () => {
     const savePolicyBtn = [...policyDialog.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t("common.save"))!;
     await act(async () => savePolicyBtn.click());
     await flush();
-    expect(syncCard.querySelector('[data-policy-provider="github"]')?.textContent).toContain(policyOptionLabel("on_demand"));
+    expect(account.querySelector('[data-policy-provider="github"]')?.textContent).toContain(policyOptionLabel("on_demand"));
 
-    // L2 Card B (Repos & CI filters): muted repos + adjacent Saved repositories shortcut.
-    expect(section("inbox")!.textContent).toContain("org/noisy");
-    expect(section("inbox")!.querySelector('[data-settings-row="saved-repositories-shortcut"]')).not.toBeNull();
-
-    // L3 (Account auth & connected work): auth source + ConnectedWorkGroup + Knowledge sync scope.
-    expect(section("connection")!.querySelector('[data-settings-group="github-auth-source"]')).not.toBeNull();
-    expect(section("connection")!.textContent).toContain("Ship PR 4");
-    expect(section("connection")!.querySelector('[data-settings-row="knowledge-scope-shortcut"]')).not.toBeNull();
-
-    // L4 DangerZone: Clear sync data & Delete knowledge archive with Dialog confirmation.
-    const danger = host.querySelector("[data-integration-danger]")!;
-    expect(danger).not.toBeNull();
-    expect(danger.textContent).toContain(t("settings-hubconnector.delete_data"));
-    expect(danger.textContent).toContain(t("settings-hubconnector.delete_archive"));
-
-    // Clicking delete data opens Dialog and confirms DELETE /connectors/github/data.
-    const deleteBtns = [...danger.querySelectorAll<HTMLButtonElement>("button")];
-    act(() => deleteBtns[0].click());
-    await flush();
-    const dialog = document.querySelector('[role="dialog"]')!;
-    expect(dialog.textContent).toContain(t("settings-hubconnector.delete_data_title", { name: "GitHub" }));
-    const confirmBtn = [...dialog.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t("settings-hubconnector.delete"))!;
-    await act(async () => confirmBtn.click());
-    await flush();
-    expect(requests.some((r) => r.method === "DELETE" && r.url.includes("/connectors/github/data"))).toBe(true);
+    expect(account.textContent).not.toContain("org/noisy");
+    expect(account.querySelector('[data-settings-row="saved-repositories-shortcut"]')).not.toBeNull();
+    expect(account.querySelector('[data-settings-group="github-auth-source"]')).not.toBeNull();
+    expect(account.textContent).toContain("Ship PR 4");
+    expect(account.querySelector('[data-settings-row="knowledge-scope-shortcut"]')).toBeNull();
+    expect(host.querySelector("[data-integration-danger]")).toBeNull();
   });
 
-  it("floats Auth source & sign-in to L2 first when GitHub is disconnected", async () => {
+  it("keeps device sign-in available when GitHub is disconnected", async () => {
     connectors[0] = {
       ...connectors[0],
       status: "not_signed_in",
@@ -439,8 +411,7 @@ describe("GitHub built-in dynamic L1-L4 detail", () => {
     });
     await flush();
 
-    // Dynamic order when disconnected: connection (L2 auth first!) -> inbox -> management.
-    expect(sectionIds()).toEqual(["connection", "inbox", "management"]);
+    expect(sectionIds()).toEqual(["connection"]);
     expect(section("connection")!.querySelector('[data-settings-group="github-auth-source"]')).not.toBeNull();
     expect(section("connection")!.textContent).toContain(t("settings-hubconnector.sign_in_to", { name: "GitHub" }));
   });

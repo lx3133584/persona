@@ -144,22 +144,6 @@ func (s *poolRoleSubStore) ListSubscriptions(ctx context.Context) ([]subscriptio
 	return s.MemStore.ListSubscriptions(ctx)
 }
 
-type poolRoleGitHubConnector struct {
-	inboxConnector
-	opts json.RawMessage
-}
-
-func (*poolRoleGitHubConnector) ID() string   { return "github" }
-func (*poolRoleGitHubConnector) Name() string { return "GitHub" }
-func (*poolRoleGitHubConnector) Manifest() connector.Manifest {
-	return connector.Manifest{Capabilities: []connector.Capability{connector.CapInbox, connector.CapOptions}}
-}
-func (g *poolRoleGitHubConnector) Options() json.RawMessage { return g.opts }
-func (g *poolRoleGitHubConnector) SetOptions(raw json.RawMessage) error {
-	g.opts = slices.Clone(raw)
-	return nil
-}
-
 type poolRoleWatchConnector struct {
 	id         string
 	runRole    chan db.PoolRole
@@ -212,10 +196,6 @@ func TestInboxLoopAndConnectedUseBackgroundPool(t *testing.T) {
 		if err := h.addConnector(mailFixture{h: h}); err != nil {
 			t.Fatal(err)
 		}
-		gh := &poolRoleGitHubConnector{opts: json.RawMessage(`{"muted_repos":["org/repo"]}`)}
-		if err := h.addConnector(gh); err != nil {
-			t.Fatal(err)
-		}
 		h.subs = subscriptions.New(h.subscriptionOptions(subStore))
 		h.subsLive.Store(h.subs)
 		fm := &fakeManager{items: map[string]json.RawMessage{}, repos: map[string][]string{}}
@@ -229,7 +209,6 @@ func TestInboxLoopAndConnectedUseBackgroundPool(t *testing.T) {
 
 		// Seed connector settings row so changeConnectorSettings updates it cleanly.
 		st.mu.Lock()
-		st.kv[connectorSettingsKey] = json.RawMessage(`{"options":{"github":{"muted_repos":["org/repo"]}}}`)
 		st.mu.Unlock()
 
 		ctx, cancel := context.WithCancel(db.WithRole(context.Background(), db.PoolForeground))
@@ -243,7 +222,7 @@ func TestInboxLoopAndConnectedUseBackgroundPool(t *testing.T) {
 			<-done
 		})
 
-		// inboxManagerConnected sets owed+wide+signal and runs githubMutes on PoolBackground.
+		// inboxManagerConnected sets owed+wide+signal.
 		h.inboxManagerConnected()
 
 		eventually(t, 5*time.Second, "inboxLoop round delivered", func() bool {
@@ -254,9 +233,6 @@ func TestInboxLoopAndConnectedUseBackgroundPool(t *testing.T) {
 
 		if roles := st.rolesFor("UpdateSetting:" + mailSyncHealthKey); len(roles) == 0 || slices.Contains(roles, db.PoolForeground) {
 			t.Fatalf("saveMailSync roles = %v, want only %v", roles, db.PoolBackground)
-		}
-		if roles := st.rolesFor("UpdateSetting:" + connectorSettingsKey); len(roles) == 0 || slices.Contains(roles, db.PoolForeground) {
-			t.Fatalf("githubMutes roles = %v, want only %v", roles, db.PoolBackground)
 		}
 		subStore.mu.Lock()
 		subRoles := slices.Clone(subStore.roles)

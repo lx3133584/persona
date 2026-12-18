@@ -1,7 +1,7 @@
 import BeautifulUI
 import SwiftUI
 
-/// The box at the bottom of a connector's conversation page (Telegram's chat, GitHub's thread): what is answered over
+/// The box at the bottom of a connector's conversation page (Telegram's chat): what is answered over
 /// the field, send once there are words, a spinner while it goes. What the user sends here is theirs: the hub sends it
 /// without a card (#1190; connector_gate is for the AI's writes).
 struct ThreadComposer: View {

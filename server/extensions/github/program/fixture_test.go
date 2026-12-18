@@ -1,7 +1,6 @@
 package program
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/json"
 	"testing"
@@ -56,27 +55,36 @@ func mediaText(t *testing.T, m wire.ConnectorMedia) string {
 	return string(b)
 }
 
-var (
-	maxDetails       = gh.DefaultMaxDetails
-	ciRecheck        = gh.DefaultCIRecheck
-	archiveListPages = gh.ArchiveListPages
-	archiveForget    = gh.ArchiveForget
-)
-
-func (c *connector) poller() *gh.Poller {
-	return c.newPoller(maxDetails, ciRecheck)
+// Keep just the host's secret across program restarts. Every load and save
+// still goes over the SDK protocol.
+type checkpoints struct {
+	data       []byte
+	saves      int
+	saveErr    error
+	beforeSave func()
 }
 
-func setOptions(c *connector, raw json.RawMessage) error {
-	_, err := c.setOptions(context.Background(), wire.ConnectorOptionsParams{Options: raw})
-	return err
+func (s *checkpoints) bind(h *exttest.Host) {
+	h.Answer("connector.secrets.load", func(json.RawMessage) (any, error) {
+		return wire.ConnectorSecret{Data: base64.StdEncoding.EncodeToString(s.data)}, nil
+	})
+	h.Answer("connector.secrets.save", func(raw json.RawMessage) (any, error) {
+		s.saves++
+		if s.beforeSave != nil {
+			s.beforeSave()
+		}
+		if s.saveErr != nil {
+			return nil, s.saveErr
+		}
+		var p wire.ConnectorSecretSaveParams
+		if err := json.Unmarshal(raw, &p); err != nil {
+			return nil, err
+		}
+		data, err := base64.StdEncoding.DecodeString(p.Data)
+		if err != nil {
+			return nil, err
+		}
+		s.data = data
+		return wire.Empty{}, nil
+	})
 }
-
-func archiveChanges(c *connector, ctx context.Context, cursor string, limit int) ([]gh.ArchiveBatch, string, bool, error) {
-	ctx, _ = c.inbox.Bind(ctx)
-	return gh.NewArchive(c.read, c.ratesLow, c.searchQuotaLow, archiveListPages, archiveForget).Changes(ctx, cursor, limit, c.current().Login())
-}
-
-type archiveCursor = gh.ArchiveCursor
-
-const archiveSearchWindow = gh.ArchiveSearchWindow

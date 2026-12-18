@@ -232,14 +232,9 @@ func (h *Manager) inboxLoop(ctx context.Context) {
 }
 
 // inboxManagerConnected: Run has started this code (the assistant runs beside it in this process, started on its own):
-// a full round goes to the assistant now, the first since the process started, and GitHub's muted repositories kept in
-// its options move to its mutes.
 func (h *Manager) inboxManagerConnected() {
 	h.inbox.owed.Store(true)
 	h.kickInbox()
-	ctx, cancel := context.WithTimeout(db.Background(context.Background()), 30*time.Second)
-	defer cancel()
-	h.githubMutes(ctx)
 }
 
 // collectInbox reads one round, optionally scoped to the given connectors, and hands it to the manager (inbox.collected).

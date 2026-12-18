@@ -603,7 +603,7 @@ The sweep's minute tick does not refresh every PR every minute: the existing `de
 ten minutes for both linked delivery discovery and PR observations. A live deduplication check must include fresh
 observations after that window, rather than infer repeated provider reads from several minute ticks.
 
-## Connector: GitHub (2026-11-02)
+## Connector activity
 
 Connector activity needing me (`docs/plans/plan-connectors.md`) also enters the Inbox. A connector implements `connector.Inbox`, returning candidates (`InboxThing`, one per thread),
 which the manager turns into items (`server/internal/assistant/inbox_connectors.go`; hub delivers candidates each round). Rules match Lark chats: one unhandled item per thread, later activity merged with `count` incremented;
@@ -611,59 +611,7 @@ after handling, new activity opens another. A thing whose `at` is older than its
 A new item never takes the id of an existing one (`sha1(thread, last)`): that step already made an item, perhaps handled since. If the connector says an item ended (merged, closed, replied by me), automatically handle it (`done_by` = read / replied); read elsewhere and not Needs you means `read`.
 Triage, drafting, AI twin, done state, and retention use hub's generic logic.
 
-- **GitHub** (`server/extensions/github/inbox.go`) polls `/notifications` for unread threads at the interval in `X-Poll-Interval` (usually 60 seconds).
-  A 304 skips detail reads. Every 10 minutes the poll omits `If-Modified-Since` because reading notifications on GitHub may leave `Last-Modified` unchanged.
-  Each round fetches details for up to 30 changed threads. If a page fails, details remain unread or a cursor save fails, the next poll also omits the validator.
-  The poll saves message cursors together before publishing rows. Both the direct Inbox and the default subscription read those rows through `Collect`.
-  The subscription store commits its cursor, deduplication keys and items in one transaction.
-  Read up to 5 pages of 50 (only the first page sends `If-Modified-Since`). A thing counts as read elsewhere when it is missing from two list reads in a row that would have had its notification: the whole list was read (it ended on a short page),
-  or, with 250 or more unread or when a later page fails, its own newest notification is newer than the oldest notification read (the list comes newest first, so it would have been there).
-  GitHub pages by offset, not from a snapshot: a notification read, or moved to the top by new activity, while the poll is between pages shifts the rest, so one still unread can be on no page once. A thing missing once makes the next poll read the list in full (no `If-Modified-Since`) to settle it.
-  Any notification in the list keeps its thread unread, also one the inbox leaves out (a reason it does not take, a muted repository).
-  The time compared is the notification's `updated_at`, kept apart from the thing's time: a CI item the follow-up moved to a later run (GitHub sent no notification of it) is not inferred read while the connector runs, and that run makes a read item unread again (#2149).
-  These times are kept in memory only: after a restart the connector rebuilds the item at its notification and may infer that read, which the hub then ignores for an item already at the later run (above).
-  With under one tenth of core request quota remaining, poll notifications only and show a localized quota warning with the minutes until reset.
-  A rate limit (429, or 403 for a secondary limit or a used-up hour) on any GitHub request pauses the background reads, the poll included: until `Retry-After`; without it, until `X-RateLimit-Reset` only when the hour is used up (`X-RateLimit-Remaining: 0`),
-  otherwise for a minute, doubling up to an hour while the limit keeps coming back: within one step of the end of the last such pause, whatever was answered in between (a pause GitHub named is not a step).
-  A pause also stops the notification pages still to read. The poll waits it out instead of failing, so the watch is not restarted early.
-  During a pause, the localized status says no content is being read and shows the minutes until the pause ends. This takes precedence over the low-quota notification-only warning, even if the quota resets later.
-- Included `reason`: PRs requesting my review (`review_requested`), mentions (`mention`), team mentions (`team_mention`), new comments / reviews by others on my PRs / issues (`author`),
-  CI results (`ci_activity`), assignments (`assign`). Others (`subscribed`, `comment`, `state_change`…) are excluded. One item per PR / issue (`example-org/example-repo#12`).
-- **Noise reduction (2026-11-03, #577)**: the user found it too noisy. A read-only hub count showed all 52 open GitHub items as Needs you, including 42 CI failures on feature / automatic branches (many pushed by Agents using the user's account),
-  multiple items per branch, with reruns counted separately. Causes: one item per CI notification; model-only tiers with prompts saying CI failures and review requests generally need the user, so everything became Needs you. Changed to:
-  - **Rule-based tiers** (`InboxThing.Tier` + `Why`, item `reason` identifies the rule); only undecidable cases go to the model:
-    - Human review requests, human mentions, requested changes (`CHANGES_REQUESTED`), assignments: Needs you.
-    - Bot PR review requests, bot mentions / comments on my PRs, approvals, team mentions: FYI.
-    - Ordinary human comments on my PRs: model decides (prompt: requests for changes / answers need you).
-  - **Group CI failures by (repository, branch)** (thread `ci:<owner>/<repo>@<branch>`, title `<repo name> · <branch> 的 CI 失败` so items of several repositories' `main` differ). Read the branch from notification title (`<workflow> workflow run[, Attempt #N] failed for <branch> branch`;
-    these notifications have no URL), merging reruns and later failures:
-    - The thing holds the newest failure: notifications come newest first, and one older than the thread's thing is skipped (several notifications per branch; after a restart all unread ones are read again, 30 per poll).
-    - GitHub notifies only the account that started a run, so failures from other people's pushes come from the follow-up check instead: the branch's newest failed run, ended at least 3 minutes before (its own notification, about 20 seconds after the run, is the same failure), joins the open item as its latest step.
-    - Default branch and my open PRs: Needs you; other branches: FYI; automatic branches (`train/*`, configurable): excluded entirely.
-    - Automatically mark handled without deleting (`done_by=read`, explanatory `reason`) when the branch is green again: every workflow's newest finished run on it passed, cancelled and running ones aside ("GitHub: later succeeded";
-      a succeeded notification has it checked at once, otherwise Actions runs are checked every 10 minutes), branch deleted, or PR merged / closed.
-  - **Configuration** (Settings › Connectors › GitHub › Inbox; `github.inbox` in the manager's manager.json supplies defaults; stored as `connectors.options.github` in settings):
-    - CI failures: Off / Default branch only / Include my PRs (default) / All (all Needs you).
-    - Muted repositories: exclude all activity and handle existing items.
-    - `ignore_branches`: silent branches (`path.Match` patterns, default `["train/*"]`, editable only in manager.json).
-  - **Backlog**: after each collection, hub passes open GitHub items to connector `Settle` (`connector.InboxSettler`). Old one-per-notification CI items ("GitHub noise reduction: group CI failures by branch"),
-    muted repositories, automatic branches, and CI items when CI is off are marked done, not deleted. Items still in unread notifications are retiered under new rules.
-  - Read-only count comparison on real hub data 2026-11-03: Needs you fell from 52 to 13 (42 old CI items handled; remaining 6 human mentions, 2 review requests,
-    4 CI failures on default branch / my open PRs, 1 PR comment). Seven feature-branch CI items and one bot-PR review request became FYI.
-- Ended: merged / closed → read; latest thread entry is mine → replied; review request withdrawn (I am no longer a reviewer) → replied if I reviewed, otherwise read. Done state **does not write back** GitHub read state.
-- Context: title, state, author, requested reviewers, description (1500 characters), latest 8 comments / reviews oldest first (600 characters each). Prompt kind line: `prompts/inbox/kinds/github.md`.
-- **One account at a time (#7832)** (`server/extensions/github/account.go`): the things, the notifications cursor and the thread page's kept answers belong to the account they were read as. The connector asks GitHub whose a token is (`/user`) before it reads or answers anything as an account with it, and counts the accounts it has read as (the epoch). A login that differs from the last one, however it arrives (another sign-in source chosen, a token a computer hands over after GitHub refused the last, a device-code sign-in, a login that changed while the manager was down), retires the old account's state in the same step: its things leave `Collect`, the cursor and the caches start again, and the change wakes Watch, which reads the new account's inbox and says the inbox changed without waiting a poll. A `/user` answer to a credential since replaced is dropped, so answers arriving out of order never put the old account back. A poll, a thread page or a reply that began under the old account is refused before its next request and writes nothing back. The same login again (a refreshed token, the same account from another computer) keeps everything.
-  - **Kept across restarts**: the login, the epoch and whether the old account's items are still to be closed are kept with the connector's sign-in (the manager's sealed store for `github`), so a restart neither forgets the account nor takes the next login for the first. The next program loads this checkpoint before polling. A failed load does not authorize a default login. A failed cursor save leaves the previous checkpoint intact and the batch unpublished until retry.
-  - **Replies** are checked before anything is sent. From the first change of account on, every move's `last` carries the epoch it was read under (`<time>#<epoch>`; a hub that has only ever read as one account keeps plain times, so nothing changes for it), and the hub hands a reply the `last` its item holds: a reply to a move of another epoch is refused, whether or not the connector still holds the thing. The thread alone is never enough, since both accounts may have it.
-  - **Closing the old account's items**: after a change, once the account in use has tried to read its inbox, the next `Settle` answers "over" ("GitHub: the account changed") for every open item the connector holds no thing of, once. The hub's items come only from the things it was handed, and it asks in the round it takes them, so whatever has no thing here was read as the account before, including items answered through Persona, items older than things are kept, and items from before a restart. A thread both accounts have unread is held: its item stays and the new account's thing, a new move to the hub, takes it over. That the closing is done is saved before the hub is told, so a save that fails, a manager that stops or an answer that is lost leaves old items open (they cannot be answered) and never closes one of the account in use.
-  - Limits, all from the hub starting an item only for a move later than the thread's closed one: going to another account and back leaves the first account's still-unread notifications out of the inbox until their threads move (their items were closed when the account changed); so does a shared thread whose item was closed before the new account's thing was read (past the 30 threads of the first poll, a detail read that failed, or a first poll that failed or ran with few requests left). Where the old account's move on a shared thread is later than the new account's notification, the old item stays open and cannot be answered. An item taken over keeps a reply suggested for it while it was the old account's until the new move replaces it. A renamed login counts as another account. The knowledge base's GitHub cursor is the hub's and is not reset. Items a hub collected under another account before this change carry no mark and are not told apart. Without a store that can be written the account is not kept, and a login that changes across a restart is not noticed.
-- **Send** = PR / issue comment (`POST /repos/{o}/{r}/issues/{n}/comments`); tapping Send is confirmation. `reply_to` says "Comment on … (visible to everyone with repository access)." CI failures cannot be replied to (Hand to AI only).
-- App (only iOS passes `?sources=all`; Mac, Watch, Android do not see this step):
-  - Row: the picture of the latest actor other than the user (a comment, a review or a line comment, else whoever opened the thread); when every move is the user's own, the repository owner's picture (the organisation's or the person's); a CI failure (GitHub Actions) also shows the repository owner's (#10931). The GitHub program sends it as an avatar media ref (`avatar:<login>:<version>`), which `Media` serves without the conversation page having been read (`server/extensions/github/inbox_avatar.go`); the initial shows while it loads or without one. GitHub badge, `label` (Review requested / Mentions / CI failed…), second line "repository#number · who: content."
-  - GitHub filter appears only when items exist.
-  - Generic `InboxConnectorDetailView`: title, thread, Open in GitHub (in-App web card), hub-read content. No PR page or diff page.
-  - With no GitHub items, the UI is unchanged.
-  - Mock `MOCK_GITHUB_INBOX=1`; UI tests `InboxConnectorTests`.
+The GitHub integration provides repository tools and PR checks. Previously collected notifications retain their saved context. Automatic notification collection and thread archiving have been retired.
 
 ## Assistant rows (2026-11-13, #6430)
 
@@ -747,11 +695,6 @@ Settings › Inbox Sources (#5278) shows the same mutes per source on each built
   messages arrive already done. Item mute targets (`mutes`): connector `InboxThing.Tags` (`repo`, `chat`, `sender`; a subscription's rows carry
   their newest item's `sender`, #5306, by its `sender_id` when the recipe maps one, and its `chat`, #6165); Lark chat (`lark.feed_id`) and latest group speaker (`lark.sender_id`); lowercase mail sender address.
   Lark Docs and Moments items have none.
-- **GitHub muted repositories**: formerly GitHub connector setting `muted_repos`, now source `github`, tag `repo` mutes. On manager connection,
-  the manager moves old entries through `inbox.repo_mutes`. GitHub Settings reads the current Inbox list as `muted_repos`.
-  Web saves CI options without that field. To edit one repository it sends `{"repo_mute":{"repo":"owner/name","muted":true}}`
-  (or `false`) alone to `PUT /api/v1/connectors/github/settings`. Inbox adds that repository or removes its mute by ID.
-  For older clients, an explicit `options.muted_repos` list still replaces the repository mutes after the connector settings commit.
 
 ## Policies (2026-11-06, #5747)
 

@@ -159,6 +159,9 @@ var extensionIDPattern = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
 
 // hubExtension is one plugin as the hub runs it now.
 type hubExtension struct {
+	// When a retired official GitHub package owns this slot, the compiled
+	// program supplies the runtime policy as well as the connector.
+	githubBuiltin          *extension.Extension
 	recordUpdatedAt        time.Time
 	settingsEpoch          *uint64
 	contributionsMu        sync.Mutex
@@ -1309,6 +1312,9 @@ func selfExecutable() string {
 // spec is how the host runs p; it also makes p's connectors (hp.conns) and its HTTP socket (hp.socket).
 func (ps *extensions) spec(ctx context.Context, p *extension.Extension, hp *hubExtension) (host.Spec, error) {
 	s, err := ps.specOf(ctx, p, hp)
+	if hp.githubBuiltin != nil {
+		p = hp.githubBuiltin
+	}
 	if err == nil {
 		ps.applyResourcePolicy(p, &s)
 		if !hp.standIn.Load() { // the built-in standing in was chosen on the sandbox state read then (voiceStandIn)
@@ -1352,6 +1358,14 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		p, standIn = q, true
 	}
 	hp.standIn.Store(standIn)
+	// Keep the installed revision for the callback fences. An upgrade, an
+	// uninstall or a settings change must still invalidate this process.
+	revision := p
+	if p.Record.ID == githubwire.ID && ps.h != nil && ps.reg != nil {
+		if program := githubRuntime(p, ps.h.signedOfficialPackage, ps.reg.BuiltinRuntime); program != p {
+			hp.githubBuiltin, p = program, program
+		}
+	}
 	m := p.Manifest
 	id := p.Record.ID
 	s := host.Spec{ID: id, Name: m.Name, Logf: ps.hostLogf(), PrivateOutput: p.Record.Granted.Secrets != nil}
@@ -1624,7 +1638,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 	}
 	byID := map[string]*proc.Conn{}
 	s.Handle = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
-		if !sameExtensionRevision(ps.reg.SnapshotExact(id), p) {
+		if !sameExtensionRevision(ps.reg.SnapshotExact(id), revision) {
 			return nil, &rpc.Error{Code: extension.CodePermissionDenied, Message: "retired extension runtime"}
 		}
 		if id == mailID && strings.HasPrefix(method, "mailstore.") {
@@ -1734,7 +1748,7 @@ func (ps *extensions) specOf(ctx context.Context, p *extension.Extension, hp *hu
 		return nil, &rpc.Error{Code: extension.CodeUnknownMethod, Message: "unknown method " + method}
 	}
 	s.OnEvent = func(event string, params json.RawMessage) {
-		if !sameExtensionRevision(ps.reg.SnapshotExact(id), p) {
+		if !sameExtensionRevision(ps.reg.SnapshotExact(id), revision) {
 			return // A retired run cannot publish through an owner alias or replace newer state.
 		}
 		if event == "ui.page.snapshot" && ps.h != nil && hp.proc != nil {
@@ -2023,7 +2037,7 @@ func (h *Manager) addExtensionConnector(ctx context.Context, c *proc.Conn, off b
 	if c.ID() == githubwire.ID {
 		h.clearGitHubExtToken()
 		if readErr == nil {
-			h.githubExtensionTaken(ctx, c, cs)
+			h.githubExtensionTaken(ctx, c)
 		}
 	}
 	h.restoreConnectorPreferences(c, cs, readErr, ch)

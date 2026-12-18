@@ -3,8 +3,7 @@ import PersonaWire
 
 // A connector's inbox thread as a conversation (GET /api/v1/connectors/{id}/thread, docs/protocol/protocol.md「Connector API」):
 // a page of messages at a time, newest page first, their pictures through the hub, a reply through the connector's
-// action (the user's own: not put to the gate). Telegram's chats draw as bubbles (ConnectorThreadView); GitHub's pull requests and issues
-// as GitHub's thread (its own page), by `ThreadChat.kind`.
+// action. Telegram's chats draw as bubbles (ConnectorThreadView).
 
 nonisolated struct ThreadPage: Codable, Sendable {
     var chat: ThreadChat
@@ -50,7 +49,7 @@ nonisolated struct ThreadChat: Codable, Hashable, Sendable {
     /// A chat app's conversation, drawn as bubbles (others on the left, mine on the right).
     var isChat: Bool { ["dm", "group", "channel"].contains(kind) }
     var isGroup: Bool { kind != "dm" }
-    /// A GitHub pull request or issue, drawn as GitHub's thread (GitHubThreadView).
+    /// A pull request or issue from a previous version of the Inbox connector.
     var isGitHub: Bool { kind == "pr" || kind == "issue" }
 }
 

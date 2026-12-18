@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/connector"
@@ -70,9 +69,8 @@ func TestGitHubModuleRestoresSavedPreferencesAndSource(t *testing.T) {
 				if saved, ok := h.githubChoice(ctx); !ok || saved != choice {
 					t.Fatalf("connector source = %+v, want %+v", saved, choice)
 				}
-				var opts githubwire.InboxOptions
-				if err := json.Unmarshal(c.Options(), &opts); err != nil || !slices.Equal(opts.MutedRepos, []string{"example/project"}) {
-					t.Fatalf("connector options = %+v, %v", opts, err)
+				if c.Manifest().Has(connector.CapInbox) || c.Manifest().Has(connector.CapArchive) || c.Manifest().Has(connector.CapOptions) {
+					t.Fatal("retired inbox restored from old settings")
 				}
 			}
 

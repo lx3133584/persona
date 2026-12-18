@@ -12,12 +12,6 @@ func TestSyncEnumStrings(t *testing.T) {
 		`["queued","in_progress","completed","waiting","requested","pending"]`)
 	checkEnum(t, []CommitState{CommitPending, CommitSuccess, CommitFailure, CommitError}, `["pending","success","failure","error"]`)
 	checkEnum(t, []ThreadState{ThreadOpen, ThreadClosed, ThreadMerged}, `["open","closed","merged"]`)
-	checkEnum(t, []ArchiveChatKind{ArchiveIssue, ArchivePullRequest}, `["issue","pr"]`)
-	checkEnum(t, []ArchiveMessageType{ArchiveText, ArchiveSystem}, `["TEXT","SYSTEM"]`)
-	checkEnum(t, []SubjectType{SubjectIssue, SubjectPullRequest, SubjectCheckSuite, SubjectRelease, SubjectDiscussion},
-		`["Issue","PullRequest","CheckSuite","Release","Discussion"]`)
-	checkEnum(t, []InboxKind{InboxReviewRequested, InboxMention, InboxTeamMention, InboxAssign, InboxAuthor, InboxCIFailed},
-		`["review_requested","mention","team_mention","assign","author","ci_failed"]`)
 }
 
 func checkEnum[T interface {
@@ -39,15 +33,5 @@ func checkEnum[T interface {
 	var got []T
 	if err := json.Unmarshal([]byte(want), &got); err != nil || !slices.Equal(got, values) {
 		t.Fatalf("decoded %v, want %v, error %v", got, values, err)
-	}
-}
-
-func TestUnknownSubjectPreservesNotification(t *testing.T) {
-	var n Notification
-	if err := json.Unmarshal([]byte(`{"id":"8","subject":{"type":"FutureSubject"}}`), &n); err != nil {
-		t.Fatal(err)
-	}
-	if n.ID != "8" || n.Subject.Type != "FutureSubject" || n.Subject.Type.Valid() {
-		t.Fatalf("unexpected notification: %+v", n)
 	}
 }

@@ -21,9 +21,6 @@ func (h *Manager) listedConnectors(ctx context.Context, all bool) []connector.In
 	h.retryConnectorPreferences(ctx)
 	out := []connector.Info{}
 	for _, info := range h.connectors.Infos(ctx) {
-		if info.ID == "github" && info.Options != nil {
-			info.Options = h.withGitHubMutes(ctx, info.Options)
-		}
 		if info.ID == "mail" {
 			info.SyncHealth = h.projectMailSync(h.mailSync(ctx), info.Enabled, info.Inbox, info.Archive)
 		} else {

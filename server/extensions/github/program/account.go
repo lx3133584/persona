@@ -30,7 +30,6 @@ type connector struct {
 	client         *http.Client
 	messages       map[string]string
 	granted        bool
-	filter         inboxFilter
 	triageRules    string
 	machineName    string
 	life           context.Context
@@ -46,9 +45,6 @@ type connector struct {
 	acct                                              gh.Account
 	status                                            wire.ConnectorStatus
 	auth                                              wire.ConnectorAuth
-	opts                                              options
-	inbox                                             gh.Inbox
-	etags                                             etagCache
 	rateLow, searchLow                                bool
 	rateReset, searchReset, pausedUntil, backoffUntil time.Time
 	pauseStep                                         time.Duration
@@ -57,14 +53,13 @@ type connector struct {
 func (c *connector) initialize(ctx context.Context, in *ext.Init) error {
 	var cfg struct {
 		Host, Proxy string
-		Inbox       inboxFilter
 		TriageRules string `json:"triage_rules"`
 	}
 	if err := in.Config(&cfg); err != nil {
 		return err
 	}
 	c.life, c.granted = ctx, in.Granted.GhLogin
-	c.filter, c.triageRules = cfg.Inbox, cfg.TriageRules
+	c.triageRules = cfg.TriageRules
 	c.messages = translations[in.Hub.Locale]
 	if c.messages == nil {
 		c.messages = translations["zh-Hans"]
@@ -105,10 +100,7 @@ func (c *connector) loadLocked(ctx context.Context) error {
 		}
 	}
 	c.saved, c.loaded = d, true
-	if c.acct.Restore(d.Account) {
-		c.inbox.Reset(c.acct.Epoch(), d.Account.Unsettled)
-		c.etags.reset(c.acct.Epoch())
-	}
+	c.acct.Restore(d.Account)
 	return nil
 }
 
@@ -232,18 +224,13 @@ func (c *connector) identify(ctx context.Context, a gh.Account) (gh.Account, err
 	if !a.Adopt(c.acct.Generation(), who.Login, c.host) {
 		return gh.Account{}, gh.ErrAccountChanged
 	}
-	switched := a.Epoch() != c.acct.Epoch()
-	record := a.Record(switched || c.inbox.Unsettled())
+	record := a.Record(false)
 	if c.saved.Account == nil || *c.saved.Account != record {
 		next := c.saved
 		next.Account = &record
 		if err := c.saveLocked(ctx, next); err != nil {
 			return a, err
 		}
-	}
-	if switched {
-		c.inbox.Reset(a.Epoch(), true)
-		c.etags.reset(a.Epoch())
 	}
 	c.acct = a
 	c.auth.Scopes, c.auth.ScopesKnown = gh.ScopesOf(h)

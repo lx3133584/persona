@@ -15,16 +15,15 @@
   },
   "permissions": {
     "gh_login": true,
-    "network": ["github.com", "api.github.com", "avatars.githubusercontent.com", "*.actions.githubusercontent.com"]
+    "network": ["github.com", "api.github.com", "*.actions.githubusercontent.com"]
   },
   "contributes": {
     "connectors": [{
       "id": "github",
       "name": "GitHub",
-      "capabilities": ["status", "tools", "actions", "events", "inbox", "settle", "archive", "login", "options", "threads", "machines", "catalog", "recall"],
+      "capabilities": ["status", "tools", "actions", "login", "machines", "catalog", "recall"],
       "hosts": ["github.com"],
       "unlisted": ["github_ci_snapshot_v1"],
-      "kinds": ["review_requested", "mention", "team_mention", "assign", "author", "ci_failed"],
       "autolinks": ["#"],
       "visible_writes": [
         {"action":"github_comment","audience":"human_external","format":"markdown","visible_text_fields":["body"]},

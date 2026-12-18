@@ -24,8 +24,7 @@ func TestGitHubSourceChoice(t *testing.T) {
 	h := newTestManager(t)
 	h.store = newKeepStore()
 	h.connectors = connector.NewRegistry(nil)
-	h.cfg.GitHub = &githubwire.Config{Auth: githubwire.AuthConfig{FromMachine: "mac"},
-		Inbox: githubwire.InboxOptions{IgnoreBranches: []string{}}}
+	h.cfg.GitHub = &githubwire.Config{Auth: githubwire.AuthConfig{FromMachine: "mac"}}
 	start := func() *proc.Conn {
 		h.connectors = connector.NewRegistry(nil)
 		c := githubtest.Start(t, "", h.secretsFor("github"), false)
@@ -35,11 +34,6 @@ func TestGitHubSourceChoice(t *testing.T) {
 		return c
 	}
 	gh := start()
-	// An explicit empty list disables the default branch filter.
-	var defaults githubwire.InboxOptions
-	if err := json.Unmarshal(gh.Options(), &defaults); err != nil || defaults.IgnoreBranches == nil || len(defaults.IgnoreBranches) > 0 {
-		t.Fatalf("legacy branch exclusions: %s, %v", gh.Options(), err)
-	}
 	mux := h.routes()
 	code, out := call(t, mux, "GET", "/api/v1/connectors/github/auth", h.cfg.Token, "")
 	if code != 200 || out["source"] != "machine" || out["machine"] != "mac" {

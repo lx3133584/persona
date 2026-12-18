@@ -103,18 +103,19 @@ describe("连接器会话页", () => {
     expect(new URL(face("1")!.src).searchParams.get("manager")).toBe("garden");
   });
 
-  it("uses the GitHub author's and commenter's separate hub pictures", async () => {
-    const author = "/api/v1/avatars/github/YXV0aG9y", reviewer = "/api/v1/avatars/github/cmV2aWV3ZXI";
-    pages.newest = {
-      chat: { id: "demo#1", name: "A change", kind: "pr", body: "Description",
-        author: { name: "Author", avatar: "old-author", avatar_url: author } },
-      messages: [msg("1", { sender: { name: "Reviewer", avatar: "old-reviewer", avatar_url: reviewer } })],
-    };
-    act(() => root.render(<ConnectorBody item={{ ...item, source: "github" }} />));
+  it("reads archived GitHub context without fetching a live thread or offering a reply", async () => {
+    const read = vi.fn(async () => Response.json({ context: "Archived review" }));
+    vi.stubGlobal("fetch", read);
+    pages.newest = { chat: { id: "demo#1", kind: "pr", reply: "github_comment" }, messages: [] };
+    act(() => root.render(<ConnectorBody item={{ ...item, source: "github", account_name: "GitHub",
+      connector: { thread: "demo#1", url: "https://github.com/example/repo/pull/1", can_reply: true, reply_to: "Old reply target" },
+    }} />));
     await flush();
-    const pictures = [...host.querySelectorAll<HTMLImageElement>("img")].map((img) => new URL(img.src));
-    expect(pictures.map((url) => url.pathname)).toEqual([author, reviewer]);
-    expect(pictures.every((url) => url.searchParams.get("size") === String(28 * devicePixelRatio) && !url.searchParams.has("manager"))).toBe(true);
+    expect(calls.load).toEqual([]);
+    expect(host.textContent).toContain("Archived review");
+    expect(host.textContent).toContain("GitHub");
+    expect(host.textContent).not.toContain("Old reply target");
+    expect(host.querySelector("textarea")).toBeNull();
   });
 
   it("keeps own-message quotes, attachment details and focus readable on blue bubbles", async () => {

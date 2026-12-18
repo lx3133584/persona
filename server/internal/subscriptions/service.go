@@ -192,11 +192,13 @@ func shown(sub Subscription) Subscription {
 }
 
 // on says whether sub is pulled: a destination is on, or it is a built-in's Inbox feed now (Migrated, #6265).
-func on(sub Subscription) bool { return sub.ToInbox || sub.ToKB || sub.Migrated != nil }
+func on(sub Subscription) bool {
+	return !retiredFeed(sub.ID) && (sub.ToInbox || sub.ToKB || sub.Migrated != nil)
+}
 
 // pullScheduled distinguishes ordinary polling from a finite continuation explicitly started by Run Now while off.
 func pullScheduled(sub Subscription) bool {
-	return on(sub) || sub.Continuation != nil && sub.Continuation.Manual
+	return on(sub) || !retiredFeed(sub.ID) && sub.Continuation != nil && sub.Continuation.Manual
 }
 
 func floorOf(mode string, sourceMin int) int {
@@ -981,7 +983,7 @@ func (s *Service) RunNow(ctx context.Context, id string, by Actor) (Subscription
 	if err != nil {
 		return Subscription{}, err
 	}
-	if sub == nil {
+	if sub == nil || retiredFeed(id) {
 		return Subscription{}, notFound("subscription")
 	}
 	if IsPush(*sub) {

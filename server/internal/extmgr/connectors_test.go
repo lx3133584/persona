@@ -214,7 +214,7 @@ func TestConnectorsListTheSameCapabilities(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	connectFakeManager(t, h) // GitHub's options come with the inbox's muted repositories, the manager's
+	connectFakeManager(t, h)
 	var got []string
 	for _, info := range h.listedConnectors(context.Background(), true) {
 		got = append(got, fmt.Sprintf("%s %s hosts=%v options=%v", info.ID, strings.Join(info.Capabilities, ","), info.Hosts, info.Options != nil))
@@ -225,7 +225,7 @@ func TestConnectorsListTheSameCapabilities(t *testing.T) {
 		"imessage status,tools,catalog,events,inbox,archive hosts=[] options=false", // catalog: inbox_things (#6317)
 	}
 	if hasGitHub {
-		want = append(want, "github status,tools,catalog,actions,events,hosts,inbox,archive,login,options,threads hosts=[github.com] options=true")
+		want = append(want, "github status,tools,catalog,actions,hosts,login hosts=[github.com] options=false")
 	}
 	if !botport.Available(moduleswitch.Set{}) {
 		want = slices.DeleteFunc(want, func(s string) bool { return strings.HasPrefix(s, "larksync ") })

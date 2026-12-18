@@ -483,14 +483,14 @@ struct IntegrationsAdapterTests {
         #expect(IntegrationsPresentation.areContributionsInactive(for: offItem) == true)
         #expect(IntegrationsPresentation.areContributionsInactive(for: extItem) == false)
 
-        // All 21 built-in server modules have localized plain-language title and description.
-        let all21 = [
+        // All built-in server modules have localized plain-language title and description.
+        let builtIns = [
             "briefing", "cache-monitor", "engines-extra", "execution-pools", "github",
             "imessage", "knowledge-history", "lark", "mail", "office",
             "personal-todos", "phone-extra", "recording", "screen-share", "second-opinion",
             "task-workspace", "voice", "volc", "web-publishing", "weekly-review",
         ]
-        for id in all21 {
+        for id in builtIns {
             let copy = try #require(IntegrationsPresentation.builtinModuleCopy(for: id), "Missing copy for \(id)")
             #expect(!copy.title.isEmpty)
             #expect(!copy.description.isEmpty)

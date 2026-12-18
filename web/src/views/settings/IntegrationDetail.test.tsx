@@ -963,19 +963,18 @@ describe("Built-in services", () => {
     expect(onSettings).toHaveBeenCalledWith("settings/knowledge#knowledge-items", "assistant");
   });
 
-  it("renders built-in GitHub connector with Saved repositories shortcut adjacent to muted repos and tolerates repository API failure", async () => {
+  it("renders built-in GitHub connector with Saved repositories shortcut and tolerates repository API failure", async () => {
     const onSettings = vi.fn();
     act(() => {
       root.render(<IntegrationDetail target={{ kind: "builtin", id: "github", manager: "assistant" }} onSettings={onSettings} />);
     });
     await flush();
 
-    // Connected GitHub elevates Inbox & event rules (L2) ahead of Account auth & connected work (L3) and DangerZone (L4).
-    expect(sectionIds()).toEqual(["inbox", "connection", "management"]);
+    expect(sectionIds()).toEqual(["connection"]);
     expect(host.querySelector("[data-integration-hero]")!.textContent).toContain("octocat");
-    expect(section("inbox")!.textContent).toContain("org/noisy");
-    expect(section("inbox")!.querySelector('[data-settings-row="knowledge-scope-shortcut"]')).toBeNull();
-    const repoBtn = section("inbox")!.querySelector<HTMLButtonElement>('[data-settings-row="saved-repositories-shortcut"]');
+    expect(section("connection")!.textContent).not.toContain("org/noisy");
+    expect(section("connection")!.querySelector('[data-settings-row="knowledge-scope-shortcut"]')).toBeNull();
+    const repoBtn = section("connection")!.querySelector<HTMLButtonElement>('[data-settings-row="saved-repositories-shortcut"]');
     expect(repoBtn).not.toBeNull();
     expect(repoBtn!.textContent).toContain(t("settings-integrations.saved_repositories_title"));
     expect(repoBtn!.textContent).toContain(t("settings-integrations.saved_repositories_count", { count: 2 }));
@@ -991,7 +990,7 @@ describe("Built-in services", () => {
       root.render(<IntegrationDetail target={{ kind: "builtin", id: "github", manager: "assistant" }} onSettings={onSettings} />);
     });
     await flush();
-    const fallbackBtn = section("inbox")!.querySelector<HTMLButtonElement>('[data-settings-row="saved-repositories-shortcut"]');
+    const fallbackBtn = section("connection")!.querySelector<HTMLButtonElement>('[data-settings-row="saved-repositories-shortcut"]');
     expect(fallbackBtn).not.toBeNull();
     act(() => fallbackBtn!.click());
     expect(onSettings).toHaveBeenCalledWith("settings/persona#repositories", "assistant");

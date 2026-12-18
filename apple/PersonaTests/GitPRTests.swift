@@ -18,6 +18,14 @@ struct GitPRTests {
         return try JSON.decoder.decode(GitStatus.self, from: Data(json.utf8))
     }
 
+    @Test func checkMarksMatchThePullRequestStates() {
+        #expect(GitPRLook.check("pass").symbol == Theme.Icon.successFilled)
+        #expect(GitPRLook.check("fail").symbol == Theme.Icon.errorFilled)
+        #expect(GitPRLook.check("pending").symbol == Theme.Icon.time)
+        #expect(GitPRLook.check("skipped").symbol == Theme.Icon.skipped)
+        #expect(GitPRLook.check("unknown").symbol == Theme.Icon.skipped)
+    }
+
     @Test func decodesAPullRequestAndNone() throws {
         let p = try Self.pr()
         #expect(p.number == 128 && p.mergeState == "CLEAN" && p.review == "APPROVED" && p.autoMerge == nil)

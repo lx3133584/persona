@@ -14,6 +14,7 @@ const (
 
 type AuthSource = wire.AuthSource
 type AccountRecord = wire.AccountRecord
+type MessageRecord = wire.MessageRecord
 
 func DefaultSource(machine string) AuthSource {
 	if machine == "" {

@@ -74,8 +74,7 @@ struct GitPRSection: View {
     }
 }
 
-/// How a pull request and its checks look: GitHub's colors, as the Inbox's GitHub thread page draws them
-/// (`GitHubThreadView`, `GitHubChecksCard`).
+/// Colors and symbols for the pull request and its checks.
 enum GitPRLook {
     /// Open green, merged purple, closed red, a draft gray.
     static func tone(_ p: GitPR) -> Color {
@@ -86,13 +85,12 @@ enum GitPRLook {
         }
     }
 
-    /// A check's state as the GitHub thread page names its marks.
-    static func card(_ state: String) -> String {
+    static func check(_ state: String) -> (symbol: String, color: Color) {
         switch state {
-        case "pass": "success"
-        case "fail": "failure"
-        case "pending": "pending"
-        default: "skipped"
+        case "pass": (Theme.Icon.successFilled, Theme.positive)
+        case "fail": (Theme.Icon.errorFilled, Theme.danger)
+        case "pending": (Theme.Icon.time, Theme.caution)
+        default: (Theme.Icon.skipped, .secondary)
         }
     }
 }
@@ -208,7 +206,8 @@ struct GitPRSheet: View {
             ForEach(p.checks) { c in
                 Button { if let u = c.url.flatMap(URL.init(string:)) { link = LinkTarget(url: u) } } label: {
                     HStack(spacing: Theme.Space.m) {
-                        ThemedIcon(GitHubChecksCard.symbol(GitPRLook.card(c.state))).foregroundStyle(GitHubChecksCard.color(GitPRLook.card(c.state)))
+                        let mark = GitPRLook.check(c.state)
+                        ThemedIcon(mark.symbol).foregroundStyle(mark.color)
                         Text(c.name).foregroundStyle(Color.primary).lineLimit(2)
                         Spacer(minLength: Theme.Space.s)
                         Text(checkWord(c.state)).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)

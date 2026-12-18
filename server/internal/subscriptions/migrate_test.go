@@ -115,3 +115,29 @@ func TestMigratedIsKept(t *testing.T) {
 		t.Error("a subscription that is no built-in's default is migrated from one")
 	}
 }
+
+func TestRetiredGitHubFeedDoesNotAffectSavedSearches(t *testing.T) {
+	e := newEnv(t)
+	now := e.svc.now()
+	sub := Subscription{ID: MigrationID("github"), Connector: "github", Migrated: &now, NextRunAt: &now, Revision: 1, RunState: StateNeedsRecipe}
+	if err := e.store.CreateSubscription(e.ctx, sub); err != nil {
+		t.Fatal(err)
+	}
+	if pullScheduled(sub) || shown(sub).State != StateOff {
+		t.Error("retired feed is still scheduled")
+	}
+	if _, err := e.svc.RunNow(e.ctx, sub.ID, Actor{}); err == nil {
+		t.Error("retired feed can still be requested")
+	}
+	e.svc.RunDue(e.ctx)
+	if sources, err := e.svc.InboxSources(e.ctx); err != nil || len(sources) != 0 {
+		t.Errorf("retired feed emitted %+v, %v", sources, err)
+	}
+	if got, err := e.store.GetSubscription(e.ctx, sub.ID); err != nil || got == nil || got.Revision != 1 || got.Migrated == nil {
+		t.Fatalf("stored feed changed: %+v, %v", got, err)
+	}
+	search := Subscription{ID: "sub_abc", Connector: "github", ToInbox: true}
+	if !pullScheduled(search) || shown(search).State == StateOff {
+		t.Fatal("custom search was disabled")
+	}
+}

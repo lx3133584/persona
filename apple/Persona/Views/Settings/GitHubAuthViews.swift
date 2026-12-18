@@ -51,7 +51,7 @@ extension APIClient {
 }
 
 /// GitHub's sections under its status: the switch, where to sign in from, the device flow when chosen, what its
-/// token cannot do, and deleting what it brought in.
+/// token cannot do.
 struct GitHubConnectorSections: View {
     var connector: HubConnector
     var reload: () async -> Void
@@ -80,8 +80,6 @@ struct GitHubConnectorSections: View {
         if let auth, let missing = auth.missing, !missing.isEmpty, connector.isSignedIn {
             scopeSection(auth, missing)
         }
-        ConnectorFeedsSection(connector: connector, model: model, reload: reload)
-        ConnectorDataSection(connector: connector, model: model, reload: reload, showsLogout: false)
     }
 
     private var sourceSection: some View {

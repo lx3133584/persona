@@ -36,8 +36,8 @@ function deferred<T>() {
 const message = (id: string): ThreadMessage => ({
   id, at: "2026-11-01T09:00:00Z", sender: { name: "Example sender" }, text: `Message ${id}`,
 });
-const page = (mode: "chat" | "github" = "chat"): ThreadPage => ({
-  chat: { id: "demo", name: "Example thread", kind: mode === "chat" ? "group" : "issue", reply: "example_send" },
+const page = (): ThreadPage => ({
+  chat: { id: "demo", name: "Example thread", kind: "group", reply: "example_send" },
   messages: [message("1"), message("2")],
 });
 const item = {
@@ -78,14 +78,13 @@ afterEach(() => {
   host.remove();
 });
 
-describe.each(["chat", "github"] as const)("%s connector sending", (mode) => {
-  beforeEach(() => transport.load.mockResolvedValue(page(mode)));
+describe("chat connector sending", () => {
 
   it("preserves edits made during the send and its refresh, then sends that draft", async () => {
     const pending = deferred<{ ok: boolean }>();
     const refresh = deferred<ThreadPage>();
     transport.reply.mockReturnValueOnce(pending.promise);
-    transport.load.mockResolvedValueOnce(page(mode)).mockReturnValueOnce(refresh.promise);
+    transport.load.mockResolvedValueOnce(page()).mockReturnValueOnce(refresh.promise);
     await render();
     type("  First message  ");
     act(() => enter());
@@ -102,7 +101,7 @@ describe.each(["chat", "github"] as const)("%s connector sending", (mode) => {
     act(() => { enter(); sendButton().click(); });
     expect(transport.reply).toHaveBeenCalledTimes(1);
     const height = box().style.height;
-    refresh.resolve(page(mode));
+    refresh.resolve(page());
     await flush();
     expect(box().value).toBe("Second message\nwith another line");
     expect(box().style.height).toBe(height);
@@ -131,7 +130,7 @@ describe.each(["chat", "github"] as const)("%s connector sending", (mode) => {
     const pending = deferred<{ ok: boolean }>();
     transport.reply.mockReturnValueOnce(pending.promise);
     await render();
-    if (mode === "chat") quote("1");
+    quote("1");
     type("Retry this message");
     act(() => {
       enter();
@@ -143,7 +142,7 @@ describe.each(["chat", "github"] as const)("%s connector sending", (mode) => {
     await flush();
     expect(box().value).toBe("Retry this message");
     expect(sendButton().disabled).toBe(false);
-    expect(!!cancelQuote()).toBe(mode === "chat");
+    expect(cancelQuote()).not.toBeNull();
     expect(toast).toHaveBeenCalledTimes(1);
     expect(transport.load).toHaveBeenCalledTimes(1);
     act(() => sendButton().click());
@@ -175,15 +174,15 @@ describe.each(["chat", "github"] as const)("%s connector sending", (mode) => {
     type("First message");
     act(() => enter());
     type("Revised message");
-    if (mode === "chat") quote("2");
+    quote("2");
     pending.reject(new Error("Synthetic send failure"));
     await flush();
     expect(box().value).toBe("Revised message");
-    expect(!!cancelQuote()).toBe(mode === "chat");
+    expect(cancelQuote()).not.toBeNull();
     act(() => sendButton().click());
     await flush();
     expect(transport.reply.mock.calls[1][1]).toMatchObject({
-      text: "Revised message", reply_to: mode === "chat" ? "2" : undefined,
+      text: "Revised message", reply_to: "2",
     });
     expect(box().value).toBe("");
   });
@@ -191,7 +190,7 @@ describe.each(["chat", "github"] as const)("%s connector sending", (mode) => {
   it.each([false, true])("treats a successful send as delivered if its refresh fails (edited: %s)", async (edited) => {
     const pending = deferred<{ ok: boolean }>();
     transport.reply.mockReturnValueOnce(pending.promise);
-    transport.load.mockResolvedValueOnce(page(mode)).mockRejectedValueOnce(new Error("Synthetic refresh failure"));
+    transport.load.mockResolvedValueOnce(page()).mockRejectedValueOnce(new Error("Synthetic refresh failure"));
     await render();
     type("Delivered message");
     act(() => enter());
@@ -225,11 +224,11 @@ describe.each(["chat", "github"] as const)("%s connector sending", (mode) => {
     act(() => enter());
     await render({ ...item, manager: "manager-b" });
     type("Second owner's draft");
-    if (mode === "chat") quote("2");
+    quote("2");
     pending.reject(new Error("Synthetic late failure"));
     await flush();
     expect(box().value).toBe("Second owner's draft");
-    expect(!!cancelQuote()).toBe(mode === "chat");
+    expect(cancelQuote()).not.toBeNull();
     expect(sendButton().disabled).toBe(false);
   });
 
@@ -237,7 +236,7 @@ describe.each(["chat", "github"] as const)("%s connector sending", (mode) => {
     const pending = deferred<{ ok: boolean }>();
     transport.reply.mockReturnValueOnce(pending.promise);
     await render(item, "manager-a");
-    if (mode === "chat") quote("1");
+    quote("1");
     type("First owner's message");
     act(() => enter());
     const next = {
@@ -251,17 +250,17 @@ describe.each(["chat", "github"] as const)("%s connector sending", (mode) => {
     expect(box().value).toBe("");
     expect(cancelQuote()).toBeNull();
     type("Second owner's draft");
-    if (mode === "chat") quote("2");
+    quote("2");
     expect(sendButton().disabled).toBe(false);
     pending.resolve({ ok: true });
     await flush();
     expect(box().value).toBe("Second owner's draft");
-    expect(!!cancelQuote()).toBe(mode === "chat");
+    expect(cancelQuote()).not.toBeNull();
     act(() => sendButton().click());
     await flush();
     expect(transport.reply.mock.calls[0][2]).toBe("manager-a");
     expect(transport.reply.mock.calls[1]).toEqual([next.source, {
-      thread: next.connector!.thread, action: "example_send", text: "Second owner's draft", reply_to: mode === "chat" ? "2" : undefined,
+      thread: next.connector!.thread, action: "example_send", text: "Second owner's draft", reply_to: "2",
     }, change === "manager" || change === "context" ? "manager-b" : "manager-a"]);
   });
 });

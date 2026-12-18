@@ -78,6 +78,9 @@ func (s *Service) InboxSources(ctx context.Context) ([]InboxSource, error) {
 	out := []InboxSource{}
 	replying := s.replying(ctx)
 	for _, sub := range all {
+		if retiredFeed(sub.ID) {
+			continue
+		}
 		src := InboxSource{ID: sub.ID, Name: sub.Label, Kinds: kindsOf(sub.Label, s.o.Lang()), Things: []connector.InboxThing{},
 			Off: !s.readAllowed(ctx, sub)}
 		builtin, migrated := MigratedFrom(sub)

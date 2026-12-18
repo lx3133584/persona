@@ -186,52 +186,6 @@
       },
       "extractionState": "manual"
     },
-    " @mentions, review requests, and requested changes from people count as Needs you; ones from bots are FYI. Muted repositories send nothing to the Inbox, and existing items are marked done.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " @mentions, review requests, and requested changes from people count as Needs you; ones from bots are FYI. Muted repositories send nothing to the Inbox, and existing items are marked done."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "人からの@メンション、レビュー依頼、変更要求は「要対応」、ボットからのものは「参考」になります。ミュートしたリポジトリは何も受信トレイに入らず、既存のものも対応済みになります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "真人的 @、请你 review、要求修改算「需要你」，机器人发的算「知悉即可」。静音的仓库什么都不进收件箱，已有的也会处理掉。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    " Failures on the same branch are grouped into one item, reruns included; it's marked done automatically once a run passes, the branch is deleted, or the PR is merged. Automated branches (%@) aren't flagged.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " Failures on the same branch are grouped into one item, reruns included; it's marked done automatically once a run passes, the branch is deleted, or the PR is merged. Automated branches (%1$@) aren't flagged."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同じブランチの失敗は1件にまとめられ、再実行も同じ件として扱います。その後成功するか、ブランチが削除されるか、PRがマージされると自動的に対応済みになります。自動ブランチ（%1$@）は通知しません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "同一个分支的失败合成一件，重跑也算同一件；后来跑成功、分支删了或 PR 合了就自动处理掉。自动分支（%1$@）不提醒。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     " When it continues in the original chat, that chat switches to these settings too.": {
       "comment": "Appended right after the previous sentence",
       "localizations": {
@@ -9028,41 +8982,6 @@
       },
       "extractionState": "manual"
     },
-    "%lld checks": {
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%1$lld check"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%1$lld checks"
-                }
-              }
-            }
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "チェック%1$lld件"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld 项检查"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "%lld child worktrees": {
       "extractionState": "manual",
       "localizations": {
@@ -10808,29 +10727,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$lld 张图片"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "%lld in progress": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld in progress"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "実行中%1$lld件"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld 项进行中"
           }
         }
       },
@@ -16790,29 +16686,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "（无主题）"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "(Original comment)": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "(Original comment)"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "（元のコメント）"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "（原评论）"
           }
         }
       },
@@ -44656,98 +44529,6 @@
           }
         }
       }
-    },
-    "CI Failures": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CI Failures"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CIの失敗"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CI 失败"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "CI failures don't go to the Inbox.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CI failures don't go to the Inbox."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CIの失敗は受信トレイに入りません。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CI 失败不进收件箱。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "CI failures on every branch count as Needs you.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CI failures on every branch count as Needs you."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "すべてのブランチのCIの失敗が「要対応」になります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所有分支的 CI 失败都算「需要你」。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "CI failures on the default branch and your open PRs count as Needs you; other branches are FYI.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CI failures on the default branch and your open PRs count as Needs you; other branches are FYI."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "デフォルトブランチと自分が開いているPRのCIの失敗は「要対応」、その他のブランチは「参考」になります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "默认分支和你自己开着的 PR 的 CI 失败算「需要你」，其他分支的算「知悉即可」。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Checking reads metadata and files only. Install packages only from sources you trust. [Settings Skills]": {
       "extractionState": "manual",
@@ -72699,29 +72480,6 @@
         }
       }
     },
-    "Couldn't save: %@ [Git Hub Inbox Settings 902c6a]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Couldn't save: %1$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "保存できませんでした：%1$@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没存上：%1$@"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Couldn't save: %@ [Image Viewer fcc6eb]": {
       "localizations": {
         "en": {
@@ -77859,29 +77617,6 @@
           }
         }
       }
-    },
-    "Default Branch Only": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Default Branch Only"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "デフォルトブランチのみ"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只看默认分支"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Default Model": {
       "localizations": {
@@ -130980,29 +130715,6 @@
         }
       }
     },
-    "Merge %@ into %@": {
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "从 %1$@ 合并到 %2$@"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Merge %1$@ into %2$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@を%2$@にマージ"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Merge %@ into Priority %lld": {
       "extractionState": "manual",
       "localizations": {
@@ -139620,29 +139332,6 @@
           }
         }
       }
-    },
-    "Mute repository: owner/name": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Mute repository: owner/name"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ミュートするリポジトリ：owner/name"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "静音仓库：owner/name"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Muted Chats": {
       "extractionState": "manual",
@@ -162274,29 +161963,6 @@
         }
       }
     },
-    "Only CI failures on the default branch go to the Inbox, as Needs you.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only CI failures on the default branch go to the Inbox, as Needs you."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "デフォルトブランチのCIの失敗だけが受信トレイに入り、「要対応」になります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "只有默认分支的 CI 失败进收件箱，算「需要你」。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Only Conclusions to Lark": {
       "localizations": {
         "en": {
@@ -166525,29 +166191,6 @@
       },
       "extractionState": "manual"
     },
-    "Open in GitHub": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open in GitHub"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "GitHubで開く"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 GitHub 打开"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Open in Inbox: %@": {
       "extractionState": "manual",
       "localizations": {
@@ -167422,29 +167065,6 @@
           }
         }
       }
-    },
-    "Opened by %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opened by %1$@"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@が作成"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$@ 发起"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Opened from this chat [Filed Session]": {
       "extractionState": "manual",
@@ -179790,29 +179410,6 @@
         }
       }
     },
-    "Plus My PRs": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Plus My PRs"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自分のPRも含める"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "加上我的 PR"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Point [Knowledge Point]": {
       "extractionState": "manual",
       "localizations": {
@@ -184695,29 +184292,6 @@
       },
       "extractionState": "manual"
     },
-    "Quote Reply": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quote Reply"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "引用して返信"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "引用回复"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Quote in Reply": {
       "localizations": {
         "en": {
@@ -184873,29 +184447,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "引用 你的消息"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Quoting yourself": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Quoting yourself"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "自分を引用"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "引用 自己"
           }
         }
       },
@@ -190455,29 +190006,6 @@
           }
         }
       }
-    },
-    "Reload Earlier Activity": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reload Earlier Activity"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "以前のアクティビティを再読み込み"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重新加载更早的动态"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Reload Latest [Tasks Kernel]": {
       "extractionState": "manual",
@@ -213776,29 +213304,6 @@
           }
         }
       }
-    },
-    "Show Earlier Activity": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Show Earlier Activity"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "以前のアクティビティを表示"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "显示更早的动态"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Show Earlier History": {
       "extractionState": "manual",
@@ -286974,29 +286479,6 @@
         }
       }
     },
-    "all passed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "all passed"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "すべて成功"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全部通过"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "an env name isn't valid": {
       "localizations": {
         "en": {
@@ -288214,29 +287696,6 @@
         }
       }
     },
-    "commented on code": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "commented on code"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "コードにコメントしました"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "评论了代码"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "compression method %u": {
       "comment": "A document's part or an xlsx error, shown in Compare and the table viewer (PersonaKit, #5575)",
       "localizations": {
@@ -289349,52 +288808,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "拉取"
-          }
-        }
-      }
-    },
-    "github.closed": {
-      "extractionState": "extracted_with_value",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已关闭"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Closed"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "クローズ"
-          }
-        }
-      }
-    },
-    "github.open": {
-      "extractionState": "extracted_with_value",
-      "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开"
-          }
-        },
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "オープン"
           }
         }
       }
@@ -293845,29 +293258,6 @@
         }
       }
     },
-    "requested changes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "requested changes"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "変更をリクエストしました"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要求修改"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "resets in %lldd %lldh": {
       "localizations": {
         "zh-Hans": {
@@ -294652,29 +294042,6 @@
           }
         }
       }
-    },
-    "review dismissed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "review dismissed"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "レビューは取り消されました"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "评审已撤销"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "reviewed": {
       "localizations": {
@@ -311498,24 +310865,24 @@
         }
       }
     },
-    "Sync repositories, pull requests, and check updates into your Inbox. [Integrations Module]": {
+    "Read repositories and follow pull request checks. [Integrations Module]": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Sync repositories, pull requests, and check updates into your Inbox."
+            "value": "Read repositories and follow pull request checks."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "リポジトリやプルリクエスト、チェック状況を同期し、重要な更新を受信箱にまとめます。"
+            "value": "リポジトリを読み取り、プルリクエストのチェック結果を追跡します。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "同步代码仓库、拉取请求与检查动态，将重要进展汇总到收件箱。"
+            "value": "读取仓库并跟进拉取请求的检查结果。"
           }
         }
       }

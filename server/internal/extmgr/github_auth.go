@@ -13,7 +13,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/connector/serve"
 	"github.com/nwverse/persona/server/internal/extension"
@@ -87,23 +86,13 @@ func (h *Manager) applyGitHubExtensionSource(ctx context.Context, c *proc.Conn, 
 	return c.SetAuth(ctx, src)
 }
 
-// Replay the existing owner choice and legacy defaults before the first poll.
-func (h *Manager) githubExtensionTaken(ctx context.Context, c *proc.Conn, cs connectorSettings) {
+func (h *Manager) githubExtensionTaken(ctx context.Context, c *proc.Conn) {
 	a, _ := h.githubChoice(ctx)
 	if a.Source == "" {
 		return
 	}
 	if _, err := h.applyGitHubExtensionSource(ctx, c, a); err != nil {
 		h.logf("github: the extension's sign-in source: %v", err)
-	}
-	if _, chosen := cs.Options[githubwire.ID]; chosen || !c.Manifest().Has(connector.CapOptions) {
-		return
-	}
-	if cfg := h.cfg.GitHub; cfg != nil {
-		raw, _ := json.Marshal(cfg.Inbox)
-		if err := c.SetOptions(raw); err != nil {
-			h.logf("github: the extension's inbox settings: %v", err)
-		}
 	}
 }
 

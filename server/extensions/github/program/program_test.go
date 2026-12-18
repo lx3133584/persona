@@ -23,6 +23,16 @@ func TestProtocol(t *testing.T) {
 	if err := h.Call("connector.manifest", params, &m); err != nil || m.ID != id || m.Protocol != 2 || !slices.Equal(m.Unlisted, []string{gh.SnapshotTool}) {
 		t.Fatalf("manifest %v, %v", m, err)
 	}
+	for _, retired := range []string{"inbox", "archive", "threads", "settle", "options", "events"} {
+		if slices.Contains(m.Capabilities, retired) {
+			t.Errorf("GitHub still offers %s", retired)
+		}
+	}
+	for _, kept := range []string{"login", "tools", "actions", "recall", "catalog"} {
+		if !slices.Contains(m.Capabilities, kept) {
+			t.Errorf("missing %s", kept)
+		}
+	}
 	var read wire.ConnectorTools
 	if err := h.Call("connector.tools.list", params, &read); err != nil {
 		t.Fatal(err)
@@ -76,16 +86,11 @@ func TestSingleWritePerRequest(t *testing.T) {
 	}
 }
 
-func TestGrantAndCheckpoint(t *testing.T) {
+func TestMachineGrant(t *testing.T) {
 	c := &connector{}
 	_, err := c.setAuth(context.Background(), wire.ConnectorAuthSource{Source: gh.SourceMachine, Machine: "box"})
 	if err == nil {
 		t.Fatal("asked for a computer token without permission")
-	}
-	c.acct.Restore(&gh.AccountRecord{Login: "new", Epoch: 2})
-	c.inbox.Reset(2, false)
-	if _, err := c.reply(t.Context(), wire.ConnectorInboxReply{Thread: "example/repo#12", Last: "stale#1"}); !errors.Is(err, gh.ErrAccountChanged) {
-		t.Fatal(err)
 	}
 }
 
@@ -107,29 +112,4 @@ func TestLogoutBeforeAuthReplay(t *testing.T) {
 	if err := json.Unmarshal(h.Secret(id), &got); err != nil || got.Token != "" || got.Account == nil || got.Account.Epoch != 7 || got.InboxMessages["example/repo#12"].Last != "old#7" {
 		t.Fatalf("logout failed to retain the checkpoint: %v", err)
 	}
-}
-
-// The knowledge base can request an enabled feed before sign-in and after logout.
-func TestSignedOutArchivePreservesCursor(t *testing.T) {
-	p := New()
-	h := exttest.Start(t, p.Manifest, exttest.Serve(t, p))
-	if err := h.Call("connector.auth.set", wire.ConnectorAuthSource{Contribution: id, Source: gh.SourceDevice}, nil); err != nil {
-		t.Fatal(err)
-	}
-	const cursor = `{"since":"2026-01-02T03:04:05Z","threads":{"example/repo#12":"2026-01-02T03:04:05Z"}}`
-	check := func() {
-		t.Helper()
-		var page wire.ConnectorChangesResult
-		if err := h.Call("connector.archive.changes", wire.ConnectorChangesParams{Contribution: id, Cursor: cursor, Limit: 20}, &page); err != nil {
-			t.Fatal(err)
-		}
-		if len(page.Batches) != 0 || page.More || page.Next != cursor {
-			t.Fatalf("expected an empty page at the original cursor, got %+v", page)
-		}
-	}
-	check()
-	if err := h.Call("connector.logout", wire.ConnectorParams{Contribution: id}, nil); err != nil {
-		t.Fatal(err)
-	}
-	check()
 }

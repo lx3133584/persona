@@ -161,7 +161,7 @@ nonisolated struct HubConnector: Codable, Hashable, Sendable, Identifiable {
     var lastEvent: Date?
     var capabilities: [String]?
     var hosts: [String]?
-    /// Its own settings (GitHub's: GitHubInboxOptions), as the hub gives them.
+    /// Its own settings, as the hub gives them.
     var options: JSONValue?
     /// Switched on in Settings (nil: a hub from before the switch, always on).
     var enabled: Bool?
@@ -856,12 +856,6 @@ struct HubConnectorView: View {
                     .disabled(loading)
                 } header: {
                     SettingsHeading(String(localized: "How to Fix"))
-                }
-            }
-            if id == "github", let connector, let options = GitHubInboxOptions(connector.options) {
-                GitHubInboxSettings(options: options, manager: manager) { connector in
-                    loadGeneration += 1
-                    self.connector = connector
                 }
             }
         }

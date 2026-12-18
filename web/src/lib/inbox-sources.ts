@@ -62,7 +62,8 @@ function feeds(c: HubConnector): boolean {
 /** Whether a source is connected, and the few-tap ones to offer: "Mail" first, Lark where the hub has it, then the
  *  connectors that sign in here (a QR code, a device code) and bring items in. */
 export function inboxSources(input: SourcesInput): { connected: boolean; offers: SourceOffer[] } {
-  const others = otherConnectors(input.connectors, input.lark !== undefined);
+  // Older managers may still advertise GitHub as a feed. Account access is for repository tools only.
+  const others = otherConnectors(input.connectors, input.lark !== undefined).filter((c) => c.id !== "github");
   const connected = (input.mail ?? 0) > 0 || input.lark === true || others.some(feeds);
   const offers: SourceOffer[] = input.mail === undefined ? [] : [{ id: "mail", name: t("lib-inbox-sources.mail"), href: integrationHref({ kind: "builtin", id: "mail" }) }];
   if (input.lark === false) offers.push({ id: "lark", name: t("lib-inbox-sources.lark"), href: integrationHref({ kind: "builtin", id: "lark" }) });

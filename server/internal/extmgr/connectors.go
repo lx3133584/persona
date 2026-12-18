@@ -710,7 +710,7 @@ func (h *Manager) restoreSwitchesOf(c connector.Connector, cs connectorSettings)
 	for _, f := range []connector.Feed{connector.FeedArchive, connector.FeedInbox} {
 		on, chosen := (*cs.feeds(f))[c.ID()]
 		on = !chosen || on
-		if h.connectors.Feeds(c.ID(), f) != on {
+		if connector.CheckFeed(c, f) == nil && h.connectors.Feeds(c.ID(), f) != on {
 			if err := h.connectors.SetFeed(c.ID(), f, on); err != nil {
 				h.logf("connectors: %s %s: %v", c.ID(), f, err)
 			}
@@ -814,7 +814,7 @@ func (h *Manager) startConnectors(ctx context.Context) {
 	h.migrateIMessage(ctx)  // manager.json's imessage.machine into Settings › Extensions › Messages, once (imessage_extension.go)
 	h.applyIMessage()       // Messages on the Mac picked there, else manager.json's
 	h.restoreConnectorSwitches(ctx)
-	h.connectors.Start(db.Background(ctx), h.connectorChanged, h.logf) // GitHub's old muted repositories move when the manager connects
+	h.connectors.Start(db.Background(ctx), h.connectorChanged, h.logf)
 }
 
 // registerConfiguredConnectors registers the connectors hub.json sets up.

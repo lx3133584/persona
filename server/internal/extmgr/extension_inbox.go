@@ -38,7 +38,7 @@ func (h *Manager) needsTriageModel(rec extension.Record, m *extension.Manifest) 
 	if len(needs) == 0 {
 		return false
 	}
-	if h.trustedGitHub(rec, m) {
+	if h.trustedGitHub(rec, m) || retiredGitHubPackage(rec, m, h.signedOfficialPackage) {
 		return false
 	}
 	if h.approvedIMessageReader(rec, m) {

@@ -12,11 +12,11 @@ import (
 	"time"
 )
 
-// Yesterday keeps the fixture inside the connector's rolling Inbox and archive windows.
+// Yesterday anchors the synthetic repository activity.
 func Yesterday() time.Time { return time.Now().UTC().Truncate(24 * time.Hour).Add(-24 * time.Hour) }
 
-// ArchiveServer serves one pull request and records the search and conversation requests.
-func ArchiveServer(t *testing.T, day time.Time) (string, func() []string) {
+// RepositoryServer serves one pull request and records the search and conversation requests.
+func RepositoryServer(t *testing.T, day time.Time) (string, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
 	var seen []string

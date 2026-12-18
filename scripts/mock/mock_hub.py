@@ -13095,7 +13095,7 @@ if os.environ.get("MOCK_DOCS"):
                  "reply": {"kind": "thread", "label": "回复评论"}}},
     ]
 
-# MOCK_GITHUB_INBOX=1: the GitHub connector's items (the generic `connector` block), listed only to apps that ask with
+# MOCK_GITHUB_INBOX=1: historical GitHub items (the generic `connector` block), listed only to apps that ask with
 # ?sources=all, like the hub; made-up repos and people.
 if os.environ.get("MOCK_GITHUB_INBOX"):
     INBOX[1:1] = [
@@ -13652,8 +13652,7 @@ INBOX.insert(next(i for i, x in enumerate(INBOX) if x["kind"] == "mail"), {"id":
 # The hub's GitHub connector (GET /api/v1/connectors), signed in with the gh login of a machine, or not.
 GITHUB_CONNECTOR = {"id": "github", "name": "GitHub", "status": "ok", "account": "alice", "via": "来自 MacBook 的 gh 登录",
                     "last_sync": datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-                    "capabilities": ["status", "hosts", "inbox", "options"], "hosts": ["github.com"],
-                    "options": {"ci": "mine", "muted_repos": ["example-org/noisy-repo"], "ignore_branches": ["train/*"]}}
+                    "capabilities": ["status", "tools", "actions", "hosts"], "hosts": ["github.com"]}
 if os.environ.get("MOCK_GITHUB") == "signed_out":
     GITHUB_CONNECTOR = {"id": "github", "name": "GitHub", "status": "not_signed_in", "via": "来自 MacBook 的 gh 登录",
                         "error": "MacBook 上的 gh 登录失效了：在那台机器上运行 gh auth login",
@@ -13681,7 +13680,7 @@ if os.environ.get("MOCK_MAIL_INBOX") == "off":
 # hub started, so it lists no capabilities (and has no sign-in, 409) until switched on and started (TELEGRAM_START
 # seconds; meanwhile "Process not started yet"). A hub from #669 on lists Telegram's declared capabilities from the start.
 # GitHub's own routes are scripts/mock/github_mock.py's, a domain (#11543): its sign-ins (MOCK_GITHUB=device, the gh
-# logins of /api/v1/connectors/github/auth) and MOCK_GITHUB_INBOX=1's thread page. The connector stays here.
+# logins of /api/v1/connectors/github/auth). The connector stays here.
 if os.environ.get("MOCK_GITHUB_LOGIN") or os.environ.get("MOCK_GITHUB") == "scopes":
     # a hub from V6 on: GitHub signed in through a computer's gh, and it can sign in here
     GITHUB_CONNECTOR["capabilities"] = GITHUB_CONNECTOR["capabilities"] + ["login"]
@@ -13689,8 +13688,7 @@ if os.environ.get("MOCK_GITHUB_LOGIN") or os.environ.get("MOCK_GITHUB") == "scop
 if os.environ.get("MOCK_GITHUB") == "device":
     GITHUB_CONNECTOR = {"id": "github", "name": "GitHub", "status": "not_signed_in", "enabled": True,
                         "error": "还没登录 GitHub：在下面选一台电脑上的 gh 登录，或者用设备码登录",
-                        "capabilities": ["status", "tools", "actions", "events", "hosts", "inbox", "archive", "login", "options"],
-                        "hosts": ["github.com"], "options": {"ci": "mine", "muted_repos": [], "ignore_branches": ["train/*"]}}
+                        "capabilities": ["status", "tools", "actions", "hosts", "login"], "hosts": ["github.com"]}
 
 
 # MOCK_WECHAT=signed_out|signed_in: the WeChat plugin's connector (status + login only, #1352), signed in by a QR code to
@@ -14104,8 +14102,7 @@ def send_avatar(h, data):
 
 def avatars_area(h, p):
     """GET /api/v1/avatars/{source}/{value}?size= (#10923, docs/protocol/protocol.md "Avatars"): the made-up pictures the
-    mock's lists name, drawn at the size asked (64, 128, 256 or 512); True when it answered. GitHub's thread page draws
-    its own first (scripts/mock/github_mock.py, MOCK_GITHUB_INBOX=1); any other is no such picture."""
+    mock's lists name, drawn at the size asked (64, 128, 256 or 512); True when it answered."""
     if not p.startswith("/api/v1/avatars/"):
         return False
     source, value, size = avatar_asked(h, p)
@@ -25710,28 +25707,15 @@ if PLUGINS_MODE and os.environ.get("MOCK_CHANNELS"):
                                            "why": "这台机器上没有 bubblewrap，扩展照常运行、没有隔离",
                                            "egress": {"allowed": 0, "denied": 0}}
 
-# MOCK_EXTENSIONS=1 with MOCK_GITHUB_EXTENSION=1: GitHub as an installed extension that contributes the github connector
-# (#3228, #3178): its page shows the connector's "Send to inbox" switch (the same GITHUB_CONNECTOR["inbox"] as the connector
-# page's, PUT /api/v1/connectors/github/settings) and its own inbox rules in the form. MOCK_GITHUB_EXTENSION=old: a hub
-# from before the switch (the connector lists no inbox), so the page has no such section.
+# A GitHub extension provides login and repository tools.
 MOCK_GITHUB_EXTENSION = os.environ.get("MOCK_GITHUB_EXTENSION", "")
 if PLUGINS_MODE and MOCK_GITHUB_EXTENSION:
-    # Signed in from the app's side as a hub of now lists it (login), so its page draws its own "Send to inbox" too.
     GITHUB_CONNECTOR.update(enabled=True, capabilities=sorted(set(GITHUB_CONNECTOR.get("capabilities", [])) | {"login"}))
-    if MOCK_GITHUB_EXTENSION != "old":
-        GITHUB_CONNECTOR["inbox"] = True
     PLUGINS["github"] = {
         "id": "github", "name": "GitHub", "kind": "connectors", "status": "running", "version": "0.3.0", "source": "installed",
-        "enabled": True, "description": "把 GitHub 的通知（请你 review、@你、CI 失败）收进收件箱，并给助手读 PR 和 issue 的工具。",
+        "enabled": True, "description": "Read GitHub pull requests and issues.",
         "contributes": {"connectors": ["github"]}, "publisher": "example", "origin": "market:3f2a9c1d0b/github",
-        "form": {"fields": [{"name": "inbox", "type": "object", "title": "收件箱", "description": "哪些通知进收件箱；都留空时全部都进", "fields": [
-            {"name": "only_repos", "type": "array", "title": "只收这些仓库", "items": {"name": "items", "type": "string"},
-             "description": "owner/repo，留空收全部"},
-            {"name": "exclude_repos", "type": "array", "title": "不收这些仓库", "items": {"name": "items", "type": "string"}},
-            {"name": "skip_kinds", "type": "array", "title": "不收这些类型", "unique_items": True, "items": {"name": "items", "type": "string", "enum": [
-                {"value": "review_requested", "title": "请你 review"}, {"value": "mention", "title": "@你"},
-                {"value": "ci_failed", "title": "CI 失败"}, {"value": "release", "title": "新版本发布"}]}}]}]},
-        "config": {"inbox": {"exclude_repos": ["example-org/noisy-repo"], "skip_kinds": ["release"]}}, "secrets": [],
+        "form": {"fields": []}, "config": {}, "secrets": [],
         "permissions": [_RUNS, {"key": "network", "title": "访问网络", "detail": "api.github.com"}]}
 
 
@@ -29585,17 +29569,14 @@ class H(BaseHTTPRequestHandler):
                         return self.send_json({"error": feed + ": true or false"}, 400)
                     mail_c[feed] = body[feed]
             return self.send_json(mail_c)
-        if self.command == "PUT" and p == "/api/v1/connectors/github/settings":  # GitHub's inbox options
+        if self.command == "PUT" and p == "/api/v1/connectors/github/settings":
             body = json.loads(self.last_body or b"{}")
-            if "inbox" in body:  # "Send to inbox" (MOCK_GITHUB_EXTENSION), from the connector's page or the extension's
-                if not isinstance(body["inbox"], bool) or "inbox" not in GITHUB_CONNECTOR:
-                    return self.send_json({"error": "inbox: true or false"}, 400)
-                GITHUB_CONNECTOR["inbox"] = body["inbox"]
-                return self.send_json(GITHUB_CONNECTOR)
-            o = body.get("options") or {}
-            if o.get("ci") not in (None, "off", "default_branch", "mine", "all") or any("/" not in r for r in o.get("muted_repos") or []):
-                return self.send_json({"error": "bad options"}, 400)
-            GITHUB_CONNECTOR.setdefault("options", {}).update({k: v for k, v in o.items() if v is not None})
+            if any(field in body for field in ("inbox", "archive", "options")):
+                return self.send_json({"error": "unsupported connector setting"}, 400)
+            if "enabled" in body:
+                if not isinstance(body["enabled"], bool):
+                    return self.send_json({"error": "enabled: true or false"}, 400)
+                GITHUB_CONNECTOR["enabled"] = body["enabled"]
             return self.send_json(GITHUB_CONNECTOR)
         if p.startswith("/api/v1/machines/") and p.endswith("/browser/cookies") and MOCK_BROWSER:  # sign-ins in ego (#1304)
             return self.send_json(*cookie_call(self.command, parse_qs(urlparse(self.path).query), self.last_body))

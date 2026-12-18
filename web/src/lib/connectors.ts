@@ -1,7 +1,7 @@
 // The hub's connectors (docs/extensions/connectors.md, docs/protocol/protocol.md "Connector API"): GitHub, Telegram, an extension's, as
 // GET /api/v1/connectors lists them, their sign-in a step at a time, their switches, and the threads their inbox items
 // open as (GET /api/v1/connectors/{id}/thread). The Integrations detail composes the individual service controls.
-// iOS: ConnectorsViews.swift, ConnectorSignInViews.swift, GitHubAuthViews.swift, GitHubInboxSettings.swift,
+// iOS: ConnectorsViews.swift, ConnectorSignInViews.swift, GitHubAuthViews.swift,
 // ConnectorThread/*.
 //
 // The pure parts (state words, rows, sign-in checks, footers, thread pages) are plain functions for the tests.
@@ -48,7 +48,7 @@ export interface HubConnector {
   /** "Add to knowledge base" / "Add to Inbox": only there when it has an archive, an inbox. */
   archive?: boolean;
   inbox?: boolean;
-  /** Its own settings (GitHub's: GitHubInboxOptions). */
+  /** Its own settings. */
   options?: unknown;
   /** Where this connector is configured (`"hub_config"` for manager.json, `"extension"` for UI-managed extensions); absent on older hubs. */
   config_source?: ConnectorConfigSource | (string & {});
@@ -119,17 +119,6 @@ export interface GitHubAuth {
   scopes?: string[];
   scopes_known?: boolean;
   missing?: GitHubMissing[];
-}
-
-export interface RepoMuteChange {
-  repo: string;
-  muted: boolean;
-}
-
-export interface GitHubInboxOptions {
-  ci: string;
-  muted_repos: string[];
-  ignore_branches?: string[];
 }
 
 // ── one connector ────────────────────────────────────────
@@ -205,7 +194,7 @@ export function storesData(c: HubConnector): boolean {
 
 /** The connector's switch: "Sync X" for one that brings data in, "Enable X" for one that does not. */
 export function switchLabel(c: HubConnector): string {
-  return storesData(c) ? t("lib-connectors.switch_sync", { name: c.name }) : t("lib-connectors.switch_enable", { name: c.name });
+  return c.id !== "github" && storesData(c) ? t("lib-connectors.switch_sync", { name: c.name }) : t("lib-connectors.switch_enable", { name: c.name });
 }
 
 export function isSignedIn(c: HubConnector): boolean {
@@ -311,7 +300,7 @@ export { connectorBrand, connectorOpenTitle, type BrandId } from "./connector-pr
 // ── its page ─────────────────────────────────────────────
 
 export function switchFooter(c: HubConnector): string {
-  if (!storesData(c)) return isEnabled(c) ? t("lib-connectors.switch_footer_bot_on", { name: c.name }) : t("lib-connectors.switch_footer_bot_off");
+  if (c.id === "github" || !storesData(c)) return isEnabled(c) ? t("lib-connectors.switch_footer_bot_on", { name: c.name }) : t("lib-connectors.switch_footer_bot_off");
   if (isEnabled(c)) return t("lib-connectors.switch_footer_on", { name: c.name });
   return t("lib-connectors.switch_footer_off", { reads: connectorProfile(c.id).reads ?? t("lib-connectors.reads_default") });
 }
@@ -419,15 +408,6 @@ export function githubScopeAdvice(auth: GitHubAuth, missing: GitHubMissing[]): s
   return t("lib-connectors.scope_advice_gh", { machine, scopes: names, command: `gh auth refresh -s ${missing.map((m) => m.scope).join(",")}` });
 }
 
-/** GitHub's inbox options as the hub gives them, or null when it gives none (or not that shape). */
-export function githubOptions(raw: unknown): GitHubInboxOptions | null {
-  if (!raw || typeof raw !== "object") return null;
-  const o = raw as Record<string, unknown>;
-  if (typeof o.ci !== "string") return null;
-  const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : undefined);
-  return { ci: o.ci, muted_repos: strings(o.muted_repos) ?? [], ignore_branches: strings(o.ignore_branches) };
-}
-
 /** lark-cli's Inbox options: group chats taken whole, watched documents and Wiki spaces, and whether every comment on
  * a watched document the user owns comes in (PUT …/larkcli/settings {options}, sent whole). */
 export interface LarkCLIInboxOptions {
@@ -446,30 +426,6 @@ export function larkcliOptions(raw: unknown): LarkCLIInboxOptions | null {
   if (!Array.isArray(o.documents)) return null;
   const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
   return { inbox_all_chats: strings(o.inbox_all_chats), documents: strings(o.documents), wiki_spaces: strings(o.wiki_spaces), owned_all_comments: o.owned_all_comments === true, triage_rules: typeof o.triage_rules === "string" ? o.triage_rules : "" };
-}
-
-/** The CI choices, most quiet first. */
-export const CI_MODES: { value: string; label: string }[] = [
-  { value: "off", label: t("lib-connectors.ci_mode_off") },
-  { value: "default_branch", label: t("lib-connectors.ci_mode_default_branch") },
-  { value: "mine", label: t("lib-connectors.ci_mode_mine") },
-  { value: "all", label: t("lib-connectors.ci_mode_all") },
-];
-
-export function githubInboxFooter(o: GitHubInboxOptions): string {
-  const ci =
-    o.ci === "off" ? t("lib-connectors.ci_off")
-      : o.ci === "default_branch" ? t("lib-connectors.ci_default_branch")
-        : o.ci === "all" ? t("lib-connectors.ci_all")
-          : t("lib-connectors.ci_mine");
-  const auto = formatList(o.ignore_branches ?? ["train/*"], { type: "conjunction", style: "narrow" });
-  return t("lib-connectors.inbox_footer", { ci, auto });
-}
-
-/** A repository to mute: owner/name, not one already muted. */
-export function mutableRepo(input: string, muted: string[]): string | null {
-  const repo = input.trim();
-  return /^[^/\s]+\/[^/\s]+$/.test(repo) && !muted.includes(repo) ? repo : null;
 }
 
 // ── requests ─────────────────────────────────────────────
@@ -495,7 +451,7 @@ export function connectorLogout(id: string, client?: ScopedAssistantClient): Pro
 
 /** The switch (`enabled`), "Add to knowledge base" (`archive`), "Add to Inbox" (`inbox`) or its own settings (`options`).
  *  `manager`: whose connector (another manager's extension page names it); none: the default's, or the page's pin. */
-export function setConnector(id: string, body: { enabled?: boolean; archive?: boolean; inbox?: boolean; options?: unknown } | { repo_mute: RepoMuteChange }, manager?: string, client?: ScopedAssistantClient): Promise<HubConnector> {
+export function setConnector(id: string, body: { enabled?: boolean; archive?: boolean; inbox?: boolean; options?: unknown }, manager?: string, client?: ScopedAssistantClient): Promise<HubConnector> {
   const path = `/connectors/${enc(id)}/settings`;
   const mutation = { method: "PUT", json: body } as const;
   return client
@@ -619,10 +575,6 @@ export function isChatThread(c?: ThreadChat): boolean {
   return c?.kind === "dm" || c?.kind === "group" || c?.kind === "channel";
 }
 
-export function isGitHubThread(c?: ThreadChat): boolean {
-  return c?.kind === "pr" || c?.kind === "issue";
-}
-
 export const THREAD_PAGE = 30;
 
 /** `manager`: whose connector it is (an inbox item's, docs/assistant/managers.md "Clients"; none: the default's). */
@@ -671,57 +623,6 @@ export function mediaLine(m: ThreadMedia): string {
   // MB from 1023.5 KB, where the KB figure would round to 1024.
   const size = m.size ? (m.size >= 1023.5 * 1024 ? `${(m.size / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(m.size / 1024))} KB`) : "";
   return [m.name || t("lib-connectors.media_file"), size].filter(Boolean).join(" · ");
-}
-
-/** GitHub's state of a pull request / issue in a word. */
-export function githubStateLabel(state?: string, kind?: string): string {
-  switch (state) {
-    case "open":
-      return t("lib-connectors.gh_state_open");
-    case "merged":
-      return t("lib-connectors.gh_state_merged");
-    case "closed":
-      return kind === "issue" ? t("lib-connectors.gh_state_closed") : t("lib-connectors.gh_state_closed_unmerged");
-    case "draft":
-      return t("lib-connectors.gh_state_draft");
-    default:
-      return state ?? "";
-  }
-}
-
-export function reviewLabel(review?: string): string {
-  switch (review) {
-    case "approved":
-      return t("lib-connectors.review_approved");
-    case "changes_requested":
-      return t("lib-connectors.review_changes_requested");
-    case "dismissed":
-      return t("lib-connectors.review_dismissed");
-    default:
-      return t("lib-connectors.review_commented");
-  }
-}
-
-export function checkLabel(state: string): string {
-  switch (state) {
-    case "success":
-      return t("lib-connectors.check_success");
-    case "failure":
-      return t("lib-connectors.check_failure");
-    case "pending":
-      return t("lib-connectors.check_pending");
-    case "skipped":
-      return t("lib-connectors.check_skipped");
-    case "cancelled":
-      return t("lib-connectors.check_cancelled");
-    default:
-      return state;
-  }
-}
-
-/** A label's own color (six hex digits) or none. */
-export function labelColor(color?: string): string | undefined {
-  return color && /^[0-9a-f]{6}$/i.test(color) ? `#${color}` : undefined;
 }
 
 /** Pages a jump to a quote's message reads back at most before giving up (iOS ConnectorThreadModel.jumpPages). */

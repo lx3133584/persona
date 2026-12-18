@@ -1,7 +1,7 @@
 // Connector connection and inbox/sync sections shared by built-in connectors and extensions in IntegrationDetail (#14847).
 import { t } from "../../../i18n";
 import {
-  connectorState, connectorTone, connectorNeedsRecheck, githubOptions, hasSignedOutContradiction, isCalmConnectorNotice,
+  connectorState, connectorTone, connectorNeedsRecheck, hasSignedOutContradiction, isCalmConnectorNotice,
   isEnabled, isSignedIn, needsSignIn, larkcliOptions, signInFooter, signsInHere, undescribed,
   type ConnectorTone, type HubConnector,
 } from "../../../lib/connectors";
@@ -9,7 +9,7 @@ import { ago } from "../../../lib/format";
 import { ownedAssistant } from "../../../lib/scoped-assistant-api";
 import { Button, cx } from "../../../ui/atoms";
 import {
-  connectorViaLabel, DataGroup, FeedsGroup, GitHubInbox, GitHubSections,
+  connectorViaLabel, DataGroup, FeedsGroup, GitHubSections,
   LarkCLIDocuments, LarkCLITriage, showConnectorHubSideNote, SwitchGroup, useActions,
   type ConnectorPresentationContext,
 } from "./ConnectorControls";
@@ -178,13 +178,13 @@ export function ConnectorConnectionBlock({
 
 /** Whether `c` contributes any inbox or knowledge-base sync controls. */
 export function connectorHasInbox(c: HubConnector): boolean {
+  if (c.id === "github") return false;
   if (c.archive !== undefined || c.inbox !== undefined) return true;
-  if (c.id === "github" && githubOptions(c.options)) return true;
   if (c.id === "larkcli" && larkcliOptions(c.options)) return true;
   return false;
 }
 
-/** Inbox & Sync controls (archive/inbox switches, GitHub inbox options, lark-cli triage & documents). */
+/** Inbox & Sync controls (archive/inbox switches, lark-cli triage & documents). */
 export function ConnectorInboxBlock({
   connector: c,
   manager,
@@ -198,13 +198,11 @@ export function ConnectorInboxBlock({
 }) {
   const { client } = useScopedAssistant(ownedAssistant(manager), "connector", c.id);
   const a = useActions(reload, client);
-  const gh = c.id === "github" ? githubOptions(c.options) : null;
   const lc = c.id === "larkcli" ? larkcliOptions(c.options) : null;
 
   return (
     <>
       <FeedsGroup c={c} a={a} />
-      {gh && <GitHubInbox key={JSON.stringify(c.options)} options={gh} onSaved={onSaved} client={client} />}
       {lc && <LarkCLITriage key={`t:${JSON.stringify(c.options)}`} options={lc} onSaved={onSaved} client={client} />}
       {lc && <LarkCLIDocuments key={JSON.stringify(c.options)} options={lc} onSaved={onSaved} client={client} />}
     </>

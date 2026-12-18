@@ -8,6 +8,30 @@ import PersonaWire
 /// people and words only.
 @MainActor
 struct ConnectorThreadTests {
+    /// Older hubs sent a connector thread alongside an archived pull request.
+    @Test func archivedPullRequestsKeepTheirFieldsAndOpenAsText() throws {
+        let raw = #"""
+        {"chat":{"id":"example-org/example-repo#12","name":"Add the example","kind":"pr","state":"open","reply":"github_comment",
+                 "author":{"id":"alice","name":"alice","avatar":"avatar:alice:4"},"labels":[{"name":"enhancement","color":"a2eeef"}],
+                 "branch":{"head":"feat/example","base":"main"},"body":"示例**描述**","body_format":"markdown"},
+         "messages":[{"id":"e1","at":"2026-11-03T08:00:00Z","sender":{"name":"alice"},"event":true,"text":"alice 加了标签 enhancement"},
+                     {"id":"r1","at":"2026-11-03T09:00:00Z","sender":{"name":"bob"},"kind":"review","review":"changes_requested","text":"改一下"},
+                     {"id":"rc1","at":"2026-11-03T09:00:01Z","sender":{"name":"bob"},"kind":"code","text":"这里",
+                      "code":{"path":"src/a.go","line":42,"hunk":"@@ -1 +1 @@\n ctx\n-old\n+new"}},
+                     {"id":"ck1","at":"2026-11-03T10:00:00Z","sender":{"name":"github-actions"},"kind":"check","check":{"name":"lint","state":"success"}},
+                     {"id":"ck2","at":"2026-11-03T10:01:00Z","sender":{"name":"github-actions"},"kind":"check",
+                      "check":{"name":"test","state":"failure","log":"--- FAIL"}},
+                     {"id":"c1","at":"2026-11-03T11:00:00Z","sender":{"name":"alice"},"text":"好了"},
+                     {"id":"ck3","at":"2026-11-03T12:00:00Z","sender":{"name":"github-actions"},"kind":"check","check":{"name":"build","state":"pending"}}]}
+        """#
+        let page = try JSON.decoder.decode(ThreadPage.self, from: Data(raw.utf8))
+        #expect(page.chat.isGitHub && !page.chat.isChat)
+        #expect(page.chat.branch?.head == "feat/example" && page.chat.labels?.first?.color == "a2eeef")
+        #expect(page.messages[2].code?.line == 42)
+        #expect(page.messages[4].check?.log == "--- FAIL")
+        #expect(!InboxConnectorDetailView.isConversation(page.chat, source: "github"))
+    }
+
     private func message(_ id: Int, from: String = "u1", mine: Bool = false, at minute: Int = 0, text: String = "示例消息") -> String {
         let name = mine ? "我" : (from == "u1" ? "示例用户" : "另一个示例用户")
         return #"{"id":"\#(id)","at":"2026-11-03T09:\#(String(format: "%02d", minute)):00Z","sender":{"id":"\#(mine ? "" : from)","name":"\#(name)"},"mine":\#(mine),"text":"\#(text) \#(id)"}"#
@@ -122,10 +146,10 @@ struct ConnectorThreadTests {
     /// collected; a rate limit says how long to wait.
     @Test func unreadable() async throws {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/connectors/github/thread") { _ in throw APIError(status: 409, message: "GitHub has no conversations to open") }
-        let gh = ConnectorThreadModel(connector: "github", thread: "example-org/example-repo#12", api: { hub.client })
-        await gh.load()
-        #expect(gh.loaded && gh.unavailable)
+        hub.on("GET", "/api/v1/connectors/example/thread") { _ in throw APIError(status: 409, message: "Example has no conversations to open") }
+        let other = ConnectorThreadModel(connector: "example", thread: "item12", api: { hub.client })
+        await other.load()
+        #expect(other.loaded && other.unavailable)
         hub.on("GET", "/api/v1/connectors/telegram/thread") { _ in throw APIError(status: 429, message: "Telegram 限流：还要 248 秒") }
         let tg = ConnectorThreadModel(connector: "telegram", thread: "u1", api: { hub.client })
         await tg.load()

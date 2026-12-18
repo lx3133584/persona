@@ -335,44 +335,6 @@ Later activity merges into the unresolved item; activity after completion opens 
 
 Descriptions in `prompts/mcp/github/`; add a "with GitHub" tool-list golden.
 
-### `Events`: polling
-
-The hub has no public entry point, so cannot receive webhooks. `GET /notifications` sends the previous `Last-Modified` verbatim as `If-Modified-Since`;
-304s do not count against rate limits. Request intervals follow `X-Poll-Interval` (usually 60 seconds, longer when GitHub is busy; mandatory), updating `Poller.NextPoll` each time.
-Fetch corresponding PRs / issues / check runs only for new notifications (at most 30 `threads` per round, rest next round). Below 10% `X-RateLimit-Remaining`, status becomes `rate_limited`
-and only notification polling remains. That is the hour's core quota (`X-RateLimit-Resource: core`, or no such header); the search API's
-per-minute quota is kept apart and below 10% only pauses the knowledge-base archive (`Changes`) until it resets.
-
-### Conversation page (#1055)
-
-User request: "Make the github & Telegram UI richer, based on the Lark conversation page and GitHub thread page." Opening an `Inbox` PR / `issue`
-now shows a native GitHub thread page rather than hub-collected plain text (`apple/Persona/Views/Inbox/ConnectorThread/GitHubThreadView.swift`).
-It shares the `connector` `threads` capability with Telegram (`docs/extensions/connectors.md`); the App selects this page for `ThreadChat.Kind` `pr` / issue.
-
-- **Page**:
-  - Header card: repository · #number, title, state (`open` green, merged purple, closed PR red, closed `issue` purple, draft grey), `author` avatar, `head → base`, labels (their own background color, primary text color so light labels remain readable), "Open in GitHub".
-  - Description: Markdown, treated as the first comment.
-  - Timeline (oldest first):
-    - comments;
-    - reviews with colored states: approval green, `changes` requested red, a state-colored stripe at the card's left;
-    - inline comments: `file:line` with the diff's last 6 lines above; replies show a quote, not repeated diffs;
-    - CI checks: consecutive checks merge into one card, e.g. "3 checks · 1 failed", with the first failure's log tail (last 40 lines) expanded by default;
-    - grey event rows: labels added, review requested, title `changed`, merged, closed, force-pushed…
-  - Earlier activity: "Show earlier activity" between description and timeline, like GitHub's Load more.
-  - `Reply`: bottom composer; long-press "Quote reply" turns a `comment` into a Markdown quote (no @, to avoid notifying its `author`).
-    Sending uses `github_comment` (accepts both `{chat, text}` and the assistant's `{repo, number, body}`). User sends `comment` directly, without gate/card (#1190); assistant calls remain gated.
-  - "AI draft reply" and "Hand to AI" stay in the `Inbox` top bar. CI-failure notifications that are not PRs/issues still show hub-collected text.
-- **Data** (`server/extensions/github/program/thread.go`):
-  - Each read fetches `issue`, comments, events; PRs additionally fetch PR, reviews, inline comments; `open` PRs additionally fetch head-commit check runs. Each list capped at 5 pages × 100 entries.
-  - Merge chronologically, paginate in memory; cursor is the oldest entry's id from the previous page.
-- **Cache**:
-  - Keep each API response and ETag in memory (maximum 400, least recently used evicted), send `If-None-Match` next time; 304s do not count against rate limits.
-  - Re-reading an API within 15 seconds (paging backward) makes no request.
-  - Failed-job logs are read once per job id.
-  - Posting a comment/review clears that PR/issue's cache so refresh shows it.
-- **Avatars**: media ref `avatar:<login>:<v>` (`v` is the version in GitHub's avatar URL); hub fetches 96-pixel images from GitHub's avatar domain without a token.
-  After a hub restart, a previously unseen `login` first requires `/users/<login>`.
-
 ### Credentials
 
 **Decided (user, 2026-11-01): read a machine's `gh` login.** Original request: "Can GitHub automatically read authorization from `gh` cli on a selected machine?"

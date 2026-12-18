@@ -1,8 +1,8 @@
 import XCTest
 
 /// Mute from an inbox row's long-press menu (docs/assistant/inbox.md「Muting」): the menu offers what the item can be muted by
-/// (a GitHub item's repository and sender, a Feishu group's chat and sender, a mail's sender), muting files the item
-/// and says so, and More › Muted lists the mutes. Against scripts/mock/mock_hub.py with MOCK_GITHUB_INBOX=1
+/// (a Feishu group's chat and sender, a mail's sender), muting files the item
+/// and says so, and More › Muted lists the mutes. Against scripts/mock/mock_hub.py with
 /// MOCK_MUTES=1 (PERSONA_MOCK_HUB), which keeps the mutes at GET /api/v1/inbox/mutes.
 final class InboxMuteTests: XCTestCase {
     @MainActor func testMuteFromARowsMenu() throws {
@@ -38,14 +38,7 @@ final class InboxMuteTests: XCTestCase {
             sleep(1)
         }
 
-        let github = text("Add retries to the example uploader")
         XCTAssertTrue(text("韩梅梅").waitForExistence(timeout: 20), "the inbox did not load")
-        reveal(github)
-        guard github.exists else {
-            shot("inbox mute failed")
-            XCTFail("no GitHub item:\n\(app.debugDescription)")
-            return
-        }
         shot("inbox mute list")
 
         let more = app.buttons["更多"].firstMatch
@@ -54,14 +47,6 @@ final class InboxMuteTests: XCTestCase {
         XCTAssertTrue(menuButton("已静音").waitForExistence(timeout: 5), "no 已静音 in 更多:\n\(app.debugDescription)")
         sleep(1)
         shot("inbox mute more")
-        closeMenu()
-
-        github.press(forDuration: 1.2)
-        XCTAssertTrue(menuButton("静音这个仓库").waitForExistence(timeout: 5), "no 静音这个仓库:\n\(app.debugDescription)")
-        XCTAssertTrue(menuButton("静音这个发件人").exists, "no 静音这个发件人")
-        XCTAssertTrue(menuButton("已处理").exists, "no 已处理")
-        sleep(1)
-        shot("inbox mute menu github")
         closeMenu()
 
         let group = text("周末徒步群")

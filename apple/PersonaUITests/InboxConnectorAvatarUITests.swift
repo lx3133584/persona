@@ -15,10 +15,10 @@ final class InboxConnectorAvatarUITests: XCTestCase {
     @MainActor func testConversationAvatars() throws {
         let env = ProcessInfo.processInfo.environment
         guard let hub = env["PERSONA_MOCK_THREAD_AVATARS"] else {
-            throw XCTSkip("needs the synthetic Telegram and GitHub Inbox threads from scripts/mock/mock_hub.py")
+            throw XCTSkip("needs the synthetic Telegram Inbox thread from scripts/mock/mock_hub.py")
         }
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
-        for (source, item, marker) in [("telegram", "telegram:dm1", "thread.box"), ("github", "github:review12", "github.description")] {
+        for (source, item, marker) in [("telegram", "telegram:dm1", "thread.box")] {
             for (scheme, largest) in [("light", false), ("dark", false), ("light", true), ("dark", true)] {
                 let app = XCUIApplication()
                 app.launchArguments = ["-pairURL", pair, "-tab", "mail", "-openInboxItem", item, "-ui.scheme", scheme]

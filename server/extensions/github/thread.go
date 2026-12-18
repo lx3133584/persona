@@ -1,38 +1,15 @@
 package github
 
 import (
-	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"mime"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 )
-
-var subjectURL = sync.OnceValue(func() *regexp.Regexp {
-	return regexp.MustCompile(`/repos/([^/]+/[^/]+)/(?:issues|pulls)/(\d+)$`)
-})
-
-// Subject parses GitHub's notification URL, preserving the repository and number as received.
-func Subject(raw string) (repo, number string, ok bool) {
-	m := subjectURL().FindStringSubmatch(raw)
-	if m == nil {
-		return "", "", false
-	}
-	return m[1], m[2], true
-}
-
-func NotificationThread(raw, id string) string {
-	if repo, number, ok := Subject(raw); ok {
-		return ThreadRef(repo, number)
-	}
-	return "notification:" + id
-}
 
 // ThreadRef joins an API number verbatim. ThreadID formats a numeric ID.
 func ThreadRef(repo, number string) string    { return repo + "#" + number }
@@ -124,25 +101,4 @@ func ListLastPage(link string) (int, error) {
 		return 0, errors.New("GitHub list pagination has no last page")
 	}
 	return last, nil
-}
-
-// AvatarRef keeps GitHub's version when present, even if the URL was relative.
-func AvatarRef(login, address string) string {
-	if login == "" || address == "" {
-		return ""
-	}
-	u, err := url.Parse(address)
-	if err != nil {
-		return ""
-	}
-	return "avatar:" + login + ":" + cmp.Or(u.Query().Get("v"), "1")
-}
-
-// AvatarLogin accepts old refs with an empty version.
-func AvatarLogin(ref string) (string, bool) {
-	parts := strings.Split(ref, ":")
-	if len(parts) != 3 || parts[0] != "avatar" || parts[1] == "" {
-		return "", false
-	}
-	return parts[1], true
 }

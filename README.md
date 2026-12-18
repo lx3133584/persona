@@ -42,7 +42,7 @@ https://github.com/user-attachments/assets/1c16db32-72e3-4d74-8cbf-1976d27b0b78
 - **Phone and computer, one session.** Claude Code, Codex, opencode, pi, DSH and Antigravity CLI keep running on your computers. Watch them live, answer and approve from your phone, then carry on at your desk. Capabilities vary by runtime and engine. [Runtimes](docs/integrations/runtimes.md) · [Engines](docs/integrations/engines.md)
 - **Extensions for everything.** Tools, Agent runtimes, data sources, channels and voice plug in, with an SDK and a market. [Extensions](docs/extensions/extensions.md) · [Extension market](https://github.com/nwverse/persona-extensions)
 - **Dynamic Island, Siri and Shortcuts.** Every Agent at a glance on the Lock Screen; ask, approve or start work by voice, a shortcut or your watch, and call Persona with Siri. [Live Activities](docs/apple/live-activity.md) · [Siri](docs/apple/siri.md)
-- **Knowledge base and Inbox.** Your chats, people and projects become shared memory; Lark, mail and GitHub land in one AI-sorted Inbox. [Knowledge](docs/assistant/knowledge.md) · [Inbox](docs/assistant/inbox.md)
+- **Knowledge base and Inbox.** Your chats, people and projects become shared memory; Lark and mail land in one AI-sorted Inbox. [Knowledge](docs/assistant/knowledge.md) · [Inbox](docs/assistant/inbox.md)
 - **Your phone's data, in reach.** Contacts, calendar, reminders, photos, health and location become tools, and writes are confirmed on your phone. [Phone tools](docs/apple/phone-tools.md)
 - **Connectors and channels.** Bring in Lark, mail, GitHub, iMessage, Telegram and WeChat; talk to Persona from the app, Lark, WeChat or by voice. [Connectors](docs/extensions/connectors.md) · [Channels](docs/extensions/channels.md)
 - **Every screen.** iPhone, iPad, web and Apple Watch, in English, Chinese and Japanese; CarPlay adds audio-only voice conversations on iOS 26.4+, with Apple's entitlement approval and a voice extension. [Clients](docs/apple/ios.md) · [CarPlay setup](docs/apple/carplay.md#enabling-it)
@@ -61,7 +61,7 @@ github:nwverse/persona-extensions
 
 Then install what you need, for example:
 
-- **GitHub, Telegram and X**: what needs you lands in the Inbox, and the assistant can search and read them.
+- **Telegram and X**: what needs you lands in the Inbox, and the assistant can search and read them.
 - **Home Assistant and Markets**: their own tabs in the app, for your home's devices and automations and for a watchlist with price alerts.
 - **Hacker News, LINUX DO and V2EX**: browse and read posts in the app, and let the assistant look things up.
 - **WeChat**: talk to Persona from WeChat.

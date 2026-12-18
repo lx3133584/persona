@@ -22,9 +22,13 @@ func MigrationID(connector string) string { return migrationPrefix + connector }
 // IsMigration says whether id is a built-in's default subscription, which the pages show on its built-in (#6345).
 func IsMigration(id string) bool { return strings.HasPrefix(id, migrationPrefix) }
 
+// The old default feed may still have a cursor and a manual continuation.
+// User-created searches never use this reserved ID.
+func retiredFeed(id string) bool { return id == MigrationID("github") }
+
 // MigratedFrom is the built-in connector whose Inbox feed sub is now; false while it is none's.
 func MigratedFrom(sub Subscription) (string, bool) {
-	if sub.Migrated == nil {
+	if sub.Migrated == nil || retiredFeed(sub.ID) {
 		return "", false
 	}
 	id, ok := strings.CutPrefix(sub.ID, migrationPrefix)

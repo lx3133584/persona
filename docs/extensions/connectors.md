@@ -23,7 +23,7 @@ Discord (the user's own bot, extension, #917): the first step (D1) is the `disco
 
 | id | Name | How it runs | Knowledge base | Inbox | Assistant tools | Writes | Login |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| `github` | GitHub | Standard program (`server/extensions/github`) | `Archive` (`updated_at` cursor) | Yes, rule-based tiers + noise reduction (`rules.go`) | `github_search/read/diff/checks` | `github_comment`, `github_review` (gated) | Reads `gh` login from a computer (`credential.gh_token`) |
+| `github` | GitHub | Standard program (`server/extensions/github`) | No | No | `github_search/read/diff/checks` | `github_comment`, `github_review` (gated) | Reads `gh` login from a computer (`credential.gh_token`) |
 | `imessage` | Messages | The same standard connector in `server/extensions/imessage` runs as a built-in or verified official package and reads one selected Mac. | `Archive` (ROWID) | Yes; its rows also as `inbox_things` in its subscription catalog (#6317) | `imessage_chats/read/search` | None | None (grant personad Full Disk Access on the Mac; the package reader runs as the node's child and inherits the grant) |
 | `telegram` | Telegram | Extension `telegram` in the `nwverse/persona-extensions` marketplace (#1704, #2057, code outside this repo), called by the hub over the process extension protocol (`connector/proc`) | `Archive` | Yes | Read-only tools; reads through the `tg` CLI (`Unlisted`) | `telegram_send/forward/react/mark_read` (`tg` CLI, `Unlisted`, gated) | Stepwise `Login` (phone number, code, two-step verification password), session encrypted in `connector_secrets` |
 | `x` | X | Extension `x` in the `nwverse/persona-extensions` marketplace (nwverse/persona-extensions#179, `docs/plans/plan-x.md`), called by the hub over the process extension protocol (`connector/proc`); two optional sources: the X API (the user's own developer app, pay-per-use) or the `grok` CLI on the hub machine (the user's subscription) | None: X's deletion rules keep posts in the extension's data directory with short retention (`docs/plans/plan-x.md` ("X's rules")) | Yes, `mention` (X API source only) | `x_digest/feed/following/post/search` (`x_search` runs a Grok search) | None (read-only) | Stepwise `Login` (one step: the four X API keys), keys encrypted in `connector_secrets`; the Grok source needs no sign-in here (`grok login` on the hub machine) |
@@ -63,9 +63,9 @@ unknown capabilities, or kinds without an Inbox capability all fail registration
 | `options` | `Options` | Connector-specific settings (JSON), edited in the App | GitHub |
 | `events` | `Events` | Live events, `changed(Scope)`; `Scope` is a typed constant, validated when received from subprocesses. Any scope also brings forward the connector's subscriptions' runs (`docs/extensions/subscriptions.md` "Running") | Each has its own |
 | `archive`, `chats`, `items` | `Archive`, `Chats`, `Items` | Three shapes for knowledge-base ingestion | See above |
-| `inbox`, `settle` | `Inbox`, `InboxSettler` | Inbox candidates and replies (`Reply` receives the full `InboxReply`: conversation, item, which step it answers, body); settle old items by rule | GitHub, Messages, Telegram; `settle` only GitHub |
-| `login` | `Login` | Stepwise login | Telegram, larkcli |
-| `threads` | `Threads` | Opens an Inbox conversation as a chat page in the App: `Thread(thread, before, limit)` returns a page of messages (sender, avatar, media, references, cursor); `Media(ref)` supplies avatar/media bytes. Read-only; replies use the action named in `ThreadChat.Reply` (gated). The App selects a page by `ThreadChat.Kind`: bubbles for dm / group / channel, GitHub layout for pr / issue. A message whose `format` is `markdown` is drawn from its Markdown, and lark-cli's envelope for one interactive message (`<card title="…">…</card>`) as a card under its title. lark-cli's page takes its kind from the chat's own record (`docs/protocol/protocol.md`); a Lark page with an empty kind (a hub before that) is a chat too | Telegram (#1054), GitHub (#1055, `docs/plans/plan-connectors.md` ("Conversation page")), Lark via lark-cli |
+| `inbox`, `settle` | `Inbox`, `InboxSettler` | Inbox candidates and replies (`Reply` receives the full `InboxReply`: conversation, item, which step it answers, body); settle old items by rule | Messages, Telegram |
+| `login` | `Login` | Stepwise login | GitHub, Telegram, larkcli |
+| `threads` | `Threads` | Opens an Inbox conversation as a chat page in the App: `Thread(thread, before, limit)` returns a page of messages (sender, avatar, media, references, cursor); `Media(ref)` supplies avatar/media bytes. Read-only; replies use the action named in `ThreadChat.Reply` (gated). The App selects a page by `ThreadChat.Kind`: bubbles for dm / group / channel. A message whose `format` is `markdown` is drawn from its Markdown, and lark-cli's envelope for one interactive message (`<card title="…">…</card>`) as a card under its title. lark-cli's page takes its kind from the chat's own record (`docs/protocol/protocol.md`); a Lark page with an empty kind (a hub before that) is a chat too | Telegram (#1054), Lark via lark-cli |
 
 **Thread media** (#10974). `GET /api/v1/connectors/{id}/media?ref=` checks the bytes before serving them, including
 previously cached bodies; the connector's `Media.Mime` does not select the response type. Images are limited to JPEG,
@@ -408,10 +408,6 @@ Lark, mail and GitHub stay in the hub and only run conformance tests.
 
 **Agreed on hub-managed merge keys, sender kinds, tags and supersession; disagreed on declarative conditions for "automatically resolved".**
 
-The GitHub connector uses the standard extension's Inbox rules (`server/extensions/github/rules.go` and `server/extensions/github/inbox_ci.go`).
-It groups CI notifications by repository and branch (`ci:<repo>@<branch>`), recognizes bots, and applies muted repositories and ignored branches from the connector's options.
-`FollowUpCI` closes items after a successful run, branch deletion or PR merge. `Settle` closes items excluded by the current rules.
-A PR's or issue's thing names its move by the newest comment or submitted review (#7471), not by the notification: a push, an edit of the body or title or a label bumps the notification but adds no message, so the hub records nothing new and nothing downstream (supervisor signals, the task Agent's note) runs again. `Last` is opaque: it includes the message time and the distinct comment/review IDs at that time, so two messages in one second are distinct. Deleting a comment or dismissing a review cannot move the cursor back or replay an older message. The cursor is kept per account in the connector's existing sealed store across restarts, with the inbox's eight-day retention. Submitted inline-only reviews advance it even when the preview omits their empty body; pending reviews do not. A thread with no comment or review yet, and CI items, keep the notification's time.
 Telegram and Messages each repeat "groups are FYI" and "bots stay out of the Inbox". Every new source repeats this, and only GitHub can be muted in the App.
 
 Proposal: add these fields to `InboxThing`:
@@ -429,7 +425,6 @@ with the hub periodically asking whether open groups are finished). Cleanup afte
 
 **GitHub is the first adopter**: `muted_repos` → mute rules on `repo`; `ignore_branches` → glob mute rules on `branch`; `isBot` → `From.Kind`;
 CI's "repository + branch" → `Group`; later success → `Supersedes`; CI mode (off / default branch / include my PRs / all) is evaluated in the hub through `branch_role` (`default` / `mine` / `other`).
-The App's GitHub settings page stays unchanged (storage moves from GitHub options to hub mute rules; old `github.inbox` config migrates on first startup).
 Acceptance: read-only replay of the real data used for #584 still gives 13 Needs you items, identical before and after.
 
 Then Telegram and Messages adopt `From.Kind` and `Tags` (delete their separate bot / group checks); Lark and mail still use the hub's own Inbox blocks,

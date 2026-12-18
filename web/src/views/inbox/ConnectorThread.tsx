@@ -1,21 +1,21 @@
 // A connector's inbox item opened (iOS InboxConnectorViews / ConnectorThread): the thread as the hub reads it
-// (GET /api/v1/connectors/{id}/thread) — a chat app's conversation as bubbles (Telegram), a GitHub pull request or
-// issue as GitHub's own timeline — with a box to answer in when the thread names its reply action (POST …/thread/reply).
+// (GET /api/v1/connectors/{id}/thread) — a chat app's conversation as bubbles, with a reply box
+// when the thread names its reply action (POST …/thread/reply).
 // A thread that cannot be read (a CI run, a rate limit, a connector without threads) shows what the hub collected
 // about the item instead, with "Open in X". Read-only otherwise: no pages for browsing the source (CLAUDE.md).
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { api, ApiError, errorText, isAbort } from "../../lib/api";
 import {
-  chatHeadline, checkLabel, githubStateLabel, isChatThread, isGitHubThread, labelColor, loadThread, mediaLine, mediaURL, mergeNewest, mergeOlder,
-  reachMessage, replyInThread, reviewLabel, startsGroup, type ThreadChat, type ThreadMedia, type ThreadMessage, type ThreadPage, type ThreadPerson,
+  chatHeadline, isChatThread, loadThread, mediaLine, mediaURL, mergeNewest, mergeOlder,
+  reachMessage, replyInThread, startsGroup, type ThreadMedia, type ThreadMessage, type ThreadPage,
 } from "../../lib/connectors";
-import { connectorReference, itemPath, itemRequest, shortTime, withToken, type InboxItem } from "../../lib/inbox";
+import { itemPath, itemRequest, withToken, type InboxItem } from "../../lib/inbox";
 import { tightCJK } from "../../lib/inbox-page";
 import { atNewest } from "../../lib/lark-history";
 import { defaultManager, ItemManager, useItemManager, withManager } from "../../lib/manager-choice";
 import { openLink } from "../../lib/links";
 import { t } from "../../i18n";
-import { Button, cx, Loading, Spinner, toast } from "../../ui/atoms";
+import { Button, cx, Loading, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { Markdown } from "../../ui/Markdown";
 import { ImageViewer } from "../chat/ImageViewer";
@@ -90,7 +90,12 @@ export function ConnectorBody({ item }: { item: InboxItem }) {
   const shown = useItemManager();
   const manager = item.manager ?? shown;
   const ownerKey = JSON.stringify([manager || defaultManager(), item.id, item.source, item.connector?.thread ?? ""]);
-  return <ItemManager.Provider value={manager}><ConnectorThreadBody key={ownerKey} item={item} manager={manager} /></ItemManager.Provider>;
+  // Archived GitHub notifications still have their inbox context and link, but no live connector thread.
+  return <ItemManager.Provider value={manager}>
+    {item.source === "github"
+      ? <ConnectorText key={ownerKey} item={item} />
+      : <ConnectorThreadBody key={ownerKey} item={item} manager={manager} />}
+  </ItemManager.Provider>;
 }
 
 function ConnectorThreadBody({ item, manager }: { item: InboxItem; manager?: string }) {
@@ -219,23 +224,22 @@ function ConnectorThreadBody({ item, manager }: { item: InboxItem; manager?: str
   };
 
   if (!page && !loaded) return <div className="p-5"><Loading label={t("inbox-connectorthread.loading", { name: item.account_name || id })} /></div>;
-  if (!page || (!isChatThread(page.chat) && !isGitHubThread(page.chat) && !(id === "larkcli" && !page.chat.kind))) return <><ConnectorReplyTarget item={item} /><ConnectorText item={item} problem={failure || undefined} onRetry={() => void load()} /></>;
+  if (!page || (!isChatThread(page.chat) && !(id === "larkcli" && !page.chat.kind))) return <><ConnectorReplyTarget item={item} /><ConnectorText item={item} problem={failure || undefined} onRetry={() => void load()} /></>;
   const composerKey = JSON.stringify([manager || defaultManager(), item.id, id, thread]);
   return <>
     <ConnectorReplyTarget item={item} page={page} />
     {failure && <div className="shrink-0 px-4 py-2"><ConnectorReadNotice failure={failure} onRetry={() => void load()} /></div>}
-    {isGitHubThread(page.chat)
-      ? <GitHubThread key={composerKey} id={id} item={item} page={page} older={older} onOlder={() => void loadOlder()} onSend={send} />
-      : <ChatThread key={composerKey} id={id} page={{ ...page, chat: { ...page.chat, name: page.chat.name || item.title } }} older={older} readOnly={readOnly} onOlder={() => void loadOlder()} onReach={reach} onSend={send} />}
+    <ChatThread key={composerKey} id={id} page={{ ...page, chat: { ...page.chat, name: page.chat.name || item.title } }} older={older} readOnly={readOnly} onOlder={() => void loadOlder()} onReach={reach} onSend={send} />
   </>;
 }
 
 // ── what the hub collected (no thread page) ──────────────
 
-function ConnectorText({ item, problem, onRetry }: { item: InboxItem; problem?: ConversationFailure; onRetry: () => void }) {
+function ConnectorText({ item, problem, onRetry }: { item: InboxItem; problem?: ConversationFailure; onRetry?: () => void }) {
   const [context, setContext] = useState<string | null>(null);
   const [failure, setFailure] = useState("");
   const c = item.connector;
+  const replyTarget = item.source !== "github" && item.source !== "larkcli" && c?.can_reply ? c.reply_to : undefined;
   useEffect(() => {
     let live = true;
     const abort = new AbortController();
@@ -250,7 +254,7 @@ function ConnectorText({ item, problem, onRetry }: { item: InboxItem; problem?: 
   return (
     <div className="min-h-0 flex-1 overflow-y-auto">
       <div className="mx-auto flex max-w-[760px] flex-col gap-3 px-4 py-5 sm:px-6">
-        {(c?.url || (c?.reply_to && c.can_reply)) && (
+        {(c?.url || replyTarget) && (
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             {c?.url && (
               // opens the connector item's external source page
@@ -258,10 +262,10 @@ function ConnectorText({ item, problem, onRetry }: { item: InboxItem; problem?: 
                 {item.source === "assistant" ? t("inbox-connectorthread.open_chat") : tightCJK(t("inbox-connectorthread.open_in", { name: item.account_name || item.source }))}
               </Button>
             )}
-            {item.source !== "larkcli" && c?.reply_to && c.can_reply && <p className="min-w-0 text-label text-ink-3">{t("inbox-connectorthread.reply_goes", { how: c.reply_to })}</p>}
+            {replyTarget && <p className="min-w-0 text-label text-ink-3">{t("inbox-connectorthread.reply_goes", { how: replyTarget })}</p>}
           </div>
         )}
-        {problem && <ConnectorReadNotice failure={problem} onRetry={onRetry} />}
+        {problem && onRetry && <ConnectorReadNotice failure={problem} onRetry={onRetry} />}
         {!onlyTitleAndSummary(item, context) && <p className="text-label font-medium text-ink-3">{t("inbox-connectorthread.content")}</p>}
         {onlyTitleAndSummary(item, context) ? null : context === null && !failure ? <Loading /> : failure ? (
           <p className="text-tree-row text-red">{t("inbox-connectorthread.content_failed", { error: failure })}</p>
@@ -284,12 +288,11 @@ function onlyTitleAndSummary(item: InboxItem, context: string | null): boolean {
 
 // ── the answer box ───────────────────────────────────────
 
-function ThreadComposer({ placeholder, replyTo, onClearReply, onSend, note }: {
+function ThreadComposer({ placeholder, replyTo, onClearReply, onSend }: {
   placeholder: string;
   replyTo?: ThreadMessage | null;
   onClearReply?: () => void;
   onSend: (text: string, replyTo?: ThreadMessage) => Promise<boolean>;
-  note?: string;
 }) {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -362,7 +365,6 @@ function ThreadComposer({ placeholder, replyTo, onClearReply, onSend, note }: {
             {t("inbox-connectorthread.send")}
           </Button>
         </div>
-        {note && <p className="mt-1 truncate text-[11px] text-ink-3">{note}</p>}
       </div>
     </div>
   );
@@ -575,206 +577,5 @@ function OtherPicture({ id, media }: { id: string; media: ThreadMedia }) {
         </span>
       )}
     </span>
-  );
-}
-
-// ── a GitHub pull request or issue ───────────────────────
-
-const STATE_TONE: Record<string, string> = {
-  open: "bg-green-tint text-green",
-  merged: "bg-accent-tint text-accent-ink",
-  closed: "bg-field text-ink-2",
-  draft: "bg-field text-ink-2",
-};
-
-function GitHubThread({ id, item, page, older, onOlder, onSend }: {
-  id: string;
-  item: InboxItem;
-  page: ThreadPage;
-  older: boolean;
-  onOlder: () => void;
-  onSend: (text: string) => Promise<boolean>;
-}) {
-  const chat = page.chat;
-  const ref = connectorReference(item) ?? chat.id;
-  return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto max-w-[760px] px-4 py-4 sm:px-6">
-          <GitHubHeader chat={chat} reference={ref} />
-          {chat.body && (
-            <Card id={id} who={chat.author} at={undefined} title={t("inbox-connectorthread.description_by", { name: chat.author?.name ?? "" })}>
-              <Markdown text={chat.body} small askImages />
-            </Card>
-          )}
-          {page.before && <div className="mt-3"><OlderButton busy={older} onClick={onOlder} /></div>}
-          <div className="mt-3 flex flex-col gap-2.5">
-            {page.messages.map((m) => <TimelineEntry key={m.id} id={id} m={m} />)}
-          </div>
-        </div>
-      </div>
-      {chat.reply && <ThreadComposer placeholder={t("inbox-connectorthread.comment_on", { ref })} onSend={(body) => onSend(body)} note={item.connector?.reply_to ? t("inbox-connectorthread.reply_goes", { how: item.connector.reply_to }) : undefined} />}
-    </div>
-  );
-}
-
-function GitHubHeader({ chat, reference }: { chat: ThreadChat; reference: string }) {
-  return (
-    <div className="mb-3 flex flex-col gap-2">
-      <div className="flex min-w-0 flex-wrap items-center gap-2 text-label text-ink-2">
-        {chat.state && (
-          <span className={cx("inline-flex h-[22px] shrink-0 items-center rounded-full px-2 text-submeta font-medium whitespace-nowrap", STATE_TONE[chat.state] ?? "bg-field text-ink-2")}>
-            {githubStateLabel(chat.state, chat.kind)}
-          </span>
-        )}
-        <span className="truncate font-mono text-label text-ink-2">{reference}</span>
-        {chat.author && <span className="shrink-0 text-ink-3">{t("inbox-connectorthread.opened_by", { name: chat.author.name })}</span>}
-        <span className="flex-1" />
-        {chat.url && (
-          // opens the GitHub pull request or issue on GitHub
-          <Button tone="quiet" icon="external" onClick={() => openLink(chat.url!, chat.name)} className="h-7 px-2">
-            {t("inbox-connectorthread.open_github")}
-          </Button>
-        )}
-      </div>
-      {chat.branch && (
-        <p className="flex min-w-0 items-center gap-1.5 font-mono text-submeta text-ink-2">
-          <Icon name="git" size={12} className="shrink-0 text-ink-3" />
-          <span className="truncate">{chat.branch.head}</span>
-          <Icon name="arrowRight" size={11} className="shrink-0 text-ink-3" />
-          <span className="truncate">{chat.branch.base}</span>
-        </p>
-      )}
-      {!!chat.labels?.length && (
-        <div className="flex flex-wrap gap-1.5">
-          {chat.labels.map((l) => {
-            // A label's color is the repository's own (data, not theme): a small dot on a neutral fill.
-            const c = labelColor(l.color);
-            return (
-              <span key={l.name} className="inline-flex h-[20px] items-center gap-1 rounded-full px-2 text-[11px] font-medium whitespace-nowrap text-ink" style={{ background: "var(--field)" }}>
-                <span className="size-1.5 rounded-full" style={{ background: c ? `color-mix(in srgb, ${c} 80%, var(--ink))` : "var(--ink-3)" }} />
-                {l.name}
-              </span>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
-}
-
-function Card({ id, who, at, title, tone, url, children }: {
-  id: string;
-  who?: ThreadPerson;
-  at?: string;
-  title: React.ReactNode;
-  tone?: string;
-  url?: string;
-  children?: React.ReactNode;
-}) {
-  return (
-    <div className="flex gap-2.5">
-      <Monogram name={who?.name ?? "?"} size={28} avatarURL={who?.avatar_url} src={who?.avatar ? mediaURL(id, who.avatar) : undefined} />
-      {/* #25169: overflow-clip keeps the rounded card's corner clip without creating a scroll container, so a long
-          markdown code block's sticky head stays with the thread's own scroller. */}
-      <div className="min-w-0 flex-1 overflow-clip rounded-[12px] bg-surface shadow-card">
-        <div className="flex min-w-0 items-center gap-2 border-b border-line bg-inset px-3 py-1.5 text-label">
-          <span className={cx("min-w-0 truncate font-medium", tone ?? "text-ink")}>{title}</span>
-          <span className="flex-1" />
-          {at && <span className="shrink-0 text-[11px] text-ink-3 tabular-nums">{shortTime(at)}</span>}
-          {url && (
-            // opens the GitHub timeline comment on GitHub
-            <button type="button" onClick={() => openLink(url)} title={t("inbox-connectorthread.open_github")} aria-label={t("inbox-connectorthread.open_github")} className="shrink-0 text-ink-3 hover:text-ink">
-              <Icon name="external" size={12} />
-            </button>
-          )}
-        </div>
-        {children && <div className="px-3 py-2 text-meta text-ink">{children}</div>}
-      </div>
-    </div>
-  );
-}
-
-const REVIEW_TONE: Record<string, string> = { approved: "text-green", changes_requested: "text-attention" };
-
-function TimelineEntry({ id, m }: { id: string; m: ThreadMessage }) {
-  if (m.event) {
-    return (
-      <p className="flex items-center gap-2 pl-[38px] text-submeta text-ink-3">
-        <span className="size-1.5 shrink-0 rounded-full bg-line-strong" />
-        <span className="min-w-0 truncate">{m.text}</span>
-        <span className="shrink-0 tabular-nums">{shortTime(m.at)}</span>
-      </p>
-    );
-  }
-  if (m.kind === "check" && m.check) return <CheckRow check={m.check} at={m.at} />;
-  const text = m.text ? (m.format === "markdown" ? <Markdown text={m.text} small askImages /> : <p className="whitespace-pre-wrap">{m.text}</p>) : null;
-  if (m.kind === "review") {
-    return (
-      <Card id={id} who={m.sender} at={m.at} url={m.url} tone={REVIEW_TONE[m.review ?? ""]} title={`${m.sender.name} ${reviewLabel(m.review)}`}>
-        {text}
-      </Card>
-    );
-  }
-  if (m.kind === "code" && m.code) {
-    return (
-      <Card id={id} who={m.sender} at={m.at} url={m.url} title={<span className="font-mono">{m.code.path}{m.code.line ? `:${m.code.line}` : ""}</span>}>
-        {m.code.hunk && <Hunk hunk={m.code.hunk} />}
-        {m.reply_to && <p className="mb-1 truncate border-l-2 border-line-strong pl-2 text-label text-ink-3">{m.reply_to.from ? t("inbox-connectorthread.quoted_sender", { name: m.reply_to.from }) : ""}{m.reply_to.text}</p>}
-        <p className="mb-0.5 text-submeta font-medium text-ink-2">{m.mine ? t("inbox-connectorthread.me") : m.sender.name}</p>
-        {text}
-      </Card>
-    );
-  }
-  return (
-    <Card id={id} who={m.sender} at={m.at} url={m.url} title={m.mine ? t("inbox-connectorthread.me") : m.sender.name}>
-      {text}
-    </Card>
-  );
-}
-
-function Hunk({ hunk }: { hunk: string }) {
-  return (
-    <pre className="-mx-3 -mt-2 mb-2 overflow-x-auto border-b border-line bg-inset py-1 font-mono text-submeta leading-[1.55]">
-      {hunk.split("\n").map((l, i) => (
-        <div key={i} className={cx("px-3 whitespace-pre", l.startsWith("+") ? "bg-diff-add-bg text-diff-add-fg" : l.startsWith("-") ? "bg-diff-del-bg text-diff-del-fg" : l.startsWith("@@") ? "text-ink-3" : "text-ink-2")}>
-          {l || " "}
-        </div>
-      ))}
-    </pre>
-  );
-}
-
-function CheckRow({ check, at }: { check: NonNullable<ThreadMessage["check"]>; at: string }) {
-  const [open, setOpen] = useState(false);
-  const failed = check.state === "failure";
-  const tone = check.state === "success" ? "text-green" : failed ? "text-red" : "text-ink-3";
-  return (
-    <div className="pl-[38px]">
-      <div className="flex min-w-0 items-center gap-2 text-label">
-        <span className={cx("flex size-4 shrink-0 items-center justify-center", tone)}>
-          {check.state === "success" ? <Icon name="check" size={13} stroke={2.6} /> : failed ? <Icon name="x" size={13} stroke={2.6} /> : check.state === "pending" ? <Spinner size={11} /> : <Icon name="clock" size={12} />}
-        </span>
-        <span className="min-w-0 truncate text-ink">{check.name}</span>
-        <span className={cx("shrink-0", tone)}>{checkLabel(check.state)}</span>
-        {check.log && (
-          // expands or collapses the CI check log inline
-          <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} className="shrink-0 whitespace-nowrap text-submeta text-accent-ink hover:underline">
-            {open ? t("inbox-connectorthread.hide_log") : t("inbox-connectorthread.show_log")}
-          </button>
-        )}
-        <span className="flex-1" />
-        <span className="shrink-0 text-[11px] text-ink-3 tabular-nums">{shortTime(at)}</span>
-        {check.url && (
-          // opens the CI check details on GitHub
-          <button type="button" onClick={() => openLink(check.url!)} title={t("inbox-connectorthread.open_github")} aria-label={t("inbox-connectorthread.open_github")} className="shrink-0 text-ink-3 hover:text-ink">
-            <Icon name="external" size={12} />
-          </button>
-        )}
-      </div>
-      {open && check.log && (
-        <pre className="mt-1.5 max-h-[280px] overflow-auto rounded-[8px] bg-inset px-3 py-2 font-mono text-[11px] leading-[1.5] whitespace-pre text-ink-2 shadow-hairline select-text">{check.log}</pre>
-      )}
-    </div>
   );
 }

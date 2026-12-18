@@ -46,17 +46,8 @@ func TestSourceScopes(t *testing.T) {
 	}
 }
 
-func TestNotificationAndThreadIDs(t *testing.T) {
+func TestThreadIDs(t *testing.T) {
 	const repo = "Org/Example"
-	for _, path := range []string{"/issues/007", "/pulls/007"} {
-		raw := "https://git.example.com/api/v3/repos/" + repo + path
-		if got := NotificationThread(raw, "42"); got != repo+"#007" {
-			t.Errorf("%s: %s", raw, got)
-		}
-	}
-	if NotificationThread("/repos/Org/Example/issues/7?x=1", "42") != "notification:42" {
-		t.Fatal("lost notification fallback")
-	}
 	allowed := func(s string) bool { return s == repo }
 	if r, n, ok := ParseThread(repo+"#007", allowed); !ok || r != repo || n != "007" {
 		t.Fatalf("read %s#%s, ok=%v", r, n, ok)
@@ -68,12 +59,6 @@ func TestNotificationAndThreadIDs(t *testing.T) {
 		if _, _, ok := CanonicalThread(repo+bad, allowed); ok {
 			t.Errorf("accepted %q", bad)
 		}
-	}
-	if ref := AvatarRef("Owner", "https://example.com/a?v=7"); ref != "avatar:Owner:7" {
-		t.Errorf("avatar %q", ref)
-	}
-	if login, ok := AvatarLogin("avatar:Owner:"); !ok || login != "Owner" {
-		t.Errorf("legacy avatar %q", login)
 	}
 }
 

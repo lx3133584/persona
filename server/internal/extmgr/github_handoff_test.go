@@ -20,6 +20,7 @@ import (
 	gh "github.com/nwverse/persona/server/extensions/github"
 	"github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/githubwire"
@@ -63,8 +64,6 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 	store := isolatedExtensionStore(t)
 	var posts, polls atomic.Int32
 	var readOnly atomic.Bool
-	started, drained := make(chan struct{}), make(chan struct{})
-	var firstPID atomic.Value
 	now := time.Now().UTC().Truncate(time.Second)
 	at := now.Format(time.RFC3339)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -87,30 +86,8 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 			w.Header().Set("X-OAuth-Scopes", scope)
 			fmt.Fprint(w, `{"login":"tester"}`)
 		case r.URL.Path == "/notifications":
-			if polls.Add(1) == 1 {
-				firstPID.Store(r.Header.Get("X-Test-Process"))
-				close(started)
-				select {
-				case <-r.Context().Done():
-				case <-ctx.Done():
-				}
-				close(drained)
-				return
-			}
-			select {
-			case <-drained:
-			default:
-				t.Error("new poll before the first watcher drained")
-			}
-			if r.Header.Get("X-Test-Process") == firstPID.Load() {
-				t.Error("old process polled again")
-			}
-			note := fmt.Sprintf(`{"id":"71","reason":"mention","updated_at":%q,"subject":{"type":"Issue","title":"Update","url":"https://api.github.com/repos/example/repo/issues/71"},"repository":{"full_name":"example/repo"}}`, at)
-			fmt.Fprintf(w, "[%s,%s]", note, note)
-		case r.URL.Path == "/repos/example/repo/issues/71":
-			fmt.Fprint(w, `{"state":"open","comments":1}`)
-		case r.URL.Path == "/repos/example/repo/issues/71/comments":
-			fmt.Fprintf(w, `[{"id":2,"user":{"login":"other"},"body":"New","created_at":%q}]`, at)
+			polls.Add(1)
+			http.NotFound(w, r)
 		case r.URL.Path == "/search/issues":
 			fmt.Fprintf(w, `{"total_count":1,"items":[{"number":12,"title":"Example change","state":"open","user":{"login":"tester"},"body":"Example text","html_url":"https://github.com/example/repo/issues/12","repository_url":"https://api.github.com/repos/example/repo","created_at":%q,"updated_at":%q}]}`, at, at)
 		case r.Method == "POST":
@@ -174,8 +151,7 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 	if builtin == nil || !reg.CanHandoffBuiltin(id) || !builtin.Record.Enabled || builtin.Problem != "" {
 		t.Fatal("missing enabled built-in")
 	}
-	var subID, inboxLast string
-	cursor := fmt.Sprintf(`{"since":%q,"threads":{"example/repo#5":%q},"rechecked":true}`, now.Add(-time.Hour).Format(time.RFC3339), at)
+	var subID string
 	check := func(source, version string) *proc.Conn {
 		t.Helper()
 		row := reg.SnapshotExact(id)
@@ -205,22 +181,8 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 		}
 		auth, err := c.Auth(ctx)
 		must(err)
-		if auth.Source != "device" || !bytes.Contains(c.Options(), []byte("example/muted")) {
-			t.Fatalf("source=%+v options=%s", auth, c.Options())
-		}
-		if subID != "" {
-			waitLong(t, "Inbox replay", func() bool {
-				rows, err := c.Collect(ctx)
-				return err == nil && len(rows) == 1 && rows[0].Thread == "example/repo#71" && rows[0].Last != ""
-			})
-			rows, err := c.Collect(ctx)
-			must(err)
-			if inboxLast == "" {
-				inboxLast = rows[0].Last
-			}
-			if inboxLast != rows[0].Last || !strings.HasSuffix(inboxLast, "#7") {
-				t.Fatalf("replayed Inbox item changed: %q", rows[0].Last)
-			}
+		if auth.Source != "device" || c.Manifest().Has(connector.CapInbox) {
+			t.Fatalf("source=%+v capabilities=%v", auth, c.Manifest().Capabilities)
 		}
 		raw, err := h.secretsFor(id).Load(ctx)
 		must(err)
@@ -240,14 +202,6 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 		if subID == "" {
 			want = 1
 		}
-		archive, err := h.kbArchive(ctx, id)
-		must(err)
-		batches, next, _, err := archive.Changes(ctx, cursor, 20)
-		must(err)
-		if !strings.Contains(next, "example/repo#5") || !strings.Contains(next, "example/repo#12") || len(batches) != want {
-			t.Fatalf("archive %d batches: %s", len(batches), next)
-		}
-		cursor = next
 		if subID == "" {
 			var input subscriptions.CreateRequest
 			must(json.Unmarshal([]byte(`{"connector":"github","source":"github","label":"Issues","recipe":{"mode":"items","tool":"search","args":{"query":"repo:example/repo"},"fields":{"id":"$.id","title":"$.title","sender":"$.author","time":"$.time","body":"$.body","link":"$.link"},"kind":"sub_update","group_by":"thread"}}`), &input))
@@ -283,11 +237,6 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 		return c
 	}
 	first := check(extension.SourceBuiltin, "1.0.0")
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("missing in-flight poll")
-	}
 	dir := t.TempDir()
 	must(os.WriteFile(filepath.Join(dir, extension.ManifestFile), githubMarketManifest(), 0644))
 	must(os.Mkdir(filepath.Join(dir, "bin"), 0755))
@@ -333,11 +282,6 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 		}
 	}
 	upgrade()
-	select {
-	case <-drained:
-	case <-time.After(5 * time.Second):
-		t.Fatal("old watcher was not drained")
-	}
 	second := check(extension.SourceInstalled, "2.0.0")
 	checkModuleConnectorCatalog(t, h, id, extension.SourceInstalled)
 	installed := reg.SnapshotExact(id)
@@ -461,8 +405,8 @@ func TestGitHubStandardHandoffPostgres(t *testing.T) {
 	if auth.Source != "machine" || auth.Machine != "box" || bytes.Contains(sealed, []byte("synthetic-grant")) || !bytes.Contains(sealed, []byte("previous#7")) || h.connectors.Offers("github_comment") {
 		t.Fatal("machine source or read-only access did not survive upgrade")
 	}
-	if polls.Load() < 2 {
-		t.Fatal("the watcher never polled")
+	if polls.Load() != 0 {
+		t.Fatal("retired notification feed was polled")
 	}
 	var leaked bool
 	must(store.QueryRow(ctx, `SELECT EXISTS (SELECT FROM settings WHERE value::text LIKE $1 UNION ALL SELECT FROM plugins WHERE config::text LIKE $1 UNION ALL SELECT FROM extension_storage_spaces WHERE state::text LIKE $1)`, "%synthetic-grant%").Scan(&leaked))

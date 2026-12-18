@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/connector/proc"
@@ -36,19 +35,17 @@ func (cs *connectorSettings) feeds(f connector.Feed) *map[string]bool {
 // connectorPatch names only the preferences supplied by the caller. Options
 // retains its existing contract as the connector's own options document.
 type connectorPatch struct {
-	Enabled  *bool           `json:"enabled"`
-	Archive  *bool           `json:"archive"`
-	Inbox    *bool           `json:"inbox"`
-	Options  json.RawMessage `json:"options"`
-	RepoMute *repoMuteChange `json:"repo_mute"`
+	Enabled *bool           `json:"enabled"`
+	Archive *bool           `json:"archive"`
+	Inbox   *bool           `json:"inbox"`
+	Options json.RawMessage `json:"options"`
 	// Internal single-option writers derive their value under the same
 	// publication lock as a whole options save.
-	editOptions  func(json.RawMessage) (json.RawMessage, error)
-	migrateMutes bool // move the connector's saved repositories to Inbox at startup
+	editOptions func(json.RawMessage) (json.RawMessage, error)
 }
 
 func (p connectorPatch) hasOptions() bool {
-	return p.Options != nil || p.editOptions != nil || p.migrateMutes
+	return p.Options != nil || p.editOptions != nil
 }
 
 func (p connectorPatch) fields() map[string]json.RawMessage {
@@ -261,12 +258,6 @@ func (h *Manager) changeConnectorSettings(ctx context.Context, id string, patch 
 	if bytes.Equal(patch.Options, []byte("null")) {
 		patch.Options = nil
 	}
-	if patch.RepoMute != nil {
-		if id != "github" || patch.RepoMute.Muted == nil || len(patch.fields()) != 0 {
-			return invalidConnectorPreference{i18n.Err("configuration.bad_request")}
-		}
-		return h.changeGitHubMute(ctx, patch.RepoMute.Repo, *patch.RepoMute.Muted)
-	}
 	if patch.Enabled == nil && patch.Archive == nil && patch.Inbox == nil && !patch.hasOptions() {
 		return nil
 	}
@@ -344,7 +335,6 @@ func (h *Manager) commitConnectorPreferences(ctx context.Context, id string, pat
 	var publishOptions func()
 	var rollbackOptions func() error
 	var before json.RawMessage
-	var mutedRepos []string
 	if patch.hasOptions() {
 		o, ok := connector.As[connector.Options](c)
 		if !ok {
@@ -355,14 +345,6 @@ func (h *Manager) commitConnectorPreferences(ctx context.Context, id string, pat
 		if patch.editOptions != nil {
 			patch.Options, err = patch.editOptions(before)
 			if err == nil && patch.Options == nil {
-				return false, nil
-			}
-		} else if id == "github" {
-			if patch.migrateMutes {
-				patch.Options = before
-			}
-			patch.Options, mutedRepos, err = splitGitHubMutes(patch.Options, before)
-			if err == nil && patch.migrateMutes && len(mutedRepos) == 0 {
 				return false, nil
 			}
 		}
@@ -395,20 +377,6 @@ func (h *Manager) commitConnectorPreferences(ctx context.Context, id string, pat
 		}
 	}
 	saved, err := h.patchConnectorPreferences(ctx, id, patch.fields())
-	// Inbox may file messages as soon as it receives a mute. Wait for the
-	// connector commit, including when importing a pre-migration list.
-	var muteErr error
-	if err == nil && mutedRepos != nil {
-		muteErr = h.setGitHubMutes(ctx, mutedRepos, patch.migrateMutes)
-		if muteErr != nil && patch.migrateMutes {
-			// Inbox may have used the entire migration deadline. Restore the
-			// source with a fresh deadline so the next connection can retry.
-			restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-			_, restoreErr := h.patchConnectorPreferences(restoreCtx, id, map[string]json.RawMessage{"options": before})
-			cancel()
-			err = errors.Join(muteErr, restoreErr)
-		}
-	}
 	if err != nil {
 		if rollbackOptions != nil {
 			err = errors.Join(err, rollbackOptions())
@@ -420,7 +388,7 @@ func (h *Manager) commitConnectorPreferences(ctx context.Context, id string, pat
 		publishOptions()
 	}
 	if patch.Options != nil {
-		if !patch.migrateMutes && !bytes.Equal(before, h.optionsOf(id)) {
+		if !bytes.Equal(before, h.optionsOf(id)) {
 			h.auditConnector(ctx, id, auditConnectorOptions, nil)
 		}
 		h.kickInbox()
@@ -485,9 +453,6 @@ func (h *Manager) commitConnectorPreferences(ctx context.Context, id string, pat
 	}
 	if enabledChanged {
 		h.auditConnector(ctx, id, auditConnectorEnabled, map[string]any{"enabled": saved.Switch[id]})
-	}
-	if muteErr != nil {
-		return enabledChanged, invalidConnectorPreference{muteErr}
 	}
 	return enabledChanged, nil
 }

@@ -1,16 +1,16 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { t } from "../../../i18n";
 import { errorText } from "../../../lib/api";
 import {
-  CI_MODES, connectorLogout, deleteConnectorData, deletedLine, feedsFooter, githubAuth, githubInboxFooter, githubOptions,
+  connectorLogout, deleteConnectorData, deletedLine, feedsFooter, githubAuth,
   githubMachineLine, githubMachineWarns, githubScopeAdvice, hasBoundAccount, isEnabled, isSignedIn, logoutMessage,
-  mutableRepo, setConnector, setGitHubAuth, signsInHere, storesData, switchFooter, switchLabel, undescribed,
-  type GitHubAuth, type GitHubInboxOptions, type HubConnector, type LarkCLIInboxOptions, type RepoMuteChange,
+  setConnector, setGitHubAuth, signsInHere, storesData, switchFooter, switchLabel, undescribed,
+  type GitHubAuth, type HubConnector, type LarkCLIInboxOptions,
 } from "../../../lib/connectors";
 import type { ScopedAssistantClient } from "../../../lib/scoped-assistant-api";
 import { Button, cx, Dialog, IconButton, Spinner, toast } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
-import { Group, Row, settingsFieldClass, Switch } from "../SettingsParts";
+import { Group, Switch } from "../SettingsParts";
 import { connectorInputClass, SignInSteps } from "./ConnectorSignIn";
 
 /** Optional host context from an owning extension view, used as fallback when an older hub omits `config_source` / `auth_mode`. */
@@ -244,87 +244,7 @@ export function GitHubSections({ c, reload, client }: { c: HubConnector; reload:
           {missing.flatMap((m) => m.affects).map((x) => <p key={x} className="px-4 py-2 text-tree-row text-ink-2">{x}</p>)}
         </Group>
       )}
-      <DataGroup c={c} a={a} logout={false} />
     </>
-  );
-}
-
-/** CI settings belong to the connector. Each repository change edits one Inbox mute. */
-export function GitHubInbox({
-  options,
-  onSaved,
-  client,
-  title,
-  extraRows,
-}: {
-  client: ScopedAssistantClient;
-  options: GitHubInboxOptions;
-  onSaved: (c: HubConnector) => void;
-  /** Optional Group title override (defaults to `settings-hubconnector.inbox`). */
-  title?: string;
-  /** Optional extra rows appended inside the same Group (e.g. Saved repositories). */
-  extraRows?: ReactNode;
-}) {
-  const [o, setO] = useState(options);
-  const [repo, setRepo] = useState("");
-  const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
-  const save = async (change: { ci: string } | RepoMuteChange) => {
-    const before = o;
-    const patch = "ci" in change
-      ? { options: { ci: change.ci, ignore_branches: o.ignore_branches } }
-      : { repo_mute: change };
-    const next = "ci" in change
-      ? { ...o, ci: change.ci }
-      : { ...o, muted_repos: change.muted ? [...o.muted_repos, change.repo] : o.muted_repos.filter((r) => r !== change.repo) };
-    setO(next);
-    setSaving(true);
-    try {
-      const saved = await setConnector("github", patch, undefined, client);
-      setO(githubOptions(saved.options) ?? next);
-      onSaved(saved);
-      setError("");
-    } catch (e) {
-      setO(before);
-      setError(t("settings-hubconnector.save_failed", { error: errorText(e) }));
-    } finally {
-      setSaving(false);
-    }
-  };
-  const add = () => {
-    const r = mutableRepo(repo, o.muted_repos);
-    if (!r) return;
-    setRepo("");
-    void save({ repo: r, muted: true });
-  };
-  return (
-    <Group title={title ?? t("settings-hubconnector.inbox")} footer={githubInboxFooter(o)}>
-      <Row label={t("settings-hubconnector.ci_failures")}>
-        {saving && <Spinner />}
-        <select value={o.ci} disabled={saving} onChange={(e) => void save({ ci: e.target.value })} aria-label={t("settings-hubconnector.ci_failures")} className={cx(settingsFieldClass, "w-auto min-w-[140px]")}>
-          {CI_MODES.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
-        </select>
-      </Row>
-      {o.muted_repos.map((r) => (
-        <div key={r} className="flex items-center gap-3 px-4 py-2">
-          <Icon name="bellOff" size={14} className="shrink-0 text-ink-3" />
-          <span className="min-w-0 flex-1 truncate font-mono text-tree-row text-ink">{r}</span>
-          <IconButton icon="trash" label={t("settings-hubconnector.unmute", { repo: r })} disabled={saving} onClick={() => void save({ repo: r, muted: false })} />
-        </div>
-      ))}
-      <form
-        className="flex items-center gap-2 px-4 py-2.5"
-        onSubmit={(e) => {
-          e.preventDefault();
-          add();
-        }}
-      >
-        <input value={repo} onChange={(e) => setRepo(e.target.value)} placeholder={t("settings-hubconnector.mute_placeholder")} aria-label={t("settings-hubconnector.mute_repo")} spellCheck={false} autoCapitalize="off" className={cx(connectorInputClass, "font-mono")} />
-        <Button type="submit" tone="secondary" icon="plus" disabled={!mutableRepo(repo, o.muted_repos) || saving}>{t("settings-hubconnector.add")}</Button>
-      </form>
-      {extraRows}
-      {error && <p className="px-4 py-2.5 text-label text-red">{error}</p>}
-    </Group>
   );
 }
 

@@ -41,6 +41,28 @@ func (row Record) hasOfficialMarketKey() bool {
 		row.MarketKey != "" && (row.MarketKey == Official.SigningKey || slices.Contains(Official.PreviousSigningKeys, row.MarketKey))
 }
 
+// BuiltinRuntime returns an in-memory copy of the compiled predecessor with
+// the owner's settings. It never replaces the installed row or expands grants.
+func (r *Registry) BuiltinRuntime(old *Extension) *Extension {
+	if old == nil || old.Problem != "" || !old.Record.VerifiedBuiltinPredecessor() || old.Record.Remote != nil {
+		return nil
+	}
+	back := r.yieldedSnapshot(old.Record.ID)
+	if back == nil || !back.Record.standardBuiltin || MorePermissions(old, back.Full) {
+		return nil
+	}
+	row := &back.Record
+	row.Config = compactConfig(old.Record.Config)
+	if back.Schema.CheckSaved(row.Config) != nil || checkEntrySecretNamespace(back.Full, back.Schema, row.Config) != nil {
+		return nil
+	}
+	row.Enabled, row.PackOff = old.Record.Enabled, old.Record.PackOff
+	row.InstalledAt, row.UpdatedAt = old.Record.InstalledAt, old.Record.UpdatedAt
+	row.DisabledContributions = old.Record.DisabledContributions
+	back.Manifest = back.Full.Without(row.DisabledContributions)
+	return back
+}
+
 // Only the installed program can serve a fresh alias. An attached process
 // cannot prove that it is the binary from the signed package.
 func (row Record) freshPackage() bool {

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   canSendStep, chatHeadline, connectorBrand, connectorNeedsRecheck, connectorOpenTitle, connectorReportsSignedOut, connectorState,
-  connectorSummary, connectorTone, deletedLine, feedsFooter, fieldInput, githubInboxFooter, githubMachineLine,
-  githubOptions, githubScopeAdvice, deleteIMessageData, imessageAIFooter, hasBoundAccount, hasSignedOutContradiction, setIMessageAI,
-  isPolledStep, isSignedIn, isStarting, labelColor, listConnectors, logoutMessage, mediaLine, mergeNewest, mergeOlder, mutableRepo,
+  connectorSummary, connectorTone, deletedLine, feedsFooter, fieldInput, githubMachineLine,
+  githubScopeAdvice, deleteIMessageData, imessageAIFooter, hasBoundAccount, hasSignedOutContradiction, setIMessageAI,
+  isPolledStep, isSignedIn, isStarting, listConnectors, logoutMessage, mediaLine, mergeNewest, mergeOlder,
   otherConnectors, reachMessage, setGitHubAuth, signInFooter, signsInHere, needsSignIn, startsGroup, stepView, storesData, switchFooter, switchLabel, undescribed,
   type HubConnector, type ThreadMessage, type ThreadPage,
 } from "./connectors";
@@ -106,7 +106,7 @@ describe("连接器的状态", () => {
     // not described yet (a program not started, a hub from before capabilities): as before there were bots
     expect(storesData(conn("error", { capabilities: [] }))).toBe(true);
     expect(storesData(conn("ok"))).toBe(true);
-    expect(switchLabel(conn("ok"))).toBe("同步 GitHub");
+    expect(switchLabel(conn("ok"))).toBe("启用 GitHub");
   });
 
   it("tells a sign-out that ends the remote session from one that only forgets the hub's copy", () => {
@@ -123,9 +123,9 @@ describe("连接器的状态", () => {
   });
 
   it("words the footers", () => {
-    expect(switchFooter(conn("ok"))).toContain("关闭后将停止读取 GitHub");
-    expect(feedsFooter(conn("ok", { archive: true, inbox: false }))).toBe(
-      "已同步至知识库：GitHub 的内容会存入知识库，供助手和 AI 分身检索。关闭后将不再保存新内容，已保存的数据会继续保留。\n不进入收件箱：不再接收新条目，已有条目仍会保留。",
+    expect(switchFooter(conn("ok"))).toContain("关闭后将停止运行 GitHub");
+    expect(feedsFooter(conn("ok", { id: "example", name: "Example", archive: true, inbox: false }))).toBe(
+      "已同步至知识库：Example 的内容会存入知识库，供助手和 AI 分身检索。关闭后将不再保存新内容，已保存的数据会继续保留。\n不进入收件箱：不再接收新条目，已有条目仍会保留。",
     );
     expect(feedsFooter(conn("ok"))).toBe("");
     expect(deletedLine({ chats: 3, people: 5, inbox: 2 })).toBe("已删除。知识库：3 个会话、5 人；收件箱：2 条。");
@@ -270,16 +270,6 @@ describe("GitHub", () => {
     expect(githubScopeAdvice({ source: "device", machines: [] }, missing)).toContain("设备码登录缺少");
   });
 
-  it("reads its inbox options and checks a repository to mute", () => {
-    expect(githubOptions({ ci: "mine", muted_repos: ["a/b", 3] })).toEqual({ ci: "mine", muted_repos: ["a/b"], ignore_branches: undefined });
-    expect(githubOptions({ muted_repos: [] })).toBeNull();
-    expect(githubOptions(null)).toBeNull();
-    expect(mutableRepo(" owner/name ", [])).toBe("owner/name");
-    expect(mutableRepo("owner/name", ["owner/name"])).toBeNull();
-    expect(mutableRepo("owner", [])).toBeNull();
-    expect(githubInboxFooter({ ci: "off", muted_repos: [] })).toMatch(/^CI 失败不会进入收件箱。.*自动创建的分支（train\/\*）不会触发提醒/);
-  });
-
   it("asks the hub with the right bodies", async () => {
     const calls: { url: string; init: RequestInit }[] = [];
     vi.stubGlobal("localStorage", { getItem: () => "jd_test" });
@@ -322,15 +312,13 @@ describe("会话页", () => {
     expect(startsGroup(a)).toBe(true);
   });
 
-  it("describes media and label colors", () => {
+  it("describes media", () => {
     expect(mediaLine({ kind: "voice", duration: 72 })).toBe("语音 1:12");
     expect(mediaLine({ kind: "file", name: "示例.pdf", size: 284000 })).toBe("示例.pdf · 277 KB");
     expect(mediaLine({ kind: "file", size: 3 << 20 })).toBe("文件 · 3.0 MB");
     expect(mediaLine({ kind: "file", size: 1048000 })).toBe("文件 · 1023 KB");
     expect(mediaLine({ kind: "file", size: 1048500 })).toBe("文件 · 1.0 MB");
     expect(mediaLine({ kind: "file", size: 1048575 })).toBe("文件 · 1.0 MB");
-    expect(labelColor("a2eeef")).toBe("#a2eeef");
-    expect(labelColor("red")).toBeUndefined();
   });
 
   it("says a group's or channel's size when the hub gives it, nothing for a direct chat", () => {

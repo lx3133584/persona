@@ -1,4 +1,4 @@
-// Package github shares GitHub authentication, queries, archive and Inbox sync
+// Package github shares GitHub authentication, queries and writes
 // between the built-in connector and standalone builds. The host owns storage.
 //
 //persona:layer library

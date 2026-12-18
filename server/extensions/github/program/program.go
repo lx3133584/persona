@@ -126,21 +126,6 @@ func (c *connector) methods(manifest wire.Manifest) ext.Methods {
 		"auth.set":   ext.Method(c.setAuth),
 		"login.step": ext.Method(c.login),
 		"logout":     ext.Method(c.logout),
-		"options.get": ext.Method(func(context.Context, wire.ConnectorParams) (wire.ConnectorOptions, error) {
-			raw, err := json.Marshal(c.options())
-			return wire.ConnectorOptions{Options: raw}, err
-		}),
-		"options.set":     ext.Method(c.setOptions),
-		"archive.changes": ext.Method(c.changes),
-		"inbox.collect":   ext.Method(c.collect),
-		"inbox.reply":     ext.Method(c.reply),
-		"inbox.settle":    ext.Method(c.settle),
-		"thread.page": ext.Method(func(ctx context.Context, p wire.ConnectorThreadParams) (wire.ConnectorThreadPage, error) {
-			return c.Thread(ctx, p.Thread, p.Before, p.Limit)
-		}),
-		"thread.media": ext.Method(func(ctx context.Context, p wire.ConnectorMediaParams) (wire.ConnectorMedia, error) {
-			return c.Media(ctx, p.Ref)
-		}),
 		"tools.list": ext.Method(func(context.Context, wire.ConnectorParams) (wire.ConnectorTools, error) {
 			snapshot := wire.ConnectorTool{Name: gh.SnapshotTool, Description: "Read a pull request check snapshot.", InputSchema: json.RawMessage(`{"type":"object"}`)}
 			return wire.ConnectorTools{Tools: append(slices.Clone(definitions.Read), snapshot)}, nil

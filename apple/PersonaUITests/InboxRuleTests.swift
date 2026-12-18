@@ -2,7 +2,7 @@ import XCTest
 
 /// Rules from an inbox row's long-press menu and an item's More menu (docs/assistant/inbox.md "Policies"): the menus
 /// offer a rule for each thing the item can be muted by, after the mute options; the sheet saves one at the hub and
-/// says so; More › Rules lists them. Against scripts/mock/mock_hub.py with MOCK_GITHUB_INBOX=1 MOCK_POLICIES=1
+/// says so; More › Rules lists them. Against scripts/mock/mock_hub.py with MOCK_POLICIES=1
 /// (PERSONA_MOCK_HUB), which keeps the rules at GET /api/v1/inbox/policies.
 final class InboxRuleTests: XCTestCase {
     @MainActor func testRuleFromAnItemsMenus() throws {

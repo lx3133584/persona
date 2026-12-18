@@ -705,7 +705,6 @@ Grep counts are across `apple/` without tests; they are leads to read, not each 
 - `apple/Persona/Views/Chat/ComposerParts.swift:168`: the composer's attached images use `id: \.offset`; removing one shifts every later row's identity.
 - `apple/Persona/Views/Chat/MessageViews.swift:1037`: a message's Markdown chunks, and its images (`apple/Persona/Views/Chat/MessageViews.swift:332`, `apple/Persona/Views/Chat/MessageViews.swift:401`), use `id: \.offset`.
 - `apple/Persona/Views/Inbox/Lark/LarkCard.swift:305-335`, `apple/Persona/Views/Inbox/Lark/LarkMessageContent.swift:176-198`: Lark cards and messages are trees of `AnyView` inside chat rows (37 of the 69 `AnyView(` uses).
-- `apple/Persona/Views/Inbox/ConnectorThread/GitHubThreadView.swift:387`: re-parses a hunk's lines on every `body` and identifies them by offset.
 - Counts: 131 `ForEach(Array(….enumerated()), id: \.offset)`, 145 `id: \.self`; most are over small constant arrays, which is fine.
 
 **P8: images**

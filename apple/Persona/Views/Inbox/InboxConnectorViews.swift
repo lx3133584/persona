@@ -1,13 +1,11 @@
 import PersonaWire
 import SwiftUI
 
-// An inbox item of one of the hub's connectors (GitHub…), drawn the same for every source from the item's
+// An inbox item of one of the hub's connectors, drawn the same for every source from the item's
 // `connector` block (docs/plans/plan-connectors.md「App side」). No pages for browsing the source: the thread as the hub
 // read it, and the page itself in the app's link sheet.
 
-/// A connector's item opened: a chat app's conversation as its own page (ConnectorThreadView, a connector with
-/// `threads`: Telegram), a GitHub pull request or issue as GitHub's thread (GitHubThreadView); otherwise, or while
-/// that cannot be read (a CI run, a rate limit), what the hub collected about it.
+/// Chat connectors open a conversation. Other items show the content the hub collected.
 struct InboxConnectorDetailView: View {
     var item: InboxItem
     @State private var thread: ConnectorThreadModel
@@ -22,12 +20,11 @@ struct InboxConnectorDetailView: View {
     }
 
     @ViewBuilder private var content: some View {
-        if thread.loaded && (thread.unavailable || thread.chat.map { !Self.isConversation($0, source: item.source) } == true) {
+        if item.source == "github" {
+            // Archived items have content but no longer have a live connector thread.
+            InboxConnectorTextView(item: item)
+        } else if thread.loaded && (thread.unavailable || thread.chat.map { !Self.isConversation($0, source: item.source) } == true) {
             InboxConnectorTextView(item: item, problem: thread.failure, reread: reread)
-        } else if thread.chat?.isGitHub == true {
-            GitHubThreadView(model: thread, item: item)
-                .navigationTitle(item.accountName)
-                .navigationBarTitleDisplayMode(.inline)
         } else {
             ConnectorThreadView(model: thread, source: item.accountName)
                 .navigationTitle(thread.chat.flatMap { $0.name.isEmpty ? nil : $0.name } ?? item.title)
@@ -36,11 +33,11 @@ struct InboxConnectorDetailView: View {
         }
     }
 
-    /// A page drawn as a conversation: a chat's, or GitHub's thread. A Lark one from a hub that could not say its kind
+    /// A chat is drawn as a conversation. A Lark item from a hub that could not say its kind
     /// (lark-cli's message list says nothing of the chat, and such a hub sent an empty kind) is a chat too, as the web
     /// takes it: before, it opened as the item's plain text, every message of the chat run together.
     static func isConversation(_ chat: ThreadChat, source: String) -> Bool {
-        chat.isChat || chat.isGitHub || source == "larkcli" && chat.kind.isEmpty
+        chat.isChat || source == "larkcli" && chat.kind.isEmpty
     }
 
     /// The text page's Retry reads the conversation page again first and says whether that page now takes the text's
@@ -49,13 +46,13 @@ struct InboxConnectorDetailView: View {
         guard thread.unavailable, !thread.thread.isEmpty else { return nil }
         return {
             await thread.load()
-            return !thread.unavailable && thread.chat.map { $0.isChat || $0.isGitHub } == true
+            return !thread.unavailable && thread.chat?.isChat == true
         }
     }
 }
 
 /// What the hub collected about a connector's item (the description and the newest comments, read for triage) and
-/// Open in GitHub. The action bar above it drafts the reply, which goes where `reply_to` says.
+/// a link to the original. The action bar above it drafts the reply, which goes where `reply_to` says.
 struct InboxConnectorTextView: View {
     var item: InboxItem
     /// Why the conversation page could not be read (a rate limit), said over the text.

@@ -260,7 +260,7 @@ nonisolated enum IntegrationsPresentation {
         case "github":
             return .init(
                 title: String(localized: "GitHub [Integrations Module]"),
-                description: String(localized: "Sync repositories, pull requests, and check updates into your Inbox. [Integrations Module]")
+                description: String(localized: "Read repositories and follow pull request checks. [Integrations Module]")
             )
         case "imessage":
             return .init(

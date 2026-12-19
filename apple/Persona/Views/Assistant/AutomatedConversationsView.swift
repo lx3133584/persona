@@ -58,8 +58,7 @@ nonisolated enum AutomatedConversationsFilter {
             return partition.inbox
         case .all:
             if searching { return partition.all }
-            let sched = scheduledScope == .archived ? partition.scheduledArchived : partition.scheduledActive
-            return AssistantSidebarGroups.newestFirst(sched + partition.inbox)
+            return AssistantSidebarGroups.newestFirst(partition.scheduledActive + partition.inbox)
         }
     }
 }

@@ -114,6 +114,17 @@ describe("AutomatedHistory (/history/automated)", () => {
     expect(titles()).toEqual(["旧定时任务"]);
   });
 
+  it("keeps All tab showing active scheduled and inbox after viewing Scheduled Archived", async () => {
+    await mount("scheduled");
+    const archivedBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("已归档"))!;
+    await act(async () => archivedBtn.click());
+    expect(titles()).toEqual(["旧定时任务"]);
+    // Simulate navigating back to the All tab while keeping the mounted AutomatedHistory instance.
+    act(() => root.render(<AutomatedHistory bucket={undefined} onToggleSidebar={() => {}} />));
+    await flush();
+    expect(titles()).toEqual(["后台督办", "每日简报", "收件箱处理"]);
+  });
+
   it("shows inbox conversations directly on Inbox tab despite legacy archived projection", async () => {
     await mount("inbox");
     expect(titles()).toEqual(["收件箱处理"]);

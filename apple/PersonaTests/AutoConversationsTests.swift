@@ -149,6 +149,8 @@ struct AutoConversationsTests {
         #expect(part.inbox.map(\.sessionID) == ["inbox-1"])
         #expect(AutomatedConversationsFilter.visible(part, tab: .all, scheduledScope: .active, searching: false).map(\.sessionID).sorted()
                 == ["bg", "inbox-1", "sched-active"])
+        #expect(AutomatedConversationsFilter.visible(part, tab: .all, scheduledScope: .archived, searching: false).map(\.sessionID).sorted()
+                == ["bg", "inbox-1", "sched-active"])
         #expect(AutomatedConversationsFilter.visible(part, tab: .scheduled, scheduledScope: .archived, searching: false).map(\.sessionID)
                 == ["sched-arch"])
         #expect(AutomatedConversationsFilter.visible(part, tab: .inbox, scheduledScope: .active, searching: false).map(\.sessionID)

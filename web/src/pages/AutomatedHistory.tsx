@@ -293,9 +293,9 @@ export function AutomatedHistory({ bucket, onToggleSidebar }: { bucket?: HiddenC
       return scheduledScope === "archived" ? scheduledArchived : scheduledActive;
     }
     if (tab === "inbox") return inboxAll;
-    // In All, inbox rows always appear despite their legacy archived projection; scheduled rows follow the active/archived scope.
+    // In All, inbox rows always appear despite their legacy archived projection, and scheduled rows always show active items to match the All chip count.
     if (searching) return automated;
-    return scheduledScope === "archived" ? [...scheduledArchived, ...inboxAll] : [...scheduledActive, ...inboxAll];
+    return [...scheduledActive, ...inboxAll];
   }, [tab, searching, scheduledScope, scheduledAll, scheduledActive, scheduledArchived, inboxAll, automated]);
 
   const { hits, saidBy } = useMemo(() => {

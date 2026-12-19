@@ -123,17 +123,20 @@ describe("queued messages around a collapsible composer", () => {
     await draw(surface);
     const queue = panel();
     const editor = input();
-    expect(collapsed()).not.toBeNull();
+    // Active sessions start expanded; explicit manual fold/unfold keeps the single queue and editor mounted.
+    expect(collapsed()).toBeNull();
     expect(visible(queue)).toBe(true);
-    expect(visible(editor)).toBe(false);
+    expect(visible(editor)).toBe(true);
     expect(queue?.textContent).toContain("Queued follow-up");
+
+    act(() => collapse()!.click());
+    expect(collapsed()).not.toBeNull();
+    expect(visible(editor)).toBe(false);
+    expect(visible(queue)).toBe(true);
+    expect(panel()).toBe(queue);
 
     act(() => collapsed()!.click());
     expect(visible(editor)).toBe(true);
-    expect(panel()).toBe(queue);
-    act(() => collapse()!.click());
-    expect(visible(editor)).toBe(false);
-    expect(visible(queue)).toBe(true);
     expect(panel()).toBe(queue);
     expect(input()).toBe(editor);
     expect(host.querySelectorAll("[data-queue-panel]")).toHaveLength(1);
@@ -143,6 +146,7 @@ describe("queued messages around a collapsible composer", () => {
     viewport(true);
     captured.session = { ...working, assistant: true, queued: ["Relayed follow-up"], queued_relayed: 1 };
     await draw();
+    act(() => collapse()!.click());
     expect(collapsed()).not.toBeNull();
     const summary = panel()?.querySelector<HTMLButtonElement>("[data-queue-relayed-summary]") ?? null;
     expect(visible(summary)).toBe(true);
@@ -188,7 +192,6 @@ describe("queued messages around a collapsible composer", () => {
       : Promise.resolve(new Response("{}"))));
     captured.session = { ...working, assistant: true };
     await draw();
-    act(() => collapsed()!.click());
     const editor = input();
     const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
     act(() => {
@@ -216,7 +219,6 @@ describe("queued messages around a collapsible composer", () => {
     vi.stubGlobal("fetch", fetchMock);
     captured.session = { ...working, queued: [queued] };
     await draw();
-    act(() => collapsed()!.click());
     const editor = input();
     const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
     act(() => {
@@ -243,10 +245,12 @@ describe("queued messages around a collapsible composer", () => {
     viewport(true, true);
     captured.session = { ...working, queued: ["Queued follow-up"] };
     await draw();
-    expect(collapsed()).not.toBeNull();
+    expect(collapsed()).toBeNull();
     expect(visible(panel())).toBe(true);
     expect(panel()?.matches("[data-queue-strip]")).toBe(true);
     expect(panel()?.closest("[data-chat-dock-above]")).not.toBeNull();
+    act(() => collapse()!.click());
+    expect(collapsed()).not.toBeNull();
     act(() => collapsed()!.click());
     expect(host.querySelectorAll("[data-queue-panel]")).toHaveLength(1);
     expect(host.querySelector("[data-composer-top]")).toBeNull();
@@ -256,6 +260,7 @@ describe("queued messages around a collapsible composer", () => {
     viewport(true);
     captured.session = { ...working };
     await draw();
+    act(() => collapse()!.click());
     expect(collapsed()).not.toBeNull();
     expect(host.querySelector("[data-composer-top]")).toBeNull();
   });
@@ -872,6 +877,10 @@ describe("foreground Stop and Esc are hidden when only background work remains",
     placement.mockRestore();
     expect(Boolean(dockBar())).toBe(shown);
     expect(barInterruptBtn() ?? null).toBeNull();
+    // Active narrow composer starts expanded with one Stop control; manually collapsing moves Stop beside the collapsed bar.
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+    expect(host.querySelectorAll('[data-testid="composer-stop"]')).toHaveLength(1);
+    act(() => host.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]")!.click());
     const expand = host.querySelector<HTMLButtonElement>("[data-composer-collapsed-bar]")!;
     expect(expand.nextElementSibling).toBe(stopBtn());
     act(() => expand.click());
@@ -1452,5 +1461,132 @@ describe("Assistant opt-in token speed in ChatView (#26174)", () => {
     await act(async () => setAssistantTokenSpeedShown(false));
     await flush();
     expect(dockBar()).toBeNull();
+  });
+});
+
+describe("Agent composer voice-input persistence and closed-agent collapse", () => {
+  const activeAgent: Session = {
+    machine_id: "hub",
+    session_id: "c1",
+    title: "Worker Agent",
+    cwd: "/code",
+    agent: "claude",
+    status: "idle",
+    state: "idle",
+    capabilities: { read: true, send: true, terminal: true, interrupt: true },
+  };
+  const visible = (el: Element | null) => el !== null && !el.closest('[hidden], [aria-hidden="true"]');
+
+  it.each(["side-panel", "split", "normal"] as const)(
+    "keeps an active Agent composer expanded across status flips, streaming, blur, visibilitychange, and pasting (%s)",
+    async (surface) => {
+      if (surface === "normal") media.add(NARROW);
+      captured.session = { ...activeAgent };
+      const renderChat = async () => {
+        await act(async () => {
+          root.render(
+            <ComposerSurfaceContext.Provider value={surface}>
+              <ChatView mid="hub" sid="c1" />
+            </ComposerSurfaceContext.Provider>,
+          );
+          await vi.dynamicImportSettled();
+        });
+        await flush();
+      };
+
+      await renderChat();
+      const input = host.querySelector<HTMLTextAreaElement>("[data-composer-input]")!;
+      expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+      expect(visible(input)).toBe(true);
+
+      // Simulate external voice dictation: blur, switch window/tab, cycle agent status & stream updates.
+      act(() => {
+        input.focus();
+        input.blur();
+        window.dispatchEvent(new Event("blur"));
+        Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      for (const nextState of ["working", "needs_you", "idle"] as const) {
+        captured.session = { ...activeAgent, status: nextState, state: nextState };
+        transcript.streaming = nextState === "working" ? "Inspecting logs…" : "";
+        transcript.items = [
+          ...transcript.items,
+          { id: `msg-${nextState}`, seq: transcript.items.length + 1, role: "assistant", kind: "text", text: `State ${nextState}` },
+        ];
+        await renderChat();
+        expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+        expect(visible(host.querySelector("[data-composer-input]"))).toBe(true);
+      }
+
+      act(() => {
+        Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+
+      // Paste voice transcription into the still-expanded composer and confirm it stays intact across another refresh.
+      const pastedText = "Dictated voice prompt pasted after returning to page";
+      const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
+      const liveInput = host.querySelector<HTMLTextAreaElement>("[data-composer-input]")!;
+      const pasteEvent = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(pasteEvent, "clipboardData", {
+        value: { files: [], items: [], getData: (type: string) => (type === "text/plain" ? pastedText : "") },
+      });
+      act(() => {
+        liveInput.focus();
+        liveInput.dispatchEvent(pasteEvent);
+        setValue.call(liveInput, pastedText);
+        liveInput.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      captured.session = { ...activeAgent, status: "working", state: "working" };
+      await renderChat();
+      expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+      expect(host.querySelector<HTMLTextAreaElement>("[data-composer-input]")?.value).toBe(pastedText);
+    },
+  );
+
+  it("switches to StoppedAgentLine when a terminal Agent stops and collapses when an archived Agent is non-sendable", async () => {
+    captured.session = { ...activeAgent };
+    const renderSidePanel = async () => {
+      await act(async () => {
+        root.render(
+          <ComposerSurfaceContext.Provider value="side-panel">
+            <ChatView mid="hub" sid="c1" />
+          </ComposerSurfaceContext.Provider>,
+        );
+        await vi.dynamicImportSettled();
+      });
+      await flush();
+    };
+
+    await renderSidePanel();
+    expect(visible(host.querySelector("[data-composer-input]"))).toBe(true);
+    expect(host.querySelector("[data-stopped-agent]")).toBeNull();
+
+    // Terminal Agent stops: ChatView replaces the composer with StoppedAgentLine.
+    captured.session = {
+      ...activeAgent,
+      status: "offline",
+      state: "offline",
+      capabilities: { read: true, terminal: true, send: false },
+    };
+    await renderSidePanel();
+    expect(host.querySelector("[data-stopped-agent]")).not.toBeNull();
+    expect(host.querySelector("[data-composer-input]")).toBeNull();
+
+    // Non-terminal archived Agent with send=false: CollapsibleComposer collapses into its disabled bar.
+    captured.session = {
+      ...activeAgent,
+      archived: true,
+      status: "offline",
+      state: "offline",
+      source_kind: "runtime",
+      capabilities: { read: true, terminal: false, send: false },
+    };
+    await renderSidePanel();
+    const closedBar = host.querySelector<HTMLButtonElement>("[data-composer-collapsed-bar]");
+    expect(closedBar).not.toBeNull();
+    expect(closedBar?.disabled).toBe(true);
+    expect(visible(host.querySelector("[data-composer-input]"))).toBe(false);
   });
 });

@@ -4862,6 +4862,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const overviewDetail = panelDrawn && (backgroundPanelOf(panel, mid, sid)?.from === "overview" || subagentPanel?.from === "overview");
   const isAssistant = Boolean(assistant || session?.assistant);
   const composerDisabled = Boolean(offlineLine) || sessionClearing || (!noRow && !hydrating && !sessionCan(session, "send"));
+  const closedTarget = session ?? archivedHere;
+  const composerClosed = Boolean(!hydrating && !offlineLine && closedTarget && (closedTarget.deleted || !sessionCan(closedTarget, "send")));
   const childChat = embedded || session?.is_subagent || Boolean(embeddedSub);
   // The work browser can lack a terminal view even when the node advertises in-place Resume.
   const readOnlyContinue = !childChat && !isAssistant && !readOnlySession && !offlineLine && !refusedNoRow && !waitsFirst &&
@@ -5638,6 +5640,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           needsImmediateInput={Boolean(waitsFirst || editingLast)}
           loadingDraft={editingLast}
           disabled={composerDisabled}
+          sessionClosed={composerClosed}
           top={short ? undefined : queue}
           hideTopWhenCollapsed={!hasQueue}
           collapsedAction={!isAssistantMode && foregroundWorking && canStopForeground

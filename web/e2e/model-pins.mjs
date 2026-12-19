@@ -123,9 +123,9 @@ for (const [theme, lang, w] of runs) {
     // The conversation's pin, in its model panel.
     await fetch(`${hub}/mock/model_pick?reset=1`);
     await page.goto(`${origin}/persona/${ASK2}`);
-    // A phone's composer starts folded; its model pill shows once the box is tapped.
+    // Expand the composer first if a narrow viewport starts or stays manually collapsed.
     await page.locator("[data-model-pill]").first().waitFor({ state: "attached", timeout: 15000 });
-    if (w < 600) await page.locator('[data-composer-collapsed="true"]').first().click();
+    if (w < 600 && (await page.locator('[data-composer-collapsed="true"]').count())) await page.locator('[data-composer-collapsed="true"]').first().click();
     const pill = page.locator("button[data-model-pill]:visible").first();
     const panel = page.locator("[data-model-panel]");
     const toggle = panel.getByTestId("panel-pin-toggle");

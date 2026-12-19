@@ -61,7 +61,7 @@ afterEach(() => {
 });
 
 describe("CollapsibleComposer", () => {
-  it("starts collapsed in split mode and expands on click or EXPAND_COMPOSER_EVENT", () => {
+  it("starts expanded in split mode, supports explicit manual collapse/expand, and responds to EXPAND_COMPOSER_EVENT", () => {
     act(() => {
       root.render(
         <ComposerSurfaceContext.Provider value="split">
@@ -72,6 +72,13 @@ describe("CollapsibleComposer", () => {
       );
     });
 
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+    expect(host.querySelector('[data-collapsible-composer]')?.getAttribute("data-composer-collapsed")).toBe("false");
+
+    // Manual collapse and expand via button.
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]")!.click();
+    });
     expect(host.querySelector("[data-composer-collapsed-bar]")).not.toBeNull();
     expect(host.querySelector('[data-collapsible-composer]')?.getAttribute("data-composer-collapsed")).toBe("true");
 
@@ -93,7 +100,7 @@ describe("CollapsibleComposer", () => {
     expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
   });
 
-  it("renders the optional modelSummary only inside the collapsed bar (#26163)", () => {
+  it("renders the optional modelSummary only inside the collapsed bar when manually collapsed (#26163)", () => {
     act(() => {
       root.render(
         <ComposerSurfaceContext.Provider value="split">
@@ -108,12 +115,20 @@ describe("CollapsibleComposer", () => {
         </ComposerSurfaceContext.Provider>,
       );
     });
+    // Starts expanded; the expanded composer owns the full ModelPill so the summary is absent.
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+    expect(host.querySelector("[data-collapsed-model='test']")).toBeNull();
+
+    // Manually collapsing shows the summary inside the collapsed bar.
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]")!.click();
+    });
     const bar = host.querySelector("[data-composer-collapsed-bar]")!;
     const summary = bar.querySelector("[data-collapsed-model='test']");
     expect(summary).not.toBeNull();
     expect(summary?.textContent).toContain("GPT-5.5");
 
-    // Expanding removes the collapsed bar (and its summary); the expanded composer owns the full ModelPill.
+    // Expanding removes the collapsed bar (and its summary) again.
     act(() => {
       (bar as HTMLButtonElement).click();
     });
@@ -139,62 +154,236 @@ describe("CollapsibleComposer", () => {
     expect(host.querySelector("[data-collapsed-model='test']")).toBeNull();
   });
 
-  it("never auto-collapses on normal desktop view, and auto-collapses after idle timeout in mobile/split when empty while protecting unsaved text", () => {
-    // Normal desktop view stays always expanded with no collapse chrome even after idle timeout.
-    act(() => {
-      root.render(
-        <CollapsibleComposer draftKey="m1/s2-desktop" isEmptyWelcome={false} idleTimeoutMs={5_000}>
-          {() => <textarea data-testid="box" />}
-        </CollapsibleComposer>,
-      );
-    });
-    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
-    expect(host.querySelector("[data-composer-collapse-btn]")).toBeNull();
-    act(() => {
-      vi.advanceTimersByTime(20_000);
-    });
-    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+  it.each(["normal", "split", "side-panel"] as const)(
+    "never auto-collapses an active %s composer during voice dictation (long idle, blur, visibilitychange, viewport resize, and transcript arrival)",
+    (surface) => {
+      if (surface === "normal") stubMedia(true);
+      act(() => {
+        root.render(
+          <ComposerSurfaceContext.Provider value={surface}>
+            <CollapsibleComposer draftKey={`m1/voice-${surface}`} isEmptyWelcome idleTimeoutMs={5_000}>
+              {() => <textarea data-testid="box" />}
+            </CollapsibleComposer>
+          </ComposerSurfaceContext.Provider>,
+        );
+      });
 
-    // In split mode, expanding then typing protects unsaved text; clearing allows idle auto-collapse after 5s.
+      const box = host.querySelector<HTMLTextAreaElement>('[data-testid="box"]')!;
+      expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+      expect(box.closest('[aria-hidden="true"]')).toBeNull();
+
+      // Simulate external voice dictation: focus composer, then speak with zero page events for 10 minutes.
+      act(() => {
+        box.focus();
+        vi.advanceTimersByTime(600_000);
+      });
+      expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+      expect(box.closest('[aria-hidden="true"]')).toBeNull();
+
+      // Simulate switching to an external voice app / another tab (blur, window blur, visibilitychange).
+      act(() => {
+        box.blur();
+        window.dispatchEvent(new Event("blur"));
+        Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+        vi.advanceTimersByTime(300_000);
+        Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+        document.dispatchEvent(new Event("visibilitychange"));
+      });
+      expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+
+      // Simulate viewport resizing into narrow mode and transcript arriving via SSE/polling.
+      act(() => {
+        stubMedia(false);
+        stubMedia(true);
+        root.render(
+          <ComposerSurfaceContext.Provider value={surface}>
+            <CollapsibleComposer draftKey={`m1/voice-${surface}`} isEmptyWelcome={false} idleTimeoutMs={5_000}>
+              {() => <textarea data-testid="box" />}
+            </CollapsibleComposer>
+          </ComposerSurfaceContext.Provider>,
+        );
+        vi.advanceTimersByTime(120_000);
+      });
+      expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+      expect(box.closest('[aria-hidden="true"]')).toBeNull();
+
+      // User pastes the finished voice transcript directly into the still-expanded input without losing text.
+      const pastedText = "Voice dictated message pasted after speaking";
+      const pasteEvent = new Event("paste", { bubbles: true, cancelable: true });
+      Object.defineProperty(pasteEvent, "clipboardData", {
+        value: { files: [], items: [], getData: (type: string) => (type === "text/plain" ? pastedText : "") },
+      });
+      act(() => {
+        box.focus();
+        box.dispatchEvent(pasteEvent);
+        box.value = pastedText;
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        vi.advanceTimersByTime(60_000);
+      });
+      expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+      expect(box.value).toBe(pastedText);
+    },
+  );
+
+  it("collapses only when the session becomes closed and re-expands if reopened", () => {
     act(() => {
       root.render(
-        <ComposerSurfaceContext.Provider value="split">
-          <CollapsibleComposer draftKey="m1/s2" isEmptyWelcome={false} idleTimeoutMs={5_000}>
+        <ComposerSurfaceContext.Provider value="side-panel">
+          <CollapsibleComposer draftKey="m1/close-cycle" isEmptyWelcome={false} sessionClosed={false}>
             {() => <textarea data-testid="box" />}
           </CollapsibleComposer>
         </ComposerSurfaceContext.Provider>,
       );
     });
-    expect(host.querySelector("[data-composer-collapsed-bar]")).not.toBeNull();
-
-    act(() => {
-      host.querySelector<HTMLButtonElement>("[data-composer-collapsed-bar]")!.click();
-    });
-    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
-
-    // Typing resets timer and unsynced textarea text prevents auto-collapse.
     const box = host.querySelector<HTMLTextAreaElement>('[data-testid="box"]')!;
+    const blurSpy = vi.spyOn(box, "blur");
     act(() => {
-      box.value = "work in progress";
-      box.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    act(() => {
-      vi.advanceTimersByTime(6_000);
+      box.focus();
+      vi.advanceTimersByTime(60_000);
     });
     expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+    expect(document.activeElement).toBe(box);
 
-    // Clearing the textarea allows idle auto-collapse after 5s.
+    // Closing the agent collapses the composer and blurs the active field.
     act(() => {
-      box.value = "";
-      box.dispatchEvent(new Event("input", { bubbles: true }));
+      root.render(
+        <ComposerSurfaceContext.Provider value="side-panel">
+          <CollapsibleComposer draftKey="m1/close-cycle" isEmptyWelcome={false} disabled sessionClosed>
+            {() => <textarea data-testid="box" />}
+          </CollapsibleComposer>
+        </ComposerSurfaceContext.Provider>,
+      );
     });
+    const closedBar = host.querySelector<HTMLButtonElement>("[data-composer-collapsed-bar]");
+    expect(closedBar).not.toBeNull();
+    expect(closedBar?.disabled).toBe(true);
+    expect(blurSpy).toHaveBeenCalledTimes(1);
+    expect(document.activeElement).not.toBe(box);
+
+    // EXPAND_COMPOSER_EVENT does not re-open a closed session.
     act(() => {
-      vi.advanceTimersByTime(5_100);
+      window.dispatchEvent(new Event(EXPAND_COMPOSER_EVENT));
     });
     expect(host.querySelector("[data-composer-collapsed-bar]")).not.toBeNull();
+
+    // Reopening / restoring the session expands the composer again.
+    act(() => {
+      root.render(
+        <ComposerSurfaceContext.Provider value="side-panel">
+          <CollapsibleComposer draftKey="m1/close-cycle" isEmptyWelcome={false} sessionClosed={false}>
+            {() => <textarea data-testid="box" />}
+          </CollapsibleComposer>
+        </ComposerSurfaceContext.Provider>,
+      );
+    });
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
   });
 
-  it("expands immediately when an external draft event or stored draft arrives", () => {
+  it("keeps unsaved pasted text visible if a session closes while the user still has draft content", () => {
+    act(() => {
+      root.render(
+        <ComposerSurfaceContext.Provider value="side-panel">
+          <CollapsibleComposer draftKey="m1/close-with-draft" isEmptyWelcome={false} sessionClosed={false}>
+            {() => <textarea data-testid="box" />}
+          </CollapsibleComposer>
+        </ComposerSurfaceContext.Provider>,
+      );
+    });
+    const box = host.querySelector<HTMLTextAreaElement>('[data-testid="box"]')!;
+    act(() => {
+      box.value = "Draft text not yet copied";
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    act(() => {
+      root.render(
+        <ComposerSurfaceContext.Provider value="side-panel">
+          <CollapsibleComposer draftKey="m1/close-with-draft" isEmptyWelcome={false} disabled sessionClosed>
+            {() => <textarea data-testid="box" />}
+          </CollapsibleComposer>
+        </ComposerSurfaceContext.Provider>,
+      );
+    });
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+    expect(box.value).toBe("Draft text not yet copied");
+  });
+
+  it("does not blur or collapse during active IME composition when sessionClosed transitions to true", () => {
+    act(() => {
+      root.render(
+        <ComposerSurfaceContext.Provider value="side-panel">
+          <CollapsibleComposer draftKey="m1/close-during-ime" isEmptyWelcome={false} sessionClosed={false}>
+            {() => <textarea data-testid="box" />}
+          </CollapsibleComposer>
+        </ComposerSurfaceContext.Provider>,
+      );
+    });
+    const box = host.querySelector<HTMLTextAreaElement>('[data-testid="box"]')!;
+    const blurSpy = vi.spyOn(box, "blur");
+    act(() => {
+      box.focus();
+      box.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+    });
+    act(() => {
+      root.render(
+        <ComposerSurfaceContext.Provider value="side-panel">
+          <CollapsibleComposer draftKey="m1/close-during-ime" isEmptyWelcome={false} disabled sessionClosed>
+            {() => <textarea data-testid="box" />}
+          </CollapsibleComposer>
+        </ComposerSurfaceContext.Provider>,
+      );
+    });
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+    expect(blurSpy).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(box);
+
+    act(() => {
+      box.dispatchEvent(new Event("compositionend", { bubbles: true }));
+    });
+  });
+
+  it("keeps manual expand, Cmd+I, and draft events reversible when an open session is transiently disabled (e.g. offline)", () => {
+    act(() => {
+      root.render(
+        <ComposerSurfaceContext.Provider value="side-panel">
+          <CollapsibleComposer draftKey="m1/transient-offline" isEmptyWelcome={false} disabled sessionClosed={false}>
+            {() => <textarea data-testid="box" disabled />}
+          </CollapsibleComposer>
+        </ComposerSurfaceContext.Provider>,
+      );
+    });
+
+    // Manually collapsing an open-but-offline session must stay reversible via click, shortcut, and draft events.
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]")!.click();
+    });
+    const bar = host.querySelector<HTMLButtonElement>("[data-composer-collapsed-bar]")!;
+    expect(bar).not.toBeNull();
+    expect(bar.disabled).toBe(false);
+
+    act(() => {
+      bar.click();
+    });
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]")!.click();
+    });
+    act(() => {
+      window.dispatchEvent(new Event(EXPAND_COMPOSER_EVENT));
+    });
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]")!.click();
+    });
+    act(() => {
+      sendDraft("m1/transient-offline", { type: "link", text: "from link" });
+    });
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+  });
+
+  it("expands immediately when an external draft event arrives on a manually collapsed composer", () => {
     storeDraft("m1/s3", "");
     act(() => {
       root.render(
@@ -206,6 +395,12 @@ describe("CollapsibleComposer", () => {
       );
     });
 
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+
+    // Manually collapse first.
+    act(() => {
+      host.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]")!.click();
+    });
     expect(host.querySelector("[data-composer-collapsed-bar]")).not.toBeNull();
 
     // Background send-failure recovery ("unsent") expands so text stays visible without stealing focus from another element.
@@ -231,8 +426,8 @@ describe("CollapsibleComposer", () => {
     expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
   });
 
-  it("collapses split panes during initial transcript load and collapses mobile once transcript arrives", () => {
-    // Split panes start collapsed even before transcript items load.
+  it("keeps mobile/split composers expanded without auto-focusing mobile keyboard even after transcript arrives", () => {
+    // Split panes stay expanded without collapsing on load.
     act(() => {
       root.render(
         <ComposerSurfaceContext.Provider value="split">
@@ -242,9 +437,9 @@ describe("CollapsibleComposer", () => {
         </ComposerSurfaceContext.Provider>,
       );
     });
-    expect(host.querySelector("[data-composer-collapsed-bar]")).not.toBeNull();
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
 
-    // Narrow mobile screen starts expanded while empty/loading, NEVER auto-focuses mobile keyboard, then collapses when transcript arrives.
+    // Narrow mobile screen starts expanded while empty/loading, NEVER auto-focuses mobile keyboard, and stays expanded when transcript arrives.
     let mobileAutoFocus: boolean | null = null;
     act(() => {
       stubMedia(true);
@@ -267,10 +462,10 @@ describe("CollapsibleComposer", () => {
         </CollapsibleComposer>,
       );
     });
-    expect(host.querySelector("[data-composer-collapsed-bar]")).not.toBeNull();
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
   });
 
-  it("keeps autoFocus stable across collapse, protects real staged attachments/quotes, and scopes EXPAND_COMPOSER_EVENT", () => {
+  it("keeps autoFocus stable across manual collapse, preserves unsaved state, and scopes EXPAND_COMPOSER_EVENT", () => {
     const autoFocusValues: boolean[] = [];
     stubMedia(true);
     act(() => {
@@ -291,15 +486,11 @@ describe("CollapsibleComposer", () => {
       );
     });
 
-    // Expand on mobile first.
-    act(() => {
-      host.querySelector<HTMLButtonElement>("[data-composer-collapsed-bar]")!.click();
-    });
     expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
 
-    // Populated [data-composer-attachments] > * must block idle auto-collapse even when textarea is empty.
+    // Idle time never collapses an active mobile composer.
     act(() => {
-      vi.advanceTimersByTime(5_000);
+      vi.advanceTimersByTime(30_000);
     });
     expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
 
@@ -316,7 +507,7 @@ describe("CollapsibleComposer", () => {
     });
     expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
 
-    // Scoped EXPAND_COMPOSER_EVENT in multi-pane split only expands the targeted pane.
+    // Scoped EXPAND_COMPOSER_EVENT in multi-pane split only expands the targeted manually-collapsed pane.
     act(() => {
       root.render(
         <ComposerSurfaceContext.Provider value="split">
@@ -335,6 +526,10 @@ describe("CollapsibleComposer", () => {
     });
     const pane1 = host.querySelector('[data-split-pane="pane-1"]')!;
     const pane2 = host.querySelector('[data-split-pane="pane-2"]')!;
+    act(() => {
+      pane1.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]")!.click();
+      pane2.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]")!.click();
+    });
     expect(pane1.querySelector("[data-composer-collapsed-bar]")).not.toBeNull();
     expect(pane2.querySelector("[data-composer-collapsed-bar]")).not.toBeNull();
 
@@ -345,12 +540,12 @@ describe("CollapsibleComposer", () => {
     expect(pane2.querySelector("[data-composer-collapsed-bar]")).not.toBeNull();
   });
 
-  it("stays expanded on narrow switches when a session holds pending images or pasted blocks, while honoring manual collapse", () => {
+  it("honors manual collapse on active sessions and collapses closed sessions on narrow switches while protecting drafts", () => {
     URL.createObjectURL ??= () => "blob:collapsible/1";
     URL.revokeObjectURL ??= () => {};
     stubMedia(true);
     const imgKey = "m1/with-img";
-    const emptyKey = "m1/empty-chat";
+    const closedKey = "m1/closed-chat";
     const pastedKey = "m1/with-pasted";
     const img = fromDraftImage({ name: "photo.png", mime: "image/png", data: btoa("img") });
     setComposerImages(imgKey, [img]);
@@ -365,11 +560,11 @@ describe("CollapsibleComposer", () => {
       });
       expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
 
-      // Switching to an empty session collapses cleanly; switching back to the session with an image expands again.
+      // Switching to a closed empty session collapses cleanly; switching back to an active session expands again.
       act(() => {
         root.render(
-          <CollapsibleComposer draftKey={emptyKey} isEmptyWelcome={false}>
-            {() => <textarea data-testid="box" />}
+          <CollapsibleComposer draftKey={closedKey} isEmptyWelcome={false} disabled sessionClosed>
+            {() => <textarea data-testid="box" disabled />}
           </CollapsibleComposer>,
         );
       });
@@ -390,7 +585,7 @@ describe("CollapsibleComposer", () => {
       });
       expect(host.querySelector("[data-composer-collapsed-bar]")).not.toBeNull();
 
-      // Switching to a session with a pasted block expands it immediately.
+      // Switching to another active session with a pasted block opens expanded immediately.
       act(() => {
         root.render(
           <CollapsibleComposer draftKey={pastedKey} isEmptyWelcome={false}>

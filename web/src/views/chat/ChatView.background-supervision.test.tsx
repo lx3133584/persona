@@ -370,6 +370,9 @@ describe("host-protected background Stop fallback (#33413)", () => {
   it("keeps Stop outside a collapsed narrow composer while streaming ahead of the session row", async () => {
     media.add(NARROW);
     const { clickStop } = await openRound({ hidden: true, session: { status: "idle", state: "idle", background_working: true } });
+    // Active narrow sessions start expanded; manually collapsing still keeps Stop outside the collapsed bar.
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]")!.click());
     expect(host.querySelector("[data-composer-collapsed-bar]")).not.toBeNull();
     expect(host.querySelector("[data-running-status]")).toBeNull();
     expect(fallbackWrap()?.closest("[data-collapsible-composer]")).toBeNull();
@@ -397,6 +400,8 @@ describe("host-protected background Stop fallback (#33413)", () => {
     media.add(NARROW);
     captured.placements = composerPlacements(mode);
     const { clickStop } = await openRound({ embedded: true, session: { assistant: false, agent: "claude", model: "example" } });
+    expect(host.querySelector("[data-composer-collapsed-bar]")).toBeNull();
+    act(() => host.querySelector<HTMLButtonElement>("[data-composer-collapse-btn]")!.click());
     const bar = host.querySelector("[data-composer-collapsed-bar]");
     expect(visible(bar)).toBe(true);
     expect(Boolean(bar?.querySelector("[data-collapsed-model]"))).toBe(mode !== "hidden");

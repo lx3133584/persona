@@ -7,7 +7,7 @@ import {
 } from "./composer-collapse";
 
 describe("composer-collapse guards", () => {
-  it("defaults to collapsed on narrow screens, split panes, and side panels when empty", () => {
+  it("never defaults to collapsed for active sessions on narrow screens, split panes, side panels, or desktop", () => {
     expect(
       shouldDefaultCollapseComposer({
         surfaceMode: "split",
@@ -16,7 +16,7 @@ describe("composer-collapse guards", () => {
         hasDraftContent: false,
         needsImmediateInput: false,
       }),
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       shouldDefaultCollapseComposer({
@@ -26,7 +26,7 @@ describe("composer-collapse guards", () => {
         hasDraftContent: false,
         needsImmediateInput: false,
       }),
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       shouldDefaultCollapseComposer({
@@ -36,7 +36,7 @@ describe("composer-collapse guards", () => {
         hasDraftContent: false,
         needsImmediateInput: false,
       }),
-    ).toBe(true);
+    ).toBe(false);
 
     expect(
       shouldDefaultCollapseComposer({
@@ -49,7 +49,29 @@ describe("composer-collapse guards", () => {
     ).toBe(false);
   });
 
-  it("never defaults to collapsed when draft content or welcome screen requires input", () => {
+  it("defaults to collapsed only when the session is closed and has no draft or immediate input", () => {
+    expect(
+      shouldDefaultCollapseComposer({
+        surfaceMode: "side-panel",
+        isNarrowViewport: false,
+        isEmptyWelcome: false,
+        hasDraftContent: false,
+        needsImmediateInput: false,
+        sessionClosed: true,
+      }),
+    ).toBe(true);
+
+    expect(
+      shouldDefaultCollapseComposer({
+        surfaceMode: "normal",
+        isNarrowViewport: false,
+        isEmptyWelcome: false,
+        hasDraftContent: false,
+        needsImmediateInput: false,
+        sessionClosed: true,
+      }),
+    ).toBe(true);
+
     expect(
       shouldDefaultCollapseComposer({
         surfaceMode: "split",
@@ -57,6 +79,7 @@ describe("composer-collapse guards", () => {
         isEmptyWelcome: false,
         hasDraftContent: true,
         needsImmediateInput: false,
+        sessionClosed: true,
       }),
     ).toBe(false);
 
@@ -66,13 +89,15 @@ describe("composer-collapse guards", () => {
         isNarrowViewport: true,
         isEmptyWelcome: true,
         hasDraftContent: false,
-        needsImmediateInput: false,
+        needsImmediateInput: true,
+        sessionClosed: true,
       }),
     ).toBe(false);
   });
 
-  it("blocks idle auto-collapse whenever text, attachments, IME, dictation, or popovers are active", () => {
-    const clean = {
+  it("forbids auto-collapse for any active session and allows it only when the session is closed without unsaved work", () => {
+    const activeClean = {
+      sessionClosed: false,
       hasDraftText: false,
       hasAttachmentsOrQuotes: false,
       isSubmittingOrLoading: false,
@@ -83,14 +108,19 @@ describe("composer-collapse guards", () => {
       isDomFocused: true,
       allowIdleEmptyFocus: true,
     };
-    expect(canAutoCollapseComposer(clean)).toBe(true);
-    expect(canAutoCollapseComposer({ ...clean, allowIdleEmptyFocus: false })).toBe(false);
-    expect(canAutoCollapseComposer({ ...clean, hasDraftText: true })).toBe(false);
-    expect(canAutoCollapseComposer({ ...clean, hasAttachmentsOrQuotes: true })).toBe(false);
-    expect(canAutoCollapseComposer({ ...clean, isComposing: true })).toBe(false);
-    expect(canAutoCollapseComposer({ ...clean, isDictating: true })).toBe(false);
-    expect(canAutoCollapseComposer({ ...clean, hasOpenPopover: true })).toBe(false);
-    expect(canAutoCollapseComposer({ ...clean, hasUnsyncedNativeValue: true })).toBe(false);
+    expect(canAutoCollapseComposer(activeClean)).toBe(false);
+    expect(canAutoCollapseComposer({ ...activeClean, isDomFocused: false })).toBe(false);
+
+    const closedClean = { ...activeClean, sessionClosed: true };
+    expect(canAutoCollapseComposer(closedClean)).toBe(true);
+    expect(canAutoCollapseComposer({ ...closedClean, isDomFocused: false })).toBe(true);
+    expect(canAutoCollapseComposer({ ...closedClean, hasDraftText: true })).toBe(false);
+    expect(canAutoCollapseComposer({ ...closedClean, hasAttachmentsOrQuotes: true })).toBe(false);
+    expect(canAutoCollapseComposer({ ...closedClean, isSubmittingOrLoading: true })).toBe(false);
+    expect(canAutoCollapseComposer({ ...closedClean, isComposing: true })).toBe(false);
+    expect(canAutoCollapseComposer({ ...closedClean, isDictating: true })).toBe(false);
+    expect(canAutoCollapseComposer({ ...closedClean, hasOpenPopover: true })).toBe(false);
+    expect(canAutoCollapseComposer({ ...closedClean, hasUnsyncedNativeValue: true })).toBe(false);
   });
 
   it("probes live DOM textarea content accurately", () => {

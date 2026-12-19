@@ -1,10 +1,9 @@
-// Pure guard logic and React context for automatic composer collapsing on compact/mobile viewports,
-// split panes, and side panels. Desktop single-chat view stays always expanded to preserve native UX.
+// Pure guard logic and React context for composer collapse behavior on compact/mobile viewports,
+// split panes, and side panels. Active sessions stay expanded and never auto-collapse (e.g. during
+// external voice dictation); auto-collapse only applies once a session is genuinely closed.
 import { createContext, useContext } from "react";
 
 export type ComposerSurfaceMode = "normal" | "split" | "side-panel";
-
-export const COMPOSER_IDLE_AUTO_COLLAPSE_MS = 15_000;
 
 export const ComposerSurfaceContext = createContext<ComposerSurfaceMode>("normal");
 
@@ -12,7 +11,7 @@ export function useComposerSurfaceMode(): ComposerSurfaceMode {
   return useContext(ComposerSurfaceContext);
 }
 
-/** Only compact/mobile viewports, split panes, and side panels use collapsible composer behavior. */
+/** Only compact/mobile viewports, split panes, and side panels offer manual collapse controls. */
 export function isComposerCollapsibleSurface(surfaceMode: ComposerSurfaceMode, isNarrowViewport: boolean): boolean {
   return isNarrowViewport || surfaceMode === "split" || surfaceMode === "side-panel";
 }
@@ -23,23 +22,22 @@ export interface ComposerDefaultCollapseInput {
   isEmptyWelcome: boolean;
   hasDraftContent: boolean;
   needsImmediateInput: boolean;
+  sessionClosed?: boolean;
 }
 
-/** Collapse by default on narrow/phone viewports, side panels, and multi-pane split views unless draft/welcome needs input. */
+/** Only a genuinely closed session defaults to collapsed; active sessions start expanded across all surfaces. */
 export function shouldDefaultCollapseComposer(input: ComposerDefaultCollapseInput): boolean {
+  if (!input.sessionClosed) {
+    return false;
+  }
   if (input.hasDraftContent || input.needsImmediateInput) {
     return false;
   }
-  if (input.surfaceMode === "split" || input.surfaceMode === "side-panel") {
-    return true;
-  }
-  if (input.isEmptyWelcome) {
-    return false;
-  }
-  return input.isNarrowViewport;
+  return true;
 }
 
 export interface ComposerIdleGuardState {
+  sessionClosed?: boolean;
   hasDraftText: boolean;
   hasAttachmentsOrQuotes: boolean;
   isSubmittingOrLoading: boolean;
@@ -51,8 +49,9 @@ export interface ComposerIdleGuardState {
   allowIdleEmptyFocus?: boolean;
 }
 
-/** Decide whether an expanded composer may auto-collapse after idle timeout without losing user work or state. */
+/** Only a genuinely closed session may auto-collapse, and never while unsaved user work or menus are active. */
 export function canAutoCollapseComposer(state: ComposerIdleGuardState): boolean {
+  if (!state.sessionClosed) return false;
   if (state.hasDraftText) return false;
   if (state.hasAttachmentsOrQuotes) return false;
   if (state.isSubmittingOrLoading) return false;
@@ -60,7 +59,6 @@ export function canAutoCollapseComposer(state: ComposerIdleGuardState): boolean 
   if (state.isDictating) return false;
   if (state.hasOpenPopover) return false;
   if (state.hasUnsyncedNativeValue) return false;
-  if (state.isDomFocused && state.allowIdleEmptyFocus === false) return false;
   return true;
 }
 

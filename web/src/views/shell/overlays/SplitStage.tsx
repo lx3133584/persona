@@ -1,6 +1,6 @@
 // Multi-session Split Stage view (/split): monitor and interact with up to 6 live Agent
 // sessions side by side with recursive splits, drag-resize dividers, 5-region drag docking,
-// preset layouts, and compact auto-collapsed composers per pane.
+// preset layouts, and manually collapsible composers per pane.
 import {
   memo,
   useCallback,

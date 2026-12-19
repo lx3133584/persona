@@ -1,6 +1,9 @@
 {
-  "invalid_type": "类型只能是 relay、relay_key 或 generic",
+  "invalid_type": "类型只能是 relay、relay_key、generic 或 quota_hub",
   "invalid_url": "地址要写成 http(s)://主机[:端口][/路径]，不要把 Key 写进地址里",
+  "invalid_quota_hub_url": "Quota Hub 仅支持 https:// 或本机回环 http:// 地址（localhost、127.0.0.1、::1），不要把 Key 写进地址里",
+  "invalid_quota_hub": "Quota Hub 配置无效（轮询间隔至少 10 秒、缓存时长至少 5 秒，且账号池过滤项需指定服务商）",
+  "invalid_direct_sources": "停用的直连扩展来源须使用 extension:<扩展>/<贡献点> 格式（最多 32 个）",
   "invalid_name": "名字不能为空，最多 40 个字，不能换行",
   "invalid_key": "Key 不能有空白或控制字符，最长 512 个字符",
   "key_required": "要填这个来源的 Key（换了地址或类型时需要重新填）",

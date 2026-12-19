@@ -15,12 +15,37 @@ import (
 // whether every quota it has is used up and until when, so the sidebar's list tells the accounts apart without the
 // clients working it out themselves.
 
+// usageWindowsReply builds the typed wire reply for GET /api/v1/usage/windows (and details/refresh), adding Antigravity
+// machine Use state and optional Quota Hub board metadata without mutating the hub's cached merged list.
+func (d *Devices) usageWindowsReply(accounts []proto.UsageAccount, hidden []string, now time.Time) proto.UsageWindowsReply {
+	if accounts == nil {
+		accounts = []proto.UsageAccount{}
+	}
+	shown := d.withAgyAccountUse(publicUsageAccounts(reconcileAntigravityUsage(accounts, now)), now)
+	if shown == nil {
+		shown = []proto.UsageAccount{}
+	}
+	reply := proto.UsageWindowsReply{
+		Accounts:   shown,
+		CheckedAt:  now.UTC(),
+		CanRefresh: true,
+		BoardMeta:  d.usageGW.boardMeta(now),
+	}
+	if len(hidden) > 0 {
+		reply.HiddenProviders = hidden
+	}
+	return reply
+}
+
 // usageAnswer is usageWindowsAnswer with Use set on its Antigravity accounts. It runs on the answer, after same-account
 // rows are folded and each row's launchers are known, so a folded row keeps where it is used.
 func (d *Devices) usageAnswer(accounts []proto.UsageAccount, hidden []string, now time.Time) map[string]any {
 	out := usageWindowsAnswer(accounts, hidden, now)
 	if shown, ok := out["accounts"].([]proto.UsageAccount); ok {
 		out["accounts"] = d.withAgyAccountUse(shown, now)
+	}
+	if meta := d.usageGW.boardMeta(now); meta != nil {
+		out["board_meta"] = meta
 	}
 	return out
 }

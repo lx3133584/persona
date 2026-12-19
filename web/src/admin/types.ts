@@ -631,8 +631,26 @@ export interface LogsPage {
 // ── usage sources (docs/server/usage-windows.md "Account-pool gateways", docs/operations/admin.md): account-pool gateways feeding the sidebar's usage bars ──
 
 /** relay: a relay's management API (management key); relay_key: the same relay's key self-service usage, read with
- *  an ordinary API key (#12311); generic: Persona's own JSON shape. */
-export type UsageSourceType = "relay" | "relay_key" | "generic";
+ *  an ordinary API key (#12311); generic: Persona's own JSON shape; quota_hub: protocol-neutral /v1/quotas?status=all hub. */
+export type UsageSourceType = "relay" | "relay_key" | "generic" | "quota_hub";
+
+export interface QuotaHubProviderPoolFilter {
+  provider: string;
+  pools?: string[];
+}
+
+export interface QuotaHubOptions {
+  poll_seconds?: number;
+  cache_ttl_seconds?: number;
+  include_antigravity?: boolean;
+  provider_pools?: QuotaHubProviderPoolFilter[];
+}
+
+export interface DirectUsageSourceItem {
+  id: string;
+  name: string;
+  disabled: boolean;
+}
 
 export interface UsageSeen {
   accounts: number;
@@ -661,6 +679,7 @@ export interface UsageSource {
   /** whether a key is saved: the key itself is never sent back */
   has_key: boolean;
   enabled: boolean;
+  quota_hub?: QuotaHubOptions;
   status: UsageSourceStatus;
 }
 
@@ -672,6 +691,9 @@ export interface UsageSources {
   /** Providers the usage bars leave out (display only), and the ones to choose from (#11753). Absent on an older manager. */
   hidden_providers?: string[];
   providers?: string[];
+  /** Direct extension usage contributions disabled from feeding usage windows (does not affect quota/1 or extension UI). */
+  disabled_direct_sources?: string[];
+  direct_sources?: DirectUsageSourceItem[];
 }
 
 export interface UsageSourceInput {
@@ -682,6 +704,7 @@ export interface UsageSourceInput {
   key?: string;
   clear_key?: boolean;
   enabled?: boolean;
+  quota_hub?: QuotaHubOptions;
 }
 
 export type UsageTestResult = ({ ok: true } & Pick<UsageSeen, "accounts" | "windows" | "providers" | "listed" | "quota_hidden">) | { ok: false; code: string };

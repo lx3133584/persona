@@ -8,6 +8,7 @@ import type { UsageAccount } from "./usage-windows";
 
 interface Deferred {
   path: string;
+  init?: Record<string, unknown>;
   resolve: (v: unknown) => void;
   reject: (e: unknown) => void;
 }
@@ -16,9 +17,9 @@ const calls: Deferred[] = [];
 // stays out of `calls` and these tests count only usage's own requests.
 vi.mock("./api", async (original) => ({
   ...(await original<typeof import("./api")>()),
-  api: (path: string) =>
+  api: (path: string, init?: Record<string, unknown>) =>
     new Promise((resolve, reject) => {
-      if (path !== "/todos") calls.push({ path, resolve, reject });
+      if (path !== "/todos") calls.push({ path, init, resolve, reject });
     }),
 }));
 vi.mock("../views/UsageUnconnectedLoader", () => ({ UsageUnconnectedLoader: () => null }));
@@ -334,6 +335,105 @@ describe("useUsageWindows", () => {
       expect(host.textContent).toBe("acct-2");
       expect(host.querySelector("p")?.getAttribute("data-hidden")).toBe("codex");
       expect(usageCanRefresh()).toBe(false);
+    } finally {
+      act(() => setToken(""));
+    }
+  });
+
+  it("ref-counts subscribeFastUsagePolling(15s) and restores 60s regular polling on release", async () => {
+    vi.useFakeTimers();
+    act(() => root!.unmount());
+    calls.length = 0;
+    root = createRoot(host);
+    act(() => root!.render(<Bars />));
+    expect(calls).toHaveLength(1);
+    await settle(() => calls[0].resolve({ accounts: [account("A")] }));
+
+    // Regular cadence: no extra poll after 45s, fires at 60s.
+    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+    expect(calls).toHaveLength(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(calls).toHaveLength(2);
+    await settle(() => calls[1].resolve({ accounts: [account("A")] }));
+
+    // Two fast-poll subscribers accelerate polling to 15s.
+    const unsub1 = usage.subscribeFastUsagePolling(15_000);
+    const unsub2 = usage.subscribeFastUsagePolling(15_000);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(calls).toHaveLength(3);
+    await settle(() => calls[2].resolve({ accounts: [account("A")] }));
+
+    // Releasing the first subscriber (and calling it twice) keeps 15s cadence while second stays active.
+    unsub1();
+    unsub1();
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(calls).toHaveLength(4);
+    await settle(() => calls[3].resolve({ accounts: [account("A")] }));
+
+    // Releasing the last subscriber restores 60s regular polling.
+    unsub2();
+    await act(async () => { await vi.advanceTimersByTimeAsync(45_000); });
+    expect(calls).toHaveLength(4);
+    await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+    expect(calls).toHaveLength(5);
+    await settle(() => calls[4].resolve({ accounts: [account("A")] }));
+  });
+
+  it("publishes board_meta via useUsageBoardMeta, clears it on absence/404/credential change, and sends manual refresh timeout >= 75s", async () => {
+    function MetaView() {
+      const meta = usage.useUsageBoardMeta();
+      return <span data-meta-cooldown={String(meta?.refresh_cooldown_until_unix ?? "")} />;
+    }
+    try {
+      act(() => setToken("session-meta-a"));
+      act(() => root!.render(<><Bars /><MetaView /></>));
+      const boardAccount: UsageAccount = {
+        ...account("A"),
+        board: { email_prefix: "alpha", five_hour_policy: "metered", seat_state: "active" },
+      };
+      const unlimitedAccount: UsageAccount = {
+        ...account("U"),
+        board: { email_prefix: "ultra", five_hour_policy: "unlimited", seat_state: "active" },
+      };
+      await settle(() => calls.at(-1)!.resolve({
+        accounts: [boardAccount, unlimitedAccount],
+        can_refresh: true,
+        board_meta: { shown_checked_at_unix: 1_700_000_000, refresh_cooldown_until_unix: 1_700_000_060 },
+      }));
+      expect(host.querySelector("[data-meta-cooldown]")?.getAttribute("data-meta-cooldown")).toBe("1700000060");
+
+      const req = refreshUsageWindows(vi.fn());
+      const refreshCall = calls.at(-1)!;
+      expect(refreshCall.path).toBe("/usage/windows/refresh");
+      expect(Number(refreshCall.init?.timeout)).toBeGreaterThanOrEqual(75_000);
+      await settle(() => refreshCall.resolve({
+        accounts: [account("B")],
+        can_refresh: true,
+        board_meta: { refresh_cooldown_until_unix: 1_700_000_120 },
+        details: [account("B")],
+      }));
+      await req;
+      expect(host.querySelector("[data-meta-cooldown]")?.getAttribute("data-meta-cooldown")).toBe("1700000120");
+
+      // A reply omitting board_meta must clear previously published metadata.
+      backToFront();
+      await settle(() => calls.at(-1)!.resolve({ accounts: [account("C")], can_refresh: true }));
+      expect(host.querySelector("[data-meta-cooldown]")?.getAttribute("data-meta-cooldown")).toBe("");
+
+      // Restore metadata, then verify 404 clears it.
+      backToFront();
+      await settle(() => calls.at(-1)!.resolve({ accounts: [account("D")], board_meta: { refresh_cooldown_until_unix: 1_700_000_180 } }));
+      expect(host.querySelector("[data-meta-cooldown]")?.getAttribute("data-meta-cooldown")).toBe("1700000180");
+      backToFront();
+      await settle(() => calls.at(-1)!.reject(new ApiError(404, "no such route", {})));
+      expect(host.querySelector("[data-meta-cooldown]")?.getAttribute("data-meta-cooldown")).toBe("");
+
+      // Restore metadata, then verify credential change clears it immediately.
+      backToFront();
+      await settle(() => calls.at(-1)!.resolve({ accounts: [account("E")], board_meta: { refresh_cooldown_until_unix: 1_700_000_240 } }));
+      expect(host.querySelector("[data-meta-cooldown]")?.getAttribute("data-meta-cooldown")).toBe("1700000240");
+      act(() => setToken("session-meta-b"));
+      expect(host.querySelector("[data-meta-cooldown]")?.getAttribute("data-meta-cooldown")).toBe("");
     } finally {
       act(() => setToken(""));
     }

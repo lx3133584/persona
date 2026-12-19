@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { AdminError } from "./api";
 import type { UsageSource } from "./types";
-import { hubWords, keyRequired, needsKeyAgain, normalUrl, reasonText, sourceStatus, testText, typeLabel, validUrl } from "./usage-sources";
+import { formatProviderPools, hubWords, keyRequired, needsKeyAgain, normalUrl, parseProviderPools, reasonText, sourceStatus, testText, typeLabel, validUrl } from "./usage-sources";
 
 const NOW = Date.parse("2026-11-05T10:00:00Z");
 const source = (o: Partial<UsageSource> = {}): UsageSource => ({ id: "s1", name: "Relay", type: "relay", url: "https://gateway.example.com", has_key: true, enabled: true, status: {}, ...o });
@@ -45,13 +45,15 @@ describe("how a source is doing", () => {
 });
 
 describe("the types", () => {
-  it("names the three and needs a key for both relay reads", () => {
+  it("names the four and needs a key for both relay reads", () => {
     expect(typeLabel("relay")).toBe("中转（账号池）");
     expect(typeLabel("relay_key")).toBe("中转（API Key）");
     expect(typeLabel("generic")).toBe("通用格式");
+    expect(typeLabel("quota_hub")).toBe("Quota Hub");
     expect(keyRequired("relay")).toBe(true);
     expect(keyRequired("relay_key")).toBe(true);
     expect(keyRequired("generic")).toBe(false);
+    expect(keyRequired("quota_hub")).toBe(false);
   });
 });
 
@@ -106,7 +108,31 @@ describe("the form", () => {
   });
   it("shows the hub's own words for the errors it words itself, and no other", () => {
     expect(hubWords(new AdminError(400, "地址不对", { code: "invalid_url" }))).toBe("地址不对");
+    expect(hubWords(new AdminError(400, "配置不对", { code: "invalid_quota_hub" }))).toBe("配置不对");
+    expect(hubWords(new AdminError(400, "扩展不对", { code: "invalid_direct_sources" }))).toBe("扩展不对");
     expect(hubWords(new AdminError(500, "boom", { code: "internal" }))).toBeNull();
     expect(hubWords(new Error("x"))).toBeNull();
+  });
+  it("validates quota_hub URLs (HTTPS or loopback HTTP) and provider pool filters", () => {
+    expect(validUrl("https://hub.example.com", "quota_hub")).toBe(true);
+    expect(validUrl("http://127.0.0.1:9090", "quota_hub")).toBe(true);
+    expect(validUrl("http://localhost:9090", "quota_hub")).toBe(true);
+    expect(validUrl("http://[::1]:9090", "quota_hub")).toBe(true);
+    expect(validUrl("http://hub.example.com:9090", "quota_hub")).toBe(false);
+    expect(validUrl("http://192.0.2.5:9090", "quota_hub")).toBe(false);
+
+    const parsed = parseProviderPools("codex: pool-cx, pool-cx\nclaude: pool-cl-a, pool-cl-b\n");
+    expect(parsed).toEqual({
+      ok: true,
+      value: [
+        { provider: "codex", pools: ["pool-cx"] },
+        { provider: "claude", pools: ["pool-cl-a", "pool-cl-b"] },
+      ],
+    });
+    if (parsed.ok) {
+      expect(formatProviderPools(parsed.value)).toBe("codex: pool-cx\nclaude: pool-cl-a, pool-cl-b");
+    }
+    expect(parseProviderPools("")).toEqual({ ok: true, value: [] });
+    expect(parseProviderPools("bad provider!: pool-a")).toEqual({ ok: false });
   });
 });

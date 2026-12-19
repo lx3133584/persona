@@ -54,6 +54,228 @@ type UsageWindow struct {
 	// instead of counting next to it. Only a window that names a Model carries it, and only when the source declared
 	// it: without the word, use counts against both windows (docs/assistant/model-profiles.md "Quota routing").
 	Exclusive bool `json:"exclusive,omitempty"`
+	// Board holds optional server-computed quota-board metadata for clients rendering board views; older clients ignore it.
+	Board *UsageBoardWindow `json:"board,omitempty"`
+}
+
+// UsageSeatState classifies a board account seat in strict priority order:
+// down > week_exhausted > five_exhausted > cooling > active.
+type UsageSeatState string
+
+const (
+	UsageSeatActive        UsageSeatState = "active"
+	UsageSeatCooling       UsageSeatState = "cooling"
+	UsageSeatFiveExhausted UsageSeatState = "five_exhausted"
+	UsageSeatWeekExhausted UsageSeatState = "week_exhausted"
+	UsageSeatDown          UsageSeatState = "down"
+)
+
+func (s UsageSeatState) Valid() bool {
+	switch s {
+	case UsageSeatActive, UsageSeatCooling, UsageSeatFiveExhausted, UsageSeatWeekExhausted, UsageSeatDown:
+		return true
+	}
+	return false
+}
+
+// UsageFiveHourPolicy states whether an account's 5-hour window is metered or unlimited.
+type UsageFiveHourPolicy string
+
+const (
+	UsageFiveHourMetered   UsageFiveHourPolicy = "metered"
+	UsageFiveHourUnlimited UsageFiveHourPolicy = "unlimited"
+)
+
+func (p UsageFiveHourPolicy) Valid() bool {
+	return p == UsageFiveHourMetered || p == UsageFiveHourUnlimited
+}
+
+// UsageWindowMissingReason explains why an expected board window is absent.
+type UsageWindowMissingReason string
+
+const (
+	UsageWindowNone       UsageWindowMissingReason = "none"
+	UsageWindowUnreported UsageWindowMissingReason = "unreported"
+)
+
+func (r UsageWindowMissingReason) Valid() bool {
+	return r == UsageWindowNone || r == UsageWindowUnreported
+}
+
+// UsagePlanFamily is the normalized subscription plan family for board display.
+type UsagePlanFamily string
+
+const (
+	UsagePlanUnknown UsagePlanFamily = "unknown"
+	UsagePlanFree    UsagePlanFamily = "free"
+	UsagePlanPlus    UsagePlanFamily = "plus"
+	UsagePlanPro     UsagePlanFamily = "pro"
+	UsagePlanMax     UsagePlanFamily = "max"
+	UsagePlanUltra   UsagePlanFamily = "ultra"
+	UsagePlanTeam    UsagePlanFamily = "team"
+)
+
+func (f UsagePlanFamily) Valid() bool {
+	switch f {
+	case UsagePlanUnknown, UsagePlanFree, UsagePlanPlus, UsagePlanPro, UsagePlanMax, UsagePlanUltra, UsagePlanTeam:
+		return true
+	}
+	return false
+}
+
+// UsagePoolGroup identifies which model or account quota pool a board window represents.
+type UsagePoolGroup string
+
+const (
+	UsagePoolAccount UsagePoolGroup = "account"
+	UsagePoolPrimary UsagePoolGroup = "primary"
+	UsagePoolPartner UsagePoolGroup = "partner"
+	UsagePoolFable   UsagePoolGroup = "fable"
+)
+
+func (g UsagePoolGroup) Valid() bool {
+	switch g {
+	case UsagePoolAccount, UsagePoolPrimary, UsagePoolPartner, UsagePoolFable:
+		return true
+	}
+	return false
+}
+
+// UsageWindowRole identifies a board window's canonical role.
+type UsageWindowRole string
+
+const (
+	UsageWindowFiveHour    UsageWindowRole = "five_hour"
+	UsageWindowWeekly      UsageWindowRole = "weekly"
+	UsageWindowWeeklyFable UsageWindowRole = "weekly_fable"
+)
+
+func (r UsageWindowRole) Valid() bool {
+	switch r {
+	case UsageWindowFiveHour, UsageWindowWeekly, UsageWindowWeeklyFable:
+		return true
+	}
+	return false
+}
+
+// UsageAntigravityStatus describes the freshness state of the Antigravity sub-feed.
+type UsageAntigravityStatus string
+
+const (
+	UsageAntigravityOK    UsageAntigravityStatus = "ok"
+	UsageAntigravityStale UsageAntigravityStatus = "stale"
+	UsageAntigravityError UsageAntigravityStatus = "error"
+)
+
+func (s UsageAntigravityStatus) Valid() bool {
+	switch s {
+	case UsageAntigravityOK, UsageAntigravityStale, UsageAntigravityError:
+		return true
+	}
+	return false
+}
+
+// UsageBoardErrorCode is a closed error code for degraded board sub-feeds (never raw upstream text).
+type UsageBoardErrorCode string
+
+const (
+	UsageBoardErrorUnauthorized UsageBoardErrorCode = "unauthorized"
+	UsageBoardErrorForbidden    UsageBoardErrorCode = "forbidden"
+	UsageBoardErrorNotFound     UsageBoardErrorCode = "not_found"
+	UsageBoardErrorUnreachable  UsageBoardErrorCode = "unreachable"
+	UsageBoardErrorTimeout      UsageBoardErrorCode = "timeout"
+	UsageBoardErrorBadResponse  UsageBoardErrorCode = "bad_response"
+	UsageBoardErrorTooLarge     UsageBoardErrorCode = "too_large"
+	UsageBoardErrorRedirect     UsageBoardErrorCode = "redirect"
+	UsageBoardErrorServer       UsageBoardErrorCode = "server_error"
+	UsageBoardErrorUpstream     UsageBoardErrorCode = "upstream_error"
+)
+
+func (c UsageBoardErrorCode) Valid() bool {
+	switch c {
+	case UsageBoardErrorUnauthorized, UsageBoardErrorForbidden, UsageBoardErrorNotFound,
+		UsageBoardErrorUnreachable, UsageBoardErrorTimeout, UsageBoardErrorBadResponse,
+		UsageBoardErrorTooLarge, UsageBoardErrorRedirect, UsageBoardErrorServer,
+		UsageBoardErrorUpstream:
+		return true
+	}
+	return false
+}
+
+// UsageBoardAccountID is the stable row identifier of a board usage account.
+type UsageBoardAccountID string
+
+// UsageBoardWindow carries optional server-derived board metadata on a UsageWindow.
+type UsageBoardWindow struct {
+	Role              UsageWindowRole          `json:"role,omitempty"`
+	PoolGroup         UsagePoolGroup           `json:"pool_group,omitempty"`
+	RemainingPct      *int                     `json:"remaining_pct,omitempty"`
+	RemainingFraction *float64                 `json:"remaining_fraction,omitempty"`
+	CheckedAtUnix     int64                    `json:"checked_at_unix,omitempty"`
+	ResetsAtUnix      int64                    `json:"resets_at_unix,omitempty"`
+	MissingReason     UsageWindowMissingReason `json:"missing_reason,omitempty"`
+	ThresholdBreached bool                     `json:"threshold_breached,omitempty"`
+	Expired           bool                     `json:"expired,omitempty"`
+}
+
+// UsageBoardAccount carries optional server-derived board metadata on a UsageAccount.
+type UsageBoardAccount struct {
+	EmailPrefix           string                   `json:"email_prefix,omitempty"`
+	PlanFamily            UsagePlanFamily          `json:"plan_family,omitempty"`
+	SeatState             UsageSeatState           `json:"seat_state,omitempty"`
+	FiveHourPolicy        UsageFiveHourPolicy      `json:"five_hour_policy,omitempty"`
+	FiveHourMissingReason UsageWindowMissingReason `json:"five_hour_missing_reason,omitempty"`
+	WeeklyMissingReason   UsageWindowMissingReason `json:"weekly_missing_reason,omitempty"`
+	FableMissingReason    UsageWindowMissingReason `json:"fable_missing_reason,omitempty"`
+	ResetCredits          *float64                 `json:"reset_credits,omitempty"`
+	ThresholdBreached     bool                     `json:"threshold_breached,omitempty"`
+	QuotaGateEnabled      bool                     `json:"quota_gate_enabled,omitempty"`
+	QuotaGateThresholdPct int                      `json:"quota_gate_threshold_pct,omitempty"`
+	SelectedOn            []string                 `json:"selected_on,omitempty"`
+	CacheAgeSeconds       *int                     `json:"cache_age_seconds,omitempty"`
+	IsStale               bool                     `json:"is_stale,omitempty"`
+	FetchedAtUnix         int64                    `json:"fetched_at_unix,omitempty"`
+}
+
+// UsageTightestWindow identifies the account with the lowest remaining quota among reported seats.
+type UsageTightestWindow struct {
+	AccountID    UsageBoardAccountID `json:"account_id,omitempty"`
+	EmailPrefix  string              `json:"email_prefix,omitempty"`
+	RemainingPct int                 `json:"remaining_pct"`
+	ResetsAtUnix int64               `json:"resets_at_unix,omitempty"`
+}
+
+// UsageBoardMeta carries cross-account board summaries, unified data age, sub-feed health, and manual refresh cooldown.
+type UsageBoardMeta struct {
+	ShownCheckedAtUnix             int64                  `json:"shown_checked_at_unix,omitempty"`
+	CodexCheckedAtUnix             int64                  `json:"codex_checked_at_unix,omitempty"`
+	WeeklyAvgRemainingPct          *int                   `json:"weekly_avg_remaining_pct,omitempty"`
+	WeeklyReported                 int                    `json:"weekly_reported,omitempty"`
+	WeeklyTotal                    int                    `json:"weekly_total,omitempty"`
+	FableAvgRemainingPct           *int                   `json:"fable_avg_remaining_pct,omitempty"`
+	FableReported                  int                    `json:"fable_reported,omitempty"`
+	FableTotal                     int                    `json:"fable_total,omitempty"`
+	FablePlanExcluded              int                    `json:"fable_plan_excluded,omitempty"`
+	TightestFable                  *UsageTightestWindow   `json:"tightest_fable,omitempty"`
+	AntigravityStatus              UsageAntigravityStatus `json:"antigravity_status,omitempty"`
+	AntigravityError               UsageBoardErrorCode    `json:"antigravity_error,omitempty"`
+	AntigravityLatestFetchedAtUnix int64                  `json:"antigravity_latest_fetched_at_unix,omitempty"`
+	RefreshCooldownUntilUnix       int64                  `json:"refresh_cooldown_until_unix,omitempty"`
+}
+
+// UsageWindowsReply is the response body of GET /api/v1/usage/windows and GET /api/v1/usage/windows/details.
+type UsageWindowsReply struct {
+	Accounts        []UsageAccount  `json:"accounts"`
+	CheckedAt       time.Time       `json:"checked_at"`
+	CanRefresh      bool            `json:"can_refresh"`
+	HiddenProviders []string        `json:"hidden_providers,omitempty"`
+	BoardMeta       *UsageBoardMeta `json:"board_meta,omitempty"`
+}
+
+// UsageWindowsRefreshReply is the response body of POST /api/v1/usage/windows/refresh.
+type UsageWindowsRefreshReply struct {
+	UsageWindowsReply
+	Details []UsageAccount `json:"details"`
 }
 
 // UsageBalance is a prepaid account's remaining amount as its provider reports it (#11825), for a provider that has
@@ -128,6 +350,8 @@ type UsageAccount struct {
 	// 403), "unreachable" (it could not be asked: no connection, a timeout) or "failed" (it answered, but not with
 	// usage: 404, 5xx, a bad answer). Never carries the text; clients show nothing for a value they don't know.
 	Problem string `json:"problem,omitempty"`
+	// Board holds optional server-computed quota-board metadata for clients rendering board views; older clients ignore it.
+	Board *UsageBoardAccount `json:"board,omitempty"`
 	// Ref is the account's identity at its gateway ("<source id>:<account id>"), when the source has one. Hub-internal:
 	// it is never sent out. Two samples with refs from one source but different accounts are never merged.
 	Ref string `json:"-"`

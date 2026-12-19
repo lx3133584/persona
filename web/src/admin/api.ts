@@ -6,7 +6,7 @@ import { HubUnreachableError, isNetworkFailure } from "../lib/network-failure";
 import { currentLanguage, t } from "../i18n";
 import { previewConsent } from "../lib/extension-model";
 import { catalogOf, catalogQuery, marketView, type Catalog, type Market, type ExtensionRemovalResult } from "../lib/extension-market";
-import type { AddedMachine, AdminArtifactPermanentDeleteResponse, AdminArtifactRevokeResponse, AdminArtifactsListResponse, AdminArtifactsPauseResponse, AdminExtension, AdminExtensions, AdminManagersView, AdminOwnerOverviewResponse, AdminSessionsResponse, AdminShareRevokeResult, ConnectorRepair, DeviceOwnerBinding, ExtensionMetrics, ExtensionPreview, LinkPair, LogLine, LogsPage, ManagerOwnerBinding, MeshView, MetricsOverview, MetricsWindow, OwnerSubject, OwnershipInspection, SessionAttributionResult, UsageSource, UsageSourceInput, UsageSources, UsageSourceType, UsageTestResult } from "./types";
+import type { AddedMachine, AdminArtifactPermanentDeleteResponse, AdminArtifactRevokeResponse, AdminArtifactsListResponse, AdminArtifactsPauseResponse, AdminExtension, AdminExtensions, AdminManagersView, AdminOwnerOverviewResponse, AdminSessionsResponse, AdminShareRevokeResult, ConnectorRepair, DeviceOwnerBinding, ExtensionMetrics, ExtensionPreview, LinkPair, LogLine, LogsPage, ManagerOwnerBinding, MeshView, MetricsOverview, MetricsWindow, OwnerSubject, OwnershipInspection, QuotaHubOptions, SessionAttributionResult, UsageSource, UsageSourceInput, UsageSources, UsageSourceType, UsageTestResult } from "./types";
 
 export class AdminError extends Error {
   status: number;
@@ -349,12 +349,12 @@ export const followExtensionLogs: LogFollower = (...args) => follower(...args);
 // ── usage sources (docs/server/usage-windows.md "Account-pool gateways"): the gateways whose usage windows join the sidebar's ──
 
 export const getUsageSources = () => adminApi<UsageSources>("/usage-sources");
-export const saveUsageSettings = (s: { enabled?: boolean; poll_minutes?: number; hidden_providers?: string[] }) => adminApi<UsageSources>("/usage-sources", "PUT", s);
+export const saveUsageSettings = (s: { enabled?: boolean; poll_minutes?: number; hidden_providers?: string[]; disabled_direct_sources?: string[] }) => adminApi<UsageSources>("/usage-sources", "PUT", s);
 export const addUsageSource = (s: UsageSourceInput) => adminApi<{ source: UsageSource }>("/usage-sources", "POST", s);
 export const editUsageSource = (id: string, s: UsageSourceInput) => adminApi<{ source: UsageSource }>(`/usage-sources/${enc(id)}`, "PUT", s);
 export const removeUsageSource = (id: string) => adminApi<{ ok: boolean }>(`/usage-sources/${enc(id)}`, "DELETE");
 // testUsageSource reads once, read-only, and saves nothing. With id the saved key is used at the saved address unless clear_key is set.
-export const testUsageSource = (s: { id?: string; type: UsageSourceType; url: string; key?: string; clear_key?: boolean }) => adminApi<UsageTestResult>("/usage-sources/test", "POST", s);
+export const testUsageSource = (s: { id?: string; type: UsageSourceType; url: string; key?: string; clear_key?: boolean; quota_hub?: QuotaHubOptions }) => adminApi<UsageTestResult>("/usage-sources/test", "POST", s);
 
 // ── trusted sharing ownership (docs/server/agent-sharing.md "Trusted ownership") ──
 

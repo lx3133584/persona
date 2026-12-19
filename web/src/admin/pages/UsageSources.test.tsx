@@ -329,4 +329,72 @@ describe("the usage sources page", () => {
     await flush();
     expect(calls.filter((c) => c.method === "PUT" && c.path === "/usage-sources").at(-1)?.body).toEqual({ hidden_providers: ["xai"] });
   });
+
+  it("adds a quota_hub source with loopback HTTP and options, and toggles direct extension sources", async () => {
+    view = {
+      ...fresh(),
+      disabled_direct_sources: [],
+      direct_sources: [
+        { id: "extension:sample-ext/usage", name: "Sample Extension", disabled: false },
+      ],
+    };
+    await open();
+
+    // Toggle direct extension source off -> PUT /usage-sources with disabled_direct_sources.
+    const directSwitch = host.querySelector<HTMLElement>('[role="switch"][aria-label="从 Sample Extension 读取订阅窗口用量"]')!;
+    expect(directSwitch.getAttribute("aria-checked")).toBe("true");
+    await act(async () => directSwitch.click());
+    await flush();
+    expect(calls.filter((c) => c.method === "PUT" && c.path === "/usage-sources").at(-1)?.body).toEqual({
+      disabled_direct_sources: ["extension:sample-ext/usage"],
+    });
+
+    // Open Add dialog, select Quota Hub, enter loopback HTTP URL + options, test and save.
+    await act(async () => byText(host, "添加来源")!.click());
+    await act(async () => byText(dialog()!, "Quota Hub", "button")!.click());
+    await typeInto(input("名称"), "Local Hub");
+    await typeInto(input("地址"), "http://127.0.0.1:9090");
+    await typeInto(input("轮询间隔（秒）"), "15");
+    // Cache TTL below 5s is rejected client-side (matching server QuotaHubCacheTTLMinSeconds=5).
+    await typeInto(input("缓存时长（秒）"), "4");
+    expect(dialog()!.textContent).toContain("请输入 5 到 3600 之间的整数");
+    expect((byText(dialog()!, "保存") as HTMLButtonElement).disabled).toBe(true);
+    await typeInto(input("缓存时长（秒）"), "20");
+    expect((byText(dialog()!, "保存") as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => dialog()!.querySelector<HTMLElement>('[role="switch"][aria-label="包含 Antigravity 额度"]')!.click());
+    await typeInto(input("账号池过滤"), "codex: pool-cx\nclaude: pool-cl");
+
+    await act(async () => byText(dialog()!, "测试连接")!.click());
+    await flush();
+    expect(calls.find((c) => c.path === "/usage-sources/test")?.body).toMatchObject({
+      type: "quota_hub",
+      url: "http://127.0.0.1:9090",
+      quota_hub: {
+        poll_seconds: 15,
+        cache_ttl_seconds: 20,
+        include_antigravity: true,
+        provider_pools: [
+          { provider: "codex", pools: ["pool-cx"] },
+          { provider: "claude", pools: ["pool-cl"] },
+        ],
+      },
+    });
+
+    await act(async () => byText(dialog()!, "保存")!.click());
+    await flush();
+    expect(calls.find((c) => c.method === "POST" && c.path === "/usage-sources")?.body).toMatchObject({
+      name: "Local Hub",
+      type: "quota_hub",
+      url: "http://127.0.0.1:9090",
+      quota_hub: {
+        poll_seconds: 15,
+        cache_ttl_seconds: 20,
+        include_antigravity: true,
+        provider_pools: [
+          { provider: "codex", pools: ["pool-cx"] },
+          { provider: "claude", pools: ["pool-cl"] },
+        ],
+      },
+    });
+  });
 });

@@ -70,8 +70,31 @@ type usageWindowsHub struct {
 	manual    *usageRefreshRound // the Refresh now in flight, if loading is one: another press joins it
 	// gateways gives the samples of the account-pool gateways (usagegateways.go, #2595); nil: none.
 	gateways func(now time.Time) []proto.UsageAccount
+	// refreshGateways actively refreshes enabled gateway sources concurrently during Refresh now and returns how many
+	// succeeded or served a valid snapshot; nil when no gateway refresh hook is wired.
+	refreshGateways func(ctx context.Context) int
+	// freshTTL returns the effective merged-answer freshness TTL (capped by quota_hub cache_ttl_seconds when active).
+	freshTTL func() time.Duration
+	// now is an optional clock seam for deterministic tests; nil uses time.Now.
+	now func() time.Time
 	// balances gives the launchers' prepaid balances (usagebalance.go, #11825); nil: none.
 	balances func(now time.Time) []proto.UsageAccount
+}
+
+func (u *usageWindowsHub) clockNow() time.Time {
+	if u.now != nil {
+		return u.now()
+	}
+	return time.Now()
+}
+
+func (u *usageWindowsHub) effectiveFresh() time.Duration {
+	if u.freshTTL != nil {
+		if d := u.freshTTL(); d > 0 {
+			return d
+		}
+	}
+	return usageHubFresh
 }
 
 // invalidate marks the merged list stale so that the next read rebuilds it from cached machine answers and current
@@ -136,8 +159,9 @@ func (d *Devices) usageSourcesAsking(refresh bool) []usageSource {
 // before returning whatever responsive machines, cached snapshots, gateways, and balances are available while slow or
 // unresponsive machines finish in the background. The scheduler's capacity view keeps calling poll itself.
 func (u *usageWindowsHub) read(ctx context.Context, sources []usageSource, now time.Time) []proto.UsageAccount {
+	fresh := u.effectiveFresh()
 	u.mu.Lock()
-	if u.merged != nil && !u.at.IsZero() && now.Sub(u.at) < usageHubFresh {
+	if u.merged != nil && !u.at.IsZero() && now.Sub(u.at) < fresh {
 		out := u.merged
 		u.mu.Unlock()
 		return out
@@ -161,7 +185,7 @@ func (u *usageWindowsHub) read(ctx context.Context, sources []usageSource, now t
 		if u.loading == nil {
 			done := make(chan struct{})
 			u.loading = done
-			go u.refresh(ctx, sources, now, done, usageHubAsk) // detaches each machine's call from ctx, bounded by usageHubAsk
+			go u.refresh(ctx, sources, now, done, usageHubAsk, false) // detaches each machine's call from ctx, bounded by usageHubAsk
 		}
 		u.mu.Unlock()
 		return out
@@ -171,7 +195,7 @@ func (u *usageWindowsHub) read(ctx context.Context, sources []usageSource, now t
 	if wait == nil {
 		wait = make(chan struct{})
 		u.loading = wait
-		go u.refresh(ctx, sources, now, wait, usageHubAsk)
+		go u.refresh(ctx, sources, now, wait, usageHubAsk, false)
 	}
 	u.mu.Unlock()
 
@@ -223,8 +247,9 @@ func (u *usageWindowsHub) read(ctx context.Context, sources []usageSource, now t
 
 // poll asks the online machines (in parallel) and returns the merged accounts. Concurrent callers share one poll.
 func (u *usageWindowsHub) poll(ctx context.Context, sources []usageSource, now time.Time) []proto.UsageAccount {
+	fresh := u.effectiveFresh()
 	u.mu.Lock()
-	if u.merged != nil && !u.at.IsZero() && now.Sub(u.at) < usageHubFresh {
+	if u.merged != nil && !u.at.IsZero() && now.Sub(u.at) < fresh {
 		out := u.merged
 		u.mu.Unlock()
 		return out
@@ -248,18 +273,18 @@ func (u *usageWindowsHub) poll(ctx context.Context, sources []usageSource, now t
 	done := make(chan struct{})
 	u.loading = done
 	u.mu.Unlock()
-	accounts, _ := u.refresh(ctx, sources, now, done, usageHubAsk)
+	accounts, _ := u.refresh(ctx, sources, now, done, usageHubAsk, false)
 	return accounts
 }
 
-// usageRefreshRound is one Refresh now: what it merged and how many computers answered, once done is closed.
+// usageRefreshRound is one Refresh now: what it merged and how many computers or gateway sources answered, once done is closed.
 type usageRefreshRound struct {
 	done     chan struct{}
 	accounts []proto.UsageAccount
 	answered int
 }
 
-// errUsageRefreshUnanswered: no computer answered a Refresh now.
+// errUsageRefreshUnanswered: neither a computer nor a gateway source answered a Refresh now.
 var errUsageRefreshUnanswered = i18n.Err("devices-usagewindows.unanswered")
 
 func (r *usageRefreshRound) result() ([]proto.UsageAccount, error) {
@@ -269,9 +294,9 @@ func (r *usageRefreshRound) result() ([]proto.UsageAccount, error) {
 	return r.accounts, nil
 }
 
-// refreshNow is Refresh now (POST /api/v1/usage/windows/refresh): every online computer is asked again whatever the
-// merged answer's age, after the poll in flight if there is one (that poll read the kept snapshots). A press while
-// another is in flight takes that one's answer. It fails when no computer answered, and the caller keeps what it showed.
+// refreshNow is Refresh now (POST /api/v1/usage/windows/refresh): every online computer and enabled gateway source is
+// refreshed concurrently whatever the merged answer's age, after the poll in flight if there is one. A press while
+// another is in flight takes that one's answer. It fails only when neither a computer nor a gateway source answered.
 func (u *usageWindowsHub) refreshNow(ctx context.Context, sources []usageSource) ([]proto.UsageAccount, error) {
 	for {
 		u.mu.Lock()
@@ -290,7 +315,7 @@ func (u *usageWindowsHub) refreshNow(ctx context.Context, sources []usageSource)
 			done := make(chan struct{})
 			u.loading, u.manual = done, r
 			u.mu.Unlock()
-			r.accounts, r.answered = u.refresh(ctx, sources, time.Now(), done, usageHubRefreshAsk) // it clears u.manual
+			r.accounts, r.answered = u.refresh(ctx, sources, u.clockNow(), done, usageHubRefreshAsk, true) // it clears u.manual
 			close(r.done)
 			return r.result()
 		}
@@ -304,10 +329,12 @@ func (u *usageWindowsHub) refreshNow(ctx context.Context, sources []usageSource)
 }
 
 // refresh is the poll in flight that the caller marked as u.loading (done): it asks the machines (each for up to ask),
-// records each machine's answer as it arrives so partial cold reads can use responsive machines without waiting for
-// unresponsive ones, merges all answers with gateways and balances, and closes done. It also says how many machines answered.
-func (u *usageWindowsHub) refresh(ctx context.Context, sources []usageSource, now time.Time, done chan struct{}, ask time.Duration) ([]proto.UsageAccount, int) {
+// concurrently refreshes gateway sources when manual is true, records each machine's answer as it arrives so partial cold
+// reads can use responsive machines without waiting for unresponsive ones, merges all answers with gateways and balances,
+// and closes done. It also says how many machines and gateway sources answered.
+func (u *usageWindowsHub) refresh(ctx context.Context, sources []usageSource, now time.Time, done chan struct{}, ask time.Duration, manual bool) ([]proto.UsageAccount, int) {
 	answers := make([]*usageAnswer, len(sources))
+	var gwAnswered int
 	var wg sync.WaitGroup
 	for i, s := range sources {
 		if !s.online {
@@ -339,6 +366,13 @@ func (u *usageWindowsHub) refresh(ctx context.Context, sources []usageSource, no
 			u.mu.Unlock()
 		}()
 	}
+	if manual && u.refreshGateways != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			gwAnswered = u.refreshGateways(context.WithoutCancel(ctx))
+		}()
+	}
 	wg.Wait()
 
 	u.mu.Lock()
@@ -346,10 +380,14 @@ func (u *usageWindowsHub) refresh(ctx context.Context, sources []usageSource, no
 	if u.byMachine == nil {
 		u.byMachine = map[string]usageAnswer{}
 	}
-	u.merged, u.at = u.mergeLocked(sources, now), now
+	mergeAt := now
+	if manual {
+		mergeAt = u.clockNow()
+	}
+	u.merged, u.at = u.mergeLocked(sources, mergeAt), mergeAt
 	u.loading, u.manual = nil, nil // a Refresh now in flight is this load; its presses take r from refreshNow
 	close(done)
-	answered := 0
+	answered := gwAnswered
 	for _, a := range answers {
 		if a != nil {
 			answered++
@@ -422,10 +460,10 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 	var live, passed []proto.UsageAccount
 	fileAccounts := map[string]proto.UsageAccount{}
 	for _, a := range in {
-		if now.Sub(a.SampledAt) > usageHubMaxAge {
+		if !(a.Pass && a.Board != nil) && now.Sub(a.SampledAt) > usageHubMaxAge {
 			continue
 		}
-		if a.Pass { // an extension's row stands as it was sent
+		if a.Pass { // an extension or quota_hub row stands as it was sent
 			if a.Windows == nil {
 				a.Windows = []proto.UsageWindow{}
 			}
@@ -781,7 +819,7 @@ func mergeUsageAccounts(in []proto.UsageAccount, now time.Time) []proto.UsageAcc
 			continue
 		}
 		acct := proto.UsageAccount{Provider: newest.Provider, Name: newest.Name, Plan: newest.Plan, AccountLabel: newest.AccountLabel, SampledAt: newest.SampledAt,
-			Problem: newest.Problem, CodexAccountKey: newest.CodexAccountKey, Balance: newest.Balance, ReadingSource: newest.ReadingSource}
+			Problem: newest.Problem, CodexAccountKey: newest.CodexAccountKey, Balance: newest.Balance, ReadingSource: newest.ReadingSource, Board: newest.Board}
 		// Gateway names take precedence. A bare email can become the label once the plan is known.
 		provider := canonicalUsageProvider(newest.Provider)
 		naming := -1
@@ -1132,7 +1170,7 @@ func mergeLocalIntoPassed(out, passed []proto.UsageAccount, now time.Time) []pro
 	passIdx := make([]passWindowIndex, len(passed))
 	eligiblePass := false
 	for pi, p := range passed {
-		if isBalanceSample(p) || canonicalUsageProvider(p.Provider) == antigravityUsageProvider {
+		if isBalanceSample(p) || p.Board != nil || canonicalUsageProvider(p.Provider) == antigravityUsageProvider {
 			continue
 		}
 		idx := indexPassWindows(p, now)
@@ -2013,16 +2051,16 @@ func usageRowID(provider, key string) string {
 // plan they reported, and POST …/refresh (Refresh now) asks every online computer again first and answers both.
 func (d *Devices) usageWindowRoutes(api *http.ServeMux) {
 	api.HandleFunc("GET /api/v1/usage/windows", func(w http.ResponseWriter, r *http.Request) {
-		now := time.Now()
+		now := d.usageWin.clockNow()
 		hidden := d.usageGW.config().HiddenProviders
-		writeJSON(w, d.usageAnswer(hideUsageProviders(d.usageWin.read(r.Context(), d.usageSources(), now), hidden), hidden, now))
+		writeJSON(w, d.usageWindowsReply(hideUsageProviders(d.usageWin.read(r.Context(), d.usageSources(), now), hidden), hidden, now))
 	})
 	api.HandleFunc(devicewire.UsageDetailsRoute, func(w http.ResponseWriter, r *http.Request) {
-		now := time.Now()
+		now := d.usageWin.clockNow()
 		hidden := d.usageGW.config().HiddenProviders
 		w.Header().Set("Cache-Control", "private, no-store")
 		shown := hideUsageProviders(d.usageWin.read(r.Context(), d.usageSources(), now), hidden)
-		writeJSON(w, d.usageAnswer(usageAccountDetails(shown), hidden, now))
+		writeJSON(w, d.usageWindowsReply(usageAccountDetails(shown), hidden, now))
 	})
 	api.HandleFunc(devicewire.UsageRefreshRoute, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
@@ -2031,12 +2069,12 @@ func (d *Devices) usageWindowRoutes(api *http.ServeMux) {
 			writeErr(w, http.StatusServiceUnavailable, err)
 			return
 		}
-		now := time.Now()
+		now := d.usageWin.clockNow()
 		hidden := d.usageGW.config().HiddenProviders
 		shown := hideUsageProviders(accounts, hidden)
-		out := d.usageAnswer(shown, hidden, now)
-		out["details"] = d.usageAnswer(usageAccountDetails(shown), hidden, now)["accounts"]
-		writeJSON(w, out)
+		reply := d.usageWindowsReply(shown, hidden, now)
+		details := d.usageWindowsReply(usageAccountDetails(shown), hidden, now).Accounts
+		writeJSON(w, proto.UsageWindowsRefreshReply{UsageWindowsReply: reply, Details: details})
 	})
 }
 

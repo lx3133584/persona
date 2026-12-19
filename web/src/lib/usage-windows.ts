@@ -10,6 +10,79 @@ import { isBalanceAccount, liveAccounts } from "./usage-live";
 
 export { isBalanceAccount, isWarn, liveAccounts, SAMPLE_MAX_AGE_MS, sampleAge, WARN_PERCENT, windowMinutes } from "./usage-live";
 
+export type UsageSeatState = "active" | "cooling" | "five_exhausted" | "week_exhausted" | "down";
+export type UsageFiveHourPolicy = "metered" | "unlimited";
+export type UsageWindowMissingReason = "none" | "unreported";
+export type UsagePlanFamily = "unknown" | "free" | "plus" | "pro" | "max" | "ultra" | "team";
+export type UsagePoolGroup = "account" | "primary" | "partner" | "fable";
+export type UsageWindowRole = "five_hour" | "weekly" | "weekly_fable";
+export type UsageAntigravityStatus = "ok" | "stale" | "error";
+export type UsageBoardErrorCode =
+  | "unauthorized"
+  | "forbidden"
+  | "not_found"
+  | "unreachable"
+  | "timeout"
+  | "bad_response"
+  | "too_large"
+  | "redirect"
+  | "server_error"
+  | "upstream_error";
+
+export interface UsageBoardWindow {
+  role?: UsageWindowRole;
+  pool_group?: UsagePoolGroup;
+  remaining_pct?: number;
+  remaining_fraction?: number;
+  checked_at_unix?: number;
+  resets_at_unix?: number;
+  missing_reason?: UsageWindowMissingReason;
+  threshold_breached?: boolean;
+  expired?: boolean;
+}
+
+export interface UsageBoardAccount {
+  email_prefix?: string;
+  plan_family?: UsagePlanFamily;
+  seat_state?: UsageSeatState;
+  five_hour_policy?: UsageFiveHourPolicy;
+  five_hour_missing_reason?: UsageWindowMissingReason;
+  weekly_missing_reason?: UsageWindowMissingReason;
+  fable_missing_reason?: UsageWindowMissingReason;
+  reset_credits?: number;
+  threshold_breached?: boolean;
+  quota_gate_enabled?: boolean;
+  quota_gate_threshold_pct?: number;
+  selected_on?: string[];
+  cache_age_seconds?: number;
+  is_stale?: boolean;
+  fetched_at_unix?: number;
+}
+
+export interface UsageTightestWindow {
+  account_id?: string;
+  email_prefix?: string;
+  remaining_pct: number;
+  resets_at_unix?: number;
+}
+
+export interface UsageBoardMeta {
+  shown_checked_at_unix?: number;
+  codex_checked_at_unix?: number;
+  weekly_avg_remaining_pct?: number;
+  weekly_reported?: number;
+  weekly_total?: number;
+  fable_avg_remaining_pct?: number;
+  fable_reported?: number;
+  fable_total?: number;
+  fable_plan_excluded?: number;
+  tightest_fable?: UsageTightestWindow;
+  antigravity_status?: UsageAntigravityStatus;
+  antigravity_error?: UsageBoardErrorCode;
+  antigravity_latest_fetched_at_unix?: number;
+  refresh_cooldown_until_unix?: number;
+}
+
 export interface UsageWindow {
   label: string;
   window_minutes: number;
@@ -26,6 +99,8 @@ export interface UsageWindow {
   /** Where scheduling stops using this window's account, 0-100; it can differ per account and per window. Absent
    *  when the hub (older, or no such rule) does not say: nothing is drawn then (#13173). */
   protect_percent?: number;
+  /** Optional server-derived board metadata for quota board views; older hubs omit it. */
+  board?: UsageBoardWindow;
 }
 /** UsageAccount.use: "active" (an agent works on it, on `active_on`), "standby" (signed in and waiting) or "cooling"
  *  (every quota it has is used up until `cooling_until`, which is also set on an active account whose quota ran out). */
@@ -76,6 +151,8 @@ export interface UsageAccount {
   headline?: string;
   /** Optional status or explanation from a usage extension (e.g. cooldown or why no windows are drawn). */
   notice?: string;
+  /** Optional server-derived board metadata for quota board views; older hubs omit it. */
+  board?: UsageBoardAccount;
 }
 
 /** Remaining headroom thresholds (percentage points above protection reserve R): green from the alert level the user
@@ -83,6 +160,7 @@ export interface UsageAccount {
 export const REMAINING_OK_HEADROOM = USAGE_ALERT_DEFAULT;
 export const REMAINING_WARN_HEADROOM = 5;
 const POLL_MS = 60_000;
+export const FAST_USAGE_POLL_MS = 15_000;
 
 export type RemainingTone = "green" | "orange" | "red";
 
@@ -624,13 +702,33 @@ const noProviders: readonly string[] = [];
 let usageAccounts = emptyAccounts;
 /** Providers the owner hid from the bars (`usage.hidden_providers`, #13179), as the hub last said; none from an old hub. */
 let usageHidden = noProviders;
+let usageBoardMeta: UsageBoardMeta | undefined;
 let usageReady = false;
 let stopPolling: (() => void) | undefined;
+let updatePollTimer: (() => void) | undefined;
+const fastPolls = new Map<symbol, number>();
 const listeners = new Set<() => void>();
 
-function publishUsage(accounts: UsageAccount[], ready = usageReady, hidden = usageHidden) {
+function activePollMs(): number {
+  let ms = POLL_MS;
+  for (const v of fastPolls.values()) if (v < ms) ms = v;
+  return ms;
+}
+
+/** Temporarily accelerate usage polling (e.g. 15s while a quota board view is mounted). Ref-counted; restores 60s when released. */
+export function subscribeFastUsagePolling(intervalMs = FAST_USAGE_POLL_MS): () => void {
+  const id = Symbol();
+  fastPolls.set(id, Math.max(1_000, Math.floor(intervalMs)));
+  updatePollTimer?.();
+  return () => {
+    if (fastPolls.delete(id)) updatePollTimer?.();
+  };
+}
+
+function publishUsage(accounts: UsageAccount[], ready: boolean, hidden: readonly string[], boardMeta: UsageBoardMeta | undefined) {
   usageAccounts = accounts;
   usageHidden = hidden;
+  usageBoardMeta = boardMeta;
   usageReady = ready;
   for (const listener of listeners) listener();
 }
@@ -639,8 +737,10 @@ function publishUsage(accounts: UsageAccount[], ready = usageReady, hidden = usa
  *  details route names them (docs/server/usage-windows.md "Refresh now"). */
 export interface UsageRefresh {
   accounts: UsageAccount[];
+  checked_at?: string;
   hidden_providers?: string[];
   can_refresh?: boolean;
+  board_meta?: UsageBoardMeta;
   details?: UsageAccount[];
 }
 
@@ -654,7 +754,7 @@ let refreshing: { owner: string } | undefined;
 
 function take(r: UsageRefresh) {
   refreshable = r.can_refresh === true;
-  if (listeners.size) publishUsage(r.accounts ?? emptyAccounts, true, r.hidden_providers?.map(canonicalUsageProvider) ?? noProviders);
+  if (listeners.size) publishUsage(r.accounts ?? emptyAccounts, true, r.hidden_providers?.map(canonicalUsageProvider) ?? noProviders, r.board_meta);
 }
 
 /** A Refresh now starts (lib/usage-refresh.ts, which only the usage dialog loads): the poll waits for it, its answer
@@ -675,6 +775,8 @@ export function startUsageRefresh(owner: string) {
 function pollUsage() {
   let dead = false;
   let activeOwner = credentialOwner();
+  let timer: ReturnType<typeof setInterval> | undefined;
+  let timerMs = 0;
   // The tab coming back to the front can overlap the poll or a refresh. Only the newest reply counts.
   const load = () => {
     if (dead || !isFirstScreenGateOpen()) return;
@@ -689,8 +791,21 @@ function pollUsage() {
         if (!current()) return;
         const missing = e instanceof ApiError && e.status === 404;
         if (missing) refreshable = false;
-        publishUsage(missing ? emptyAccounts : usageAccounts.slice(), missing ? false : usageReady, missing ? noProviders : usageHidden);
+        publishUsage(
+          missing ? emptyAccounts : usageAccounts.slice(),
+          missing ? false : usageReady,
+          missing ? noProviders : usageHidden,
+          missing ? undefined : usageBoardMeta,
+        );
       });
+  };
+  const resetTimer = () => {
+    if (dead) return;
+    const next = activePollMs();
+    if (timer !== undefined && timerMs === next) return;
+    if (timer !== undefined) clearInterval(timer);
+    timerMs = next;
+    timer = setInterval(load, next);
   };
   const onCred = () => {
     if (dead) return;
@@ -700,17 +815,19 @@ function pollUsage() {
     sequence++;
     refreshing = undefined;
     refreshable = false;
-    publishUsage(emptyAccounts, false, noProviders);
+    publishUsage(emptyAccounts, false, noProviders, undefined);
     if (getToken()) load();
   };
   const stopCred = subscribeCredentialOwner(onCred);
   if (isFirstScreenGateOpen()) load();
   else void afterFirstMessages().then(load);
-  const timer = setInterval(load, POLL_MS);
+  updatePollTimer = resetTimer;
+  resetTimer();
   document.addEventListener("visibilitychange", load);
   return () => {
     dead = true;
-    clearInterval(timer);
+    if (timer !== undefined) clearInterval(timer);
+    if (updatePollTimer === resetTimer) updatePollTimer = undefined;
     document.removeEventListener("visibilitychange", load);
     stopCred();
   };
@@ -729,6 +846,7 @@ function subscribeUsage(listener: () => void) {
       refreshable = false;
       usageAccounts = emptyAccounts;
       usageHidden = noProviders;
+      usageBoardMeta = undefined;
       usageReady = false;
     }
   };
@@ -745,6 +863,11 @@ export function useUsageWindows(enabled = true): UsageAccount[] {
 /** The canonical providers the owner hid from the usage bars, so the strip leaves them out everywhere (#13179). */
 export function useHiddenUsageProviders(): readonly string[] {
   return useSyncExternalStore(subscribeUsage, () => usageHidden, () => noProviders);
+}
+
+/** Optional cross-account board metadata from Quota Hub sources, undefined when absent. */
+export function useUsageBoardMeta(): UsageBoardMeta | undefined {
+  return useSyncExternalStore(subscribeUsage, () => usageBoardMeta, () => undefined);
 }
 
 /** True once GET /api/v1/usage/windows has completed a supported (non-404) response. */

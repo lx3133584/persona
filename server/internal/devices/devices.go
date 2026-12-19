@@ -282,6 +282,8 @@ func New(o Options) *Devices {
 		}
 	}
 	d.usageWin.gateways = d.usageGW.accounts
+	d.usageWin.refreshGateways = d.usageGW.RefreshNow
+	d.usageWin.freshTTL = d.usageGW.freshTTL
 	d.usageGW.init(usage, d.usageWin.invalidate, d.logf)
 	d.usageWin.balances = d.usageBal.accounts
 	d.usageGW.fetchExtension = o.UsageExtension

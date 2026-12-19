@@ -1,6 +1,9 @@
 {
-  "invalid_type": "The type must be relay, relay_key or generic",
+  "invalid_type": "The type must be relay, relay_key, generic or quota_hub",
   "invalid_url": "The address must look like http(s)://host[:port][/path]; don't put the key in it",
+  "invalid_quota_hub_url": "Quota Hub requires https:// or a loopback http:// address (localhost, 127.0.0.1, ::1); don't put the key in it",
+  "invalid_quota_hub": "Quota Hub options are invalid (poll interval must be at least 10 seconds, cache TTL at least 5 seconds, and pool filters must name a provider)",
+  "invalid_direct_sources": "Disabled direct sources must use extension:<extension>/<contribution> IDs (at most 32)",
   "invalid_name": "The name can't be empty, is at most 40 characters and has no line breaks",
   "invalid_key": "The key can't contain whitespace or control characters and is at most 512 characters",
   "key_required": "Enter this source's key (needed again when the address or type changes)",

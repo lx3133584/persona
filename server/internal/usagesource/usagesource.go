@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"time"
@@ -32,12 +33,15 @@ const (
 	TypeRelay    = "relay"
 	TypeRelayKey = "relay_key"
 	TypeGeneric  = "generic"
+	TypeQuotaHub = "quota_hub"
 )
 
 // Known reports whether t is a type a source may have (what the admin page accepts).
 //
 // TypeExtension is not one of them: it is read from manager.json (usage.sources[]) and has no address of its own.
-func Known(t string) bool { return t == TypeRelay || t == TypeRelayKey || t == TypeGeneric }
+func Known(t string) bool {
+	return t == TypeRelay || t == TypeRelayKey || t == TypeGeneric || t == TypeQuotaHub
+}
 
 // StoredType is the type of a source as a saved config (hub.json) names it. Before the relay type had its own name,
 // it was saved under the name of the one relay it was first written for; the types here are the only ones there have
@@ -64,15 +68,83 @@ const (
 	ModelAvailabilityMost = 128
 	// Timeout bounds one request; a whole fetch is bounded by the caller's context.
 	Timeout = 15 * time.Second
+
+	// QuotaHub defaults and bounds for background polling, cache TTL, and manual active probe timeout/cooldown.
+	QuotaHubPollDefaultSeconds     = 20
+	QuotaHubPollMinSeconds         = 10
+	QuotaHubPollMaxSeconds         = 3600
+	QuotaHubCacheTTLDefaultSeconds = 25
+	QuotaHubCacheTTLMinSeconds     = 5
+	QuotaHubCacheTTLMaxSeconds     = 3600
+	QuotaHubAutoTimeout            = 10 * time.Second
+	QuotaHubManualTimeout          = 60 * time.Second
+	QuotaHubManualCooldown         = 60 * time.Second
 )
+
+// ProviderPoolFilter restricts a provider returned by a quota_hub source to a set of configured pool names.
+type ProviderPoolFilter struct {
+	Provider string   `json:"provider"`
+	Pools    []string `json:"pools,omitempty"`
+}
+
+// QuotaHubOptions holds runtime settings for a TypeQuotaHub usage source.
+type QuotaHubOptions struct {
+	PollSeconds        int                  `json:"poll_seconds,omitempty"`
+	CacheTTLSeconds    int                  `json:"cache_ttl_seconds,omitempty"`
+	IncludeAntigravity bool                 `json:"include_antigravity,omitempty"`
+	ProviderPools      []ProviderPoolFilter `json:"provider_pools,omitempty"`
+}
+
+// EffectivePollSeconds returns the polling interval in seconds, applying defaults and lower/upper clamps.
+func (o *QuotaHubOptions) EffectivePollSeconds() int {
+	if o == nil || o.PollSeconds <= 0 {
+		return QuotaHubPollDefaultSeconds
+	}
+	if o.PollSeconds < QuotaHubPollMinSeconds {
+		return QuotaHubPollMinSeconds
+	}
+	if o.PollSeconds > QuotaHubPollMaxSeconds {
+		return QuotaHubPollMaxSeconds
+	}
+	return o.PollSeconds
+}
+
+// EffectiveCacheTTLSeconds returns the memory cache TTL in seconds, applying defaults and clamps.
+func (o *QuotaHubOptions) EffectiveCacheTTLSeconds() int {
+	if o == nil || o.CacheTTLSeconds <= 0 {
+		return QuotaHubCacheTTLDefaultSeconds
+	}
+	if o.CacheTTLSeconds < QuotaHubCacheTTLMinSeconds {
+		return QuotaHubCacheTTLMinSeconds
+	}
+	if o.CacheTTLSeconds > QuotaHubCacheTTLMaxSeconds {
+		return QuotaHubCacheTTLMaxSeconds
+	}
+	return o.CacheTTLSeconds
+}
+
+// QuotaHubAntigravityCache preserves the last successful Antigravity sub-feed snapshot so a subsequent
+// sub-feed failure degrades independently to stale without affecting Codex or Claude data.
+type QuotaHubAntigravityCache struct {
+	Accounts            []proto.UsageAccount
+	LatestFetchedAtUnix int64
+}
 
 // Config is one source.
 type Config struct {
-	Type string
-	URL  string
-	Key  string
+	// SourceID is the manager's configured source ID; used by TypeQuotaHub to produce stable row IDs.
+	SourceID string
+	Type     string
+	URL      string
+	Key      string
 	// Client is the HTTP client (tests); nil makes one with Timeout and no redirects.
 	Client *http.Client
+	// QuotaHub configures a TypeQuotaHub source.
+	QuotaHub *QuotaHubOptions
+	// Refresh requests an active upstream probe (?refresh=1) for sources that support it (TypeQuotaHub).
+	Refresh bool
+	// PreviousAntigravity carries the last successful Antigravity snapshot for independent degradation.
+	PreviousAntigravity *QuotaHubAntigravityCache
 }
 
 // Result is what a source brought.
@@ -91,6 +163,10 @@ type Result struct {
 	// Quota is the quota document an extension sent with its accounts (ExtensionAnswer.Quota), unchecked; nil when it
 	// sent none. Only the extension type has one.
 	Quota json.RawMessage
+	// BoardMeta holds cross-account board summaries, unified data age, and sub-feed health (TypeQuotaHub only).
+	BoardMeta *proto.UsageBoardMeta
+	// AntigravityCache holds the latest successful Antigravity snapshot for independent degradation (TypeQuotaHub only).
+	AntigravityCache *QuotaHubAntigravityCache
 }
 
 type Seen struct {
@@ -148,16 +224,33 @@ func CodeOf(err error) string {
 	return CodeUnreachable
 }
 
-// Fetch reads the source once. Read-only by construction: the relay adapter sends two calls, a GET and a POST that
-// only reads (refresh is always false); the relay_key and generic ones a GET.
+// Fetch reads the source once. Read-only by construction for relay, relay_key, and generic: the relay adapter sends
+// two calls, a GET and a POST that only reads (refresh is always false); the relay_key and generic ones a GET.
+// TypeQuotaHub reads cached snapshots by default and sends refresh=1 only when cfg.Refresh is explicitly requested.
 func Fetch(ctx context.Context, cfg Config, now time.Time) (Result, error) {
-	base, err := NormalizeURL(cfg.URL)
+	var (
+		base string
+		err  error
+	)
+	if cfg.Type == TypeQuotaHub {
+		base, err = NormalizeQuotaHubURL(cfg.URL)
+	} else {
+		base, err = NormalizeURL(cfg.URL)
+	}
 	if err != nil {
 		return Result{}, err
 	}
 	c := &client{base: base, key: cfg.Key, http: cfg.Client}
 	if c.http == nil {
-		c.http = &http.Client{Timeout: Timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		timeout := Timeout
+		if cfg.Type == TypeQuotaHub {
+			if cfg.Refresh {
+				timeout = QuotaHubManualTimeout
+			} else {
+				timeout = QuotaHubAutoTimeout
+			}
+		}
+		c.http = &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	switch cfg.Type {
 	case TypeRelay:
@@ -166,8 +259,36 @@ func Fetch(ctx context.Context, cfg Config, now time.Time) (Result, error) {
 		return fetchRelayKey(ctx, c, now)
 	case TypeGeneric:
 		return fetchGeneric(ctx, c, now)
+	case TypeQuotaHub:
+		return fetchQuotaHub(ctx, c, cfg, now)
 	}
 	return Result{}, &Error{Code: CodeBadConfig, Detail: "unknown source type"}
+}
+
+// NormalizeQuotaHubURL checks and normalizes a quota_hub source URL: HTTPS for any host, or plain HTTP strictly on
+// loopback hosts (127.0.0.1 / ::1 / localhost / 127.0.0.0/8) so bearer credentials never traverse plaintext networks.
+func NormalizeQuotaHubURL(raw string) (string, error) {
+	norm, err := NormalizeURL(raw)
+	if err != nil {
+		return "", err
+	}
+	u, err := url.Parse(norm)
+	if err != nil {
+		return "", &Error{Code: CodeBadConfig, Detail: "invalid address"}
+	}
+	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) {
+		return "", &Error{Code: CodeBadConfig, Detail: "quota_hub requires https:// or loopback http:// (127.0.0.1, ::1, localhost)"}
+	}
+	return norm, nil
+}
+
+func isLoopbackHost(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(host))
+	if h == "localhost" {
+		return true
+	}
+	addr, err := netip.ParseAddr(h)
+	return err == nil && addr.IsLoopback()
 }
 
 // NormalizeURL checks a source address and makes it canonical: http or https, a host, no credentials in it (the key

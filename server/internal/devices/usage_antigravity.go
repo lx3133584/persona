@@ -172,7 +172,7 @@ func (peers antigravityPeers) record(group antigravityAccountScope, peer int) {
 func antigravityPairs(accounts []proto.UsageAccount, now time.Time) antigravityPeers {
 	externals := map[antigravityQuotaKey][]int{}
 	for i, a := range accounts {
-		if a.Provider != antigravityUsageProvider || a.Local || len(a.Sources) == 0 {
+		if a.Provider != antigravityUsageProvider || a.Local || len(a.Sources) == 0 || a.Board != nil {
 			continue
 		}
 		for _, w := range a.Windows {

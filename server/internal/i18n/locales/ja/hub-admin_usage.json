@@ -1,6 +1,9 @@
 {
-  "invalid_type": "種類は relay、relay_key、generic のいずれかにしてください",
+  "invalid_type": "種類は relay、relay_key、generic、quota_hub のいずれかにしてください",
   "invalid_url": "アドレスは http(s)://ホスト[:ポート][/パス] の形式にしてください。キーをアドレスに含めないでください",
+  "invalid_quota_hub_url": "Quota Hub は https:// またはループバックの http://（localhost、127.0.0.1、::1）のみ対応しています。キーをアドレスに含めないでください",
+  "invalid_quota_hub": "Quota Hub の設定が無効です（確認間隔は 10 秒以上、キャッシュ有効時間は 5 秒以上、プール条件にはプロバイダー名が必要です）",
+  "invalid_direct_sources": "無効にする直結拡張ソースは extension:<拡張>/<コントリビューション> 形式で指定してください（最大 32 件）",
   "invalid_name": "名前は空にできず、40 文字以内で改行を含められません",
   "invalid_key": "キーに空白や制御文字は使えず、512 文字以内にしてください",
   "key_required": "このソースのキーを入力してください（アドレスや種類を変えたときは再入力が必要です）",

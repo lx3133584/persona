@@ -595,11 +595,21 @@ export function installMock(scenario: string) {
         if (typeof body.enabled === "boolean") usage.enabled = body.enabled;
         if (typeof body.poll_minutes === "number") usage.poll_minutes = body.poll_minutes;
         if (Array.isArray(body.hidden_providers)) usage.hidden_providers = body.hidden_providers as string[];
+        if (Array.isArray(body.disabled_direct_sources)) usage.disabled_direct_sources = body.disabled_direct_sources as string[];
         return json(usage);
       case "POST /usage-sources": {
         if (usage.sources.length >= usage.limit) return fail(409, "too_many", "最多 8 个来源");
         if (!/^https?:\/\//.test(String(body.url ?? ""))) return fail(400, "invalid_url", "地址要写成 http(s)://主机[:端口]");
-        const src: UsageSource = { id: `src-${Math.random().toString(16).slice(2, 10)}`, name: String(body.name || "Relay"), type: body.type, url: String(body.url).replace(/\/+$/, ""), has_key: Boolean(body.key), enabled: true, status: {} };
+        const src: UsageSource = {
+          id: `src-${Math.random().toString(16).slice(2, 10)}`,
+          name: String(body.name || (body.type === "quota_hub" ? "Quota Hub" : "Relay")),
+          type: body.type,
+          url: String(body.url).replace(/\/+$/, ""),
+          has_key: Boolean(body.key),
+          enabled: true,
+          ...(body.type === "quota_hub" && body.quota_hub ? { quota_hub: body.quota_hub } : {}),
+          status: {},
+        };
         usage.sources.push(src);
         return json({ source: src });
       }
@@ -729,7 +739,7 @@ export function installMock(scenario: string) {
       }
       const moved = (typeof body.url === "string" && body.url !== src.url) || (typeof body.type === "string" && body.type !== src.type);
       if (moved && !body.key && !body.clear_key) return fail(400, "key_required", "要填这个来源的 Key（换了地址或类型时需要重新填）");
-      for (const k of ["name", "type", "url", "enabled"] as const) if (body[k] !== undefined) (src as unknown as Record<string, unknown>)[k] = body[k];
+      for (const k of ["name", "type", "url", "enabled", "quota_hub"] as const) if (body[k] !== undefined) (src as unknown as Record<string, unknown>)[k] = body[k];
       if (body.key) src.has_key = true;
       if (body.clear_key) src.has_key = false;
       return json({ source: src });

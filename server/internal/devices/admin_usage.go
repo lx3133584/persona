@@ -37,11 +37,18 @@ type adminUsageSource struct {
 	Type string `json:"type"`
 	URL  string `json:"url"`
 	// Extension and Launcher: for a source of type extension (manager.json only), what it reads and through which launcher.
-	Extension string        `json:"extension,omitempty"`
-	Launcher  string        `json:"launcher,omitempty"`
-	HasKey    bool          `json:"has_key"`
-	Enabled   bool          `json:"enabled"`
-	Status    gatewayStatus `json:"status"`
+	Extension string                       `json:"extension,omitempty"`
+	Launcher  string                       `json:"launcher,omitempty"`
+	HasKey    bool                         `json:"has_key"`
+	Enabled   bool                         `json:"enabled"`
+	QuotaHub  *usagesource.QuotaHubOptions `json:"quota_hub,omitempty"`
+	Status    gatewayStatus                `json:"status"`
+}
+
+type adminDirectUsageSource struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Disabled bool   `json:"disabled"`
 }
 
 type adminUsageView struct {
@@ -53,6 +60,10 @@ type adminUsageView struct {
 	// two, what the bars last showed and what is hidden already (#11753).
 	HiddenProviders []string `json:"hidden_providers"`
 	Providers       []string `json:"providers"`
+	// DisabledDirectSources disables specific direct extension usage contributions from feeding usage windows while
+	// leaving their quota/1 budget queries and UI pages untouched.
+	DisabledDirectSources []string                 `json:"disabled_direct_sources"`
+	DirectSources         []adminDirectUsageSource `json:"direct_sources"`
 }
 
 // usageConfigNow is manager.json's usage as it is on disk now; the running config follows it (a hand edit is taken up the
@@ -82,16 +93,54 @@ func (d *Devices) diskUsage() (UsageConfig, error) {
 		return cfg.Usage, err
 	}
 	cfg.Usage.HiddenProviders = canonicalHiddenUsageProviders(cfg.Usage.HiddenProviders)
+	cfg.Usage.DisabledDirectSources = canonicalDisabledDirectSources(cfg.Usage.DisabledDirectSources)
 	return cfg.Usage, nil
 }
 
 func (d *Devices) adminUsageView() adminUsageView {
 	cfg := d.usageConfigNow()
-	v := adminUsageView{Enabled: cfg.on(), PollMinutes: int(cfg.interval() / time.Minute), Sources: []adminUsageSource{}, Limit: usageSourcesMost,
-		HiddenProviders: append([]string{}, cfg.HiddenProviders...)}
+	v := adminUsageView{
+		Enabled:               cfg.on(),
+		PollMinutes:           int(cfg.interval() / time.Minute),
+		Sources:               []adminUsageSource{},
+		Limit:                 usageSourcesMost,
+		HiddenProviders:       append([]string{}, cfg.HiddenProviders...),
+		DisabledDirectSources: append([]string{}, cfg.DisabledDirectSources...),
+		DirectSources:         []adminDirectUsageSource{},
+	}
 	v.Providers = uniqueSorted(append(append([]string{"claude", "codex"}, cfg.HiddenProviders...), d.usageWin.providers()...))
 	for _, s := range cfg.Sources {
-		v.Sources = append(v.Sources, adminUsageSource{ID: s.ID, Name: s.Name, Type: s.Type, URL: s.URL, Extension: s.Extension, Launcher: s.Launcher, HasKey: s.Key != "", Enabled: s.on(), Status: d.usageGW.status(s.ID)})
+		v.Sources = append(v.Sources, adminUsageSource{
+			ID:        s.ID,
+			Name:      s.Name,
+			Type:      s.Type,
+			URL:       s.URL,
+			Extension: s.Extension,
+			Launcher:  s.Launcher,
+			HasKey:    s.Key != "",
+			Enabled:   s.on(),
+			QuotaHub:  usagesource.CloneQuotaHubOptions(s.QuotaHub),
+			Status:    d.usageGW.status(s.ID),
+		})
+	}
+	seenDirect := map[string]struct{}{}
+	for _, ds := range d.usageGW.discoveredDirectSources() {
+		seenDirect[ds.ID()] = struct{}{}
+		v.DirectSources = append(v.DirectSources, adminDirectUsageSource{
+			ID:       ds.ID(),
+			Name:     ds.Name(),
+			Disabled: cfg.directDisabled(ds.ID()),
+		})
+	}
+	for _, id := range cfg.DisabledDirectSources {
+		if _, ok := seenDirect[id]; ok {
+			continue
+		}
+		v.DirectSources = append(v.DirectSources, adminDirectUsageSource{
+			ID:       id,
+			Name:     id,
+			Disabled: true,
+		})
 	}
 	return v
 }
@@ -141,12 +190,13 @@ func usageEntryID(raw json.RawMessage) string {
 
 // usageSourceInput is what the page sends for a source; a nil field is left as it is.
 type usageSourceInput struct {
-	Name     *string `json:"name"`
-	Type     *string `json:"type"`
-	URL      *string `json:"url"`
-	Key      *string `json:"key"`
-	ClearKey bool    `json:"clear_key"`
-	Enabled  *bool   `json:"enabled"`
+	Name     *string                      `json:"name"`
+	Type     *string                      `json:"type"`
+	URL      *string                      `json:"url"`
+	Key      *string                      `json:"key"`
+	ClearKey bool                         `json:"clear_key"`
+	Enabled  *bool                        `json:"enabled"`
+	QuotaHub *usagesource.QuotaHubOptions `json:"quota_hub"`
 }
 
 // validUsageKey: a bearer token is one line of printable characters.
@@ -190,7 +240,7 @@ func applyUsageInput(s UsageSourceConfig, in usageSourceInput, isNew bool) (Usag
 		}
 		return s, "", nil
 	}
-	oldURL, oldType := sameUsageURL(s.URL), s.Type
+	oldURL, oldType := sameUsageURL(s.Type, s.URL), s.Type
 	if in.Type != nil {
 		s.Type = strings.TrimSpace(*in.Type)
 	}
@@ -200,16 +250,25 @@ func applyUsageInput(s UsageSourceConfig, in usageSourceInput, isNew bool) (Usag
 	if in.URL != nil {
 		s.URL = strings.TrimSpace(*in.URL)
 	}
-	norm, err := usagesource.NormalizeURL(s.URL)
+	norm, err := normalizeUsageSourceURL(s.Type, s.URL)
 	if err != nil {
+		if s.Type == usagesource.TypeQuotaHub {
+			return s, "invalid_url", i18n.Err("hub-admin_usage.invalid_quota_hub_url")
+		}
 		return s, "invalid_url", i18n.Err("hub-admin_usage.invalid_url")
 	}
 	s.URL = norm
 	if in.Name != nil {
 		s.Name = strings.TrimSpace(*in.Name)
 	}
-	if s.Name == "" && s.Type != usagesource.TypeGeneric { // both relay types read a relay
-		s.Name = "Relay"
+	if s.Name == "" {
+		switch s.Type {
+		case usagesource.TypeQuotaHub:
+			s.Name = "Quota Hub"
+		case usagesource.TypeGeneric:
+		default: // both relay types read a relay
+			s.Name = "Relay"
+		}
 	}
 	if !validUsageName(s.Name) {
 		return s, "invalid_name", i18n.Err("hub-admin_usage.invalid_name")
@@ -233,6 +292,23 @@ func applyUsageInput(s UsageSourceConfig, in usageSourceInput, isNew bool) (Usag
 	if s.Key == "" && usageKeyRequired(s.Type) {
 		return s, "key_required", i18n.Err("hub-admin_usage.key_required")
 	}
+	if s.Type == usagesource.TypeQuotaHub {
+		if in.QuotaHub != nil {
+			cleaned, ok := usagesource.CleanQuotaHubOptions(in.QuotaHub)
+			if !ok {
+				return s, "invalid_quota_hub", i18n.Err("hub-admin_usage.invalid_quota_hub")
+			}
+			s.QuotaHub = cleaned
+		} else if s.QuotaHub != nil {
+			cleaned, ok := usagesource.CleanQuotaHubOptions(s.QuotaHub)
+			if !ok {
+				return s, "invalid_quota_hub", i18n.Err("hub-admin_usage.invalid_quota_hub")
+			}
+			s.QuotaHub = cleaned
+		}
+	} else {
+		s.QuotaHub = nil
+	}
 	if in.Enabled != nil {
 		on := *in.Enabled
 		s.Enabled = &on
@@ -241,15 +317,22 @@ func applyUsageInput(s UsageSourceConfig, in usageSourceInput, isNew bool) (Usag
 }
 
 // usageKeyRequired: a relay answers neither of its reads without a key (its management key for relay, an ordinary API
-// key for relay_key); a generic gateway may need none.
+// key for relay_key); generic and quota_hub gateways may need none.
 func usageKeyRequired(t string) bool {
 	return t == usagesource.TypeRelay || t == usagesource.TypeRelayKey
 }
 
+func normalizeUsageSourceURL(typ, raw string) (string, error) {
+	if typ == usagesource.TypeQuotaHub {
+		return usagesource.NormalizeQuotaHubURL(raw)
+	}
+	return usagesource.NormalizeURL(raw)
+}
+
 // sameUsageURL is a saved address as the page compares it: normalized, or as written when it does not parse (it then
 // differs from anything the page can send).
-func sameUsageURL(raw string) string {
-	if norm, err := usagesource.NormalizeURL(raw); err == nil {
+func sameUsageURL(typ, raw string) string {
+	if norm, err := normalizeUsageSourceURL(typ, raw); err == nil {
 		return norm
 	}
 	return raw
@@ -274,9 +357,10 @@ func (d *Devices) adminUsageRoutes(mux *http.ServeMux) {
 	// The two settings of all of them: the off switch and how often each is asked.
 	handle("PUT /api/v1/admin/usage-sources", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			Enabled         *bool     `json:"enabled"`
-			PollMinutes     *int      `json:"poll_minutes"`
-			HiddenProviders *[]string `json:"hidden_providers"`
+			Enabled               *bool     `json:"enabled"`
+			PollMinutes           *int      `json:"poll_minutes"`
+			HiddenProviders       *[]string `json:"hidden_providers"`
+			DisabledDirectSources *[]string `json:"disabled_direct_sources"`
 		}
 		if !readAdminJSON(w, r, &in) {
 			return
@@ -293,11 +377,26 @@ func (d *Devices) adminUsageRoutes(mux *http.ServeMux) {
 				return
 			}
 		}
+		var disabledDirect []string
+		if in.DisabledDirectSources != nil {
+			var ok bool
+			if disabledDirect, ok = cleanDisabledDirectSources(*in.DisabledDirectSources); !ok {
+				writeErrCode(w, http.StatusBadRequest, "invalid_direct_sources", i18n.Err("hub-admin_usage.invalid_direct_sources"))
+				return
+			}
+		}
 		err := d.editUsage(func(u *managerconf.Object, list []json.RawMessage) (*managerconf.Object, []json.RawMessage, error) {
 			if in.HiddenProviders != nil {
 				if len(hidden) == 0 {
 					u.Del("hidden_providers")
 				} else if err := u.Set("hidden_providers", hidden); err != nil {
+					return u, list, err
+				}
+			}
+			if in.DisabledDirectSources != nil {
+				if len(disabledDirect) == 0 {
+					u.Del("disabled_direct_sources")
+				} else if err := u.Set("disabled_direct_sources", disabledDirect); err != nil {
 					return u, list, err
 				}
 			}
@@ -400,6 +499,13 @@ func (d *Devices) adminUsageRoutes(mux *http.ServeMux) {
 				} else if err := entry.Set("enabled", false); err != nil {
 					return u, list, err
 				}
+				if next.Type == usagesource.TypeQuotaHub && next.QuotaHub != nil {
+					if err := entry.Set("quota_hub", next.QuotaHub); err != nil {
+						return u, list, err
+					}
+				} else {
+					entry.Del("quota_hub")
+				}
 				list = append([]json.RawMessage(nil), list...)
 				list[i] = entry.Marshal()
 				return u, list, nil
@@ -447,33 +553,61 @@ func (d *Devices) adminUsageRoutes(mux *http.ServeMux) {
 	// saved one): how many accounts and windows it saw. Nothing is saved.
 	handle("POST /api/v1/admin/usage-sources/test", func(w http.ResponseWriter, r *http.Request) {
 		var in struct {
-			ID       string `json:"id"`
-			Type     string `json:"type"`
-			URL      string `json:"url"`
-			Key      string `json:"key"`
-			ClearKey bool   `json:"clear_key"`
+			ID       string                       `json:"id"`
+			Type     string                       `json:"type"`
+			URL      string                       `json:"url"`
+			Key      string                       `json:"key"`
+			ClearKey bool                         `json:"clear_key"`
+			QuotaHub *usagesource.QuotaHubOptions `json:"quota_hub"`
 		}
 		if !readAdminJSON(w, r, &in) {
 			return
 		}
-		cfg := usagesource.Config{Type: strings.TrimSpace(in.Type), URL: in.URL, Key: strings.TrimSpace(in.Key)}
+		cfg := usagesource.Config{
+			SourceID: strings.TrimSpace(in.ID),
+			Type:     strings.TrimSpace(in.Type),
+			URL:      in.URL,
+			Key:      strings.TrimSpace(in.Key),
+		}
 		if !usagesource.Known(cfg.Type) {
 			writeErrCode(w, http.StatusBadRequest, "invalid_type", i18n.Err("hub-admin_usage.invalid_type"))
 			return
 		}
-		norm, err := usagesource.NormalizeURL(cfg.URL)
+		norm, err := normalizeUsageSourceURL(cfg.Type, cfg.URL)
 		if err != nil {
-			writeErrCode(w, http.StatusBadRequest, "invalid_url", i18n.Err("hub-admin_usage.invalid_url"))
+			if cfg.Type == usagesource.TypeQuotaHub {
+				writeErrCode(w, http.StatusBadRequest, "invalid_url", i18n.Err("hub-admin_usage.invalid_quota_hub_url"))
+			} else {
+				writeErrCode(w, http.StatusBadRequest, "invalid_url", i18n.Err("hub-admin_usage.invalid_url"))
+			}
 			return
 		}
 		cfg.URL = norm
+		var saved *UsageSourceConfig
+		if in.ID != "" {
+			for _, s := range d.usageConfigNow().Sources {
+				if s.ID == in.ID {
+					cp := s
+					saved = &cp
+					break
+				}
+			}
+		}
 		if in.ClearKey {
 			cfg.Key = ""
-		} else if cfg.Key == "" && in.ID != "" { // the saved key, only to the saved address
-			for _, s := range d.usageConfigNow().Sources {
-				if s.ID == in.ID && sameUsageURL(s.URL) == norm && s.Type == cfg.Type {
-					cfg.Key = s.Key
+		} else if cfg.Key == "" && saved != nil && sameUsageURL(saved.Type, saved.URL) == norm && saved.Type == cfg.Type { // the saved key, only to the saved address
+			cfg.Key = saved.Key
+		}
+		if cfg.Type == usagesource.TypeQuotaHub {
+			if in.QuotaHub != nil {
+				cleaned, ok := usagesource.CleanQuotaHubOptions(in.QuotaHub)
+				if !ok {
+					writeErrCode(w, http.StatusBadRequest, "invalid_quota_hub", i18n.Err("hub-admin_usage.invalid_quota_hub"))
+					return
 				}
+				cfg.QuotaHub = cleaned
+			} else if saved != nil && saved.Type == usagesource.TypeQuotaHub && saved.QuotaHub != nil {
+				cfg.QuotaHub = usagesource.CloneQuotaHubOptions(saved.QuotaHub)
 			}
 		}
 		if cfg.Key != "" && !validUsageKey(cfg.Key) {
@@ -515,9 +649,15 @@ func (d *Devices) respondUsageSource(w http.ResponseWriter, id string) {
 	writeJSON(w, map[string]any{"source": nil})
 }
 
-const hiddenProvidersMost = 16
+const (
+	hiddenProvidersMost       = 16
+	disabledDirectSourcesMost = 32
+)
 
-var providerName = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+var (
+	providerName   = lazyre.New(`^[a-z0-9][a-z0-9_-]{0,31}$`)
+	directSourceID = lazyre.New(`^extension:[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$`)
+)
 
 // cleanHiddenProviders canonicalizes, deduplicates and sorts the providers to hide; false when one is not a
 // provider name or there are too many.
@@ -532,6 +672,22 @@ func cleanHiddenProviders(in []string) ([]string, bool) {
 			return nil, false
 		}
 		out = append(out, p)
+	}
+	return uniqueSorted(out), true
+}
+
+// cleanDisabledDirectSources validates, deduplicates and sorts direct extension usage source IDs to suppress.
+func cleanDisabledDirectSources(in []string) ([]string, bool) {
+	if len(in) > disabledDirectSourcesMost {
+		return nil, false
+	}
+	var out []string
+	for _, id := range in {
+		id = strings.TrimSpace(id)
+		if len(id) > 128 || !directSourceID.MatchString(id) {
+			return nil, false
+		}
+		out = append(out, id)
 	}
 	return uniqueSorted(out), true
 }

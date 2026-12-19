@@ -35,7 +35,8 @@ const (
 	// this, where the machines' own samples fade after usageHubStaleAfter.
 	usageGatewayStaleAfter = 6 * time.Hour
 	usageGatewayFetchMost  = 45 * time.Second // one source's whole read (its calls are 15 s each)
-	usageGatewayTick       = 15 * time.Second // how often the loop looks for a source that is due
+	usageGatewayTick       = 15 * time.Second // retry backoff for direct extension sources before their first read
+	usageGatewayLoopTick   = 5 * time.Second  // how often the loop checks for sources due (supports 10-20s quota_hub polls)
 )
 
 // UsageConfig is manager.json's "usage".
@@ -48,6 +49,9 @@ type UsageConfig struct {
 	// HiddenProviders are providers ("codex", "claude"…) the usage bars leave out (#11753). Display only: nodes and
 	// gateways are still read and the scheduler's capacity view still counts them.
 	HiddenProviders []string `json:"hidden_providers,omitempty"`
+	// DisabledDirectSources lists stable direct extension usage source IDs (e.g. "extension:<ext>/<contrib>")
+	// whose subscription-window polling is disabled while leaving their quota/1 budget cards and UI pages intact.
+	DisabledDirectSources []string `json:"disabled_direct_sources,omitempty"`
 }
 
 // UsageSourceConfig is one gateway.
@@ -55,7 +59,7 @@ type UsageSourceConfig struct {
 	ID string `json:"id"`
 	// Name is what the sidebar calls the source ("Relay").
 	Name string `json:"name"`
-	// Type: relay | relay_key | generic | extension (usagesource; an older manager.json's earlier name of relay reads as relay).
+	// Type: relay | relay_key | generic | quota_hub | extension (usagesource; an older manager.json's earlier name of relay reads as relay).
 	Type string `json:"type"`
 	URL  string `json:"url"`
 	// Extension and Launcher are for the extension type only (usagesource.TypeExtension): the extension that reads, by
@@ -64,9 +68,10 @@ type UsageSourceConfig struct {
 	Launcher  string `json:"launcher,omitempty"`
 	// Key is the gateway's management key, for relay_key an ordinary API key of the gateway (a secret either way:
 	// manager.json is 0600; no API answer or log ever has it).
-	Key     string `json:"key,omitempty"`
-	Enabled *bool  `json:"enabled,omitempty"`
-	direct  *DirectUsageSource
+	Key      string                       `json:"key,omitempty"`
+	Enabled  *bool                        `json:"enabled,omitempty"`
+	QuotaHub *usagesource.QuotaHubOptions `json:"quota_hub,omitempty"`
+	direct   *DirectUsageSource
 }
 
 // DirectUsageSource is an installed contribution, separate from persisted manager settings.
@@ -82,6 +87,7 @@ func NewDirectUsageSource(extension, contribution, name string, updatedAt time.T
 	return DirectUsageSource{extension: extension, contribution: contribution, name: name, updatedAt: updatedAt}
 }
 
+func (s DirectUsageSource) ID() string           { return "extension:" + s.extension + "/" + s.contribution }
 func (s DirectUsageSource) Extension() string    { return s.extension }
 func (s DirectUsageSource) Contribution() string { return s.contribution }
 func (s DirectUsageSource) Name() string         { return s.name }
@@ -100,8 +106,9 @@ func (s *UsageSourceConfig) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (c UsageConfig) on() bool       { return c.Enabled == nil || *c.Enabled }
-func (s UsageSourceConfig) on() bool { return s.Enabled == nil || *s.Enabled }
+func (c UsageConfig) on() bool                   { return c.Enabled == nil || *c.Enabled }
+func (s UsageSourceConfig) on() bool             { return s.Enabled == nil || *s.Enabled }
+func (c UsageConfig) directDisabled(id string) bool { return slices.Contains(c.DisabledDirectSources, id) }
 func (c UsageConfig) interval() time.Duration {
 	m := c.PollMinutes
 	if m <= 0 {
@@ -110,10 +117,25 @@ func (c UsageConfig) interval() time.Duration {
 	return time.Duration(min(m, usagePollMost)) * time.Minute
 }
 
-// fingerprint changes when what a source reads changes (its type, address or key): the samples of the old one are
-// not the new one's.
+func (s UsageSourceConfig) pollInterval(defaultInterval time.Duration) time.Duration {
+	if s.Type == usagesource.TypeQuotaHub {
+		return time.Duration(s.QuotaHub.EffectivePollSeconds()) * time.Second
+	}
+	return defaultInterval
+}
+
+func (s UsageSourceConfig) cacheTTL() time.Duration {
+	return time.Duration(s.QuotaHub.EffectiveCacheTTLSeconds()) * time.Second
+}
+
+// fingerprint changes when what a source reads changes (its type, address, key or options): the samples of the old one
+// are not the new one's.
 func (s UsageSourceConfig) fingerprint() string {
-	sum := sha256.Sum256([]byte(s.Type + "\x00" + s.URL + "\x00" + s.Key + "\x00" + s.Extension + "\x00" + s.Launcher))
+	var optBytes []byte
+	if s.QuotaHub != nil {
+		optBytes, _ = json.Marshal(s.QuotaHub)
+	}
+	sum := sha256.Sum256([]byte(s.Type + "\x00" + s.URL + "\x00" + s.Key + "\x00" + s.Extension + "\x00" + s.Launcher + "\x00" + string(optBytes)))
 	if s.direct != nil {
 		sum = sha256.Sum256([]byte(s.ID + "\x00" + s.direct.updatedAt.Format(time.RFC3339Nano)))
 	}
@@ -136,6 +158,13 @@ type gatewayState struct {
 	// quota is the quota document the last answer that worked carried (usagesource.Result.Quota), kept and replaced
 	// together with samples; nil when that answer had none.
 	quota json.RawMessage
+	// boardMeta and agyCache hold TypeQuotaHub board summaries and the last successful Antigravity sub-feed snapshot.
+	boardMeta *proto.UsageBoardMeta
+	agyCache  *usagesource.QuotaHubAntigravityCache
+	// manualCooldownUntil debounces explicit manual refreshes per quota_hub source (60s).
+	manualCooldownUntil time.Time
+	manualWait          chan struct{}
+	manualSeq           uint64
 }
 
 // usageGateways polls the sources and holds their last answers.
@@ -144,6 +173,8 @@ type usageGateways struct {
 	cfg   UsageConfig
 	state map[string]*gatewayState
 	wake  chan struct{}
+	// now is an optional clock seam for deterministic tests; nil uses time.Now.
+	now func() time.Time
 	// fetch reads one source (usagesource.Fetch; tests put their own).
 	fetch func(ctx context.Context, cfg usagesource.Config, now time.Time) (usagesource.Result, error)
 	// fetchExtension reads one extension source (Options.UsageExtension; nil: none can be read here).
@@ -154,6 +185,13 @@ type usageGateways struct {
 	// changed is called when the answers changed (the merged list is stale).
 	changed func()
 	logf    func(string, ...any)
+}
+
+func (g *usageGateways) clockNow() time.Time {
+	if g.now != nil {
+		return g.now()
+	}
+	return time.Now()
 }
 
 func (g *usageGateways) init(cfg UsageConfig, changed func(), logf func(string, ...any)) {
@@ -175,9 +213,18 @@ func (g *usageGateways) setConfig(cfg UsageConfig) {
 	}
 }
 
+func cloneUsageSources(in []UsageSourceConfig) []UsageSourceConfig {
+	out := slices.Clone(in)
+	for i := range out {
+		out[i].QuotaHub = usagesource.CloneQuotaHubOptions(out[i].QuotaHub)
+	}
+	return out
+}
+
 func (g *usageGateways) setLocked(cfg UsageConfig) {
-	cfg.Sources = slices.Clone(cfg.Sources)
+	cfg.Sources = cloneUsageSources(cfg.Sources)
 	cfg.HiddenProviders = canonicalHiddenUsageProviders(cfg.HiddenProviders)
+	cfg.DisabledDirectSources = canonicalDisabledDirectSources(cfg.DisabledDirectSources)
 	g.cfg = cfg
 	g.pruneLocked()
 }
@@ -192,6 +239,9 @@ func (g *usageGateways) pruneLocked() {
 	}
 	keep := map[string]bool{}
 	for _, s := range g.sourcesLocked() {
+		if s.direct != nil && g.cfg.directDisabled(s.ID) {
+			continue
+		}
 		keep[s.ID] = true
 		if st := g.state[s.ID]; st != nil && st.fingerprint != s.fingerprint() {
 			delete(g.state, s.ID)
@@ -212,13 +262,54 @@ func canonicalHiddenUsageProviders(in []string) []string {
 	return uniqueSorted(out)
 }
 
+func canonicalDisabledDirectSources(in []string) []string {
+	var out []string
+	for _, id := range in {
+		id = strings.TrimSpace(id)
+		if id != "" {
+			out = append(out, id)
+		}
+	}
+	return uniqueSorted(out)
+}
+
 func (g *usageGateways) config() UsageConfig {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	c := g.cfg
-	c.Sources = slices.Clone(c.Sources)
+	c.Sources = cloneUsageSources(c.Sources)
 	c.HiddenProviders = slices.Clone(c.HiddenProviders)
+	c.DisabledDirectSources = slices.Clone(c.DisabledDirectSources)
 	return c
+}
+
+func (g *usageGateways) discoveredDirectSources() []DirectUsageSource {
+	if g.discoverDirect != nil {
+		return g.discoverDirect()
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	out := make([]DirectUsageSource, 0, len(g.direct))
+	for _, s := range g.direct {
+		if s.direct != nil {
+			out = append(out, *s.direct)
+		}
+	}
+	return out
+}
+
+func (g *usageGateways) buildDirectConfigs() []UsageSourceConfig {
+	var direct []UsageSourceConfig
+	if g.discoverDirect != nil {
+		for _, d := range g.discoverDirect() {
+			dCopy := d
+			direct = append(direct, UsageSourceConfig{
+				ID: "extension:" + dCopy.extension + "/" + dCopy.contribution, Name: dCopy.name, Type: usagesource.TypeExtension,
+				Extension: dCopy.extension, direct: &dCopy,
+			})
+		}
+	}
+	return direct
 }
 
 func (g *usageGateways) poke() {
@@ -242,10 +333,10 @@ func (g *usageGateways) run(ctx context.Context) {
 	}
 	wake := g.wake
 	g.mu.Unlock()
-	tick := time.NewTicker(usageGatewayTick)
+	tick := time.NewTicker(usageGatewayLoopTick)
 	defer tick.Stop()
 	for {
-		g.pollDue(ctx, time.Now())
+		g.pollDue(ctx, g.clockNow())
 		select {
 		case <-ctx.Done():
 			return
@@ -255,17 +346,15 @@ func (g *usageGateways) run(ctx context.Context) {
 	}
 }
 
+type dueRead struct {
+	source   UsageSourceConfig
+	startSeq uint64
+	prevAgy  *usagesource.QuotaHubAntigravityCache
+}
+
 // pollDue reads, in parallel, the sources that were never read or whose last attempt is older than the interval.
 func (g *usageGateways) pollDue(ctx context.Context, now time.Time) {
-	var direct []UsageSourceConfig
-	if g.discoverDirect != nil {
-		for _, d := range g.discoverDirect() {
-			direct = append(direct, UsageSourceConfig{
-				ID: "extension:" + d.extension + "/" + d.contribution, Name: d.name, Type: usagesource.TypeExtension,
-				Extension: d.extension, direct: &d,
-			})
-		}
-	}
+	direct := g.buildDirectConfigs()
 	g.mu.Lock()
 	changedSources := !slices.EqualFunc(g.direct, direct, func(a, b UsageSourceConfig) bool { return *a.direct == *b.direct })
 	if changedSources {
@@ -282,17 +371,17 @@ func (g *usageGateways) pollDue(ctx context.Context, now time.Time) {
 		g.mu.Unlock()
 		return
 	}
-	var due []UsageSourceConfig
+	var due []dueRead
 	for _, s := range g.sourcesLocked() {
-		interval := g.cfg.interval()
-		if !s.on() {
+		if !s.on() || (s.direct != nil && g.cfg.directDisabled(s.ID)) {
 			continue
 		}
+		interval := s.pollInterval(g.cfg.interval())
 		st := g.state[s.ID]
 		if s.direct != nil && st != nil && st.okAt.IsZero() {
 			interval = usageGatewayTick
 		}
-		if st != nil && (st.reading || now.Sub(st.triedAt) < interval) {
+		if st != nil && (st.reading || st.manualWait != nil || now.Sub(st.triedAt) < interval) {
 			continue
 		}
 		if st == nil {
@@ -300,22 +389,30 @@ func (g *usageGateways) pollDue(ctx context.Context, now time.Time) {
 			g.state[s.ID] = st
 		}
 		st.reading = true
-		due = append(due, s)
+		due = append(due, dueRead{
+			source:   s,
+			startSeq: st.manualSeq,
+			prevAgy:  usagesource.CloneAntigravityCache(st.agyCache),
+		})
 	}
 	g.mu.Unlock()
 	var wg sync.WaitGroup
-	for _, s := range due {
+	for _, item := range due {
 		wg.Add(1)
-		go func() {
+		go func(item dueRead) {
 			defer wg.Done()
-			g.read(ctx, s, now)
-		}()
+			g.read(ctx, item.source, now, item.startSeq, item.prevAgy)
+		}(item)
 	}
 	wg.Wait()
 }
 
-func (g *usageGateways) read(ctx context.Context, s UsageSourceConfig, now time.Time) {
-	c, cancel := context.WithTimeout(ctx, usageGatewayFetchMost)
+func (g *usageGateways) read(ctx context.Context, s UsageSourceConfig, now time.Time, startSeq uint64, prevAgy *usagesource.QuotaHubAntigravityCache) {
+	timeout := usageGatewayFetchMost
+	if s.Type == usagesource.TypeQuotaHub {
+		timeout = usagesource.QuotaHubAutoTimeout
+	}
+	c, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	fetch := g.fetch
 	if fetch == nil {
@@ -326,11 +423,25 @@ func (g *usageGateways) read(ctx context.Context, s UsageSourceConfig, now time.
 	if s.Type == usagesource.TypeExtension {
 		res, err = g.readExtension(c, s, now)
 	} else {
-		res, err = fetch(c, usagesource.Config{Type: s.Type, URL: s.URL, Key: s.Key}, now)
+		res, err = fetch(c, usagesource.Config{
+			SourceID:            s.ID,
+			Type:                s.Type,
+			URL:                 s.URL,
+			Key:                 s.Key,
+			QuotaHub:            usagesource.CloneQuotaHubOptions(s.QuotaHub),
+			PreviousAntigravity: prevAgy,
+		}, now)
 	}
 	g.mu.Lock()
 	st := g.state[s.ID]
 	if st == nil || st.fingerprint != s.fingerprint() { // edited or removed while it was being read
+		g.mu.Unlock()
+		return
+	}
+	if st.manualSeq != startSeq { // a newer manual refresh superseded this background poll
+		if st.manualWait == nil {
+			st.reading = false
+		}
 		g.mu.Unlock()
 		return
 	}
@@ -348,12 +459,339 @@ func (g *usageGateways) read(ctx context.Context, s UsageSourceConfig, now time.
 		}
 		st.errCode, st.samples, st.okAt, st.seen, st.quota = "", res.Accounts, now, res.Seen, res.Quota
 		st.inventory, st.complete = res.Inventory, res.Complete
+		if res.BoardMeta != nil {
+			st.boardMeta = usagesource.CloneBoardMeta(res.BoardMeta)
+		} else {
+			st.boardMeta = nil
+		}
+		if res.AntigravityCache != nil {
+			st.agyCache = usagesource.CloneAntigravityCache(res.AntigravityCache)
+		}
 	}
 	changed := g.changed
 	g.mu.Unlock()
 	if changed != nil {
 		changed()
 	}
+}
+
+// RefreshNow actively probes enabled gateway sources that support active probing (TypeQuotaHub, with 60s timeout
+// and 60s per-source cooldown) and accounts for other enabled gateway sources that hold or fetch a valid snapshot.
+// Returns the number of gateway sources that succeeded or served a valid cached snapshot.
+func (g *usageGateways) RefreshNow(ctx context.Context) int {
+	direct := g.buildDirectConfigs()
+	now := g.clockNow()
+
+	type probeTask struct {
+		source  UsageSourceConfig
+		fp      string
+		wait    chan struct{}
+		prevAgy *usagesource.QuotaHubAntigravityCache
+	}
+	type joinTask struct {
+		sourceID string
+		wait     chan struct{}
+	}
+	type coldReadTask struct {
+		source   UsageSourceConfig
+		startSeq uint64
+	}
+
+	g.mu.Lock()
+	if !slices.EqualFunc(g.direct, direct, func(a, b UsageSourceConfig) bool { return *a.direct == *b.direct }) {
+		g.direct = direct
+		g.pruneLocked()
+	}
+	if !g.cfg.on() {
+		g.mu.Unlock()
+		return 0
+	}
+
+	var (
+		answered int
+		probes   []probeTask
+		joins    []joinTask
+		cold     []coldReadTask
+	)
+	for _, s := range g.sourcesLocked() {
+		if !s.on() || (s.direct != nil && g.cfg.directDisabled(s.ID)) {
+			continue
+		}
+		st := g.state[s.ID]
+		if s.Type == usagesource.TypeQuotaHub {
+			if st == nil {
+				st = &gatewayState{fingerprint: s.fingerprint()}
+				g.state[s.ID] = st
+			}
+			if st.manualWait != nil {
+				joins = append(joins, joinTask{sourceID: s.ID, wait: st.manualWait})
+				continue
+			}
+			if !st.manualCooldownUntil.IsZero() && now.Before(st.manualCooldownUntil) {
+				if !st.okAt.IsZero() {
+					answered++
+				}
+				continue
+			}
+			wait := make(chan struct{})
+			st.manualWait = wait
+			st.reading = true
+			st.manualSeq++
+			probes = append(probes, probeTask{
+				source:  s,
+				fp:      st.fingerprint,
+				wait:    wait,
+				prevAgy: usagesource.CloneAntigravityCache(st.agyCache),
+			})
+			continue
+		}
+		// Non-quota_hub sources (relay/relay_key/generic/extension) remain read-only: count valid snapshots and do one
+		// cold read if never fetched yet.
+		if st != nil && !st.okAt.IsZero() && st.errCode == "" {
+			answered++
+			continue
+		}
+		if st == nil {
+			st = &gatewayState{fingerprint: s.fingerprint()}
+			g.state[s.ID] = st
+		}
+		if !st.reading {
+			st.reading = true
+			cold = append(cold, coldReadTask{source: s, startSeq: st.manualSeq})
+		}
+	}
+	g.mu.Unlock()
+
+	var (
+		wg  sync.WaitGroup
+		mu  sync.Mutex
+		add = func(n int) {
+			mu.Lock()
+			answered += n
+			mu.Unlock()
+		}
+	)
+
+	fetch := g.fetch
+	if fetch == nil {
+		fetch = usagesource.Fetch
+	}
+
+	for _, task := range probes {
+		wg.Add(1)
+		go func(task probeTask) {
+			defer wg.Done()
+			c, cancel := context.WithTimeout(ctx, usagesource.QuotaHubManualTimeout)
+			defer cancel()
+			res, err := fetch(c, usagesource.Config{
+				SourceID:            task.source.ID,
+				Type:                task.source.Type,
+				URL:                 task.source.URL,
+				Key:                 task.source.Key,
+				QuotaHub:            usagesource.CloneQuotaHubOptions(task.source.QuotaHub),
+				Refresh:             true,
+				PreviousAntigravity: task.prevAgy,
+			}, g.clockNow())
+
+			doneAt := g.clockNow()
+			g.mu.Lock()
+			st := g.state[task.source.ID]
+			if st != nil && st.manualWait == task.wait {
+				st.manualWait = nil
+			}
+			close(task.wait)
+			if st == nil || st.fingerprint != task.fp {
+				g.mu.Unlock()
+				return
+			}
+			st.reading = false
+			st.triedAt = doneAt
+			ok := false
+			if err != nil {
+				code := usagesource.CodeOf(err)
+				if st.errCode != code && g.logf != nil {
+					g.logf("usage source %s: %s", task.source.ID, code)
+				}
+				st.errCode = code
+			} else {
+				if st.errCode != "" && g.logf != nil {
+					g.logf("usage source %s: reading again", task.source.ID)
+				}
+				st.errCode, st.samples, st.okAt, st.seen, st.quota = "", res.Accounts, doneAt, res.Seen, res.Quota
+				st.inventory, st.complete = res.Inventory, res.Complete
+				st.boardMeta = usagesource.CloneBoardMeta(res.BoardMeta)
+				if res.AntigravityCache != nil {
+					st.agyCache = usagesource.CloneAntigravityCache(res.AntigravityCache)
+				}
+				st.manualCooldownUntil = doneAt.Add(usagesource.QuotaHubManualCooldown)
+				ok = true
+			}
+			changed := g.changed
+			g.mu.Unlock()
+			if ok {
+				add(1)
+			}
+			if changed != nil {
+				changed()
+			}
+		}(task)
+	}
+
+	for _, task := range joins {
+		wg.Add(1)
+		go func(task joinTask) {
+			defer wg.Done()
+			select {
+			case <-task.wait:
+			case <-ctx.Done():
+				return
+			}
+			g.mu.Lock()
+			st := g.state[task.sourceID]
+			ok := st != nil && !st.okAt.IsZero() && st.errCode == ""
+			g.mu.Unlock()
+			if ok {
+				add(1)
+			}
+		}(task)
+	}
+
+	for _, task := range cold {
+		wg.Add(1)
+		go func(task coldReadTask) {
+			defer wg.Done()
+			g.read(ctx, task.source, g.clockNow(), task.startSeq, nil)
+			g.mu.Lock()
+			st := g.state[task.source.ID]
+			ok := st != nil && !st.okAt.IsZero() && st.errCode == ""
+			g.mu.Unlock()
+			if ok {
+				add(1)
+			}
+		}(task)
+	}
+
+	wg.Wait()
+	return answered
+}
+
+// freshTTL returns the effective response freshness window, capped by the shortest enabled quota_hub cache_ttl_seconds
+// (default 25s) so quota_hub updates are never masked by the 30s hub default.
+func (g *usageGateways) freshTTL() time.Duration {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	ttl := usageHubFresh
+	if !g.cfg.on() {
+		return ttl
+	}
+	for _, s := range g.cfg.Sources {
+		if s.on() && s.Type == usagesource.TypeQuotaHub {
+			if c := s.cacheTTL(); c > 0 && c < ttl {
+				ttl = c
+			}
+		}
+	}
+	return ttl
+}
+
+// boardMeta returns the aggregated UsageBoardMeta across enabled TypeQuotaHub sources (nil when none is active).
+func (g *usageGateways) boardMeta(now time.Time) *proto.UsageBoardMeta {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.cfg.on() {
+		return nil
+	}
+	type sourceMeta struct {
+		meta          *proto.UsageBoardMeta
+		cooldownUntil time.Time
+	}
+	var metas []sourceMeta
+	for _, s := range g.cfg.Sources {
+		if !s.on() || s.Type != usagesource.TypeQuotaHub {
+			continue
+		}
+		st := g.state[s.ID]
+		if st == nil || st.boardMeta == nil {
+			continue
+		}
+		metas = append(metas, sourceMeta{meta: st.boardMeta, cooldownUntil: st.manualCooldownUntil})
+	}
+	if len(metas) == 0 {
+		return nil
+	}
+	if len(metas) == 1 {
+		out := usagesource.CloneBoardMeta(metas[0].meta)
+		if !metas[0].cooldownUntil.IsZero() && now.Before(metas[0].cooldownUntil) {
+			out.RefreshCooldownUntilUnix = metas[0].cooldownUntil.Unix()
+		} else {
+			out.RefreshCooldownUntilUnix = 0
+		}
+		return out
+	}
+	// Aggregate across multiple quota_hub sources deterministically.
+	out := &proto.UsageBoardMeta{}
+	var weeklyWeightedSum, fableWeightedSum int
+	agyRank := func(s proto.UsageAntigravityStatus) int {
+		switch s {
+		case proto.UsageAntigravityError:
+			return 3
+		case proto.UsageAntigravityStale:
+			return 2
+		case proto.UsageAntigravityOK:
+			return 1
+		default:
+			return 0
+		}
+	}
+	for _, item := range metas {
+		m := item.meta
+		if m.ShownCheckedAtUnix > 0 && (out.ShownCheckedAtUnix == 0 || m.ShownCheckedAtUnix < out.ShownCheckedAtUnix) {
+			out.ShownCheckedAtUnix = m.ShownCheckedAtUnix
+		}
+		if m.CodexCheckedAtUnix > 0 && (out.CodexCheckedAtUnix == 0 || m.CodexCheckedAtUnix < out.CodexCheckedAtUnix) {
+			out.CodexCheckedAtUnix = m.CodexCheckedAtUnix
+		}
+		out.WeeklyReported += m.WeeklyReported
+		out.WeeklyTotal += m.WeeklyTotal
+		if m.WeeklyAvgRemainingPct != nil && m.WeeklyReported > 0 {
+			weeklyWeightedSum += (*m.WeeklyAvgRemainingPct) * m.WeeklyReported
+		}
+		out.FableReported += m.FableReported
+		out.FableTotal += m.FableTotal
+		out.FablePlanExcluded += m.FablePlanExcluded
+		if m.FableAvgRemainingPct != nil && m.FableReported > 0 {
+			fableWeightedSum += (*m.FableAvgRemainingPct) * m.FableReported
+		}
+		if m.TightestFable != nil {
+			if out.TightestFable == nil ||
+				m.TightestFable.RemainingPct < out.TightestFable.RemainingPct ||
+				(m.TightestFable.RemainingPct == out.TightestFable.RemainingPct && m.TightestFable.ResetsAtUnix > out.TightestFable.ResetsAtUnix) {
+				tf := *m.TightestFable
+				out.TightestFable = &tf
+			}
+		}
+		if agyRank(m.AntigravityStatus) > agyRank(out.AntigravityStatus) {
+			out.AntigravityStatus = m.AntigravityStatus
+			out.AntigravityError = m.AntigravityError
+		}
+		if m.AntigravityLatestFetchedAtUnix > out.AntigravityLatestFetchedAtUnix {
+			out.AntigravityLatestFetchedAtUnix = m.AntigravityLatestFetchedAtUnix
+		}
+		if !item.cooldownUntil.IsZero() && now.Before(item.cooldownUntil) {
+			if u := item.cooldownUntil.Unix(); u > out.RefreshCooldownUntilUnix {
+				out.RefreshCooldownUntilUnix = u
+			}
+		}
+	}
+	if out.WeeklyReported > 0 {
+		avg := (weeklyWeightedSum + out.WeeklyReported/2) / out.WeeklyReported
+		out.WeeklyAvgRemainingPct = &avg
+	}
+	if out.FableReported > 0 {
+		avg := (fableWeightedSum + out.FableReported/2) / out.FableReported
+		out.FableAvgRemainingPct = &avg
+	}
+	return out
 }
 
 // readExtension asks the extension of an extension source (usage.query): its answer is checked and cut to size
@@ -390,7 +828,10 @@ func (g *usageGateways) accounts(now time.Time) []proto.UsageAccount {
 	var out []proto.UsageAccount
 	for _, s := range g.sourcesLocked() {
 		st := g.state[s.ID]
-		if !s.on() || st == nil {
+		if !s.on() || st == nil || (s.direct != nil && g.cfg.directDisabled(s.ID)) {
+			continue
+		}
+		if s.Type == usagesource.TypeQuotaHub && !st.okAt.IsZero() && now.Sub(st.okAt) > usageHubMaxAge {
 			continue
 		}
 		extensionIDs := make(map[[2]string]int)
@@ -400,13 +841,13 @@ func (g *usageGateways) accounts(now time.Time) []proto.UsageAccount {
 			}
 		}
 		for n, a := range st.samples {
-			if now.Sub(a.SampledAt) > usageHubMaxAge {
+			if a.Board == nil && now.Sub(a.SampledAt) > usageHubMaxAge {
 				continue
 			}
-			a.Windows = slices.Clone(a.Windows)
+			a = usagesource.CloneUsageAccount(a)
 			a.Sources = []string{s.Name}
 			if a.Pass {
-				// Extension rows never merge. Prefer their own account ID so a reorder does not retarget a pin.
+				// Extension and quota_hub rows never merge with other pool rows. Prefer their own account ID so a reorder does not retarget a pin.
 				a.Origin = s.ID + "#" + strconv.Itoa(n)
 				if a.Ref != "" && extensionIDs[[2]string{canonicalUsageProvider(a.Provider), a.Ref}] == 1 {
 					a.Origin = s.ID + ":account:" + a.Ref

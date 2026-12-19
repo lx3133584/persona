@@ -62,7 +62,7 @@ export type Route =
   | { name: "report"; todoId: string; reportId: string; manager?: string }
   | { name: "routines" }
   | { name: "kb"; kind?: string; id?: string }
-  | { name: "machines" }
+  | { name: "machines"; preview?: "quotas" }
   | ({ name: "machine"; mid: string } & MachineLocation)
   // one space of a machine by its name (lib/space-page.ts): its agents, the todos it hangs on, what can be done to it
   | { name: "space"; mid: string; space: string; workspace?: string }
@@ -254,7 +254,10 @@ export function parse(path: string, search = "", hash = ""): Route {
     return { name: "space", mid: p[1], space: p[2], ...(workspace && { workspace }) };
   }
   if (p[0] === "machines") {
-    if (!p[1]) return { name: "machines" };
+    if (!p[1]) {
+      const preview = new URLSearchParams(search).get("preview");
+      return preview === "quotas" ? { name: "machines", preview: "quotas" } : { name: "machines" };
+    }
     const view = machineLocation(p, search);
     return view ? { name: "machine", mid: p[1], ...view } : notFound(path, search);
   }
@@ -398,7 +401,7 @@ export function routePath(r: Route): string {
     case "kb":
       return ["/kb", r.kind, r.kind && r.id].filter(Boolean).map((x, i) => (i ? encodeURIComponent(x as string) : x)).join("/");
     case "machines":
-      return "/machines";
+      return r.preview === "quotas" ? "/machines?preview=quotas" : "/machines";
     case "machine":
       return machinePath(r.mid, r);
     case "space":

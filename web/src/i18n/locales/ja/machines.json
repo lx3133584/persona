@@ -82,6 +82,7 @@
   "res_all_normal": "すべて正常",
   "res_no_numbers": "オンラインのコンピューターの数値はまだありません",
   "res_quotas": "サブスクの利用枠",
+  "res_quotas_fullscreen_preview": "フルスクリーン表示",
   "res_left": "残り",
   "res_more_accounts": "ほか {count} アカウント",
   "fleet_title": "負荷の概要",

@@ -18,16 +18,28 @@ import {
   isBalanceAccount,
   liveAccounts,
   protectReserve,
-  remainingPercent,
   remainingTone,
   resetLabel,
   sampleAge,
   tightestRemaining,
+  useUsageBoardMeta,
   useUsageWindows,
   windowMinutes,
   type UsageAccount,
   type UsageWindow,
 } from "../../lib/usage-windows";
+import {
+  boardFableMissing,
+  boardResetCredits,
+  boardSeatState,
+  boardSelectedOn,
+  formatSelectedMachines,
+  hasFiveHourWindow,
+  isFiveHourUnlimited,
+  seatStateBadgeTone,
+  seatStateLabelKey,
+  windowRemainingPct,
+} from "../../lib/usage-board-view";
 import { useWidth } from "../../lib/use-width";
 import { documentPage, visiblePoll } from "../../lib/visible-poll";
 import { providerTitle, sortedWindows } from "../../lib/usage-popover";
@@ -51,11 +63,14 @@ export function ResourcesSummary({ machines, metrics, onSection, onMachine }: {
   onMachine: (id: string) => void;
 }) {
   const accounts = useQuotaAccounts();
+  const boardMeta = useUsageBoardMeta();
+  const hasAgyDegraded = boardMeta?.antigravity_status === "error" || boardMeta?.antigravity_status === "stale";
+  const showQuotas = accounts.length > 0 || hasAgyDegraded;
   return (
-    <div className="rs-cards" data-resources-summary data-quotas={accounts.length > 0 || undefined}>
+    <div className="rs-cards" data-resources-summary data-quotas={showQuotas || undefined}>
       <TodayCard machines={machines} metrics={metrics} onSection={onSection} />
       {machines.length > 0 && <ComputersCard machines={machines} metrics={metrics} onSection={onSection} onMachine={onMachine} />}
-      {accounts.length > 0 && <QuotaCard accounts={accounts} onSection={onSection} />}
+      {showQuotas && <QuotaCard accounts={accounts} onSection={onSection} />}
     </div>
   );
 }
@@ -429,7 +444,7 @@ function useQuotaAccounts(): UsageAccount[] {
   return useMemo(
     () =>
       liveAccounts(stored, now)
-        .filter((a) => a.windows.length > 0 || isBalanceAccount(a) || Boolean(a.headline?.trim() || a.notice?.trim()))
+        .filter((a) => a.windows.length > 0 || isBalanceAccount(a) || Boolean(a.headline?.trim() || a.notice?.trim() || a.board))
         .sort((a, b) => tightestRemaining(a).headroom - tightestRemaining(b).headroom),
     [stored, now],
   );
@@ -470,7 +485,7 @@ function quotaGroups(accounts: UsageAccount[]): { provider: string; accounts: Us
  *  the percentage; a reset time under it only when it runs low. A window an extension titled, or a pool with no mark,
  *  keeps its name in words. */
 function QuotaWindow({ w, okAt, now }: { w: UsageWindow; okAt: number; now: number }) {
-  const left = remainingPercent(w.used_percent);
+  const left = windowRemainingPct(w);
   const tone = remainingTone(left, protectReserve(w.protect_percent) ?? 0, okAt);
   const mark = w.title ? undefined : poolMark(w.model);
   const full = windowName(w);
@@ -492,33 +507,94 @@ function QuotaWindow({ w, okAt, now }: { w: UsageWindow; okAt: number; now: numb
 
 function QuotaCard({ accounts, onSection }: { accounts: UsageAccount[]; onSection: (s: ResourcesSection) => void }) {
   const okAt = useUsageAlertAt();
+  const boardMeta = useUsageBoardMeta();
   const now = Date.now();
   const shown = accounts.slice(0, QUOTA_ACCOUNTS);
   const age = (a: UsageAccount) => (a.stale ? <span className="rs-meta">· {sampleAge(a.sampled_at, now)}</span> : null);
   // the account's own identity (an email, a login) beside its name, which for some providers is the plan (#29085)
   const label = (a: UsageAccount) =>
     a.account_label ? <span className="rs-account-label" data-rs-account-label title={a.account_label}>{a.account_label}</span> : null;
+  const boardBadges = (a: UsageAccount) => {
+    const state = boardSeatState(a);
+    const credits = boardResetCredits(a);
+    if (!state && credits === null) return null;
+    return (
+      <>
+        {state && (
+          <span className="rs-board-badge" data-rs-seat-state={state} data-tone={seatStateBadgeTone(state)}>
+            {t(seatStateLabelKey(state))}
+          </span>
+        )}
+        {credits !== null && (
+          <span className="rs-board-badge" data-rs-reset-credits={credits}>
+            {t("usage.reset_credits", { count: credits })}
+          </span>
+        )}
+      </>
+    );
+  };
   // a usage extension's own lines for the account (#12402): its summary, and why there is nothing to draw
-  const notes = (a: UsageAccount) => (
-    <>
-      {a.headline?.trim() && <div className="rs-account-note" data-rs-headline title={a.headline.trim()}>{a.headline.trim()}</div>}
-      {a.notice?.trim() && <div className="rs-account-note rs-account-notice" data-rs-notice title={a.notice.trim()}>{a.notice.trim()}</div>}
-    </>
-  );
+  const notes = (a: UsageAccount) => {
+    const selected = canonicalUsageProvider(a.provider) === "antigravity" ? formatSelectedMachines(boardSelectedOn(a)) : "";
+    return (
+      <>
+        {selected && <div className="rs-account-note" data-rs-selected-on title={selected}>{t("usage.selected_on", { machines: selected })}</div>}
+        {a.headline?.trim() && <div className="rs-account-note" data-rs-headline title={a.headline.trim()}>{a.headline.trim()}</div>}
+        {a.notice?.trim() && <div className="rs-account-note rs-account-notice" data-rs-notice title={a.notice.trim()}>{a.notice.trim()}</div>}
+      </>
+    );
+  };
+  const boardRows = (a: UsageAccount) => {
+    const fiveUnlimited = isFiveHourUnlimited(a) && !hasFiveHourWindow(a);
+    const fableMissing = boardFableMissing(a);
+    if (!fiveUnlimited && !fableMissing) return null;
+    return (
+      <>
+        {fiveUnlimited && (
+          <div className="rs-window" data-rs-five-unlimited>
+            <span className="rs-window-name"><span className="truncate">5h</span></span>
+            <span />
+            <span className="rs-window-value rs-board-muted">{t("usage.five_hour_unlimited")}</span>
+          </div>
+        )}
+        {fableMissing && (
+          <div className="rs-window" data-rs-fable-missing={fableMissing}>
+            <span className="rs-window-name"><span className="truncate">Fable</span></span>
+            <span />
+            <span className="rs-window-value rs-board-muted">
+              {fableMissing === "none" ? t("usage.fable_not_included") : t("usage.fable_unreported")}
+            </span>
+          </div>
+        )}
+      </>
+    );
+  };
+  const agyDegraded = boardMeta?.antigravity_status === "stale" || boardMeta?.antigravity_status === "error"
+    ? boardMeta.antigravity_status
+    : null;
+  const groups = quotaGroups(shown);
+  const needsStandaloneAgyDegraded = agyDegraded !== null && !groups.some((g) => g.provider === "antigravity");
   return (
     <section className="rs-card rs-quotas" aria-labelledby="rs-quotas-title">
       <CardTitle title={t("machines.res_quotas")} section="quotas" onSection={onSection} end={<span className="rs-meta">{t("machines.res_left")}</span>} />
       <div className="rs-accounts">
-        {quotaGroups(shown).map((g) => {
+        {groups.map((g) => {
           // one account: the provider's mark beside its own name; several: the provider's name over theirs
           const single = g.accounts.length === 1 ? g.accounts[0] : undefined;
+          const showAgyDegraded = g.provider === "antigravity" && agyDegraded !== null;
           return (
             <div key={g.provider} className="rs-group" data-rs-provider={g.provider}>
               <div className="rs-group-head">
                 <AgentMark agent={g.provider} label={providerTitle(g.provider)} size={14} decorative />
                 <span className="rs-name">{single ? single.name : providerTitle(g.provider)}</span>
                 {single && label(single)}
+                {single && boardBadges(single)}
                 {single ? age(single) : <span className="rs-meta">{t("usage.provider_accounts", { count: g.accounts.length })}</span>}
+                {showAgyDegraded && (
+                  <span className="rs-board-badge" data-rs-agy-degraded={agyDegraded} data-tone={agyDegraded === "error" ? "red" : "orange"}>
+                    {agyDegraded === "error" ? t("usage.agy_degraded_error") : t("usage.agy_degraded_stale")}
+                  </span>
+                )}
               </div>
               {g.accounts.map((a) => (
                 <div key={a.id} className="rs-account" data-rs-account={a.id}>
@@ -526,6 +602,7 @@ function QuotaCard({ accounts, onSection }: { accounts: UsageAccount[]; onSectio
                     <div className="rs-account-name">
                       <span className="rs-name">{a.name}</span>
                       {label(a)}
+                      {boardBadges(a)}
                       {age(a)}
                     </div>
                   )}
@@ -540,11 +617,23 @@ function QuotaCard({ accounts, onSection }: { accounts: UsageAccount[]; onSectio
                   {sortedWindows(a).map((w) => (
                     <QuotaWindow key={`${w.label}-${w.model ?? ""}-${w.title ?? ""}`} w={w} okAt={okAt} now={now} />
                   ))}
+                  {boardRows(a)}
                 </div>
               ))}
             </div>
           );
         })}
+        {needsStandaloneAgyDegraded && (
+          <div className="rs-group" data-rs-provider="antigravity">
+            <div className="rs-group-head">
+              <AgentMark agent="antigravity" label={providerTitle("antigravity")} size={14} decorative />
+              <span className="rs-name">{providerTitle("antigravity")}</span>
+              <span className="rs-board-badge" data-rs-agy-degraded={agyDegraded} data-tone={agyDegraded === "error" ? "red" : "orange"}>
+                {agyDegraded === "error" ? t("usage.agy_degraded_error") : t("usage.agy_degraded_stale")}
+              </span>
+            </div>
+          </div>
+        )}
         {accounts.length > shown.length && (
           <button type="button" className="rs-link rs-more" onClick={() => onSection("quotas")}>{t("machines.res_more_accounts", { count: accounts.length - shown.length })} ›</button>
         )}

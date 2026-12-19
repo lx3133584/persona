@@ -39,7 +39,7 @@ export function liveAccounts(accounts: UsageAccount[], now = Date.now()): UsageA
     const windows = a.windows.filter((w) => !w.resets_at || Date.parse(w.resets_at) > now);
     const staleAt = a.stale_at ? Date.parse(a.stale_at) : NaN;
     const stale = Boolean(a.stale) || (Number.isFinite(staleAt) && now >= staleAt);
-    if (windows.length || isBalanceAccount(a) || Boolean(a.notice?.trim() || a.headline?.trim())) out.push({ ...a, windows, ...(stale ? { stale } : {}) });
+    if (windows.length || isBalanceAccount(a) || Boolean(a.notice?.trim() || a.headline?.trim() || a.board)) out.push({ ...a, windows, ...(stale ? { stale } : {}) });
   }
   return out;
 }

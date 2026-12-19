@@ -35,7 +35,21 @@ import {
   type UsageViewMode,
 } from "../lib/usage-popover-model";
 import { isWindowPaused, unifiedTimeline, type TimelineLane, type UnifiedTimelineRow } from "../lib/usage-timeline";
-import { canAliasUsageAccount, canonicalUsageProvider, isBalanceAccount, isPinnableUsageAccount, liveAccounts, protectReserve, remainingPercent, remainingTone, resetPinnedUsageAccounts, sampleAge, selectSidebarUsageItems, setUsagePercentScale, sourceNames, togglePinnedUsageAccount, usageCanRefresh, usageWindowPinId, usedPercent, usePinnedUsageAccounts, useUsagePercentScale, useUsageWindows, windowKey, type UnconnectedProvider, type UsageAccount, type UsagePercentScale, type UsageWindow } from "../lib/usage-windows";
+import { canAliasUsageAccount, canonicalUsageProvider, isBalanceAccount, isPinnableUsageAccount, liveAccounts, protectReserve, remainingPercent, remainingTone, resetPinnedUsageAccounts, sampleAge, selectSidebarUsageItems, setUsagePercentScale, sourceNames, togglePinnedUsageAccount, usageCanRefresh, usageWindowPinId, usedPercent, usePinnedUsageAccounts, useUsageBoardMeta, useUsagePercentScale, useUsageWindows, windowKey, type UnconnectedProvider, type UsageAccount, type UsageBoardMeta, type UsagePercentScale, type UsageWindow } from "../lib/usage-windows";
+import {
+  boardFableMissing,
+  boardResetCredits,
+  boardSeatState,
+  boardSelectedOn,
+  formatSelectedMachines,
+  hasFiveHourWindow,
+  isFiveHourUnlimited,
+  isWeeklyWindow,
+  seatStateBadgeTone,
+  seatStateLabelKey,
+  windowRemainingPct,
+  windowUsedPct,
+} from "../lib/usage-board-view";
 import { useMacTitlebarInset } from "../lib/mac-chrome";
 import { mediaMatches, NARROW } from "../lib/viewport";
 import { AgentMark } from "../ui/AgentMark";
@@ -755,6 +769,7 @@ export function UsagePopover({
     refreshWindows: given.length > 0 && refreshable,
     checkAGY: hasAGY,
   });
+  const boardMeta = useUsageBoardMeta();
   useUsageAlertAt(); // the bars' tones follow the alert level (lib/sidebar-usage.ts)
   const dialogRef = useRef<HTMLDivElement>(null);
   const narrow = useMedia(NARROW_QUERY);
@@ -1104,14 +1119,22 @@ export function UsagePopover({
             {viewMode === "table" && tableModel ? (
               <>
                 {tableModel.rows.length > 0 && (
-                  <UsageTable onEditAlias={editAlias} model={tableModel} sort={tableSort} onSort={setTableSort} pinnedSet={pinnedSet} overlaps={overlaps} scale={percentScale} now={now} />
+                  <UsageTable onEditAlias={editAlias} model={tableModel} sort={tableSort} onSort={setTableSort} pinnedSet={pinnedSet} overlaps={overlaps} scale={percentScale} now={now} boardMeta={boardMeta} />
+                )}
+                {tableModel.rows.length === 0 && (boardMeta?.antigravity_status === "stale" || boardMeta?.antigravity_status === "error") && (
+                  <AntigravityDegradedCard boardMeta={boardMeta} compact={flushCards} />
                 )}
                 {groups.flatMap((g) => g.historicalReadings.map((a) => <HistoricalReading key={a.id} a={a} scale={percentScale} now={now} />))}
               </>
             ) : (
-              groups.map((g) => (
-                <ProviderCard key={g.provider} g={g} now={now} pinnedSet={pinnedSet} overlaps={overlaps} onEditAlias={editAlias} scale={percentScale} compact={flushCards} />
-              ))
+              <>
+                {groups.map((g) => (
+                  <ProviderCard key={g.provider} g={g} now={now} pinnedSet={pinnedSet} overlaps={overlaps} onEditAlias={editAlias} scale={percentScale} compact={flushCards} boardMeta={boardMeta} />
+                ))}
+                {(boardMeta?.antigravity_status === "stale" || boardMeta?.antigravity_status === "error") && !groups.some((g) => g.provider === "antigravity") && (
+                  <AntigravityDegradedCard boardMeta={boardMeta} compact={flushCards} />
+                )}
+              </>
             )}
             {((usagePlacement.showResetTimeline && timelineRows.length > 0) || (usagePlacement.showUnconnected && unconnected.length > 0)) && (
               <div className={cx("usage-popover-span flex flex-col gap-0.5", accounts.length > 0 && "usage-popover-footer")}>
@@ -1213,6 +1236,39 @@ function UsageViewToggle({ viewMode, onPick, placementId }: { viewMode: UsageVie
   );
 }
 
+const SEAT_BADGE_TONE_CLASS = {
+  green: "bg-inset text-green",
+  cool: "bg-inset text-accent-ink",
+  orange: "bg-inset text-orange",
+  red: "bg-inset text-red",
+} as const;
+
+function BoardAccountChips({ a }: { a: UsageAccount }) {
+  const state = boardSeatState(a);
+  const credits = boardResetCredits(a);
+  if (!state && credits === null) return null;
+  return (
+    <>
+      {state && (
+        <span
+          data-usage-seat-state={state}
+          className={cx("shrink-0 whitespace-nowrap rounded-chip px-1.5 py-px text-submeta font-medium", SEAT_BADGE_TONE_CLASS[seatStateBadgeTone(state)])}
+        >
+          {tr(seatStateLabelKey(state))}
+        </span>
+      )}
+      {credits !== null && (
+        <span
+          data-usage-reset-credits={credits}
+          className="shrink-0 whitespace-nowrap rounded-chip bg-inset px-1.5 py-px text-submeta font-medium tabular-nums text-ink-2"
+        >
+          {tr("usage.reset_credits", { count: credits })}
+        </span>
+      )}
+    </>
+  );
+}
+
 function ProviderCard({
   g,
   now,
@@ -1222,6 +1278,7 @@ function ProviderCard({
   scale = "remaining",
   compact = false,
   className,
+  boardMeta,
 }: {
   g: ProviderGroup;
   now: number;
@@ -1231,6 +1288,7 @@ function ProviderCard({
   scale?: UsagePercentScale;
   compact?: boolean;
   className?: string;
+  boardMeta?: UsageBoardMeta;
 }) {
   const title = providerTitle(g.provider);
   const headerAge = g.sampledAt ? sampleAge(g.sampledAt, now) : "";
@@ -1242,6 +1300,10 @@ function ProviderCard({
   const singleHeaderAge = singleAcct?.stale
     ? tr("usage.stale_age", { age: sampleAge(singleAcct.sampled_at, now) })
     : headerAge;
+  const agyDegraded = g.provider === "antigravity"
+    && (boardMeta?.antigravity_status === "stale" || boardMeta?.antigravity_status === "error")
+    ? boardMeta.antigravity_status
+    : null;
   const cardAlign: CardWindowAlign = {
     hasReset: g.accounts.some((acct) =>
       acct.windows.some((w) => Boolean(resetLabel(w.resets_at, now) || isWindowPaused(w))),
@@ -1276,6 +1338,7 @@ function ProviderCard({
               {singlePlan}
             </span>
           )}
+          {mergedSingle && singleAcct && <BoardAccountChips a={singleAcct} />}
           {(g.accounts.length > 1 || g.historicalReadings.length > 0) && (
             <span className="shrink-0 whitespace-nowrap text-submeta text-ink-3">{tr("usage.provider_accounts", { count: g.accounts.length })}</span>
           )}
@@ -1300,6 +1363,16 @@ function ProviderCard({
           </span>
         )}
       </header>
+      {agyDegraded && (
+        <div
+          data-usage-agy-degraded={agyDegraded}
+          data-error-code={boardMeta?.antigravity_error || undefined}
+          title={boardMeta?.antigravity_error || undefined}
+          className={cx("rounded-control bg-inset px-2 py-1 text-submeta leading-snug", agyDegraded === "error" ? "text-red" : "text-orange")}
+        >
+          {agyDegraded === "error" ? tr("usage.agy_degraded_error") : tr("usage.agy_degraded_stale")}
+        </div>
+      )}
       {g.accounts.map((a, i) => (
         <div key={a.id} className={cx("flex flex-col", i > 0 && "border-t border-line pt-2")}>
           <AccountSection
@@ -1367,6 +1440,7 @@ export function UsagePanel({
     refreshWindows: given.length > 0 && refreshable,
     checkAGY: hasAGY,
   });
+  const boardMeta = useUsageBoardMeta();
   useUsageAlertAt();
   const narrow = useMedia(NARROW_QUERY);
   const publicPlacements = usePublicUIPlacements();
@@ -1514,15 +1588,21 @@ export function UsagePanel({
           {viewMode === "table" && tableModel ? (
             <>
               {tableModel.rows.length > 0 && (
-                <UsageTable onEditAlias={editAlias} model={tableModel} sort={tableSort} onSort={setTableSort} pinnedSet={pinnedSet} overlaps={overlaps} scale={percentScale} now={now} />
+                <UsageTable onEditAlias={editAlias} model={tableModel} sort={tableSort} onSort={setTableSort} pinnedSet={pinnedSet} overlaps={overlaps} scale={percentScale} now={now} boardMeta={boardMeta} />
+              )}
+              {tableModel.rows.length === 0 && (boardMeta?.antigravity_status === "stale" || boardMeta?.antigravity_status === "error") && (
+                <AntigravityDegradedCard boardMeta={boardMeta} className="!mb-0" />
               )}
               {groups.flatMap((g) => g.historicalReadings.map((a) => <HistoricalReading key={a.id} a={a} scale={percentScale} now={now} />))}
             </>
-          ) : groups.length > 0 ? (
+          ) : groups.length > 0 || boardMeta?.antigravity_status === "error" || boardMeta?.antigravity_status === "stale" ? (
             <div className="grid grid-cols-1 gap-2.5 @[680px]:grid-cols-2">
               {groups.map((g) => (
-                <ProviderCard key={g.provider} g={g} now={now} pinnedSet={pinnedSet} overlaps={overlaps} onEditAlias={editAlias} scale={percentScale} className="!mb-0" />
+                <ProviderCard key={g.provider} g={g} now={now} pinnedSet={pinnedSet} overlaps={overlaps} onEditAlias={editAlias} scale={percentScale} boardMeta={boardMeta} className="!mb-0" />
               ))}
+              {(boardMeta?.antigravity_status === "stale" || boardMeta?.antigravity_status === "error") && !groups.some((g) => g.provider === "antigravity") && (
+                <AntigravityDegradedCard boardMeta={boardMeta} className="!mb-0" />
+              )}
             </div>
           ) : null}
           {((usagePlacement.showResetTimeline && timelineRows.length > 0) || (usagePlacement.showUnconnected && unconnected.length > 0)) && (
@@ -1731,12 +1811,24 @@ function AccountSection({
   const sections = groupAccountWindows(a);
   const collapseStaleOverlap = Boolean(a.stale && overlapWith);
   const use = accountUseLine(a.use, usedAccounts, now);
+  const selectedMachines = canonicalUsageProvider(a.provider) === "antigravity"
+    && !(a.use?.active_on?.length && use)
+    ? formatSelectedMachines(boardSelectedOn(a))
+    : "";
+  const fiveHourUnlimited = isFiveHourUnlimited(a) && !hasFiveHourWindow(a);
+  const fableMissing = boardFableMissing(a);
+  const weeklyUnreported = a.board?.weekly_missing_reason === "unreported" && !a.windows.some(isWeeklyWindow);
   const useLine = use && (
     <div data-usage-account-use={use.state} className="flex min-w-0 items-center gap-1.5 text-submeta leading-snug text-ink-2">
       <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", use.state === "active" ? "bg-green" : use.state === "cooling" ? "bg-orange" : "bg-ink-3")} />
       <span className="min-w-0 truncate" title={use.text}>{use.text}</span>
     </div>
   );
+  const selectedOnLine = selectedMachines ? (
+    <div data-usage-selected-on className="truncate text-submeta leading-snug text-ink-2" title={selectedMachines}>
+      {tr("usage.selected_on", { machines: selectedMachines })}
+    </div>
+  ) : null;
 
   const renderBody = () => (
     <>
@@ -1796,6 +1888,28 @@ function AccountSection({
           </div>
         );
       })}
+      {(fiveHourUnlimited || fableMissing || weeklyUnreported) && (
+        <div className="flex flex-col gap-1 text-submeta text-ink-3">
+          {fiveHourUnlimited && (
+            <div data-usage-five-unlimited className="flex items-baseline justify-between gap-2">
+              <span className="text-ink-2">5h</span>
+              <span className="font-medium text-ink-2">{tr("usage.five_hour_unlimited")}</span>
+            </div>
+          )}
+          {weeklyUnreported && (
+            <div data-usage-weekly-unreported className="flex items-baseline justify-between gap-2">
+              <span className="text-ink-2">7d</span>
+              <span>{tr("usage.window_unreported")}</span>
+            </div>
+          )}
+          {fableMissing && (
+            <div data-usage-fable-missing={fableMissing} className="flex items-baseline justify-between gap-2">
+              <span className="text-ink-2">Fable</span>
+              <span>{fableMissing === "none" ? tr("usage.fable_not_included") : tr("usage.fable_unreported")}</span>
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 
@@ -1873,7 +1987,7 @@ function AccountSection({
     );
   }
 
-  const hasSubMeta = from.length > 0 || showAge || Boolean(useLine || a.account_label || overlapWith || problem || a.headline?.trim() || a.notice?.trim());
+  const hasSubMeta = from.length > 0 || showAge || Boolean(useLine || selectedOnLine || a.account_label || overlapWith || problem || a.headline?.trim() || a.notice?.trim());
   return (
     <section
       aria-label={name}
@@ -1884,7 +1998,7 @@ function AccountSection({
       {(!mergedHeader || hasSubMeta) && (
         <header className="flex flex-col gap-0.5">
           {!mergedHeader && (
-            <div className="relative flex items-center gap-1.5">
+            <div className="relative flex flex-wrap items-center gap-1.5">
               <AliasName account={a} name={name}>
                 <h3 className={cx("min-w-0 flex-1 truncate text-label font-medium", a.stale ? "text-ink-2" : "text-ink")} title={name}>
                   {name}
@@ -1895,6 +2009,7 @@ function AccountSection({
                   {plan}
                 </span>
               )}
+              <BoardAccountChips a={a} />
               {(canAliasUsageAccount(a) || showPin) && (
                 <span className="usage-acct-actions flex shrink-0 items-center gap-0.5" data-has-pinned={pinned ? "true" : "false"}>
                   <AliasButton account={a} onEdit={onEditAlias} size={20} iconSize={11} className="usage-row-action" />
@@ -1939,12 +2054,44 @@ function AccountSection({
             </div>
           )}
           {useLine}
+          {selectedOnLine}
           {problem && <div className="text-submeta leading-snug text-orange">{problem}</div>}
           {a.headline?.trim() && <div data-usage-headline className="text-submeta leading-snug text-ink-2">{a.headline.trim()}</div>}
           {a.notice?.trim() && <div data-usage-notice className="text-submeta leading-snug text-ink-3">{a.notice.trim()}</div>}
         </header>
       )}
       {renderBody()}
+    </section>
+  );
+}
+
+function AntigravityDegradedCard({ boardMeta, compact = false, className }: { boardMeta: UsageBoardMeta; compact?: boolean; className?: string }) {
+  const status = boardMeta.antigravity_status === "error" ? "error" : "stale";
+  const title = providerTitle("antigravity");
+  return (
+    <section
+      data-usage-provider="antigravity"
+      aria-label={title}
+      className={cx(
+        "usage-popover-card @container flex flex-col rounded-control border border-line",
+        compact ? "gap-1.5 bg-inset p-2" : "gap-2 bg-surface p-2.5",
+        className,
+      )}
+    >
+      <header className="relative flex items-center gap-1.5">
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          <AgentMark agent="antigravity" label={title} size={14} decorative className="text-ink" />
+          <h3 className="truncate text-meta font-semibold text-ink">{title}</h3>
+        </span>
+      </header>
+      <div
+        data-usage-agy-degraded={status}
+        data-error-code={boardMeta.antigravity_error || undefined}
+        title={boardMeta.antigravity_error || undefined}
+        className={cx("rounded-control bg-inset px-2 py-1 text-submeta leading-snug", status === "error" ? "text-red" : "text-orange")}
+      >
+        {status === "error" ? tr("usage.agy_degraded_error") : tr("usage.agy_degraded_stale")}
+      </div>
     </section>
   );
 }
@@ -1958,6 +2105,7 @@ function UsageTable({
   overlaps,
   scale = "remaining",
   now,
+  boardMeta,
 }: {
   onEditAlias: (a: PopoverAccount) => void;
   model: ReturnType<typeof buildUsageTable>;
@@ -1967,6 +2115,7 @@ function UsageTable({
   overlaps: ReadonlyMap<string, string>;
   scale?: UsagePercentScale;
   now: number;
+  boardMeta?: UsageBoardMeta;
 }) {
   const [expandedStaleIds, setExpandedStaleIds] = useState<Set<string>>(() => new Set());
   const toggleStaleRow = (id: string) =>
@@ -1976,6 +2125,10 @@ function UsageTable({
       else next.add(id);
       return next;
     });
+  const hasFiveHourCol = model.columns.some((c) => c.minutes === 300);
+  const agyDegraded = boardMeta?.antigravity_status === "stale" || boardMeta?.antigravity_status === "error"
+    ? boardMeta.antigravity_status
+    : null;
   const dataColSpan = Math.max(1, model.columns.length + (model.hasOther ? 1 : 0));
   const accountColPct = dataColSpan <= 2 ? 36 : 33;
   const dataColPct = (100 - accountColPct) / dataColSpan;
@@ -2015,6 +2168,16 @@ function UsageTable({
 
   return (
     <div data-usage-table className="usage-popover-span usage-table-wrap rounded-control border border-line bg-surface">
+      {agyDegraded && (
+        <div
+          data-usage-agy-degraded={agyDegraded}
+          data-error-code={boardMeta?.antigravity_error || undefined}
+          title={boardMeta?.antigravity_error || undefined}
+          className={cx("border-b border-line bg-inset px-3 py-1.5 text-submeta leading-snug", agyDegraded === "error" ? "text-red" : "text-orange")}
+        >
+          {providerTitle("antigravity")} · {agyDegraded === "error" ? tr("usage.agy_degraded_error") : tr("usage.agy_degraded_stale")}
+        </div>
+      )}
       <table className="usage-table text-submeta">
         <colgroup>
           <col style={{ width: `${accountColPct}%` }} />
@@ -2117,18 +2280,34 @@ function UsageTable({
                         )}
                       </div>
                       {a.account_label && <div data-usage-account-label className="truncate text-submeta text-ink-2" title={a.account_label}>{a.account_label}</div>}
-                      {(plan || metaLine) && (
+                      {(plan || metaLine || boardSeatState(a) || boardResetCredits(a) !== null) && (
                         <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-submeta text-ink-3">
                           {plan && (
                             <span data-usage-plan className="max-w-full truncate whitespace-nowrap rounded-chip bg-inset px-1.5 py-px text-submeta font-medium text-ink-2" title={plan}>
                               {plan}
                             </span>
                           )}
+                          <BoardAccountChips a={a} />
                           {metaLine && (
                             <span data-usage-source className="min-w-0 truncate" title={metaLine}>
                               {metaLine}
                             </span>
                           )}
+                        </div>
+                      )}
+                      {canonicalUsageProvider(a.provider) === "antigravity" && boardSelectedOn(a).length > 0 && (
+                        <div data-usage-selected-on className="mt-0.5 truncate text-submeta text-ink-2">
+                          {tr("usage.selected_on", { machines: formatSelectedMachines(boardSelectedOn(a)) })}
+                        </div>
+                      )}
+                      {!hasFiveHourCol && !row.noticeOnly && isFiveHourUnlimited(a) && (
+                        <div data-usage-five-unlimited className="mt-0.5 text-submeta font-medium text-ink-2">
+                          {tr("usage.five_hour_unlimited")}
+                        </div>
+                      )}
+                      {boardFableMissing(a) && (
+                        <div data-usage-fable-missing={boardFableMissing(a)} className="mt-0.5 text-submeta text-ink-3">
+                          Fable · {boardFableMissing(a) === "none" ? tr("usage.fable_not_included") : tr("usage.fable_unreported")}
                         </div>
                       )}
                       {overlapWith && (
@@ -2176,7 +2355,15 @@ function UsageTable({
                   </td>
                 ) : row.noticeOnly ? (
                   <td colSpan={dataColSpan} className={cx("px-3 py-2.5 align-middle text-submeta text-ink-3", rowBorder)}>
-                    {a.notice?.trim() && <div data-usage-notice>{a.notice.trim()}</div>}
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                      {a.notice?.trim() && <div data-usage-notice>{a.notice.trim()}</div>}
+                      {isFiveHourUnlimited(a) && (
+                        <span data-usage-five-unlimited className="font-medium text-ink-2">{tr("usage.five_hour_unlimited")}</span>
+                      )}
+                      {a.board?.weekly_missing_reason === "unreported" && (
+                        <span data-usage-weekly-unreported>7d · {tr("usage.window_unreported")}</span>
+                      )}
+                    </div>
                   </td>
                 ) : (
                   <>
@@ -2203,6 +2390,10 @@ function UsageTable({
                                 );
                               })}
                             </div>
+                          ) : col.minutes === 300 && isFiveHourUnlimited(a) ? (
+                            <span data-usage-five-unlimited className="text-submeta font-medium text-ink-2">
+                              {tr("usage.five_hour_unlimited")}
+                            </span>
                           ) : (
                             <span aria-hidden className="text-ink-3/50">—</span>
                           )}
@@ -2271,8 +2462,8 @@ function TableWindowCell({
   pinned: boolean;
 }) {
   const p = accountPace({ stale }, w, now);
-  const remaining = remainingPercent(w.used_percent);
-  const used = usedPercent(w.used_percent);
+  const remaining = windowRemainingPct(w);
+  const used = windowUsedPct(w);
   const displayPercent = scale === "used" ? used : remaining;
   const reserve = protectReserve(w.protect_percent);
   const tone = remainingTone(remaining, reserve ?? 0);
@@ -2715,8 +2906,8 @@ function WindowRow({
 }) {
   const [expanded, setExpanded] = useState(false);
   const p = accountPace({ stale }, w, now);
-  const remaining = remainingPercent(w.used_percent);
-  const used = usedPercent(w.used_percent);
+  const remaining = windowRemainingPct(w);
+  const used = windowUsedPct(w);
   const displayPercent = scale === "used" ? used : remaining;
   const reserve = protectReserve(w.protect_percent);
   const hasProtect = reserve !== null;

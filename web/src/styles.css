@@ -1277,6 +1277,32 @@ a.path-link { text-decoration-color: transparent; }
    animations every cycle sent an animationiteration event to React's root listener and cost the page a style recalc and
    a layout, five faces in the persona picker kept /settings busy while idle. Here only where they turn from. */
 .mochi-blink { transform-box: fill-box; transform-origin: center; }
+
+/* Fullscreen 2x2 QuotaBoard hex palette (views/quota-board/): scoped strictly to [data-qb-root] and
+   [data-qb-root][data-theme="dark"], never using @media (prefers-color-scheme). Derived rgba/shadow
+   tokens live in the lazy-loaded quota-board.css to keep first-screen CSS minimal. */
+[data-qb-root] {
+  --qb-bg: #f1f4f9; --qb-ink: #0f172a; --qb-ink-2: #475569; --qb-ink-3: #64748b;
+  --qb-ok: #10b981; --qb-warn: #f59e0b; --qb-danger: #ef4444; --qb-danger-ink: #b91c1c; --qb-rose-soft: #be123c;
+  --qb-clock-sec-1: #0ea5e9; --qb-clock-sec-2: #0284c7;
+  --qb-codex-2: #059669; --qb-codex-mid-2: #d97706; --qb-codex-low-2: #dc2626;
+  --qb-amber-top: #f59e0b; --qb-amber-bot: #d97706; --qb-amber-ink: #b45309;
+  --qb-champ-top: #e8c391; --qb-champ-bot: #c6975e; --qb-champ-ink: #8f6330;
+  --qb-low-top: #f97316;
+  --qb-ice-top: #bae6fd; --qb-ice-mid: #6cbef7; --qb-ice-bot: #2778d8; --qb-ice-ink: #0369a1; --qb-ice-bar-edge: #38bdf8;
+  --qb-agy-blue-0: #93c5fd; --qb-agy-blue-1: #3d8bff; --qb-agy-blue-2: #1f4fe6;
+  --qb-agy-cyan-0: #a5f6ff; --qb-agy-cyan-1: #2fddf2; --qb-agy-cyan-2: #0aa9c9;
+  --qb-agy-indigo-0: #c7d2fe; --qb-agy-indigo-1: #818cf8; --qb-agy-indigo-2: #4f46e5;
+}
+[data-qb-root][data-theme="dark"] {
+  --qb-bg: #070b14; --qb-ink: #f8fafc; --qb-ink-2: #cbd5e1; --qb-ink-3: #8395b0;
+  --qb-ok: #34d399; --qb-warn: #fbbf24; --qb-danger: #f87171; --qb-danger-ink: #fca5a5; --qb-rose-soft: #fda4af;
+  --qb-clock-sec-1: #38bdf8; --qb-clock-sec-2: #0ea5e9;
+  --qb-amber-top: #fbbf24; --qb-amber-ink: #fcd34d;
+  --qb-champ-top: #f2d5a9; --qb-champ-ink: #f3d7ad;
+  --qb-low-top: #fb923c;
+  --qb-ice-top: #d4f2ff; --qb-ice-mid: #58b4f8; --qb-ice-bot: #1e62c7; --qb-ice-ink: #7dd3fc; --qb-ice-bar-edge: #7dd3fc;
+}
 .mochi-spin { transform-origin: 512px 512px; }
 /* Extensions' charts (docs/extensions/extensions.md "UI slots" chart): the series colors, in order, for series without a tone. The first
  * is the accent; the others keep clear of the role colors (green / orange / red say positive / caution / danger).

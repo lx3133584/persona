@@ -64,6 +64,7 @@ const ResourcesPanel = lazyPage(() => import("./machines/ResourcesPanel").then((
 // the page's sections under the cards: in chunks of their own, read when the page opens
 const TokenSection = lazy(() => import("./machines/TokenSection"));
 const UsagePanel = lazy(() => import("./UsagePopover").then((m) => ({ default: m.UsagePanel })));
+const QuotaBoardOverlay = lazy(() => import("./quota-board/QuotaBoardOverlay").then((m) => ({ default: m.QuotaBoardOverlay })));
 const GatewayQuotas = lazy(() => import("./machines/GatewayQuotas").then((m) => ({ default: m.GatewayQuotas })));
 const FleetOverview = lazy(() => import("./machines/FleetOverview").then((m) => ({ default: m.FleetOverview })));
 
@@ -206,6 +207,50 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     }
   }, []);
   const addAgain = useCallback((again: PendingComputer) => setAdding({ again }), []);
+  const quotaPreviewOpen = route.name === "machines" && route.preview === "quotas";
+  const quotaOpenedFromPageRef = useRef(false);
+  const prevQuotaPreviewOpenRef = useRef(quotaPreviewOpen);
+  useEffect(() => {
+    const wasOpen = prevQuotaPreviewOpenRef.current;
+    prevQuotaPreviewOpenRef.current = quotaPreviewOpen;
+    if (wasOpen && !quotaPreviewOpen) {
+      quotaOpenedFromPageRef.current = false;
+      if (typeof document !== "undefined" && document.fullscreenElement) {
+        try {
+          void Promise.resolve(document.exitFullscreen?.()).catch(() => {});
+        } catch {
+          // ignore unsupported fullscreen exit
+        }
+      }
+    }
+  }, [quotaPreviewOpen]);
+  const openQuotaPreview = useCallback(() => {
+    quotaOpenedFromPageRef.current = true;
+    if (typeof document !== "undefined" && !document.fullscreenElement) {
+      try {
+        void Promise.resolve(document.documentElement.requestFullscreen?.()).catch(() => {});
+      } catch {
+        // silent fallback to Portal pseudo-fullscreen
+      }
+    }
+    navigate({ name: "machines", preview: "quotas" });
+  }, []);
+  const closeQuotaPreview = useCallback(() => {
+    if (typeof document !== "undefined" && document.fullscreenElement) {
+      try {
+        void Promise.resolve(document.exitFullscreen?.()).catch(() => {});
+      } catch {
+        // ignore unsupported fullscreen exit
+      }
+    }
+    if (quotaOpenedFromPageRef.current && typeof window !== "undefined" && window.history.length > 1) {
+      quotaOpenedFromPageRef.current = false;
+      window.history.back();
+      return;
+    }
+    quotaOpenedFromPageRef.current = false;
+    navigate({ name: "machines" }, true);
+  }, []);
 
   if (route.name === "machine") {
     if (route.subview === "html" && route.path) {
@@ -405,6 +450,16 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
         </div>
         <div className="rs-section" id="resources-quotas">
           <h2>{t("machines.res_quotas")}</h2>
+          <div className="rs-end">
+            <Button
+              tone="secondary"
+              icon="expand"
+              testId="quota-board-preview-btn"
+              onClick={openQuotaPreview}
+            >
+              {t("machines.res_quotas_fullscreen_preview")}
+            </Button>
+          </div>
         </div>
         <div className="rounded-card bg-surface p-3 shadow-card">
           <Suspense fallback={<Loading />}><UsagePanel inPage onClose={NOOP} /></Suspense>
@@ -418,6 +473,11 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
         if (view !== "cards") chooseView("cards");
       }} />
       {helping && <HelpDialog topic="add_computer" machine="" step={null} onClose={() => setHelping(false)} onAction={() => {}} />}
+      {quotaPreviewOpen && (
+        <Suspense fallback={null}>
+          <QuotaBoardOverlay onClose={closeQuotaPreview} />
+        </Suspense>
+      )}
     </div>
   );
 }

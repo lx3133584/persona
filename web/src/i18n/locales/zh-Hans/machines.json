@@ -82,6 +82,7 @@
   "res_all_normal": "一切正常",
   "res_no_numbers": "还没有在线电脑的数据",
   "res_quotas": "订阅额度",
+  "res_quotas_fullscreen_preview": "全屏预览",
   "res_left": "剩余",
   "res_more_accounts": "还有 {count} 个账号",
   "fleet_title": "负载总览",

@@ -72,9 +72,9 @@
 .rs-group-head, .rs-account-name, .rs-window-note, .rs-account-note { grid-column: 1 / -1; }
 .rs-account-note { min-width: 0; margin-top: -2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-submeta); color: var(--ink-2); }
 .rs-account-notice { color: var(--ink-3); }
-.rs-group-head { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--text-label); font-weight: 600; color: var(--ink); }
+.rs-group-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-width: 0; font-size: var(--text-label); font-weight: 600; color: var(--ink); }
 .rs-group-head > .rs-meta { margin-left: 0; font-weight: 400; }
-.rs-account-name { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin-top: 2px; font-size: var(--text-label); font-weight: 500; color: var(--ink-2); }
+.rs-account-name { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; min-width: 0; margin-top: 2px; font-size: var(--text-label); font-weight: 500; color: var(--ink-2); }
 .rs-account-name > .rs-meta { margin-left: 0; }
 /* an account's name keeps its room first; its identity (an email) after it shortens */
 .rs-name { flex: 0 0 auto; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -85,6 +85,12 @@
 .rs-window-note { margin-top: -3px; font-size: var(--text-submeta); color: var(--red); text-align: right; }
 .rs-bar { height: 6px; border-radius: 999px; background: var(--field); overflow: hidden; }
 .rs-bar > i { display: block; height: 100%; border-radius: 999px; }
+.rs-board-badge { flex: none; padding: 1px 6px; border-radius: var(--radius-chip); background: var(--inset); font-size: var(--text-submeta); font-weight: 500; line-height: 1.35; color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rs-board-badge[data-tone="green"] { color: var(--green); background: color-mix(in srgb, var(--green) 12%, transparent); }
+.rs-board-badge[data-tone="cool"] { color: var(--hue-blue); background: color-mix(in srgb, var(--hue-blue) 12%, transparent); }
+.rs-board-badge[data-tone="orange"] { color: var(--orange); background: color-mix(in srgb, var(--orange) 12%, transparent); }
+.rs-board-badge[data-tone="red"] { color: var(--red); background: color-mix(in srgb, var(--red) 12%, transparent); }
+.rs-board-muted { font-weight: 500; color: var(--ink-3); }
 .rs-more { grid-column: 1 / -1; margin-left: 0; text-align: left; }
 
 /* the page's sections under the cards */

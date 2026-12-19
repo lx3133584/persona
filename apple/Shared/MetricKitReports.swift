@@ -54,11 +54,11 @@ nonisolated enum MetricKitReports {
         var images: Set<String>
         var pid: Int32
 
-        static var current: App { App(bundleIdentifier: Bundle.main.bundleIdentifier, images: ownImages, pid: getpid()) }
+        static func currentApp() -> App { App(bundleIdentifier: Bundle.main.bundleIdentifier, images: ownImages, pid: getpid()) }
     }
 
     /// The app's own images (`ErrorReports.appImages`) and its extensions' executables: a widget's crash is the app's code too.
-    static let ownImages: Set<String> = {
+    private static let ownImages: Set<String> = {
         var names = ErrorReports.appImages
         if let plugins = Bundle.main.builtInPlugInsURL,
            let found = try? FileManager.default.contentsOfDirectory(at: plugins, includingPropertiesForKeys: nil) {
@@ -71,7 +71,8 @@ nonisolated enum MetricKitReports {
 
     /// The report of `d`, or nil for a hang under `minimumHang`. The id comes from the diagnostic, so a payload the system
     /// delivers again is dropped by the hub; the version, build and system are the ones that crashed, not the running app's.
-    static func report(_ d: Diagnostic, app: App = .current) -> ExtensionErrorReport? {
+    static func report(_ d: Diagnostic, app: App? = nil) -> ExtensionErrorReport? {
+        let app = app ?? App.currentApp()
         let type: String
         var value: String?
         let message: String
@@ -120,6 +121,13 @@ nonisolated enum MetricKitReports {
         if let id = d.bundleIdentifier, !id.isEmpty { tags["process"] = id == app.bundleIdentifier ? "app" : "extension" }
         r.tags = tags
         return r
+    }
+
+    /// Writes `d`'s report to `queue` unless it is a short hang, or an exception the handler already wrote.
+    static func recordDiagnostic(_ d: Diagnostic, into queue: ErrorReportQueue) {
+        if d.kind == .crash, let name = d.objcExceptionName, let pid = d.pid, queue.takeExceptionNote(pid: pid, name: name) { return }
+        guard let r = report(d) else { return }
+        queue.writeReport(r)
     }
 
     /// The attributed thread's stack (the crashed or hung one; the first when none is), the `ErrorReports.maxFrames`
@@ -473,7 +481,12 @@ nonisolated enum CallStackTree {
 nonisolated final class MetricKitReporter: NSObject, MXMetricManagerSubscriber, @unchecked Sendable {
     static let shared = MetricKitReporter(queue: .shared)
 
+    private final class CollectedDiagnostics: @unchecked Sendable {
+        var items: [MetricKitReports.Diagnostic] = []
+    }
+
     let queue: ErrorReportQueue
+    private let ioQueue = DispatchQueue(label: "persona.error-reports.metrickit.io", qos: .utility)
     private let lock = NSLock()
     private var started = false
 
@@ -492,18 +505,17 @@ nonisolated final class MetricKitReporter: NSObject, MXMetricManagerSubscriber, 
     func didReceive(_ payloads: [MXDiagnosticPayload]) {
         guard !payloads.isEmpty else { return }
         let box = LargeStack.Box(payloads)
-        LargeStack.run(name: "persona.error-reports.metrickit", wait: true) { [self] in
+        let collected = CollectedDiagnostics()
+        LargeStack.run(name: "persona.error-reports.metrickit", wait: true) {
             for p in box.value {
-                for d in Self.diagnostics(p) { keep(d) }
+                collected.items.append(contentsOf: Self.diagnostics(p))
             }
         }
-    }
-
-    /// Writes `d`'s report unless it is a short hang, or an exception the handler wrote.
-    func keep(_ d: MetricKitReports.Diagnostic) {
-        if d.kind == .crash, let name = d.objcExceptionName, let pid = d.pid, queue.takeExceptionNote(pid: pid, name: name) { return }
-        guard let r = MetricKitReports.report(d) else { return }
-        queue.write(r)
+        let diagnostics = collected.items
+        guard !diagnostics.isEmpty else { return }
+        ioQueue.async { [queue] in
+            for d in diagnostics { MetricKitReports.recordDiagnostic(d, into: queue) }
+        }
     }
 
     private static func diagnostics(_ p: MXDiagnosticPayload) -> [MetricKitReports.Diagnostic] {

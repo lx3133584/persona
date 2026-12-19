@@ -176,7 +176,7 @@ nonisolated enum ErrorReports {
         NSSetUncaughtExceptionHandler { exception in
             let addresses = exception.callStackReturnAddresses.map(\.uintValue)
             if let queue = ErrorReports.crashQueue,
-               queue.write(ErrorReports.report(exception: exception, callStack: exception.callStackSymbols, addresses: addresses)) {
+               queue.writeWithoutPruning(ErrorReports.report(exception: exception, callStack: exception.callStackSymbols, addresses: addresses)) {
                 // MetricKit reports the same crash at a later launch (MetricKitReporter): it is not sent twice.
                 queue.noteException(pid: getpid(), name: exception.name.rawValue)
             }
@@ -215,21 +215,34 @@ nonisolated final class ErrorReportQueue: @unchecked Sendable {
         self.now = now
     }
 
-    /// Writes `report` at once (the crash handler calls it right before the app dies); false when it could not.
+    /// Writes `report` at once and prunes the queue; false when it could not.
     @discardableResult
-    func write(_ report: ExtensionErrorReport) -> Bool {
+    func writeReport(_ report: ExtensionErrorReport) -> Bool {
         DevProbe.error(report) // kept on the device too while Developing Persona is on (#9460)
         return lock.withLock {
-            guard let json = try? JSON.encoder.encode(report) else { return false }
-            let ms = Int64(((ErrorReports.date(report.time) ?? now()).timeIntervalSince1970 * 1000).rounded(.down))
-            let id = String(report.id.filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(64))
-            do {
-                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-                try json.write(to: directory.appending(path: "\(ms)-\(id).json"), options: .atomic)
-            } catch { return false }
+            guard writeFileLocked(report) else { return false }
             pruneLocked()
             return true
         }
+    }
+
+    /// Writes `report` without scanning the queue directory: the uncaught-exception handler calls this right before
+    /// the process dies, and the next launch's `pending()` or `writeReport(_:)` prunes expired files off the main actor.
+    @discardableResult
+    func writeWithoutPruning(_ report: ExtensionErrorReport) -> Bool {
+        DevProbe.error(report)
+        return lock.withLock { writeFileLocked(report) }
+    }
+
+    private func writeFileLocked(_ report: ExtensionErrorReport) -> Bool {
+        guard let json = try? JSON.encoder.encode(report) else { return false }
+        let ms = Int64(((ErrorReports.date(report.time) ?? now()).timeIntervalSince1970 * 1000).rounded(.down))
+        let id = String(report.id.filter { $0.isLetter || $0.isNumber || $0 == "-" }.prefix(64))
+        do {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            try json.write(to: directory.appending(path: "\(ms)-\(id).json"), options: .atomic)
+        } catch { return false }
+        return true
     }
 
     /// The kept reports, oldest first, after dropping the expired, the unreadable and all but the newest `maxReports`.

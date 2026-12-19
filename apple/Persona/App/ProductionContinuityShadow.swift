@@ -18,7 +18,7 @@ nonisolated final class ProductionContinuityShadow: @unchecked Sendable {
     static let shared = ProductionContinuityShadow { report in
         // A diagnostic is deduplicated on the shadow queue before this existing disk queue is used.
         Task.detached(priority: .utility) {
-            ErrorReportQueue.shared.write(ErrorReports.report(
+            ErrorReportQueue.shared.writeReport(ErrorReports.report(
                 kind: "log", level: "warning",
                 message: "domain=\(report.domain) rule=\(report.rule) input=\(report.inputShape)"))
         }

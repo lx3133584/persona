@@ -30,9 +30,9 @@ struct ErrorReportsTests {
 
     @Test func theQueueKeepsTheNewestFiftyForSevenDays() {
         let (q, _) = queue()
-        q.write(report("old", at: now.addingTimeInterval(-ErrorReportQueue.maxAge - 60)))
+        q.writeReport(report("old", at: now.addingTimeInterval(-ErrorReportQueue.maxAge - 60)))
         for i in 0..<(ErrorReportQueue.maxReports + 5) {
-            q.write(report(String(format: "r%02d", i), at: now.addingTimeInterval(Double(i - 100))))
+            q.writeReport(report(String(format: "r%02d", i), at: now.addingTimeInterval(Double(i - 100))))
         }
         let kept = q.pending().map(\.report.id)
         #expect(kept.count == ErrorReportQueue.maxReports)
@@ -42,16 +42,24 @@ struct ErrorReportsTests {
 
     @Test func aReportSurvivesInANewQueueOnTheSameDirectory() {
         let (q, dir) = queue()
-        q.write(report("kept"))
+        q.writeReport(report("kept"))
         let again = ErrorReportQueue(directory: dir, now: { now })
         #expect(again.pending().map(\.report.id) == ["kept"])
+    }
+
+    @Test func writeWithoutPruningDefersPruningToPending() {
+        let (q, dir) = queue()
+        q.writeWithoutPruning(report("old", at: now.addingTimeInterval(-ErrorReportQueue.maxAge - 60)))
+        q.writeWithoutPruning(report("fresh"))
+        let again = ErrorReportQueue(directory: dir, now: { now })
+        #expect(again.pending().map(\.report.id) == ["fresh"])
     }
 
     // MARK: Gate
 
     @Test func withoutTheFeatureNothingIsSentAndTheQueueIsCleared() async {
         let (q, _) = queue()
-        q.write(report())
+        q.writeReport(report())
         let hub = FakeHub()
         hub.on("POST", ErrorReports.path, json: #"{"enabled":true,"accepted":1,"dropped":0}"#)
         let result = await ErrorReportSender(queue: q).flush(features: ["extensions"], api: hub.client)
@@ -62,8 +70,8 @@ struct ErrorReportsTests {
 
     @Test func anAcceptedBatchIsDeletedAndWhatTheHubDroppedIsNotSentAgain() async {
         let (q, _) = queue()
-        q.write(report("a"))
-        q.write(report("b"))
+        q.writeReport(report("a"))
+        q.writeReport(report("b"))
         let hub = FakeHub()
         hub.on("POST", ErrorReports.path, json: #"{"enabled":true,"accepted":1,"dropped":1}"#)
         let sender = ErrorReportSender(queue: q)
@@ -75,7 +83,7 @@ struct ErrorReportsTests {
 
     @Test func aHubThatSaysDisabledClearsTheQueue() async {
         let (q, _) = queue()
-        for i in 0..<25 { q.write(report("r\(i)", at: now.addingTimeInterval(Double(i)))) }
+        for i in 0..<25 { q.writeReport(report("r\(i)", at: now.addingTimeInterval(Double(i)))) }
         let hub = FakeHub()
         hub.on("POST", ErrorReports.path, json: #"{"enabled":false,"accepted":0}"#)
         let result = await ErrorReportSender(queue: q).flush(features: on, api: hub.client)
@@ -88,7 +96,7 @@ struct ErrorReportsTests {
 
     @Test func batchesHoldAtMostTwentyReports() async {
         let (q, _) = queue()
-        for i in 0..<45 { q.write(report(String(format: "r%02d", i), at: now.addingTimeInterval(Double(i)))) }
+        for i in 0..<45 { q.writeReport(report(String(format: "r%02d", i), at: now.addingTimeInterval(Double(i)))) }
         let hub = FakeHub()
         hub.on("POST", ErrorReports.path, json: #"{"enabled":true,"accepted":20,"dropped":0}"#)
         _ = await ErrorReportSender(queue: q).flush(features: on, api: hub.client)
@@ -99,7 +107,7 @@ struct ErrorReportsTests {
     @Test func batchesStayUnderTheHubsSizeLimit() async {
         let (q, _) = queue()
         let big = String(repeating: "x", count: 60 * 1024) // the hub cuts the message; the queue keeps what it was given
-        for i in 0..<6 { q.write(report("r\(i)", at: now.addingTimeInterval(Double(i)), message: big)) }
+        for i in 0..<6 { q.writeReport(report("r\(i)", at: now.addingTimeInterval(Double(i)), message: big)) }
         let hub = FakeHub()
         hub.on("POST", ErrorReports.path, json: #"{"enabled":true,"accepted":1,"dropped":0}"#)
         _ = await ErrorReportSender(queue: q).flush(features: on, api: hub.client)
@@ -111,8 +119,8 @@ struct ErrorReportsTests {
 
     @Test func aSingleReportOverTheLimitIsDroppedNotSent() async {
         let (q, _) = queue()
-        q.write(report("huge", message: String(repeating: "x", count: ErrorReportSender.maxBatchBytes)))
-        q.write(report("small", at: now.addingTimeInterval(1)))
+        q.writeReport(report("huge", message: String(repeating: "x", count: ErrorReportSender.maxBatchBytes)))
+        q.writeReport(report("small", at: now.addingTimeInterval(1)))
         let hub = FakeHub()
         hub.on("POST", ErrorReports.path, json: #"{"enabled":true,"accepted":1,"dropped":0}"#)
         let result = await ErrorReportSender(queue: q).flush(features: on, api: hub.client)
@@ -125,7 +133,7 @@ struct ErrorReportsTests {
     @Test func aRefusedBatchIsDroppedButATimeoutOrATooManyIsKept() async {
         for (status, kept) in [(400, false), (403, false), (404, false), (408, true), (429, true), (500, true), (503, true)] {
             let (q, _) = queue()
-            q.write(report("r"))
+            q.writeReport(report("r"))
             let hub = FakeHub()
             hub.on("POST", ErrorReports.path) { _ in throw APIError(status: status, message: "no") }
             _ = await ErrorReportSender(queue: q).flush(features: on, api: hub.client)
@@ -135,7 +143,7 @@ struct ErrorReportsTests {
 
     @Test func noAnswerKeepsTheBatch() async {
         let (q, _) = queue()
-        q.write(report("r"))
+        q.writeReport(report("r"))
         let hub = FakeHub()
         hub.on("POST", ErrorReports.path) { _ in throw URLError(.notConnectedToInternet) }
         let result = await ErrorReportSender(queue: q).flush(features: on, api: hub.client)
@@ -146,7 +154,7 @@ struct ErrorReportsTests {
     @Test func aRetrySendsTheSameID() async {
         let (q, _) = queue()
         let r = ErrorReports.report(kind: "exception", level: "error", message: "boom", at: now)
-        q.write(r)
+        q.writeReport(r)
         let hub = FakeHub()
         var fail = true
         hub.on("POST", ErrorReports.path) { _ in
@@ -164,7 +172,7 @@ struct ErrorReportsTests {
 
     @Test func aFlushWhileAnotherIsGoingSendsNothing() async {
         let (q, _) = queue()
-        q.write(report("r"))
+        q.writeReport(report("r"))
         let held = HeldPosts()
         let api = { () -> APIClient in
             var c = FakeHub().client

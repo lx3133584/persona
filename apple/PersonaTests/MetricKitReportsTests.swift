@@ -231,15 +231,14 @@ struct MetricKitReportsTests {
     @Test func anExceptionTheHandlerWroteIsNotWrittenAgain() {
         let dir = URL.temporaryDirectory.appending(path: "error-reports-" + UUID().uuidString)
         let queue = ErrorReportQueue(directory: dir, now: { Date() })
-        let reporter = MetricKitReporter(queue: queue)
         var d = crash()
         d.time = Date() // within the queue's seven days
         d.objcExceptionName = "NSInvalidArgumentException"
         d.objcExceptionFormat = "unrecognized selector"
         queue.noteException(pid: 812, name: "NSInvalidArgumentException")
-        reporter.keep(d)
+        MetricKitReports.recordDiagnostic(d, into: queue)
         #expect(queue.pending().isEmpty)
-        reporter.keep(d) // the note went with the first: the system's next one is reported
+        MetricKitReports.recordDiagnostic(d, into: queue) // the note went with the first: the system's next one is reported
         #expect(queue.pending().count == 1)
         queue.noteException(pid: 812, name: "NSGenericException")
         #expect(queue.takeExceptionNote(pid: 812, name: "NSInvalidArgumentException") == false)
@@ -251,7 +250,7 @@ struct MetricKitReportsTests {
         let queue = ErrorReportQueue(directory: dir, now: { Date() })
         var d = MetricKitReports.Diagnostic(kind: .hang, callStackTree: Data(), time: Date())
         d.duration = 0.3
-        MetricKitReporter(queue: queue).keep(d)
+        MetricKitReports.recordDiagnostic(d, into: queue)
         #expect(queue.pending().isEmpty)
     }
 }

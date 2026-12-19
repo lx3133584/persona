@@ -38,11 +38,6 @@
       "main" : 2
     }
   },
-  "apple/Persona/Glasses/MetaGlasses.swift" : {
-    "image-decode" : {
-      "main" : 1
-    }
-  },
   "apple/Persona/Persona/PersonaStore.swift" : {
     "directory-listing" : {
       "main" : 4
@@ -60,11 +55,6 @@
     },
     "photos-fetch" : {
       "main" : 2
-    }
-  },
-  "apple/Persona/PhoneTools/WorkoutReports.swift" : {
-    "file-read" : {
-      "main" : 1
     }
   },
   "apple/Persona/Recording/RecordingDayStore.swift" : {
@@ -159,11 +149,6 @@
   },
   "apple/Shared/ChatStore.swift" : {
     "file-read" : {
-      "main" : 1
-    }
-  },
-  "apple/Shared/ErrorReports.swift" : {
-    "directory-listing" : {
       "main" : 1
     }
   },

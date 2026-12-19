@@ -2,6 +2,7 @@ package node
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -784,6 +785,448 @@ func TestCodexMachineRouteExecutableRejectsUnsafeWrappers(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			if codexMachineRouteExecutable(tc.path, tc.home, tc.cwd, tc.env) {
 				t.Fatalf("codexMachineRouteExecutable(%q) = true, want false", tc.path)
+			}
+		})
+	}
+}
+
+const pythonReentryRunner = `#!/usr/bin/python3 -I
+import os, sys
+def main():
+    for key in ("EXAMPLE_STRIP_A", "EXAMPLE_STRIP_B", "EXAMPLE_STRIP_C", "EXAMPLE_STRIP_D"):
+        os.environ.pop(key, None)
+    target = sys.argv[2]
+    args = sys.argv[3:]
+    cmd = [target, *args]
+    if os.environ.get("EXAMPLE_IN_SANDBOX") == "1":
+        os.execv(cmd[0], cmd)
+    bwrap = "/usr/bin/bwrap"
+    if os.getenv("EXAMPLE_READ_ONLY"):
+        os.execv(bwrap, [bwrap, "--ro-bind", "/", "/", "--", *cmd])
+    os.execv(bwrap, [bwrap, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--", *cmd])
+
+if __name__ == "__main__":
+    main()
+`
+
+func TestCodexMachineRoutePythonSandbox(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux sandbox fixture")
+	}
+	home, real, _, wrapper, _, cwd := setupSymlinkHomeCodexSandboxFixture(t)
+	runner := filepath.Join(real, ".local", "bin", "sandbox-runner")
+	bwrap := writePrivateExec(t, filepath.Join(real, ".local", "bin", "bwrap"), testELFHeader, 0o755)
+	env := []string{"HOME=" + home, "PATH=" + filepath.Dir(bwrap)}
+	check := func(t *testing.T, src string, want bool) {
+		t.Helper()
+		writePrivateExec(t, runner, strings.ReplaceAll(src, "/usr/bin/bwrap", bwrap), 0o700)
+		if got := codexMachineRouteExecutable(wrapper, home, cwd, env); got != want {
+			t.Fatalf("machine route allowed = %t, want %t", got, want)
+		}
+		if want && codexCLIExecutable(wrapper) {
+			t.Fatal("sandbox wrapper must not join a shared daemon")
+		}
+	}
+	const header = "#!/usr/bin/python3 -I\nimport os, sys\n"
+	const launch = "os.execv('/usr/bin/bwrap', ['bwrap', '--', *sys.argv[2:]])\n"
+	const pop = "os.environ.pop(key, None)"
+	for _, seq := range []string{`("EXAMPLE_STRIP_A", "EXAMPLE_STRIP_B")`, `["EXAMPLE_STRIP_A"]`, `{"EXAMPLE_STRIP_A"}`, `frozenset(("EXAMPLE_STRIP_A",))`} {
+		t.Run("literal "+seq, func(t *testing.T) {
+			check(t, header+"for key in "+seq+": "+pop+"\n"+launch, true)
+			check(t, header+"keys = "+seq+"\nfor key in keys:\n    "+pop+"\n"+launch, true)
+		})
+	}
+	for _, key := range []string{"CODEX_HOME", "CODEX_CONFIG_DIR", "OPENAI_BASE_URL", "OPENAI_API_KEY", "CODEX_API_KEY", "NODE_OPTIONS", "model_provider", "base_url", "LD_PRELOAD"} {
+		t.Run("protected "+key, func(t *testing.T) {
+			check(t, header+"for key in ('EXAMPLE_STRIP_A', '"+key+"'): "+pop+"\n"+launch, false)
+			check(t, header+"os.environ.pop('"+key+"', None)\n"+launch, false)
+		})
+	}
+	for name, code := range map[string]string{
+		"unknown":              pop,
+		"nonconstant":          "for key in ('EXAMPLE_STRIP_A', sys.argv[1]): " + pop,
+		"escaped":              `for key in ("EXAMPLE_STRIP_A", "CODEX_\x48OME"): ` + pop,
+		"formatted":            `for key in (f"{sys.argv[1]}",): ` + pop,
+		"bytes":                "for key in (b'EXAMPLE_STRIP_A',): " + pop,
+		"mutated":              "keys = ['EXAMPLE_STRIP_A']\nkeys.append(sys.argv[1])\nfor key in keys: " + pop,
+		"dynamic namespace":    "keys = ['EXAMPLE_STRIP_A']\nglobals()['keys'].append('CODEX_HOME')\nfor key in keys: " + pop,
+		"shadowed":             "keys = ('EXAMPLE_STRIP_A',)\ndef f(keys):\n    for key in keys: " + pop,
+		"shadowed constructor": "frozenset = lambda x: sys.argv\nfor key in frozenset(('EXAMPLE_STRIP_A',)): " + pop,
+		"rebound":              "for key in ('EXAMPLE_STRIP_A',):\n    key = sys.argv[1]\n    " + pop,
+		"outside":              "for key in ('EXAMPLE_STRIP_A',): pass\n" + pop,
+		"wrong key":            "for other in ('EXAMPLE_STRIP_A',): " + pop,
+		"non-pop":              "for key in ('EXAMPLE_STRIP_A',): os.environ.setdefault(key, 'value')",
+		"unsafe default":       "for key in ('EXAMPLE_STRIP_A',): os.environ.pop(key, sys.argv[1])",
+	} {
+		t.Run(name, func(t *testing.T) { check(t, header+code+"\n"+launch, false) })
+	}
+	t.Run("path removal prevents PATH lookup", func(t *testing.T) {
+		check(t, header+"for key in ('PATH',): "+pop+"\nos.execvp('bwrap', ['bwrap', '--', *sys.argv[2:]])\n", false)
+	})
+	const binding = "target = sys.argv[2]\n    args = sys.argv[3:]\n    cmd = [target, *args]"
+	const guard = `if os.environ.get("EXAMPLE_IN_SANDBOX") == "1":`
+	const reenter = "os.execv(cmd[0], cmd)"
+	for _, expr := range []string{binding, "cmd = sys.argv[2:]", "cmd = [sys.argv[2], *sys.argv[3:]]", "target, *args = sys.argv[2:]\n    cmd = [target, *args]"} {
+		t.Run("verified "+expr, func(t *testing.T) {
+			check(t, strings.Replace(pythonReentryRunner, binding, expr, 1), true)
+		})
+	}
+	for name, code := range map[string]string{
+		"mutating concat":  binding + "\n    discard = [] + cmd.pop(0).split()",
+		"shadow len":       "def len(items): items.reverse()\n    len(sys.argv)\n    " + binding,
+		"attribute len":    "other.len(sys.argv)\n    " + binding,
+		"putenv":           "os.putenv('LD_PRELOAD', 'example.so')\n    " + binding,
+		"environb":         "os.environb[b'LD_PRELOAD'] = b'example.so'\n    " + binding,
+		"annotated env":    "os.environ['EXAMPLE_IN_SANDBOX']: str = '1'\n    " + binding,
+		"merged env":       "os.environ |= {'LD_PRELOAD': 'example.so'}\n    " + binding,
+		"with env":         "with ctx() as os.environ['EXAMPLE_IN_SANDBOX']: pass\n    " + binding,
+		"with argv":        "with ctx() as sys.argv[2]: pass\n    " + binding,
+		"forced reentry":   "os.environ['EXAMPLE_IN_SANDBOX'] = '1'\n    " + binding,
+		"unknown command":  "cmd = build_command()",
+		"wrong offset":     "cmd = sys.argv[3:]",
+		"external command": "cmd = ['/bin/sh', *sys.argv[3:]]",
+		"wrong slice":      "cmd = [sys.argv[2], *sys.argv[4:]]",
+		"dynamic tail":     "cmd = [sys.argv[2], *more]",
+		"injected":         "cmd = sys.argv[2:] + ['app-server']",
+		"modified head":    binding + "\n    cmd[0] = '/bin/sh'",
+		"mutated args":     strings.Replace(binding, "cmd =", "args.extend(extra)\n    cmd =", 1),
+		"alias":            binding + "\n    other = cmd\n    other.reverse()",
+		"rebind in branch": binding + "\n    if os.getenv('EXAMPLE_ALT'): cmd = other",
+		"argv mutation":    "sys.argv.pop(1)\n    " + binding,
+		"argv alias":       "other = sys.argv\n    other.clear()\n    " + binding,
+		"sys shadow":       "sys = other\n    " + binding,
+		"env injection":    "os.environ['LD_PRELOAD'] = 'other'\n    " + binding,
+		"provider":         "os.environ['OPENAI_BASE_URL'] = 'https://example.org'\n    " + binding,
+	} {
+		t.Run(name, func(t *testing.T) { check(t, strings.Replace(pythonReentryRunner, binding, code, 1), false) })
+	}
+	for _, call := range []string{"os.execv(cmd[1], cmd)", "os.execv(cmd[0], other)", "os.execvp(cmd[0], cmd)", "os.execv(cmd[0], cmd + extra)", "os.execve(cmd[0], cmd, {})"} {
+		t.Run(call, func(t *testing.T) { check(t, strings.Replace(pythonReentryRunner, reenter, call, 1), false) })
+	}
+	t.Run("no sandbox", func(t *testing.T) {
+		check(t, header+"cmd = sys.argv[2:]\n"+guard+" "+reenter+"\n", false)
+		check(t, header+"cmd = sys.argv[2:]\n"+reenter+"\n"+launch, false)
+		check(t, strings.Replace(pythonReentryRunner, guard, "if True:", 1), false)
+		check(t, header+"cmd = sys.argv[2:]\ntry:\n    "+launch+"except OSError:\n    "+reenter+"\n", false)
+	})
+	t.Run("dead sandbox", func(t *testing.T) {
+		check(t, header+"cmd = sys.argv[2:]\n"+guard+"\n    "+reenter+"\n    "+launch, false)
+		check(t, header+"cmd = sys.argv[2:]\n"+guard+" "+reenter+"\nraise SystemExit(1)\n"+launch, false)
+	})
+	for _, stop := range []string{"sys.exit(1)", "break", "continue"} {
+		t.Run("unreachable after "+stop, func(t *testing.T) {
+			check(t, header+"cmd = sys.argv[2:]\n"+guard+" "+reenter+"\nfor item in (1,):\n    "+stop+"\n    "+launch, false)
+		})
+	}
+	t.Run("fallback after exception", func(t *testing.T) {
+		check(t, header+"cmd = sys.argv[2:]\ntry:\n    "+launch+"except OSError: pass\n"+guard+" "+reenter+"\n", false)
+	})
+	t.Run("fallback helper", func(t *testing.T) {
+		check(t, header+"def fallback():\n    cmd = sys.argv[2:]\n    "+guard+" "+reenter+"\ntry:\n    "+launch+"except OSError: fallback()\n", false)
+	})
+	t.Run("shadowed copy", func(t *testing.T) {
+		check(t, header+"def mark(env): env['EXAMPLE_IN_SANDBOX'] = '1'\nenv = os.environ.copy()\nmark(os.environ)\ncmd = sys.argv[2:]\n"+guard+" "+reenter+"\n"+launch, false)
+	})
+	t.Run("environment escape", func(t *testing.T) {
+		check(t, header+"def mark(data): data['LD_PRELOAD'] = 'example.so'\nmark(os.environ)\ncmd = sys.argv[2:]\n"+guard+" "+reenter+"\n"+launch, false)
+	})
+	t.Run("read-only membership", func(t *testing.T) {
+		check(t, header+"if os.environ['HOME'] in allowed_homes: pass\n"+launch, true)
+	})
+	t.Run("for binding", func(t *testing.T) {
+		check(t, header+"for os.environ['LD_PRELOAD'] in values: pass\n"+launch, false)
+	})
+	t.Run("child marker", func(t *testing.T) {
+		check(t, header+"cmd = sys.argv[2:]\n"+guard+" "+reenter+"\nenv = os.environ.copy()\nenv['EXAMPLE_IN_SANDBOX'] = '1'\nos.execve('/usr/bin/bwrap', ['bwrap', '--', *cmd], env)\n", true)
+	})
+	t.Run("bound marker", func(t *testing.T) {
+		check(t, strings.Replace(pythonReentryRunner, guard, "if os.getenv('HOME'):", 1), false)
+	})
+	t.Run("plain length check", func(t *testing.T) {
+		check(t, strings.Replace(pythonReentryRunner, binding, "if len(sys.argv) < 3: raise SystemExit(2)\n    "+binding, 1), true)
+	})
+	t.Run("safe pop without reentry", func(t *testing.T) {
+		for _, stmt := range []string{"os.unsetenv('LD_LIBRARY_PATH')", "from os import putenv as put\nput('LD_PRELOAD', 'example.so')", "os.putenv(sys.argv[1], 'example')"} {
+			check(t, header+"for key in ('EXAMPLE_STRIP_A',): "+pop+"\n"+stmt+"\n"+launch, false)
+		}
+	})
+	t.Run("guarded failure fallback", func(t *testing.T) {
+		check(t, header+"cmd = sys.argv[2:]\ntry:\n    "+launch+"except OSError:\n    "+guard+"\n        "+reenter+"\n", false)
+	})
+	t.Run("trailing comma", func(t *testing.T) {
+		check(t, strings.ReplaceAll(pythonReentryRunner, "*cmd]", "*cmd,]"), true)
+	})
+	t.Run("sandbox argument concatenation", func(t *testing.T) {
+		check(t, strings.ReplaceAll(pythonReentryRunner, ", *cmd]", "] + cmd"), true)
+	})
+	t.Run("real launcher", func(t *testing.T) {
+		if !bwrapRunnableOnHost() {
+			t.Skip("bubblewrap unavailable")
+		}
+		path, err := exec.LookPath("bwrap")
+		if err != nil {
+			t.Fatal(err)
+		}
+		writePrivateExec(t, runner, strings.ReplaceAll(pythonReentryRunner, "/usr/bin/bwrap", path), 0o700)
+		if !codexMachineRouteExecutable(wrapper, home, cwd, env) {
+			t.Fatal("rejected verified launcher")
+		}
+		for _, mode := range []string{"EXAMPLE_READ_ONLY=1", "EXAMPLE_IN_SANDBOX=1", "EXAMPLE_DEFAULT=1"} {
+			cmd := exec.Command(wrapper, "debug", "models", "--bundled")
+			cmd.Dir = cwd
+			cmd.Env = []string{"HOME=" + home, "PATH=/usr/bin:/bin", "CODEX_HOME=" + t.TempDir(), mode}
+			out, err := cmd.CombinedOutput()
+			if err != nil || !strings.Contains(string(out), "gpt-5") {
+				t.Fatalf("%s: unexpected catalog %q, err %v", mode, out, err)
+			}
+		}
+	})
+	t.Run("shell target offset", func(t *testing.T) {
+		src, err := os.ReadFile(wrapper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writePrivateExec(t, wrapper, strings.Replace(string(src), " codex ", " codex -- ", 1), 0o700)
+		check(t, pythonReentryRunner, false)
+		check(t, strings.Replace(pythonReentryRunner, binding, "cmd = sys.argv[3:]", 1), true)
+	})
+}
+
+const pythonMountRunner = `#!/usr/bin/python3 -I
+import os, pathlib, pwd, stat, sys
+if len(sys.argv) < 3 or sys.argv[1] not in ('claude', 'codex', 'agy'):
+    sys.exit('usage')
+tag, cmd = sys.argv[1], sys.argv[2:]
+for key in ('EXAMPLE_STRIP_A', 'EXAMPLE_STRIP_B', 'EXAMPLE_STRIP_C', 'EXAMPLE_STRIP_D'):
+    os.environ.pop(key, None)
+h = pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+bwrap = str(h / '.local/bin/bwrap')
+cfg_dir = h / '.example'
+cfg_file = cfg_dir / 'settings.json'
+shared = cfg_dir / 'public'
+daemon_dir = h / '.example-daemon'
+state_dirs = [h / '.example-state']
+sockets = [h / '.example-socket']
+os.environ.update(EXAMPLE_CFG_A=str(cfg_file), EXAMPLE_CFG_B=str(cfg_file))
+args = [bwrap, '--unshare-user', '--unshare-pid', '--die-with-parent', '--cap-drop', 'ALL',
+        '--bind', '/', '/', '--dev-bind', '/dev', '/dev', '--proc', '/proc', '--setenv', 'EXAMPLE_ACTIVE', '1']
+def deny(p):
+    fd = os.open('/dev/null', os.O_RDONLY)
+    os.set_inheritable(fd, True)
+    args.extend(['--perms', '000', '--ro-bind-data', str(fd), p])
+def tmpfs_0700(p):
+    sp = str(p)
+    args.extend(['--tmpfs', sp, '--chmod', '0700', sp])
+nested = os.path.ismount(cfg_dir) and cfg_file.is_file() and not os.access(cfg_dir / '.env', os.R_OK)
+if nested:
+    sockets_masked = all(p.is_file() and not os.access(p, os.R_OK) for p in sockets)
+    if not sockets_masked:
+        for p in sockets:
+            if not p.is_socket():
+                sys.exit('err')
+            deny(p)
+    daemon_ok = (
+        not daemon_dir.is_symlink()
+        and daemon_dir.is_dir()
+        and os.path.ismount(daemon_dir)
+        and stat.S_IMODE(daemon_dir.lstat().st_mode) == 0o700
+    )
+    missing_state = [d for d in state_dirs if not os.path.ismount(d)]
+    if sockets_masked and daemon_ok and not missing_state:
+        os.execv(cmd[0], cmd)
+    if not daemon_ok:
+        tmpfs_0700(daemon_dir)
+    for d in missing_state:
+        tmpfs_0700(d)
+    os.execv(bwrap, args + ['--'] + cmd)
+if tag == 'claude':
+    path = os.environ.get('CLAUDE_CONFIG_DIR')
+    if path:
+        args += ['--tmpfs', path]
+for p in sockets:
+    deny(p)
+tmpfs_0700(daemon_dir)
+for d in state_dirs:
+    tmpfs_0700(d)
+args += ['--remount-ro', daemon_dir]
+data = cfg_file.read_bytes()
+r, w = os.pipe()
+os.write(w, data)
+os.close(w)
+os.set_inheritable(r, True)
+args += ['--tmpfs', cfg_dir, '--ro-bind', shared, shared, '--perms', '0400', '--file', str(r), cfg_file]
+os.execv(bwrap, args + ['--'] + cmd)
+`
+
+func TestCodexMachineRouteMountSandbox(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("Linux mount namespace")
+	}
+	if root := os.Getenv("EXAMPLE_TEST_MOUNT_ROOT"); root != "" {
+		home := filepath.Join(root, "home", "user")
+		wrapper := filepath.Join(home, ".local", "share", "sandbox-shims", "codex")
+		if !codexMachineRouteExecutable(wrapper, home, filepath.Join(home, "work"), []string{"HOME=" + home}) || codexCLIExecutable(wrapper) {
+			t.Fatal("expected an isolated, verified machine route")
+		}
+		return
+	}
+	home, real, _, wrapper, _, cwd := setupSymlinkHomeCodexSandboxFixture(t)
+	runner := filepath.Join(real, ".local", "bin", "sandbox-runner")
+	bin := writePrivateExec(t, filepath.Join(real, ".local", "bin", "bwrap"), testELFHeader, 0o755)
+	check := func(t *testing.T, src string, want bool) {
+		t.Helper()
+		writePrivateExec(t, runner, strings.ReplaceAll(src, "str(h / '.local/bin/bwrap')", "'"+bin+"'"), 0o700)
+		if got := codexMachineRouteExecutable(wrapper, home, cwd, []string{"HOME=" + home}); got != want {
+			t.Fatalf("machine route allowed = %t, want %t", got, want)
+		}
+	}
+	t.Run("mount checks", func(t *testing.T) { check(t, pythonMountRunner, true) })
+	for _, key := range []string{"CODEX_HOME", "OPENAI_API_KEY", "OPENAI_ORG_ID", "MODEL_PROVIDER", "BASE_URL", "HTTP_PROXY", "https_proxy", "ALL_PROXY", "NO_PROXY", "LD_AUDIT", "LD_PRELOAD", "PATH", "NODE_OPTIONS", "PYTHONPATH"} {
+		t.Run("update "+key, func(t *testing.T) {
+			check(t, "#!/usr/bin/python3 -I\nimport os\nos.environ.update("+key+"='example')\nos.execv(str(h / '.local/bin/bwrap'), ['bwrap'])\n", false)
+			check(t, strings.Replace(pythonMountRunner, "EXAMPLE_CFG_A=", key+"=", 1), false)
+		})
+	}
+	for name, pair := range map[string][2]string{
+		"shadowed conversion":   {"bwrap = str", "str = lambda path: '/bin/sh'\nbwrap = str"},
+		"shadowed mount":        {"nested = os.path", "os.path.ismount = lambda p: True\nnested = os.path"},
+		"hidden separator":      {"args += ['--remount-ro'", "args += ['--', '/bin/sh']\nargs += ['--remount-ro'"},
+		"argument injection":    {"args += ['--remount-ro'", "args.append(sys.argv[3])\nargs += ['--remount-ro'"},
+		"protected file":        {"h / '.example'", "h / '.codex'"},
+		"wrong config root":     {"h / '.example'", "pathlib.Path('/etc')"},
+		"dynamic config root":   {"h / '.example'", "h / sys.argv[3]"},
+		"rebound config":        {"data = cfg_file.read_bytes()", "cfg_file = sys.argv[3]\ndata = cfg_file.read_bytes()"},
+		"duplicate write":       {"os.close(w)", "os.write(w, data)\nos.close(w)"},
+		"binary unpack":         {"args = [bwrap", "bwrap, label = '/usr/bin/true', 'example'\nargs = [bwrap"},
+		"wrapped update":        {"os.environ.update(EXAMPLE_CFG_A=str(cfg_file), EXAMPLE_CFG_B=str(cfg_file))", "(os.environ).update(**params)"},
+		"aliased update":        {"os.environ.update(EXAMPLE_CFG_A=str(cfg_file), EXAMPLE_CFG_B=str(cfg_file))", "update = os.environ.update\nupdate(**params)"},
+		"unrelated state":       {"for d in state_dirs if", "for d in other_dirs if"},
+		"unrelated socket":      {"for p in sockets)", "for p in other_sockets)"},
+		"unrelated config":      {"os.path.ismount(cfg_dir)", "os.path.ismount(other_dir)"},
+		"misdirected directory": {"sp = str(p)", "sp = str(daemon_dir)"},
+		"misdirected mask":      {"str(fd), p]", "str(fd), daemon_dir]"},
+		"lost mask fd":          {"os.set_inheritable(fd, True)", "pass"},
+		"lost file fd":          {"os.set_inheritable(r, True)", ""},
+		"inline separator":      {"args + ['--'] + cmd", "[bwrap, '--', '/bin/sh', '--', *cmd]"},
+		"unverified argument":   {"sys.argv[2:]", "sys.argv[3:]"},
+		"command extended":      {"sys.argv[2:]", "sys.argv[2:] + ['app-server']"},
+		"fake mount":            {"os.path.ismount(cfg_dir)", "True"},
+		"fake daemon":           {"os.path.ismount(daemon_dir)", "True"},
+		"fake sockets":          {"sockets_masked = all(p.is_file() and not os.access(p, os.R_OK) for p in sockets)", "sockets_masked = True"},
+		"unguarded":             {"if sockets_masked and daemon_ok and not missing_state:", "if True:"},
+		"unsafe chmod":          {"'0700', sp", "'0777', sp"},
+		"other chmod target":    {"'0700', sp", "'0700', '/usr'"},
+		"other mask source":     {"'/dev/null'", "'/etc/passwd'"},
+		"unsafe mask mode":      {"'000'", "'0777'"},
+		"other file target":     {"str(r), cfg_file", "str(r), '/etc/profile'"},
+		"other file fd":         {"str(r), cfg_file", "str(w), cfg_file"},
+		"untrusted config":      {"cfg_dir / 'settings.json'", "h / '.codex/config.toml'"},
+		"nonlocal file":         {"cfg_file.read_bytes()", "sys.argv[3].encode()"},
+		"bad bind":              {"shared, shared", "shared, '/etc'"},
+		"external tail":         {"args + ['--'] + cmd", "args + ['--', '/bin/sh']"},
+		"proxy injection":       {"'EXAMPLE_ACTIVE'", "'HTTPS_PROXY'"},
+		"dynamic update":        {"EXAMPLE_CFG_A=str(cfg_file)", "**params"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := strings.Replace(pythonMountRunner, pair[0], pair[1], 1)
+			if bad == pythonMountRunner {
+				t.Fatal("missing fixture pattern")
+			}
+			check(t, bad, false)
+		})
+	}
+	t.Run("external command without reentry", func(t *testing.T) {
+		src := strings.Replace(pythonMountRunner, "os.execv(cmd[0], cmd)", "pass", 1)
+		check(t, strings.ReplaceAll(src, "args + ['--'] + cmd", "args + ['--', '/usr/bin/true']"), false)
+	})
+	if !bwrapRunnableOnHost() {
+		t.Skip("bubblewrap unavailable")
+	}
+	// Use a private passwd entry in a separate mount namespace. Never install anything in the account's home.
+	path, err := exec.LookPath("bwrap")
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := filepath.Dir(filepath.Dir(real))
+	passwd := writePrivateExec(t, filepath.Join(root, "passwd"), fmt.Sprintf("example:x:%d:%d::%s:/bin/sh\n", os.Getuid(), os.Getgid(), home), 0600)
+	writePrivateExec(t, runner, pythonMountRunner, 0700)
+	copyBin := func(src, dest string) {
+		data, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writePrivateExec(t, dest, string(data), 0755)
+	}
+	copyBin(path, bin)
+	// Have the CLI observe the resulting namespace and the real arguments.
+	const probe = `#!/bin/sh
+/usr/bin/python3 -I - <<'PYTHON' || exit 4
+import os, pathlib, pwd, stat
+root = pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+cfg = root / '.example'
+daemon = root / '.example-daemon'
+assert all(os.path.ismount(p) for p in (cfg, daemon, root / '.example-state'))
+assert stat.S_IMODE(daemon.stat().st_mode) == 0o700
+assert (cfg / 'settings.json').read_text() == '{}\n'
+masked = root / '.example-socket'
+assert not os.access(masked, os.R_OK)
+if os.environ['EXAMPLE_MODE'] == 'initial':
+    assert masked.stat().st_size == 0
+assert os.environ['EXAMPLE_CFG_A'] == os.environ['EXAMPLE_CFG_B'] == str(cfg / 'settings.json')
+assert 'EXAMPLE_STRIP_A' not in os.environ
+assert os.getenv('EXAMPLE_ACTIVE') == (None if os.environ['EXAMPLE_MODE'] == 'nested' else '1')
+PYTHON
+`
+	writePrivateExec(t, filepath.Join(real, ".local/share/fnm/aliases/default/lib/node_modules/@openai/codex/bin/codex.js"), probe+testOfficialCodexJS, 0755)
+	outer := []string{"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/run", "--ro-bind", passwd, "/etc/passwd"}
+	t.Run("account binary", func(t *testing.T) {
+		// The user namespace maps host root to nobody. Keep the checked interpreters owned by this test user.
+		dir := filepath.Join(root, "interpreters")
+		copyBin("/usr/bin/python3", filepath.Join(dir, "python3"))
+		copyBin("/bin/sh", filepath.Join(dir, "sh"))
+		source, err := os.ReadFile(wrapper)
+		if err != nil {
+			t.Fatal(err)
+		}
+		writePrivateExec(t, wrapper, strings.Replace(string(source), "#!/bin/sh", "#!/usr/bin/sh", 1), 0o700)
+		test, err := os.Executable()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(path, append(outer, "--tmpfs", "/tmp", "--ro-bind", root, root, "--ro-bind", dir, "/usr/bin", "--ro-bind", test, "/tmp/node.test", "--", "/tmp/node.test", "-test.run=^TestCodexMachineRouteMountSandbox$")...)
+		cmd.Env = []string{"EXAMPLE_TEST_MOUNT_ROOT=" + root}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v", out, err)
+		}
+	})
+	cfg := filepath.Join(real, ".example")
+	file := filepath.Join(cfg, "settings.json")
+	daemon := filepath.Join(real, ".example-daemon")
+	state := filepath.Join(real, ".example-state")
+	for _, dir := range []string{filepath.Join(cfg, "public"), daemon, state} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writePrivateExec(t, file, "{}\n", 0600)
+	socket := writePrivateExec(t, filepath.Join(real, ".example-socket"), "unmasked", 0600)
+	for _, mode := range []string{"initial", "nested", "repair"} {
+		t.Run(mode, func(t *testing.T) {
+			args := append(outer, "--bind", real, real)
+			if mode != "initial" {
+				if err := os.Chmod(socket, 0000); err != nil {
+					t.Fatal(err)
+				}
+				args = append(args, "--tmpfs", cfg, "--ro-bind", file, file, "--tmpfs", daemon, "--chmod", "0700", daemon)
+			}
+			if mode == "nested" {
+				args = append(args, "--tmpfs", state)
+			}
+			cmd := exec.Command(path, append(args, "--", wrapper, "debug", "models", "--bundled")...)
+			cmd.Dir = cwd
+			cmd.Env = []string{"HOME=" + home, "CODEX_HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "EXAMPLE_MODE=" + mode, "EXAMPLE_STRIP_A=1"}
+			if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "gpt-5") {
+				t.Fatalf("%s: %v", out, err)
 			}
 		})
 	}

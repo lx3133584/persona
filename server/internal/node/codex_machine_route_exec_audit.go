@@ -35,7 +35,8 @@ var (
 
 func isSensitiveCodexEnvName(name string) bool {
 	switch name {
-	case "CODEX_HOME", "CODEX_CONFIG_DIR", "OPENAI_BASE_URL", "OPENAI_API_KEY", "CODEX_API_KEY", "NODE_OPTIONS":
+	case "CODEX_HOME", "CODEX_CONFIG_DIR", "OPENAI_BASE_URL", "OPENAI_API_KEY", "CODEX_API_KEY", "NODE_OPTIONS",
+		"model_provider", "model_providers", "base_url", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES":
 		return true
 	}
 	return false
@@ -84,6 +85,7 @@ type sandboxBinaryVerifier struct {
 	workspaceRoot string
 	env           []string
 	pathMutated   bool
+	envChanges    map[string]bool
 }
 
 func (v *sandboxBinaryVerifier) isVerified(spec string) bool {
@@ -1102,6 +1104,7 @@ type pyToken struct {
 	raw       string
 	val       string // decoded string value for pyTokString
 	isFString bool
+	isBytes   bool
 }
 
 type pyLogicalStmt struct {
@@ -1117,10 +1120,10 @@ type pyLogicalStmt struct {
 //   - no Codex provider/env/config/profile flag mutation, cwd change, dynamic code/reflection, or env stripping;
 //   - bwrap bind mounts, --setenv/--unsetenv, --chdir, and tail arguments obey strict fail-closed invariants;
 //   - every sandbox binary path/name resolves to a verified trusted native bwrap/bubblewrap/sandbox-exec binary;
-//   - every os.exec* and non-probe subprocess.* call executes a verified sandbox binary without positional or
-//     keyword executable/cwd/env/preexec_fn bypass;
+//   - only a guarded execv forwarding the verified CLI and its original arguments can re-enter directly;
+//     all other non-probe process calls must use a verified sandbox binary;
 //   - at least one reachable, non-dead-branch sandbox execution exists from module top-level.
-func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env []string) bool {
+func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env []string, targetIndex int) bool {
 	_, rest, ok := strings.Cut(string(raw), "\n")
 	if !ok {
 		return false
@@ -1148,6 +1151,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 	directGetcwd := map[string]bool{}
 	forbiddenFuncs := map[string]bool{
 		"eval": true, "exec": true, "compile": true, "__import__": true,
+		"globals": true, "locals": true, "vars": true,
 		"chr": true, "getattr": true, "setattr": true, "delattr": true,
 	}
 
@@ -1160,7 +1164,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 		for _, tok := range st.tokens {
 			if tok.kind == pyTokIdent {
 				switch tok.raw {
-				case "__builtins__", "__subclasses__", "__dict__", "__setitem__", "__delitem__", "__import__", "fromhex":
+				case "environb", "__builtins__", "__subclasses__", "__dict__", "__setitem__", "__delitem__", "__import__", "fromhex":
 					return false
 				}
 			}
@@ -1186,6 +1190,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 	stmtDead := make([]bool, len(stmts))
 	var stack []pyBlock
 	var lastPopped *pyBlock
+	terminated := -1
 
 	for i, st := range stmts {
 		if st.isDocstring || len(st.tokens) == 0 {
@@ -1204,6 +1209,18 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 		if len(stack) > 0 {
 			parentFn = stack[len(stack)-1].fnName
 			parentDead = stack[len(stack)-1].dead
+		}
+		// A successful exec replaces this process and failure raises. No
+		// later statement in the same suite can witness a live sandbox.
+		if st.indent < terminated {
+			terminated = -1
+		}
+		if terminated >= 0 {
+			parentDead = true
+		} else if mod, name, _, ok := parseSinglePyCall(st.tokens); st.tokens[0].raw == "return" || st.tokens[0].raw == "raise" ||
+			st.tokens[0].raw == "break" || st.tokens[0].raw == "continue" ||
+			ok && (mod == "sys" && name == "exit" || osMods[mod] && isPyOsExecFunc(name) || mod == "" && directOsExec[name]) {
+			terminated = st.indent
 		}
 		stmtFn[i] = parentFn
 		stmtDead[i] = parentDead
@@ -1285,21 +1302,41 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 	}
 	// Second pass: reject destructive mutations or dynamic-key writes on os.environ or any inherited env dict
 	// regardless of function declaration order, and track if PATH is mutated.
-	for _, st := range stmts {
+	for i, st := range stmts {
 		if st.isDocstring || len(st.tokens) == 0 {
 			continue
 		}
-		if !auditPyEnvMutations(st.tokens, osMods, inheritedEnvVars, taintedEnvVars, verifier) {
+		if auditPyLoopPop(stmts, i, osMods, verifier) {
+			continue
+		}
+		// Only the immediately preceding assignment in this suite can
+		// prove an independent child environment, never a namesake in a helper.
+		freshCopy := false
+		if i > 0 && stmts[i-1].indent == st.indent && inheritedEnvVars[st.tokens[0].raw] {
+			name, rhs, ok := parsePySimpleAssign(stmts[i-1].tokens)
+			freshCopy = ok && name == st.tokens[0].raw && isPyEnvironCopy(rhs, osMods)
+		}
+		if !auditPyEnvMutations(st.tokens, osMods, inheritedEnvVars, freshCopy, verifier) {
 			return false
 		}
 	}
 
 	// Audit bwrap list options (bind mounts, --setenv/--unsetenv, --chdir, --tmpfs, forbidden flags, single-append splitting).
-	for _, st := range stmts {
+	homeBinaries := map[int]bool{}
+	restrictLaunch := false
+	for i, st := range stmts {
 		if st.isDocstring || len(st.tokens) == 0 {
 			continue
 		}
-		if !auditPyBwrapLists(st.tokens, osMods, directGetcwd, cwdVars) {
+		if _, rhs, ok := parsePySimpleAssign(st.tokens); ok && pyAccountSandbox(stmts, i, rhs, verifier) {
+			homeBinaries[i] = true
+		}
+		for _, tok := range st.tokens {
+			if tok.kind == pyTokString && isForbiddenBwrapFlag(tok.val) {
+				restrictLaunch = true
+			}
+		}
+		if !auditPyBwrapLists(stmts, i, osMods, directGetcwd, cwdVars) {
 			return false
 		}
 	}
@@ -1393,7 +1430,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 				if len(rhs) == 1 && rhs[0].kind == pyTokIdent && rhs[0].raw == "None" {
 					continue
 				}
-				if isBinExprRound(rhs) {
+				if homeBinaries[i] || isBinExprRound(rhs) {
 					if !stmtDead[i] && !nextTaintedVars[name] {
 						nextSandboxVars[name] = true
 					}
@@ -1439,6 +1476,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 
 	// Audit every call expression across all statements and build reachable call graph.
 	scopeHasLiveSandbox := map[string]bool{}
+	reentryScope := map[string]string{}
 	scopeCalls := map[string]map[string]bool{}
 	addCallEdge := func(from, to string) {
 		if scopeCalls[from] == nil {
@@ -1468,6 +1506,18 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 				}
 				if isPyOsExecFunc(c.name) {
 					if !auditPyOsExecCall(c.name, c.args, isBinExpr, osMods, inheritedEnvVars) {
+						if c.name == "execv" && !stmtDead[i] && !scopeHasLiveSandbox[stmtFn[i]] && isPyReentry(stmts, i, targetIndex, osMods, baseTaintedCmdVars, verifier) {
+							// A re-entry must precede a real sandbox launch in the same scope.
+							reentryScope[stmtFn[i]] = st.tokens[4].raw
+							continue
+						}
+						return false
+					}
+					cmd := reentryScope[stmtFn[i]]
+					if restrictLaunch && (cmd == "" || c.name != "execv" || len(c.args) != 2 || len(c.args[0]) != 1 || pyPriorValue(stmts, i, c.args[0][0].raw) == nil) {
+						return false
+					}
+					if cmd != "" && !pyForwardsCommand(stmts, i, c.args, cmd) {
 						return false
 					}
 					if !stmtDead[i] {
@@ -1477,7 +1527,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 				}
 			}
 			if c.mod == "" && directOsExec[c.name] {
-				if !auditPyOsExecCall(c.name, c.args, isBinExpr, osMods, inheritedEnvVars) {
+				if restrictLaunch || !auditPyOsExecCall(c.name, c.args, isBinExpr, osMods, inheritedEnvVars) {
 					return false
 				}
 				if !stmtDead[i] {
@@ -1491,7 +1541,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 				}
 				if isPySubprocessFunc(c.name) {
 					isLive, ok := auditPySubprocessCall(c.args, isCmdExpr, osMods, inheritedEnvVars)
-					if !ok {
+					if !ok || isLive && restrictLaunch {
 						return false
 					}
 					if isLive && !stmtDead[i] {
@@ -1502,7 +1552,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 			}
 			if c.mod == "" && directSubp[c.name] {
 				isLive, ok := auditPySubprocessCall(c.args, isCmdExpr, osMods, inheritedEnvVars)
-				if !ok {
+				if !ok || isLive && restrictLaunch {
 					return false
 				}
 				if isLive && !stmtDead[i] {
@@ -1511,11 +1561,25 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 				continue
 			}
 			if c.mod == "" && funcNames[c.name] && !stmtDead[i] {
+				// Do not lose track of the environment through a helper parameter.
+				for _, arg := range c.args {
+					if len(arg) > 2 && arg[1].raw == "=" {
+						arg = arg[2:]
+					}
+					if isPyInheritedEnvRef(arg, osMods, inheritedEnvVars) {
+						return false
+					}
+				}
 				addCallEdge(stmtFn[i], c.name)
 			}
 		}
 	}
 
+	for scope := range reentryScope {
+		if !scopeHasLiveSandbox[scope] {
+			return false
+		}
+	}
 	return hasReachableLiveSandbox(scopeHasLiveSandbox, scopeCalls)
 }
 
@@ -1537,7 +1601,7 @@ func isPyOsExecWithEnv(name string) bool {
 
 func isPyForbiddenOsFunc(name string) bool {
 	switch name {
-	case "system", "popen", "posix_spawn", "posix_spawnp", "fork", "forkpty", "chdir", "fchdir":
+	case "putenv", "unsetenv", "system", "popen", "posix_spawn", "posix_spawnp", "fork", "forkpty", "chdir", "fchdir":
 		return true
 	}
 	return strings.HasPrefix(name, "spawn")
@@ -1734,19 +1798,22 @@ func isPyInheritedEnvRef(toks []pyToken, osMods, inheritedEnvVars map[string]boo
 	return false
 }
 
-func isPyInheritedEnvExpr(toks []pyToken, osMods, inheritedEnvVars map[string]bool) bool {
-	toks = stripPyOuterParens(toks)
-	if isPyInheritedEnvRef(toks, osMods, inheritedEnvVars) {
-		return true
-	}
-	// os.environ.copy()
-	if len(toks) == 7 && toks[0].kind == pyTokIdent && osMods[toks[0].raw] &&
+func isPyEnvironCopy(toks []pyToken, osMods map[string]bool) bool {
+	return len(toks) == 7 && toks[0].kind == pyTokIdent && osMods[toks[0].raw] &&
 		toks[1].kind == pyTokOp && toks[1].raw == "." &&
 		toks[2].kind == pyTokIdent && toks[2].raw == "environ" &&
 		toks[3].kind == pyTokOp && toks[3].raw == "." &&
 		toks[4].kind == pyTokIdent && toks[4].raw == "copy" &&
 		toks[5].kind == pyTokOp && toks[5].raw == "(" &&
-		toks[6].kind == pyTokOp && toks[6].raw == ")" {
+		toks[6].kind == pyTokOp && toks[6].raw == ")"
+}
+
+func isPyInheritedEnvExpr(toks []pyToken, osMods, inheritedEnvVars map[string]bool) bool {
+	toks = stripPyOuterParens(toks)
+	if isPyInheritedEnvRef(toks, osMods, inheritedEnvVars) {
+		return true
+	}
+	if isPyEnvironCopy(toks, osMods) {
 		return true
 	}
 	// envVar.copy()
@@ -1762,7 +1829,7 @@ func isPyInheritedEnvExpr(toks []pyToken, osMods, inheritedEnvVars map[string]bo
 
 // auditPyEnvMutations rejects clearing, dynamic-key indexing/pop/setdefault/update, or sensitive-key writes
 // on os.environ or any tracked inherited environment mapping, and notes PATH mutations.
-func auditPyEnvMutations(toks []pyToken, osMods, inheritedEnvVars, taintedEnvVars map[string]bool, verifier *sandboxBinaryVerifier) bool {
+func auditPyEnvMutations(toks []pyToken, osMods, inheritedEnvVars map[string]bool, freshCopy bool, verifier *sandboxBinaryVerifier) bool {
 	isEnvTarget := func(start int) (end int, ok bool) {
 		if start+2 < len(toks) && toks[start].kind == pyTokIdent && osMods[toks[start].raw] &&
 			toks[start+1].kind == pyTokOp && toks[start+1].raw == "." &&
@@ -1780,6 +1847,27 @@ func auditPyEnvMutations(toks []pyToken, osMods, inheritedEnvVars, taintedEnvVar
 		if !ok || end >= len(toks) {
 			continue
 		}
+		// Parenthesized method access and escaped bound methods cannot
+		// bypass the direct mutation checks below.
+		for end < len(toks) && toks[end].raw == ")" && i > 0 && toks[i-1].raw == "(" {
+			end++
+		}
+		if end >= len(toks) {
+			continue
+		}
+		if end+1 < len(toks) && toks[end].raw == "." {
+			switch toks[end+1].raw {
+			case "update", "pop", "popitem", "setdefault", "clear":
+				if end+2 >= len(toks) || toks[end+2].raw != "(" {
+					return false
+				}
+			case "__ior__":
+				return false
+			}
+		}
+		if isPyBindingTarget(toks, i) || toks[end].raw == "|=" || end == i+3 && hasPyWrite(toks[end:end+1]) {
+			return false
+		}
 		// env[key] = ... / env[key] += ... / del env[key]
 		if toks[end].kind == pyTokOp && toks[end].raw == "[" {
 			closeIdx := findMatchingPyBracket(toks, end, "[", "]")
@@ -1791,13 +1879,18 @@ func auditPyEnvMutations(toks []pyToken, osMods, inheritedEnvVars, taintedEnvVar
 			isWrite := closeIdx+1 < len(toks) && toks[closeIdx+1].kind == pyTokOp &&
 				(toks[closeIdx+1].raw == "=" || strings.HasSuffix(toks[closeIdx+1].raw, "=")) &&
 				toks[closeIdx+1].raw != "==" && toks[closeIdx+1].raw != "!=" && toks[closeIdx+1].raw != "<=" && toks[closeIdx+1].raw != ">="
+			if !isWrite && hasPyWrite(toks[closeIdx+1:]) {
+				return false
+			}
 			if isDel || isWrite {
-				if len(keyToks) != 1 || keyToks[0].kind != pyTokString || keyToks[0].isFString || isSensitiveCodexEnvName(keyToks[0].val) {
+				changes := verifier
+				if i == 0 && freshCopy {
+					changes = &sandboxBinaryVerifier{}
+				}
+				if len(keyToks) != 1 || !auditPyEnvKey(keyToks[0], changes) {
 					return false
 				}
-				if keyToks[0].val == "PATH" {
-					verifier.pathMutated = true
-				}
+				verifier.pathMutated = verifier.pathMutated || changes.pathMutated
 			}
 			continue
 		}
@@ -1814,20 +1907,14 @@ func auditPyEnvMutations(toks []pyToken, osMods, inheritedEnvVars, taintedEnvVar
 			case "clear", "popitem":
 				return false
 			case "pop", "setdefault":
-				if len(args) == 0 || len(args[0]) != 1 || args[0][0].kind != pyTokString || args[0][0].isFString || isSensitiveCodexEnvName(args[0][0].val) {
+				if len(args) == 0 || len(args[0]) != 1 || !auditPyEnvKey(args[0][0], verifier) {
 					return false
-				}
-				if args[0][0].val == "PATH" {
-					verifier.pathMutated = true
 				}
 			case "update":
 				for _, a := range args {
 					if len(a) >= 3 && a[0].kind == pyTokIdent && a[1].kind == pyTokOp && a[1].raw == "=" {
-						if isSensitiveCodexEnvName(a[0].raw) {
+						if a[0].raw == "PATH" || !verifier.noteEnvChange(a[0].raw) {
 							return false
-						}
-						if a[0].raw == "PATH" {
-							verifier.pathMutated = true
 						}
 						continue
 					}
@@ -1842,17 +1929,11 @@ func auditPyEnvMutations(toks []pyToken, osMods, inheritedEnvVars, taintedEnvVar
 // auditPyBwrapLists validates every list literal and `.append(...)` in a Python statement to ensure
 // regulated bwrap flags (--ro-bind/--bind/--dev-bind/--setenv/--unsetenv/--chdir/--tmpfs) only appear
 // paired with their validated operands inside `[ ... ]` lists, never smuggled via variables or split appends.
-func auditPyBwrapLists(toks []pyToken, osMods, directGetcwd, cwdVars map[string]bool) bool {
+func auditPyBwrapLists(stmts []pyLogicalStmt, line int, osMods, directGetcwd, cwdVars map[string]bool) bool {
+	toks := stmts[line].tokens
 	isRegulatedBwrapFlag := func(v string) bool {
 		return isBwrapBindMountFlag(v) || v == "--setenv" || v == "--unsetenv" || v == "--chdir" || v == "--tmpfs" ||
 			strings.HasPrefix(v, "--setenv=") || strings.HasPrefix(v, "--unsetenv=") || strings.HasPrefix(v, "--chdir=")
-	}
-
-	// Reject any forbidden bwrap flag literal anywhere in the statement.
-	for _, t := range toks {
-		if t.kind == pyTokString && isForbiddenBwrapFlag(t.val) {
-			return false
-		}
 	}
 
 	validatedFlagIdx := make([]bool, len(toks))
@@ -1884,6 +1965,12 @@ func auditPyBwrapLists(toks []pyToken, osMods, directGetcwd, cwdVars map[string]
 				continue
 			}
 			flag := itemToks[0].val
+			if isForbiddenBwrapFlag(flag) {
+				if !pyIsolationMount(stmts, line, items, idx) {
+					return false
+				}
+				validatedFlagIdx[items[idx].start] = true
+			}
 			if flag == "--" {
 				inTargetTail = true
 				continue
@@ -1917,7 +2004,7 @@ func auditPyBwrapLists(toks []pyToken, osMods, directGetcwd, cwdVars map[string]
 						idx++
 					}
 				}
-				if envName == "" || isSensitiveCodexEnvName(envName) {
+				if envName == "" || envName == "PATH" || protectedPyEnv(envName) {
 					return false
 				}
 				if strings.ContainsRune(flag, '=') {
@@ -1955,7 +2042,7 @@ func auditPyBwrapLists(toks []pyToken, osMods, directGetcwd, cwdVars map[string]
 
 	// Any regulated bwrap flag outside a validated paired list slot (e.g. `f = "--setenv"` or `cmd.append("--ro-bind")`) fails closed.
 	for i, t := range toks {
-		if t.kind == pyTokString && isRegulatedBwrapFlag(t.val) && !validatedFlagIdx[i] {
+		if t.kind == pyTokString && (isForbiddenBwrapFlag(t.val) || isRegulatedBwrapFlag(t.val)) && !validatedFlagIdx[i] {
 			return false
 		}
 	}
@@ -2154,6 +2241,9 @@ func collectPythonImports(
 			}
 			switch mod {
 			case "os":
+				if name == "environ" || name == "environb" {
+					return false
+				}
 				if isPyOsExecFunc(name) {
 					directOsExec[alias] = true
 				} else if isPyForbiddenOsFunc(name) {
@@ -2355,11 +2445,13 @@ func foldPyAdjacentAndConcatStrings(tokens []pyToken) []pyToken {
 		}
 		val := tokens[i].val
 		isF := tokens[i].isFString
+		isBytes := tokens[i].isBytes
 		merged := false
 		for {
 			if i+1 < len(tokens) && tokens[i+1].kind == pyTokString {
 				val += tokens[i+1].val
 				isF = isF || tokens[i+1].isFString
+				isBytes = isBytes || tokens[i+1].isBytes
 				merged = true
 				i++
 				continue
@@ -2367,6 +2459,7 @@ func foldPyAdjacentAndConcatStrings(tokens []pyToken) []pyToken {
 			if i+2 < len(tokens) && tokens[i+1].kind == pyTokOp && tokens[i+1].raw == "+" && tokens[i+2].kind == pyTokString {
 				val += tokens[i+2].val
 				isF = isF || tokens[i+2].isFString
+				isBytes = isBytes || tokens[i+2].isBytes
 				merged = true
 				i += 2
 				continue
@@ -2374,7 +2467,7 @@ func foldPyAdjacentAndConcatStrings(tokens []pyToken) []pyToken {
 			break
 		}
 		if merged {
-			out = append(out, pyToken{kind: pyTokString, raw: strconv.Quote(val), val: val, isFString: isF})
+			out = append(out, pyToken{kind: pyTokString, raw: strconv.Quote(val), val: val, isFString: isF, isBytes: isBytes})
 		} else {
 			out = append(out, tokens[i])
 		}
@@ -2501,7 +2594,7 @@ func scanPyString(src string, i int) (tok pyToken, next int, matched, valid bool
 				if !ok {
 					return pyToken{}, i, true, false
 				}
-				return pyToken{kind: pyTokString, raw: raw, val: decoded, isFString: isF}, j + 3, true, true
+				return pyToken{kind: pyTokString, raw: raw, val: decoded, isFString: isF, isBytes: strings.Contains(prefix, "b")}, j + 3, true, true
 			}
 		} else if src[j] == quote {
 			raw := src[prefixStart : j+1]
@@ -2510,7 +2603,7 @@ func scanPyString(src string, i int) (tok pyToken, next int, matched, valid bool
 			if !ok {
 				return pyToken{}, i, true, false
 			}
-			return pyToken{kind: pyTokString, raw: raw, val: decoded, isFString: isF}, j + 1, true, true
+			return pyToken{kind: pyTokString, raw: raw, val: decoded, isFString: isF, isBytes: strings.Contains(prefix, "b")}, j + 1, true, true
 		}
 		j++
 	}

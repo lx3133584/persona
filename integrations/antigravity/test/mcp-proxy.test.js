@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { createConnection } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
@@ -23,7 +24,7 @@ function storedVersion(marker) {
 }
 
 /** The proxy in front of the fake server, with a call(method, params) that resolves to the response. */
-function proxied(t, tools, { proxy = PROXY, proxyArgs = [] } = {}) {
+function proxied(t, tools, { proxy = PROXY, proxyArgs = [], preload = [] } = {}) {
   const args = []
   if (tools) {
     const dir = mkdtempSync(join(tmpdir(), 'persona-mcp-proxy-'))
@@ -31,7 +32,7 @@ function proxied(t, tools, { proxy = PROXY, proxyArgs = [] } = {}) {
     args.push(join(dir, 'tools.json'))
     writeFileSync(args[0], JSON.stringify(tools))
   }
-  const proc = spawn(process.execPath, [proxy, ...proxyArgs, process.execPath, FAKE, ...args], { stdio: ['pipe', 'pipe', 'inherit'] })
+  const proc = spawn(process.execPath, [...preload, proxy, ...proxyArgs, process.execPath, FAKE, ...args], { stdio: ['pipe', 'pipe', preload.length ? 'pipe' : 'inherit'] })
   t.after(() => proc.kill())
   const waiting = new Map()
   createInterface({ input: proc.stdout }).on('line', (line) => {
@@ -83,6 +84,80 @@ describe('MCP proxy (#7333)', { timeout: 15_000 }, () => {
     const routed = await call('tools/call', { name: 'persona_call', arguments: args })
     assert.deepEqual(JSON.parse(routed.result.content[0].text), { name: 'persona_call', args })
   })
+
+  for (const code of ['EMFILE', 'ENOSPC', 'EACCES', 'EIO']) {
+    for (const asyncError of [false, true]) {
+      it(`receipt watch ${asyncError ? 'async' : 'sync'} ${code}`, { skip: process.platform === 'win32', timeout: 5000 }, async (t) => {
+        const dir = mkdtempSync(join(Buffer.byteLength(tmpdir()) > 70 ? '/tmp' : tmpdir(), 'proxy-'))
+        t.after(() => rmSync(dir, { recursive: true, force: true }))
+        const receipt = join(dir, 'receipt')
+        const socketPath = join(dir, 's')
+        writeFileSync(receipt, '')
+        // Patch only this proxy process. No changes to the host's shared inotify quota.
+        const mock = `
+          import fs from 'node:fs'
+          import { EventEmitter } from 'node:events'
+          import { syncBuiltinESMExports } from 'node:module'
+          if ('${code}' === 'EIO') {
+            const stat = fs.lstatSync
+            fs.lstatSync = (path, ...args) => {
+              if (path === process.argv[3] && fs.existsSync(path + '.fail')) throw new Error('EIO')
+              return stat(path, ...args)
+            }
+          }
+          fs.watch = () => {
+            const code = '${code}' === 'EIO' ? 'EMFILE' : '${code}'
+            const error = Object.assign(new Error(code), { code })
+            if (!${asyncError}) throw error
+            const watcher = new EventEmitter()
+            watcher.close = () => {}
+            setImmediate(() => watcher.emit('error', error))
+            return watcher
+          }
+          syncBuiltinESMExports()
+        `
+        const { proc, call } = proxied(t, null, {
+          preload: ['--import', 'data:text/javascript,' + encodeURIComponent(mock)],
+          proxyArgs: ['--receipt', receipt, '--liveness', socketPath],
+        })
+        let stderr = ''
+        proc.stderr.on('data', (chunk) => { stderr += chunk })
+        const exited = once(proc, 'close')
+        if (code === 'EACCES') {
+          assert.equal((await exited)[0], 1)
+          assert.match(stderr, /EACCES/)
+          assert.doesNotMatch(stderr, /polling/)
+          return
+        }
+        const reply = await Promise.race([call('tools/list', {}), exited.then(() => assert.fail(stderr))])
+        assert.ok(reply.result.tools.length)
+        assert.equal(readFileSync(receipt, 'utf8'), proc.pid + '\n')
+        const socket = createConnection(socketPath)
+        t.after(() => socket.destroy())
+        let state = ''
+        for await (const chunk of socket) state += chunk
+        assert.equal(state, 'ready\n')
+        if (code === 'EIO') {
+          writeFileSync(receipt + '.fail', '')
+          assert.equal((await exited)[0], 1)
+          assert.match(stderr, /receipt.*EIO/)
+          assert.equal(existsSync(socketPath), false)
+          return
+        }
+        if (asyncError) {
+          // The old inode still has a link. Checking nlink alone would miss this replacement.
+          renameSync(receipt, join(dir, 'old'))
+          writeFileSync(receipt, 'replacement\n')
+        } else {
+          rmSync(receipt)
+        }
+        assert.equal((await Promise.race([exited, new Promise(resolve => setTimeout(() => resolve(['timeout']), 2200).unref())]))[0], 0)
+        assert.equal(existsSync(socketPath), false)
+        if (asyncError) assert.equal(readFileSync(receipt, 'utf8'), 'replacement\n')
+        assert.equal(stderr.split('\n').filter(line => line.includes(code) && line.includes('polling')).length, 1)
+      })
+    }
+  }
 
   it('retires a cached proxy without writing its exit into the replacement receipt', async (t) => {
     const dir = mkdtempSync(join(tmpdir(), 'persona-mcp-receipt-'))

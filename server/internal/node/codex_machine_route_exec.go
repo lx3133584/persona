@@ -114,14 +114,20 @@ func validateCodexWrapperExec(execArgs []string, evalHome, realHome, workspaceRo
 	if isDisallowedSandboxLauncher(filepath.Base(launcher)) || isDisallowedSandboxLauncher(filepath.Base(realLauncher)) {
 		return false
 	}
-	if !isAuditedSandboxLauncherScript(realLauncher, realHome, workspaceRoot, env) {
-		return false
-	}
 	realTarget, err := checkTrustedWrapperPath(target, realHome, workspaceRoot)
 	if err != nil || seen[realTarget] {
 		return false
 	}
-	return verifyCodexWrapperTarget(target, realTarget, evalHome, realHome, workspaceRoot, env, depth+1, seen)
+	// The last fixed argument in the outer exec is the only possible CLI
+	// target. Do not grant direct re-entry to another wrapper.
+	targetIndex := 0
+	if codexCLIExecutable(realTarget) {
+		targetIndex = len(execArgs) - 1
+	}
+	if !isAuditedSandboxLauncherScript(realLauncher, realHome, workspaceRoot, env, targetIndex) {
+		return false
+	}
+	return targetIndex != 0 || verifyCodexSandboxWrapper(target, evalHome, realHome, workspaceRoot, env, depth+1, seen)
 }
 
 func verifyCodexWrapperTarget(target, realTarget, evalHome, realHome, workspaceRoot string, env []string, depth int, seen map[string]bool) bool {
@@ -224,7 +230,7 @@ func isDisallowedSandboxLauncher(name string) bool {
 	return false
 }
 
-func isAuditedSandboxLauncherScript(realPath, realHome, workspaceRoot string, env []string) bool {
+func isAuditedSandboxLauncherScript(realPath, realHome, workspaceRoot string, env []string, targetIndex int) bool {
 	raw, err := readTrustedExecutableFile(realPath, codexSandboxLauncherMaxBytes)
 	if err != nil {
 		return false
@@ -239,7 +245,7 @@ func isAuditedSandboxLauncherScript(realPath, realHome, workspaceRoot string, en
 	case sandboxRunnerBash:
 		return auditShellSandboxLauncher(raw, syntax.LangBash, realHome, workspaceRoot, env)
 	case sandboxRunnerPython:
-		return auditPythonSandboxLauncher(raw, realHome, workspaceRoot, env)
+		return auditPythonSandboxLauncher(raw, realHome, workspaceRoot, env, targetIndex)
 	default:
 		return false
 	}

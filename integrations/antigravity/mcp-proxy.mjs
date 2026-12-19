@@ -221,17 +221,56 @@ const receiptPath = receipt ? (isAbsolute(receipt) ? receipt : join(process.env.
 // Pin this launch's inode before discovery. A later resume can unlink and reuse the
 // name without receiving this proxy's late list replies or exit notification.
 let receiptFd;
+let watcher, poll;
+let closing = false;
+function stopWatching() {
+  watcher?.close();
+  watcher = undefined;
+  clearInterval(poll);
+}
 if (receiptPath) {
-  // Neither step is caught. When the receipt is missing, or goes before the watch begins, agy started this proxy for a
-  // load the companion already gave up on after its ACP timeout, and removed the receipt. agy would reuse such a proxy
-  // for every later preload of the session, and none could be confirmed (#34063). The throw ends this process before
-  // its server starts, as a retired proxy ends, and agy starts a fresh one on the next preload.
+  // A missing receipt belongs to a preload already retired by the companion (#34063).
   receiptFd = openSync(receiptPath, constants.O_WRONLY | constants.O_APPEND | constants.O_NOFOLLOW);
-  // agy reuses live proxies with identical configurations. Retire this one on
-  // invalidation so the next preload performs discovery again.
-  watch(receiptPath, () => {
-    if (!fstatSync(receiptFd).nlink) shutdown();
-  }).on("error", () => shutdown());
+  const owner = fstatSync(receiptFd, { bigint: true });
+  const ownsReceipt = () => {
+    const current = lstatSync(receiptPath, { bigint: true, throwIfNoEntry: false });
+    return current?.ino === owner.ino && current.dev === owner.dev;
+  };
+  function failReceipt(err) {
+    process.stderr.write(`persona mcp proxy: receipt watch ${err.code || err.message}\n`);
+    shutdown("SIGTERM", 1);
+  }
+  const check = () => {
+    try {
+      if (ownsReceipt()) return;
+    } catch (err) {
+      return failReceipt(err);
+    }
+    shutdown();
+  };
+  function watchFailed(err) {
+    if (closing) return;
+    if (err.code !== "EMFILE" && err.code !== "ENOSPC") {
+      if (!watcher && !poll) throw err;
+      return failReceipt(err);
+    }
+    if (poll) return;
+    watcher?.close();
+    watcher = undefined;
+    process.stderr.write(`persona mcp proxy: receipt watch ${err.code}, polling every 1000ms\n`);
+    poll = setInterval(check, 1000).unref();
+  }
+  try {
+    watcher = watch(receiptPath, check);
+    watcher.on("error", watchFailed);
+  } catch (err) {
+    watchFailed(err);
+  }
+  // Cover replacement between open and watch, before starting the server.
+  if (!ownsReceipt()) {
+    stopWatching();
+    process.exit(1);
+  }
 }
 const UNIX_SUN_PATH_SAFE_MAX_BYTES = 96;
 function defaultLivenessPath(p) {
@@ -245,7 +284,6 @@ const livenessPath = liveness
   : defaultLivenessPath(receiptPath);
 
 let discoveryState = "pending";
-let closing = false;
 function setDiscoveryState(state) {
   if (closing && state !== "proxy_exited") return;
   discoveryState = state;
@@ -314,6 +352,7 @@ function reportDiscovery(status) {
 process.on("exit", () => {
   discoveryState = "proxy_exited";
   reportDiscovery("proxy_exited");
+  stopWatching();
   cleanupLivenessSocket();
 });
 
@@ -324,6 +363,7 @@ function shutdown(signal = "SIGTERM", code = 0) {
   closing = true;
   discoveryState = "proxy_exited";
   reportDiscovery("proxy_exited");
+  stopWatching();
   closeLivenessServer();
   exitCode = code;
   process.stdin.pause();

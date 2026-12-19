@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/conversationhistory"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/assistant/webpublishadapt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -274,6 +275,12 @@ func (s *Service) externalAgentOriginOf(ctx context.Context, canonMachine, sessi
 type originEvidence struct {
 	inbox map[string]*InboxItem // the AI twin's conversations, by session id
 	tasks map[string]string     // a task's own conversations → the task's id
+}
+
+// legacyBucketEvidence projects pure in-memory legacy inbox and task evidence for list_bucket classification.
+func (s *Service) legacyBucketEvidence(ctx context.Context) convbucket.LegacyEvidence {
+	ev := s.gatherOriginEvidence(ctx)
+	return convbucket.LegacyEvidenceFrom(ev.inbox, ev.tasks)
 }
 
 // gatherOriginEvidence reads the inbox's agents and the tasks' conversations (their own, and those in the history).

@@ -1565,9 +1565,9 @@ func (s *Service) seedBookSessionViews(ctx context.Context, cfg Settings) (map[s
 	for id, machine := range archived {
 		view(id, machine).Archived = true
 	}
-	convbucket.AssignViews(views, view, cfg.Main, cfg.Leaders, cfg.normalizedPins(), cfg.BackgroundSupervisor, cfg.BackgroundSupervisorMachineID, func() convbucket.LegacyEvidence {
-		ev := s.gatherOriginEvidence(ctx)
-		return convbucket.LegacyEvidenceFrom(ev.inbox, ev.tasks)
+	supervisors := s.supervisors(ctx).ActiveIDs(ctx)
+	convbucket.AssignViews(views, view, cfg.Main, supervisors, cfg.normalizedPins(), cfg.BackgroundSupervisor, cfg.BackgroundSupervisorMachineID, func() convbucket.LegacyEvidence {
+		return s.legacyBucketEvidence(ctx)
 	})
 	tagRecords, ok := s.conversationTagsRecords()
 	partial = partial || !ok
@@ -1578,7 +1578,7 @@ func (s *Service) seedBookSessionViews(ctx context.Context, cfg Settings) (map[s
 	}
 	picks, ok := s.models().ModelPicksSet()
 	partial = partial || !ok
-	pinned := s.models().PinnedPicks(ctx, cfg.Main, s.supervisors(ctx).ActiveIDs(ctx), picks) // model_pick.pinned (models/model_pick_pins.go)
+	pinned := s.models().PinnedPicks(ctx, cfg.Main, supervisors, picks) // model_pick.pinned (models/model_pick_pins.go)
 	for id, p := range picks {
 		pick := p.ProtoPick()
 		pick.Pinned = pinned[id]

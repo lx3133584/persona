@@ -96,7 +96,7 @@ func (b *Book[T]) read(ctx context.Context, st BookStore, deleted func(ctx conte
 		}
 		row := proto.Session{MachineID: o.MachineID, SessionID: id, Assistant: true, Title: titles[id],
 			Origin: o.Origin, OpenedBy: o.Ext, Status: proto.StatusOffline, UpdatedAt: last[id]}
-		row.SetListBucket(convbucket.Classify(convbucket.Input{Origin: o.Origin, Title: titles[id]}))
+		row.SetListBucket(convbucket.Classify(convbucket.NewInput(o.Origin, titles[id])))
 		rows = append(rows, row)
 	}
 	b.at, b.rows = time.Now(), rows

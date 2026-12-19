@@ -23,30 +23,53 @@ const (
 // Input carries the manager-side facts used to assign a conversation's ListBucket.
 // Zero values represent an ordinary unpinned user conversation without legacy evidence.
 type Input struct {
-	Origin             string
-	Title              string
-	IsMain             bool
-	IsLeader           bool
-	IsPinned           bool
-	IsBackground       bool
-	LegacyTaskSession  bool // matched schedule RunSessionID / run history, excluding task.SessionID targets
-	LegacyInboxSession bool // matched an inbox item's AI handling session
+	origin             string
+	title              string
+	isMain             bool
+	isLeader           bool
+	isPinned           bool
+	isBackground       bool
+	legacyTaskSession  bool // matched schedule RunSessionID / run history, excluding task.SessionID targets
+	legacyInboxSession bool // matched an inbox item's AI handling session
 }
+
+// NewInput constructs a classification Input from a conversation's origin and title.
+func NewInput(origin, title string) Input {
+	return Input{origin: origin, title: title}
+}
+
+// AsMain marks the conversation as the assistant's main chat.
+func (in Input) AsMain() Input { in.isMain = true; return in }
+
+// AsLeader marks the conversation as a direction or space supervisor.
+func (in Input) AsLeader() Input { in.isLeader = true; return in }
+
+// AsPinned marks the conversation as pinned by the user.
+func (in Input) AsPinned() Input { in.isPinned = true; return in }
+
+// AsBackground marks the conversation as the built-in background supervisor.
+func (in Input) AsBackground() Input { in.isBackground = true; return in }
+
+// AsLegacyTask marks an empty-origin conversation matched to a schedule's own task session.
+func (in Input) AsLegacyTask() Input { in.legacyTaskSession = true; return in }
+
+// AsLegacyInbox marks an empty-origin conversation matched to an inbox AI handling session.
+func (in Input) AsLegacyInbox() Input { in.legacyInboxSession = true; return in }
 
 // LegacyEvidence supplies optional pure in-memory session-ID matches for legacy rows whose origin is empty.
 type LegacyEvidence struct {
-	Inbox map[string]bool
-	Tasks map[string]bool
+	inbox map[string]bool
+	tasks map[string]bool
 }
 
 // LegacyEvidenceFrom converts raw inbox and schedule task evidence maps into boolean session-ID sets.
 func LegacyEvidenceFrom[I any](inbox map[string]I, tasks map[string]string) LegacyEvidence {
-	out := LegacyEvidence{Inbox: make(map[string]bool, len(inbox)), Tasks: make(map[string]bool, len(tasks))}
+	out := LegacyEvidence{inbox: make(map[string]bool, len(inbox)), tasks: make(map[string]bool, len(tasks))}
 	for id := range inbox {
-		out.Inbox[id] = true
+		out.inbox[id] = true
 	}
 	for id := range tasks {
-		out.Tasks[id] = true
+		out.tasks[id] = true
 	}
 	return out
 }
@@ -66,7 +89,7 @@ func LegacyEvidenceFrom[I any](inbox map[string]I, tasks map[string]string) Lega
 //  5. All remaining conversations return ListBucketUnset (omitted on the wire, standard).
 func Classify(in Input) proto.ListBucket {
 	raw := rawAutomated(in)
-	if in.IsMain || in.IsLeader || in.IsPinned {
+	if in.isMain || in.isLeader || in.isPinned {
 		if raw.IsAutomated() {
 			return proto.ListBucketStandard
 		}
@@ -76,22 +99,22 @@ func Classify(in Input) proto.ListBucket {
 }
 
 func rawAutomated(in Input) proto.ListBucket {
-	if in.IsBackground || in.Origin == "task" {
+	if in.isBackground || in.origin == "task" {
 		return proto.ListBucketScheduled
 	}
-	if in.Origin == "inbox" {
+	if in.origin == "inbox" {
 		return proto.ListBucketInbox
 	}
-	if in.Origin != "" {
+	if in.origin != "" {
 		return proto.ListBucketUnset
 	}
-	if in.LegacyInboxSession {
+	if in.legacyInboxSession {
 		return proto.ListBucketInbox
 	}
-	if in.LegacyTaskSession {
+	if in.legacyTaskSession {
 		return proto.ListBucketScheduled
 	}
-	switch TitleKind(in.Title) {
+	switch TitleKind(in.title) {
 	case titleKindInbox:
 		return proto.ListBucketInbox
 	case titleKindScheduled:
@@ -143,14 +166,14 @@ func AssignViews(
 			legacyLoaded = true
 		}
 		v.ListBucket = Classify(Input{
-			Origin:             v.Origin,
-			Title:              v.Title,
-			IsMain:             isMain,
-			IsLeader:           isLeader,
-			IsPinned:           isPinned,
-			IsBackground:       isBg,
-			LegacyTaskSession:  legacy.Tasks[id],
-			LegacyInboxSession: legacy.Inbox[id],
+			origin:             v.Origin,
+			title:              v.Title,
+			isMain:             isMain,
+			isLeader:           isLeader,
+			isPinned:           isPinned,
+			isBackground:       isBg,
+			legacyTaskSession:  legacy.tasks[id],
+			legacyInboxSession: legacy.inbox[id],
 		})
 	}
 }
@@ -168,10 +191,10 @@ func DecorateRow(row *proto.Session, view assistantwire.SessionView, hasView, is
 		return
 	}
 	row.SetListBucket(Classify(Input{
-		Origin:       row.Origin,
-		Title:        row.Title,
-		IsMain:       isMain,
-		IsBackground: isBackground,
+		origin:       row.Origin,
+		title:        row.Title,
+		isMain:       isMain,
+		isBackground: isBackground,
 	}))
 }
 
@@ -182,7 +205,7 @@ func EffectiveBucket(c proto.Session) proto.ListBucket {
 	if b := c.ListBucket(); b != proto.ListBucketUnset {
 		return b
 	}
-	return Classify(Input{Origin: c.Origin, Title: c.Title})
+	return Classify(Input{origin: c.Origin, title: c.Title})
 }
 
 // IsHiddenSession reports whether c belongs in a hidden automated bucket (scheduled or inbox).
@@ -194,7 +217,7 @@ func IsHiddenSession(c proto.Session) bool {
 // never appears automated even when served from offline history.
 func SearchResultBucket(c proto.Session, main string) proto.ListBucket {
 	if c.SessionID == main && main != "" {
-		if rawAutomated(Input{Origin: c.Origin, Title: c.Title}).IsAutomated() {
+		if rawAutomated(Input{origin: c.Origin, title: c.Title}).IsAutomated() {
 			return proto.ListBucketStandard
 		}
 		return proto.ListBucketUnset

@@ -15,82 +15,82 @@ func TestClassifyPrecedenceAndAntiMisclassification(t *testing.T) {
 	}{
 		{
 			name: "ordinary user chat",
-			in:   convbucket.Input{Origin: "user", Title: "Plan weekend trip"},
+			in:   convbucket.NewInput("user", "Plan weekend trip"),
 			want: proto.ListBucketUnset,
 		},
 		{
 			name: "channel spawned extension lark_agent stay standard",
-			in:   convbucket.Input{Origin: "lark_agent", Title: "0315 | 定时 | user-chosen title"},
+			in:   convbucket.NewInput("lark_agent", "0315 | 定时 | user-chosen title"),
 			want: proto.ListBucketUnset,
 		},
 		{
 			name: "explicit user origin ignores scheduled title prefix",
-			in:   convbucket.Input{Origin: "user", Title: "0315 | 定时 | discuss cron"},
+			in:   convbucket.NewInput("user", "0315 | 定时 | discuss cron"),
 			want: proto.ListBucketUnset,
 		},
 		{
 			name: "scheduled origin",
-			in:   convbucket.Input{Origin: "task", Title: "0315 | 定时 | Daily digest"},
+			in:   convbucket.NewInput("task", "0315 | 定时 | Daily digest"),
 			want: proto.ListBucketScheduled,
 		},
 		{
 			name: "background supervisor without origin",
-			in:   convbucket.Input{IsBackground: true},
+			in:   convbucket.NewInput("", "").AsBackground(),
 			want: proto.ListBucketScheduled,
 		},
 		{
 			name: "inbox origin",
-			in:   convbucket.Input{Origin: "inbox", Title: "0315 | 收件箱 | Follow up"},
+			in:   convbucket.NewInput("inbox", "0315 | 收件箱 | Follow up"),
 			want: proto.ListBucketInbox,
 		},
 		{
 			name: "pinned scheduled chat promotes to explicit standard",
-			in:   convbucket.Input{Origin: "task", IsPinned: true},
+			in:   convbucket.NewInput("task", "").AsPinned(),
 			want: proto.ListBucketStandard,
 		},
 		{
 			name: "main with inbox origin stays explicit standard",
-			in:   convbucket.Input{Origin: "inbox", IsMain: true},
+			in:   convbucket.NewInput("inbox", "").AsMain(),
 			want: proto.ListBucketStandard,
 		},
 		{
 			name: "leader with task origin stays explicit standard",
-			in:   convbucket.Input{Origin: "task", IsLeader: true},
+			in:   convbucket.NewInput("task", "").AsLeader(),
 			want: proto.ListBucketStandard,
 		},
 		{
 			name: "pinned ordinary chat omits list_bucket",
-			in:   convbucket.Input{Origin: "user", IsPinned: true},
+			in:   convbucket.NewInput("user", "").AsPinned(),
 			want: proto.ListBucketUnset,
 		},
 		{
 			name: "legacy empty origin with inbox link",
-			in:   convbucket.Input{LegacyInboxSession: true},
+			in:   convbucket.NewInput("", "").AsLegacyInbox(),
 			want: proto.ListBucketInbox,
 		},
 		{
 			name: "legacy empty origin with task run link",
-			in:   convbucket.Input{LegacyTaskSession: true},
+			in:   convbucket.NewInput("", "").AsLegacyTask(),
 			want: proto.ListBucketScheduled,
 		},
 		{
 			name: "legacy empty origin with scheduled title",
-			in:   convbucket.Input{Title: "0412 | 定时 | Morning check"},
+			in:   convbucket.NewInput("", "0412 | 定时 | Morning check"),
 			want: proto.ListBucketScheduled,
 		},
 		{
 			name: "legacy empty origin with inbox title",
-			in:   convbucket.Input{Title: "0412 | 收件箱 | Client note"},
+			in:   convbucket.NewInput("", "0412 | 收件箱 | Client note"),
 			want: proto.ListBucketInbox,
 		},
 		{
 			name: "legacy empty origin historical meeting title stays standard",
-			in:   convbucket.Input{Title: "0412 | 会议 | Weekly sync"},
+			in:   convbucket.NewInput("", "0412 | 会议 | Weekly sync"),
 			want: proto.ListBucketUnset,
 		},
 		{
 			name: "legacy empty origin freeform title with scheduled word stays standard",
-			in:   convbucket.Input{Title: "讨论定时任务方案"},
+			in:   convbucket.NewInput("", "讨论定时任务方案"),
 			want: proto.ListBucketUnset,
 		},
 	}

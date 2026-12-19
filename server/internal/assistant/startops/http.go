@@ -215,7 +215,7 @@ func ReconciledSession(machine, sid, space, origin, originRef, openedBy string, 
 	}
 	sess.MachineID, sess.SessionID, sess.Assistant, sess.Space = machine, sid, true, space
 	sess.Origin, sess.OriginRef, sess.OpenedBy = origin, originRef, openedBy
-	sess.SetListBucket(convbucket.Classify(convbucket.Input{Origin: origin, Title: sess.Title}))
+	sess.SetListBucket(convbucket.Classify(convbucket.NewInput(origin, sess.Title)))
 	return sess
 }
 

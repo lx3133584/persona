@@ -858,7 +858,7 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 		guestAdopted = true
 	}
 	sess.Origin, sess.OriginRef, sess.OpenedBy = firstNonEmpty(p.Origin, OriginUser), p.OriginRef, p.OpenedBy
-	sess.SetListBucket(convbucket.Classify(convbucket.Input{Origin: sess.Origin, Title: sess.Title}))
+	sess.SetListBucket(convbucket.Classify(convbucket.NewInput(sess.Origin, sess.Title)))
 	if err = s.bindPageRoutineStart(ctx, pendingPageStart, sess.MachineID, sess.SessionID); err != nil {
 		return sess, err
 	}

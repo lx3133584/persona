@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/assistant/spaceborrow"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile/spaceprofileadapt"
@@ -1396,11 +1397,12 @@ func (s *Service) formerMainList(ctx context.Context, self string, list []proto.
 }
 func (s *Service) toolConversationsList(ctx context.Context, self string, args json.RawMessage) (string, error) {
 	var a struct {
-		Query           string `json:"query"`
-		Tag             string `json:"tag"`
-		IncludeArchived bool   `json:"include_archived"`
-		FormerMain      bool   `json:"former_main"`
-		Limit           int    `json:"limit"`
+		Query            string `json:"query"`
+		Tag              string `json:"tag"`
+		IncludeArchived  bool   `json:"include_archived"`
+		IncludeAutomated bool   `json:"include_automated"`
+		FormerMain       bool   `json:"former_main"`
+		Limit            int    `json:"limit"`
 	}
 	_ = json.Unmarshal(args, &a)
 	if a.Limit <= 0 {
@@ -1425,7 +1427,7 @@ func (s *Service) toolConversationsList(ctx context.Context, self string, args j
 	var b strings.Builder
 	n := 0
 	for _, c := range list {
-		if c.SessionID != self && s.isAside(ctx, c.SessionID) {
+		if c.SessionID != self && s.isAside(ctx, c.SessionID) || !convbucket.ShowInToolList(c, self, a.IncludeAutomated) {
 			continue // a side chat folds under its conversation and takes no messages (aside_policy.go)
 		}
 		name := conversationName(c, main)
@@ -1479,30 +1481,7 @@ func (s *Service) toolConversationsList(ctx context.Context, self string, args j
 		}
 		b.WriteString("\n")
 	}
-	if n == 0 {
-		var filters []string
-		if q != "" {
-			filters = append(filters, fmt.Sprintf("query %q", a.Query))
-		}
-		if tag != "" {
-			filters = append(filters, fmt.Sprintf("tag %q", tag))
-		}
-		if len(filters) > 0 {
-			return "No conversation matches " + strings.Join(filters, " and ") + ".", nil
-		}
-		return "No conversations.", nil
-	}
-	head := fmt.Sprintf("%d conversation(s), newest activity first", n)
-	if !a.IncludeArchived {
-		head += " (archived ones left out)"
-	}
-	if tag != "" {
-		head += fmt.Sprintf(" (tag %q)", tag)
-	}
-	if n > a.Limit {
-		head += fmt.Sprintf("; the first %d", a.Limit)
-	}
-	return head + ":\n" + b.String(), nil
+	return convbucket.FormatToolList(n, a.Limit, a.Query, tag, a.IncludeArchived, b.String()), nil
 }
 func (s *Service) toolConversationRead(ctx context.Context, self string, args json.RawMessage) (string, error) {
 	var a struct {

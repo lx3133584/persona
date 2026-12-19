@@ -293,7 +293,7 @@ func (s *Service) gatherOriginEvidence(ctx context.Context) originEvidence {
 			}
 		}
 		for _, t := range sc.Tasks {
-			if t.RunSessionID != "" {
+			if t.RunSessionID != "" && !into[t.RunSessionID] {
 				ev.tasks[t.RunSessionID] = t.ID
 			}
 		}

@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/aisearch"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
+	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/chatsearch/searchtext"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -40,10 +41,11 @@ type searchResult struct {
 	SessionID  string      `json:"session_id"`
 	MachineID  string      `json:"machine_id"`
 	Title      string      `json:"title"`
-	Main       bool        `json:"main,omitempty"`
-	Archived   bool        `json:"archived,omitempty"`
-	Origin     string      `json:"origin,omitempty"`
-	UpdatedAt  time.Time   `json:"updated_at,omitzero"`
+	Main       bool             `json:"main,omitempty"`
+	Archived   bool             `json:"archived,omitempty"`
+	Origin     string           `json:"origin,omitempty"`
+	ListBucket proto.ListBucket `json:"list_bucket,omitempty"`
+	UpdatedAt  time.Time        `json:"updated_at,omitzero"`
 	TitleMatch bool        `json:"title_match,omitempty"`
 	Hits       []searchHit `json:"hits"`
 	MoreHits   int         `json:"more_hits,omitempty"`
@@ -71,13 +73,19 @@ func (c *Component) Routes() {
 			return
 		}
 		limit := aisearch.ParseLimit(r.URL.Query().Get("limit"), searchLimit, searchMaxLimit)
-		c.writeSearchAnswer(r.Context(), w, c.searchChats(r.Context(), r.URL.Query().Get("q"), limit))
+		includeAutomated := convbucket.ParseIncludeAutomated(r.URL.Query().Get("include_automated"))
+		c.writeSearchAnswer(r.Context(), w, c.searchChatsScoped(r.Context(), r.URL.Query().Get("q"), limit, includeAutomated))
 	})
 }
 
 func (s *Component) searchChats(ctx context.Context, q string, limit int) searchAnswer {
+	return s.searchChatsScoped(ctx, q, limit, false)
+}
+
+func (s *Component) searchChatsScoped(ctx context.Context, q string, limit int, includeAutomated bool) searchAnswer {
 	ans := searchAnswer{Results: []searchResult{}}
 	list, main := s.Conversations(ctx)
+	list = convbucket.FilterSearchCandidates(list, main, includeAutomated)
 	ans.candidates = list
 	ans.Indexed.Total = len(list)
 	ans.Indexed.Done = s.searchProgress(list)
@@ -92,7 +100,7 @@ func (s *Component) searchChats(ctx context.Context, q string, limit int) search
 	for _, c := range list {
 		rank := aisearch.TitleRank(c, main, whole, words)
 		byKey[searchKey{c.MachineID, c.SessionID}] = &searchResult{SessionID: c.SessionID, MachineID: c.MachineID, Title: c.Title,
-			Main: c.SessionID == main, Archived: c.Archived, Origin: c.Origin, UpdatedAt: c.UpdatedAt, TitleMatch: rank > 0, titleRank: rank, Hits: []searchHit{}}
+			Main: c.SessionID == main, Archived: c.Archived, Origin: c.Origin, ListBucket: convbucket.SearchResultBucket(c, main), UpdatedAt: c.UpdatedAt, TitleMatch: rank > 0, titleRank: rank, Hits: []searchHit{}}
 		machines, sessions = append(machines, c.MachineID), append(sessions, c.SessionID)
 	}
 	if st := s.searchDB(); st != nil {

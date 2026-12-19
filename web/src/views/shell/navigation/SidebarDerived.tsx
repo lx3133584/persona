@@ -17,7 +17,7 @@ import { machineWithHub } from "../../../lib/mesh";
 import { activityOf, baseName, sessionTitle } from "../../../lib/format";
 import { cardState } from "../../../lib/card-focus";
 import { firstAndCurrent } from "../../../lib/persona-nav";
-import { autoOrigin, isContinuation, recentConversations } from "../../../lib/conversation-origins";
+import { assistantBucketContext, autoOrigin, isContinuation, isHiddenConversation, recentConversations } from "../../../lib/conversation-origins";
 import { useTaskChatFallback } from "../../../lib/task-chat-origins";
 import { conversationGroups, groupConversations, useGroupPreview, withPendingTags } from "../../../lib/conversation-groups";
 import { groupProfileCurrent } from "../../../lib/conversation-groups-scope";
@@ -157,9 +157,16 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
   const manager = useShownManager();
   const assistantMachine = assistant?.machine_id;
   const liveChats = useStore((s) => (assistantMachine ? s.sessions[assistantMachine] ?? NO_CONVERSATIONS : NO_CONVERSATIONS));
-  const allConversations = useMemo(
+  const rawConversations = useMemo(
     () => sidebarConversations(assistant?.conversations ?? NO_CONVERSATIONS, liveChats, manager),
     [assistant?.conversations, liveChats, manager],
+  );
+  const background = assistant?.background_supervisor;
+  const taskChats = useTaskChatFallback(rawConversations, assistant?.main, background);
+  const bucketCtx = useMemo(() => assistantBucketContext(assistant, taskChats), [assistant, taskChats]);
+  const allConversations = useMemo(
+    () => rawConversations.filter((c) => !isHiddenConversation(c, bucketCtx)),
+    [rawConversations, bucketCtx],
   );
   const unarchived = assistant?.sidebar?.unarchived_chat_count ?? allConversations.length;
   const { phase, online, total, main: mainConversation, sections, more, order } = useNavPages();
@@ -181,10 +188,9 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
   const hasConversationChildren = (c: Session) => hasDirectionChildren(conversationTrees.get(c.session_id));
   const narrow = useMedia(NARROW);
   const routeKey = useActiveKey(route);
-  const activeKey = route.name === "history" ? "history" : routeKey;
+  const activeKey = route.name === "history" || route.name === "history-automated" ? "history" : routeKey;
   const workBrowserReady = useStore((s) => s.features.includes("sessions_dimensions"));
   const shellEntry = useShellEntry();
-  const background = assistant?.background_supervisor;
   const leaders = useMemo(() => sidebarLeaders(assistant), [assistant]);
   const isLeader = (id: string) => leaders.includes(id);
   const isPinned = (id: string) => isConversationPinned(assistant, id);
@@ -232,7 +238,6 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
       matchesDisplayedPinnedConversation(filed, displayedPinnedChats, assistantMachine),
     [displayedPinnedChats, assistantMachine],
   );
-  const taskChats = useTaskChatFallback(allConversations, assistant?.main, background);
   const mainline = useMemo(() => allConversations.filter((c) => !autoOrigin(c, background, taskChats) && !isContinuation(c)), [allConversations, background, taskChats]);
   const { continuations, tasks } = useMemo(() => {
     const live = new Map(liveChats.filter((c) => c.assistant && sameManager(c.manager, manager)).map((c) => [c.session_id, c]));
@@ -381,6 +386,10 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     undefined,
     displayedPinIds,
   );
+  const allPinIds = useMemo(
+    () => (assistant?.pinned_conversations ?? []).map((p) => p.conversation_id).filter(Boolean),
+    [assistant?.pinned_conversations],
+  );
   const ownChats = recentConversations(
     heldMainline.conversations,
     assistant?.main,
@@ -392,6 +401,7 @@ export function SidebarDerived({ route, onSearch, onNewAgent, onNavigate, worksp
     displayedPinIds,
     heldMainline.compare,
     taskChats,
+    allPinIds,
   );
   // the conversation groups (#25940), as in Sidebar.tsx
   const canGroup = groupProfileCurrent(assistant);

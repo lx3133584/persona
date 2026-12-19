@@ -11,7 +11,8 @@ struct ArchivedConversationsView: View {
     var open: (SessionKey) -> Void
 
     var body: some View {
-        let list = model.archivedConversations
+        let ctx = ConversationBucketContext(model: model, tasks: AssistantTaskChatsStore.shared.known(on: model.api))
+        let list = model.archivedConversations.filter { !ConversationListBucket.isHidden($0, context: ctx) }
         NavigationStack {
             List {
                 ForEach(list) { s in ArchivedConversationRow(session: s, deleting: deleting, open: open).themedRow() }

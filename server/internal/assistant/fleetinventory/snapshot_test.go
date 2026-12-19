@@ -23,6 +23,7 @@ func TestChangedMachines(t *testing.T) {
 		{"origin", func(v *assistantwire.SessionView) { v.Origin = "inbox" }},
 		{"origin reference", func(v *assistantwire.SessionView) { v.OriginRef = "mail:1" }},
 		{"opener", func(v *assistantwire.SessionView) { v.OpenedBy = "calendar" }},
+		{"list bucket", func(v *assistantwire.SessionView) { v.ListBucket = proto.ListBucketScheduled }},
 		{"queued", func(v *assistantwire.SessionView) { v.Queued = []string{"relay"} }},
 		{"supervising", func(v *assistantwire.SessionView) { v.Supervising = true }},
 		{"model pick", func(v *assistantwire.SessionView) { v.ModelPick = &proto.ModelPick{Launcher: "claude"} }},

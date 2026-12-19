@@ -366,18 +366,17 @@ struct AssistantTopBarTests {
                    try s("e2", hoursAgo: 5), try s("e1", hoursAgo: 5), try s("never", hoursAgo: nil)]
         let main = all[0].key
         let recent = AssistantSidebarGroups.recent(all, leaders: ["lead"], main: main, background: "bg")
-        #expect(recent.map(\.sessionID) == ["inbox", "a", "lark", "wx", "e1"])
+        #expect(recent.map(\.sessionID) == ["a", "lark", "wx", "e1", "e2"])
         let more = AssistantSidebarGroups.recent(all.filter { !["inbox", "task", "a"].contains($0.sessionID) }, leaders: ["lead"],
                                                  main: main, background: "bg")
         #expect(more.map(\.sessionID) == ["lark", "wx", "e1", "e2", "never"]) // equal times: by session id; no time: last
-        // An ended direction comes back among the rest; a task-origin chat stays out even when the hub gives no background id.
-        #expect(AssistantSidebarGroups.recent(all, leaders: [], main: main, background: "bg").map(\.sessionID) == ["inbox", "lead", "a", "lark", "wx"])
-        #expect(AssistantSidebarGroups.recent(all, leaders: ["lead"], main: main, background: nil).map(\.sessionID).first == "inbox")
+        // An ended direction comes back among the rest; scheduled/inbox/bg chats stay hidden.
+        #expect(AssistantSidebarGroups.recent(all, leaders: [], main: main, background: "bg").map(\.sessionID) == ["lead", "a", "lark", "wx", "e1"])
+        #expect(AssistantSidebarGroups.recent(all, leaders: ["lead"], main: main, background: nil).map(\.sessionID).first == "a")
         #expect(AssistantSidebarGroups.recent(Array(all.prefix(3)), leaders: ["lead"], main: main, background: "bg").isEmpty)
-        // Show Scheduled Task Chats (#8324): the background supervisor and the task's chat come back by time, still five,
-        // and the main chat and the direction still stay out.
+        // Even with legacy withTasks: true, scheduled/inbox/bg chats stay out of Recent.
         #expect(AssistantSidebarGroups.recent(all, leaders: ["lead"], main: main, background: "bg", withTasks: true).map(\.sessionID)
-                == ["bg", "inbox", "task", "a", "lark"])
+                == ["a", "lark", "wx", "e1", "e2"])
     }
 
     /// Recent is the first five of one list (#28723): the rest of it, in its order, is what Forward To lists past Recent
@@ -503,9 +502,9 @@ struct AssistantTopBarTests {
         task.runSessionID = "taskrun"
         let known = AssistantTaskChats(tasks: [task], runs: [])
         #expect(AssistantSidebarGroups.recent(all, leaders: [], main: main, background: nil, tasks: known).map(\.sessionID) == ["mine"])
-        // with Show Scheduled Task Chats on (#8324) it is back, by time
+        // Even with legacy withTasks: true, fallback task chats stay hidden from Recent.
         #expect(AssistantSidebarGroups.recent(all, leaders: [], main: main, background: nil, tasks: known, withTasks: true).map(\.sessionID)
-                == ["taskrun", "mine"])
+                == ["mine"])
         // without the tasks knowledge, an unmarked chat lists as any other (older hubs behave as before)
         #expect(AssistantSidebarGroups.recent(all, leaders: [], main: main, background: nil).map(\.sessionID) == ["taskrun", "mine"])
     }

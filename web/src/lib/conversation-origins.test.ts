@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoConversations, autoOrigin, buildTaskChatFallback, externalFrom, externalOpening, externalOrigin, matchesOrigin, needsTaskChatFallback, openerOf, originMarkLabel, parseOriginFilter, recentConversations, rowBelongsToAssistant, unlistedConversations } from "./conversation-origins";
+import { autoConversations, autoOrigin, buildTaskChatFallback, conversationListBucket, externalFrom, externalOpening, externalOrigin, heldChatCount, isHiddenConversation, matchesOrigin, needsTaskChatFallback, openerOf, originMarkLabel, parseOriginFilter, recentConversations, rowBelongsToAssistant, unlistedConversations } from "./conversation-origins";
 import type { Item, Session } from "./types";
 
 const conv = (id: string, extra: Partial<Session> = {}) => ({ machine_id: "hub", session_id: id, title: id, cwd: "", status: "idle", ...extra }) as Session;
@@ -117,30 +117,25 @@ describe("the sidebar's Recent (#4873, #5195)", () => {
     conv("never"),
   ];
 
-  it("is every chat newest first whoever opened it, never the main one, a leader, an archived one or the background supervisor", () => {
-    expect(recentConversations(list, "main", ["lead"], "bg").map((c) => c.session_id)).toEqual(["inbox", "a", "lark", "b", "wx", "e1", "e2", "never"]);
+  it("is every standard chat newest first, excluding main, leaders, archived, scheduled, inbox, and background supervisor", () => {
+    expect(recentConversations(list, "main", ["lead"], "bg").map((c) => c.session_id)).toEqual(["a", "lark", "b", "wx", "e1", "e2", "never"]);
   });
 
   it("applies the shared manual order after all existing Recent filters, keeping new rows visible", () => {
-    expect(recentConversations(list, "main", ["lead"], "bg", false, ["b", "inbox", "not-loaded"]).map((c) => c.session_id)).toEqual(["b", "inbox", "a", "lark", "wx", "e1", "e2", "never"]);
-    expect(recentConversations(list, "main", ["lead"], "bg", false, ["main", "lead", "gone"]).map((c) => c.session_id)).toEqual(["inbox", "a", "lark", "b", "wx", "e1", "e2", "never"]);
+    expect(recentConversations(list, "main", ["lead"], "bg", false, ["b", "inbox", "not-loaded"]).map((c) => c.session_id)).toEqual(["b", "a", "lark", "wx", "e1", "e2", "never"]);
+    expect(recentConversations(list, "main", ["lead"], "bg", false, ["main", "lead", "gone"]).map((c) => c.session_id)).toEqual(["a", "lark", "b", "wx", "e1", "e2", "never"]);
   });
 
-  it("leaves the scheduled tasks' own chats out of Recent, however new they are (#6228): they keep their entry on Scheduled Tasks and All chats", () => {
+  it("leaves scheduled task and inbox chats out of Recent regardless of legacy withTasks flag", () => {
     const taskFirst = [conv("main", { updated_at: at(0) }), conv("task", { origin: "task", updated_at: at(0.1) }), conv("mine", { origin: "user", updated_at: at(1) })];
     expect(recentConversations(taskFirst, "main", []).map((c) => c.session_id)).toEqual(["mine"]);
-    // the background supervisor is a task-origin chat: a hub without its id still keeps it out of Recent, in All chats
     expect(recentConversations(list, "main", ["lead"]).map((c) => c.session_id)).not.toContain("bg");
-  });
-
-  it("brings the background supervisor and the tasks' chats back by time when the user shows them (#8324)", () => {
-    expect(recentConversations(list, "main", ["lead"], "bg", true).map((c) => c.session_id)).toEqual(["bg", "inbox", "a", "lark", "b", "wx", "task", "e1", "e2", "never"]);
-    // still never the main one, a leader or an archived one
+    expect(recentConversations(list, "main", ["lead"], "bg", true).map((c) => c.session_id)).toEqual(["a", "lark", "b", "wx", "e1", "e2", "never"]);
     expect(recentConversations(list, "main", ["lead"], "bg", true).map((c) => c.session_id)).not.toContain("gone");
   });
 
   it("takes an ended leader back and is empty when nothing else is left", () => {
-    expect(recentConversations(list, "main", [], "bg").map((c) => c.session_id).slice(0, 3)).toEqual(["inbox", "lead", "a"]);
+    expect(recentConversations(list, "main", [], "bg").map((c) => c.session_id).slice(0, 3)).toEqual(["lead", "a", "lark"]);
     expect(recentConversations(list.slice(0, 3), "main", ["lead"], "bg")).toEqual([]);
   });
 
@@ -287,12 +282,43 @@ describe("scheduled-task origin fallback on older hubs without origin (#25038)",
     expect(recentConversations(list, "main", [], undefined, false, undefined, undefined, undefined, undefined, fallback).map((c) => c.session_id))
       .toEqual(["user-continued", "plain"]);
     expect(recentConversations(list, "main", [], undefined, true, undefined, undefined, undefined, undefined, fallback).map((c) => c.session_id))
-      .toEqual(["own-morning", "old-1", "user-continued", "plain"]);
+      .toEqual(["user-continued", "plain"]);
+  });
+
+  it("resolves list_bucket with main/leader/pin precedence and older-hub origin fallback", () => {
+    const ctx = { main: "main", background: "bg", leaders: ["lead-task"], pins: ["pin-inbox"], taskChats: fallback };
+    expect(conversationListBucket(conv("main", { origin: "task", list_bucket: "scheduled" }), ctx)).toBe("standard");
+    expect(conversationListBucket(conv("lead-task", { origin: "task", list_bucket: "scheduled" }), ctx)).toBe("standard");
+    expect(conversationListBucket(conv("pin-inbox", { origin: "inbox", list_bucket: "inbox" }), ctx)).toBe("standard");
+    expect(conversationListBucket(conv("t1", { origin: "user", list_bucket: "scheduled" }), ctx)).toBe("scheduled");
+    expect(conversationListBucket(conv("i1", { origin: "user", list_bucket: "inbox" }), ctx)).toBe("inbox");
+    expect(conversationListBucket(conv("promoted", { origin: "task", list_bucket: "standard" }), ctx)).toBe("standard");
+    expect(conversationListBucket(conv("bg"), ctx)).toBe("scheduled");
+    expect(conversationListBucket(conv("old-task", { origin: "task" }), ctx)).toBe("scheduled");
+    expect(conversationListBucket(conv("old-inbox", { origin: "inbox" }), ctx)).toBe("inbox");
+    expect(conversationListBucket(conv("own-morning"), ctx)).toBe("scheduled");
+    expect(conversationListBucket(conv("user-continued"), ctx)).toBe("standard");
+    expect(isHiddenConversation(conv("old-task", { origin: "task" }), ctx)).toBe(true);
+    expect(isHiddenConversation(conv("pin-inbox", { origin: "inbox" }), ctx)).toBe(false);
+    expect(heldChatCount({
+      main: "main",
+      background_supervisor: "bg",
+      pinned_conversations: [{ conversation_id: "pin-task", machine_id: "hub" }],
+      conversations: [
+        conv("main", { assistant: true }),
+        conv("plain", { assistant: true, origin: "user" }),
+        conv("bg", { assistant: true, origin: "task", list_bucket: "scheduled" }),
+        conv("sched", { assistant: true, origin: "task", list_bucket: "scheduled" }),
+        conv("inb", { assistant: true, origin: "inbox", list_bucket: "inbox" }),
+        conv("pin-task", { assistant: true, origin: "task", list_bucket: "standard" }),
+      ],
+    })).toBe(3);
   });
 
   it("detects whether a conversation list needs fallback reads", () => {
     expect(needsTaskChatFallback([conv("main"), conv("bg"), conv("a", { origin: "user" }), conv("b", { origin: "task" })], "main", "bg")).toBe(false);
     expect(needsTaskChatFallback([conv("main"), conv("side", { origin: "aside" })], "main", "bg")).toBe(false);
+    expect(needsTaskChatFallback([conv("main"), conv("stamped", { list_bucket: "scheduled" })], "main", "bg")).toBe(false);
     expect(needsTaskChatFallback([conv("main"), conv("unmarked")], "main", "bg")).toBe(true);
   });
 });

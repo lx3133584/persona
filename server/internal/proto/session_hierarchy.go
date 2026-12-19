@@ -171,6 +171,10 @@ type SessionHierarchy struct {
 	RuntimeFollowup bool `json:"runtime_followup,omitempty"`
 	// BackgroundUnread is the manager's list projection for selective Unread (#34961).
 	BackgroundUnread OptionalBool `json:"background_unread,omitempty"`
+	// ListBucket classifies an assistant conversation into standard or a hidden automated bucket
+	// ("scheduled", "inbox"), packed as one byte here to keep Session within its 1,528-byte size class
+	// and encoded as the top-level "list_bucket" key. Use Session.ListBucket / SetListBucket.
+	ListBucket ListBucket `json:"list_bucket,omitempty"`
 	// TopicSummary carries the lightweight Conversation Topics rollup on assistant conversation list rows when a
 	// durable board exists (#18847 Phase 2). Stored here so ordinary Session rows stay inside their 1,536-byte
 	// allocation size class; encoded as top-level "topic_summary" only when non-nil. Use Session.TopicSummary /
@@ -346,7 +350,7 @@ func (h *SessionHierarchy) empty() bool {
 		h.ParentMachineID == "" && h.A2ATaskID == "" && h.SubagentOrigin == "" &&
 		h.Children == nil && len(h.EngineHistory) == 0 && h.CompletedTodo == nil && len(h.Aliases) == 0 &&
 		len(h.BackgroundEnded) == 0 && h.ContextBreakdown == nil && h.OutputTokens == 0 && len(h.QueuedUnconfirmed) == 0 && len(h.WithdrawnQueuedIDs) == 0 && !h.Deleted && h.View == nil && !h.BotmuxExternalTrigger &&
-		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.GoalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && !h.ScheduledRun && !h.RuntimeFollowup && h.BackgroundUnread == BoolUnset && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
+		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.GoalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && !h.ScheduledRun && !h.RuntimeFollowup && h.BackgroundUnread == BoolUnset && h.ListBucket == ListBucketUnset && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
 		h.ActivitySummary == "" && h.ActivityOriginal == "" &&
 		h.CurrentCwd == "" && h.CurrentWorktree == "" && h.CurrentBranch == ""
 }
@@ -391,6 +395,24 @@ func (s *Session) SetBotmuxExternalTrigger(reason BotmuxExternalTriggerReason) {
 	}
 	h := s.hierarchy()
 	h.BotmuxExternalTrigger, h.BotmuxExternalTriggerReason = reason != "", reason
+	s.setHierarchy(h)
+}
+
+// ListBucket returns the session's manager-classified list bucket, or ListBucketUnset when absent.
+func (s Session) ListBucket() ListBucket {
+	if s.Hierarchy == nil {
+		return ListBucketUnset
+	}
+	return s.Hierarchy.ListBucket
+}
+
+// SetListBucket updates the session's list bucket without mutating shared copies of the row.
+func (s *Session) SetListBucket(b ListBucket) {
+	if s.ListBucket() == b {
+		return
+	}
+	h := s.hierarchy()
+	h.ListBucket = b
 	s.setHierarchy(h)
 }
 

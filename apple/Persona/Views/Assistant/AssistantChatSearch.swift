@@ -23,11 +23,13 @@ nonisolated struct AssistantSearchAnswer: Decodable, Equatable, Sendable {
         var machineID: String
         var title: String
         var archived: Bool?
+        var origin: String?
+        var listBucket: String?
         var titleMatch: Bool?
         var hits: [Hit]
 
         enum CodingKeys: String, CodingKey {
-            case sessionID = "session_id", machineID = "machine_id", title, archived, titleMatch = "title_match", hits
+            case sessionID = "session_id", machineID = "machine_id", title, archived, origin, listBucket = "list_bucket", titleMatch = "title_match", hits
         }
     }
 
@@ -135,6 +137,7 @@ struct SearchSaidLine: View {
 @MainActor @Observable final class AssistantChatSearch {
     private(set) var answer: AssistantSearchAnswer?
     private(set) var answered = ""
+    private(set) var answeredAutomated = false
     @ObservationIgnored private var task: Task<Void, Never>?
     /// The hubs and managers that answered 404 (a build from before the search): not asked again this run.
     @ObservationIgnored private var unsupported = Set<String>()
@@ -142,18 +145,19 @@ struct SearchSaidLine: View {
     static let feature = "assistant_search"
     static let settle: Duration = .milliseconds(200)
 
-    /// The answer when it is for `query`; nil while it is being asked, or never.
-    func answer(for query: String) -> AssistantSearchAnswer? {
-        answered == Self.trimmed(query) && !answered.isEmpty ? answer : nil
+    /// The answer when it is for `query` and `includeAutomated`; nil while it is being asked, or never.
+    func answer(for query: String, includeAutomated: Bool = false) -> AssistantSearchAnswer? {
+        answered == Self.trimmed(query) && answeredAutomated == includeAutomated && !answered.isEmpty ? answer : nil
     }
 
     /// Asks for `query` once the keys settle (`on`: the hub lists the feature); a blank query or off forgets the answer.
-    func search(_ query: String, api: APIClient?, on: Bool) {
+    func search(_ query: String, api: APIClient?, on: Bool, includeAutomated: Bool = false) {
         task?.cancel()
         let q = Self.trimmed(query)
         guard on, let api, !q.isEmpty else {
             answer = nil
             answered = ""
+            answeredAutomated = false
             return
         }
         let key = api.config.url.absoluteString + "|" + (api.managerID ?? api.shownManager ?? "")
@@ -162,10 +166,13 @@ struct SearchSaidLine: View {
             try? await Task.sleep(for: Self.settle)
             guard !Task.isCancelled else { return }
             do {
-                let a: AssistantSearchAnswer = try await api.get("/api/v1/assistant/search", query: ["q": q, "limit": "30"])
+                var params = ["q": q, "limit": "30"]
+                if includeAutomated { params["include_automated"] = "1" }
+                let a: AssistantSearchAnswer = try await api.get("/api/v1/assistant/search", query: params)
                 guard !Task.isCancelled else { return }
                 self?.answer = a
                 self?.answered = q
+                self?.answeredAutomated = includeAutomated
             } catch let e as APIError where e.status == 404 {
                 self?.unsupported.insert(key)
             } catch {

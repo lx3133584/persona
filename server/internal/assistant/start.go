@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	assistantsettings "github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
+	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/assistant/supervisionrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -857,6 +858,7 @@ func (s *Service) startConversationOn(ctx context.Context, p StartParams, main b
 		guestAdopted = true
 	}
 	sess.Origin, sess.OriginRef, sess.OpenedBy = firstNonEmpty(p.Origin, OriginUser), p.OriginRef, p.OpenedBy
+	sess.SetListBucket(convbucket.Classify(convbucket.Input{Origin: sess.Origin, Title: sess.Title}))
 	if err = s.bindPageRoutineStart(ctx, pendingPageStart, sess.MachineID, sess.SessionID); err != nil {
 		return sess, err
 	}

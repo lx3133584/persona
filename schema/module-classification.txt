@@ -537,6 +537,7 @@ go server/internal/assistant/setuproutes core
 go server/internal/assistant/sharedelegation core
 go server/internal/assistant/sharedresources core
 go server/internal/assistant/sidebar core
+go server/internal/assistant/sidebar/convbucket core
 go server/internal/assistant/spacereview core
 go server/internal/assistant/sidebar/integration core
 go server/internal/assistant/skillimport core

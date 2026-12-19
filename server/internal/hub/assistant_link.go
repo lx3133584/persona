@@ -609,8 +609,8 @@ func (a *assistantState) revokeMainExtension(p *assistantwire.Profile) {
 	if p == nil || p.Main == "" {
 		return
 	}
-	if v := a.sessions[p.Main]; v.OpenedBy != "" {
-		v.OpenedBy = ""
+	if v := a.sessions[p.Main]; v.OpenedBy != "" || v.ListBucket.IsAutomated() {
+		v.OpenedBy, v.ListBucket = "", v.ListBucket.ClearAutomated()
 		a.sessions[p.Main] = v
 	}
 }

@@ -67,5 +67,16 @@
   "derived_load_older": "加载更多历史记录",
   "derived_view_task": "查看任务详情",
   "derived_view_todos": "查看关联待办",
-  "derived_view_all_todos": "查看全部 {count} 项待办"
+  "derived_view_all_todos": "查看全部 {count} 项待办",
+  "automated_entry": "定时与收件箱对话",
+  "automated_title": "定时与收件箱对话",
+  "automated_description": "由定时任务或收件箱自动处理发起的对话会收纳在这里，不占用常规对话列表。",
+  "automated_search_placeholder": "搜索定时与收件箱对话",
+  "automated_bucket_tabs": "按来源切换",
+  "scheduled_scope_label": "定时任务状态",
+  "scheduled_active": "活跃",
+  "scheduled_archived": "已归档",
+  "automated_empty_title": "暂无定时或收件箱对话",
+  "automated_empty_body": "定时任务与收件箱自动处理产生的对话会显示在这里。",
+  "include_automated": "包含定时与收件箱"
 }

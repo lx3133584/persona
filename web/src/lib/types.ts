@@ -310,6 +310,9 @@ export interface Port {
   title?: string;
 }
 
+/** Conversation list visibility bucket computed by the hub (docs/protocol/protocol.md "Conversation list bucket"). */
+export type ConversationListBucket = "standard" | "scheduled" | "inbox";
+
 export interface Session {
   /** Explicit references to a deleted Assistant conversation return a scrubbed tombstone. */
   deleted?: boolean;
@@ -601,6 +604,10 @@ export interface Session {
   /** Who opened an assistant conversation (docs/protocol/protocol.md "Origin of assistant chats"): user, channel, inbox, task, spawned,
    *  lark_agent, extension, or one this page doesn't know; none is the user's (older hubs never say). */
   origin?: string;
+  /** Conversation list visibility bucket computed by the hub (docs/protocol/protocol.md "Conversation list bucket"):
+   *  "scheduled" or "inbox" stay out of default conversation lists and searches; "standard" overrides an automated
+   *  origin for main, leader, or pinned chats; omitted on ordinary standard rows and older hubs. */
+  list_bucket?: ConversationListBucket;
   /** What it was opened for: the inbox item, the task, the conversation, the channel, the extension. */
   origin_ref?: string;
   /** The former conversation when the hub identifies this chat as a continuation. */

@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	taskprojection "github.com/nwverse/persona/server/internal/assistant/task/projection"
@@ -775,6 +776,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 		fleetinventory.NormalizeAssistantSubagent(&list[i], dir, m.manager, v.Origin == OriginSubagent)
 		if list[i].Assistant {
 			list[i].Archived, list[i].Tags = v.Archived, convtags.RowTags(v.Tags)
+			convbucket.DecorateRow(&list[i], v, v.SessionID != "", list[i].SessionID == mainSession, bgMatch.matches(&list[i]))
 			fleetinventory.RestoreAsideParent(&list[i])
 			list[i].ModelPick = v.ModelPick // what its next messages run on (model_pick.go)
 			models.FillRequestedModel(&list[i])

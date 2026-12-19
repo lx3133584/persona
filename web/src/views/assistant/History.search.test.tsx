@@ -149,6 +149,48 @@ describe("All chats' search with the manager's (#6283)", () => {
     expect(row("trip")?.textContent).toContain("路线已发你。");
     expect(host.querySelector("mark")).toBeNull();
   });
+
+  it("excludes scheduled and inbox chats by default and recalls them when toggling Include scheduled & inbox", async () => {
+    act(() => root.unmount());
+    hub.fetched = [
+      conv("main"),
+      conv("trip", { title: "对话 BlueLane 普通" }),
+      conv("sched-1", { title: "对话 BlueLane 定时", origin: "task", list_bucket: "scheduled" }),
+      conv("inb-1", { title: "对话 BlueLane 收件箱", origin: "inbox", list_bucket: "inbox", archived: true }),
+    ];
+    hub.state = {
+      assistant: { machine_id: "server", main: "main", conversations: hub.fetched.slice(0, 3) },
+      sessions: { server: [] },
+      features: ["assistant_search"],
+    };
+    hub.answer = {
+      results: [
+        { session_id: "trip", machine_id: "server", title: "对话 BlueLane 普通", hits: [{ item_id: "i1#0", seq: 1, role: "user", snippet: "BlueLane normal", ranges: [[0, 8]] }] },
+        // Simulate an older hub that still returns automated rows even when include_automated is omitted.
+        { session_id: "sched-1", machine_id: "server", title: "对话 BlueLane 定时", origin: "task", list_bucket: "scheduled", hits: [{ item_id: "i2#0", seq: 1, role: "assistant", snippet: "BlueLane sched", ranges: [[0, 8]] }] },
+        { session_id: "inb-1", machine_id: "server", title: "对话 BlueLane 收件箱", origin: "inbox", list_bucket: "inbox", archived: true, hits: [{ item_id: "i3#0", seq: 1, role: "assistant", snippet: "BlueLane inbox", ranges: [[0, 8]] }] },
+      ],
+      partial: false,
+    };
+    root = createRoot(host);
+    act(() => root.render(<History onToggleSidebar={() => {}} />));
+    await flush();
+
+    await type("BlueLane");
+    expect([...host.querySelectorAll("a")].map((a) => a.textContent)).toHaveLength(1);
+    expect(host.textContent).toContain("对话 BlueLane 普通");
+    expect(host.textContent).not.toContain("对话 BlueLane 定时");
+    expect(host.textContent).not.toContain("对话 BlueLane 收件箱");
+
+    const toggle = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "包含定时与收件箱")!;
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => toggle.click());
+    await settle();
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(host.textContent).toContain("对话 BlueLane 普通");
+    expect(host.textContent).toContain("对话 BlueLane 定时");
+    expect(host.textContent).toContain("对话 BlueLane 收件箱");
+  });
 });
 
 it("finds the main conversation by its displayed Main chat label and keeps the home symbol", async () => {

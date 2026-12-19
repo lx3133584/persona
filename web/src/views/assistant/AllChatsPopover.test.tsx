@@ -97,21 +97,20 @@ describe("All Persona chats beside the sidebar", () => {
     expect(document.activeElement).toBe(row);
   });
 
-  it("carries each row's state and what opened it, as the sidebar row beside it does (#25035)", () => {
+  it("carries each standard row's state and origin mark while hiding scheduled and inbox conversations", () => {
     draw(true, vi.fn(), [
       chat("a", "群里的需求", { origin: "lark_agent", updated_at: "2026-12-01T10:03:00Z" }),
-      chat("b", "晨间简报", { origin: "task", state: "unread", updated_at: "2026-12-01T10:02:00Z" }),
+      chat("b", "晨间简报", { origin: "task", list_bucket: "scheduled", state: "unread", updated_at: "2026-12-01T10:02:00Z" }),
+      chat("d", "收件箱处理", { origin: "inbox", list_bucket: "inbox", updated_at: "2026-12-01T10:01:30Z" }),
       chat("c", "给物业的报修邮件", { origin: "user", updated_at: "2026-12-01T10:01:00Z" }),
     ]);
     const rows = panel()!.querySelectorAll<HTMLElement>('[role="option"]');
-    expect(rows).toHaveLength(3);
-    // a state mark on every row, the grey dot where nothing is happening
-    expect([...rows].map((r) => r.querySelector(".status-mark")?.getAttribute("data-state"))).toEqual(["idle", "unread", "idle"]);
-    // the origin mark on the ones Persona opened by itself, none on the user's own
-    expect([...rows].map((r) => r.querySelector("[data-origin-mark]")?.getAttribute("data-origin-mark"))).toEqual(["lark_agent", "task", undefined]);
+    expect(rows).toHaveLength(2);
+    expect([...rows].map((r) => r.querySelector(".status-mark")?.getAttribute("data-state"))).toEqual(["idle", "idle"]);
+    expect([...rows].map((r) => r.querySelector("[data-origin-mark]")?.getAttribute("data-origin-mark"))).toEqual(["lark_agent", undefined]);
   });
 
-  it("falls back to scheduled tasks and background supervisor when a hub sends no origin (#25038)", () => {
+  it("hides fallback-identified scheduled chats and background supervisor without a Scheduled chip", () => {
     const taskChats = buildTaskChatFallback(
       [
         { id: "t1", title: "Morning Briefing", run_session_id: "task-own" },
@@ -133,14 +132,11 @@ describe("All Persona chats beside the sidebar", () => {
       { background: "bg", taskChats, originFilters: true },
     );
 
-    const marks = () => options().map((r) => r.querySelector("[data-origin-mark]")?.getAttribute("data-origin-mark"));
-    expect(marks()).toEqual(["task", "task", "task", undefined, undefined]);
-
-    // The Scheduled filter chip keeps the fallback-identified scheduled chats and background supervisor together.
-    const scheduledChip = [...panel()!.querySelectorAll("button")].find((b) => b.textContent?.trim() === t("assistant-conversations.origin_task"))!;
-    act(() => scheduledChip.click());
-    expect(options()).toHaveLength(3);
-    expect(marks()).toEqual(["task", "task", "task"]);
+    expect(options().map((r) => r.textContent)).toHaveLength(2);
+    expect(options().map((r) => r.querySelector("[data-origin-mark]"))).toEqual([null, null]);
+    const chipLabels = [...panel()!.querySelectorAll('[role="group"] button')].map((b) => b.textContent?.trim());
+    expect(chipLabels).not.toContain(t("assistant-conversations.origin_task"));
+    expect(chipLabels).not.toContain(t("assistant-conversations.origin_inbox"));
   });
 
   it("separates server directions and pinned chats ahead of date groups without duplicating chats", () => {

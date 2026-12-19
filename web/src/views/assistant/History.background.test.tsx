@@ -59,11 +59,6 @@ const mount = async (origin?: string) => {
   await flush();
 };
 const titles = () => [...host.querySelectorAll("a")].map((a) => a.getAttribute("title")?.split("\n")[0]);
-const menuOf = async (title: string) => {
-  const row = [...host.querySelectorAll("a")].find((a) => a.getAttribute("title")?.startsWith(title))!.parentElement!;
-  await act(async () => (row.querySelector('button[aria-label="更多"]') as HTMLButtonElement).click());
-  return [...document.querySelectorAll('[role="menuitem"]')].map((b) => b.textContent?.trim());
-};
 
 beforeEach(() => {
   forgetTaskChatFallback();
@@ -81,60 +76,53 @@ afterEach(() => {
   forgetTaskChatFallback();
 });
 
-describe("全部对话's background supervisor (#5082)", () => {
-  it("is with the scheduled tasks' chats, under its plain name, marked built in", async () => {
-    await mount("task");
-    expect(titles()).toEqual(["后台督办", "对话 morning"]);
-    const row = [...host.querySelectorAll("a")].find((a) => a.getAttribute("title")?.startsWith("后台督办"))!;
-    expect(row.querySelector('[data-testid="built-in"]')?.textContent).toBe("内置");
-    expect(host.querySelectorAll('[data-testid="built-in"]')).toHaveLength(1);
-  });
-
-  it("is not among the user's own", async () => {
-    await mount("mine");
-    expect(titles()).toEqual(["主对话", "对话 mine"]);
-  });
-
-  it("only copies its id, while a scheduled task's chat keeps its whole menu", async () => {
-    await mount("task");
-    expect(await menuOf("后台督办")).toEqual(["复制会话 ID"]);
-    await act(async () => document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
-    const full = await menuOf("对话 morning");
-    // 设为常驻 (with its accelerator), 重命名…, 编辑标签…, 复制会话 ID, 归档, and its place: 上移, 下移 (2026-12-02)
-    expect(full).toHaveLength(7);
-    expect(full).toEqual(expect.arrayContaining(["重命名…", "编辑标签…", "复制会话 ID", "归档", "上移", "下移"]));
-  });
-
-  it("goes by its origin on a hub that does not name it", async () => {
-    hub.state = { ...hub.state, assistant: { ...(hub.state.assistant as object), background_supervisor: undefined } };
-    await mount("task");
-    expect(titles()).toEqual(["后台督办", "对话 morning"]);
-    expect(host.querySelector('[data-testid="built-in"]')).toBeNull();
-  });
-});
-
-describe("全部对话's filters and marks (#5195)", () => {
-  const mark = (title: string) => [...host.querySelectorAll("a")].find((a) => a.getAttribute("title")?.startsWith(title))!.querySelector("[data-origin-mark]");
-
-  it("opens on 全部, every chat with the mark of the filter it is under", async () => {
-    await mount();
-    const pressed = [...host.querySelectorAll('[role="group"] button[aria-pressed="true"]')].map((b) => b.textContent?.trim());
-    expect(pressed).toEqual(["全部"]);
-    expect(mark("对话 morning")?.getAttribute("data-origin-mark")).toBe("task");
-    expect(mark("对话 morning")?.getAttribute("aria-label")).toBe("定时任务");
-    expect(mark("后台督办")?.getAttribute("data-origin-mark")).toBe("task");
-    expect(mark("对话 mine")).toBeNull();
-  });
-
-  it("marks the background supervisor as the scheduled tasks' whatever its row says", async () => {
-    const list = [conv("main"), conv("bg", { title: "后台督办" }), conv("mine", { origin: "user" })];
+describe("全部对话 hides scheduled, inbox, and background supervisor chats by default", () => {
+  it("excludes background supervisor, scheduled task, and inbox chats from All chats and Archived view", async () => {
+    const list = [
+      conv("main"),
+      conv("bg", { title: "后台督办", origin: "task", list_bucket: "scheduled" }),
+      conv("morning", { origin: "task", list_bucket: "scheduled" }),
+      conv("archived-task", { origin: "task", list_bucket: "scheduled", archived: true }),
+      conv("inbox-1", { origin: "inbox", list_bucket: "inbox", archived: true }),
+      conv("lark-1", { origin: "lark_agent" }),
+      conv("mine", { origin: "user" }),
+      conv("archived-mine", { origin: "user", archived: true }),
+    ];
     hub.fetched = list;
-    hub.state = { ...hub.state, assistant: { ...(hub.state.assistant as object), conversations: list }, sessions: { server: list } };
+    hub.state = { assistant: { machine_id: "server", main: "main", background_supervisor: "bg", conversations: list.filter((c) => !c.archived) }, sessions: { server: list }, conn: "connecting" };
     await mount();
-    expect(mark("后台督办")?.getAttribute("data-origin-mark")).toBe("task");
+    expect(titles()).toEqual(["主对话", "对话 lark-1", "对话 mine", "对话 archived-mine"]);
+    const chipLabels = [...host.querySelectorAll('[role="group"] button')].map((b) => b.textContent?.trim());
+    expect(chipLabels.some((l) => l?.startsWith("定时任务"))).toBe(false);
+    expect(chipLabels.some((l) => l?.startsWith("收件箱"))).toBe(false);
+
+    act(() => root.unmount());
+    await mount("archived");
+    expect(titles()).toEqual(["对话 archived-mine"]);
   });
 
-  it("marks and filters scheduled task chats from /assistant/tasks and /assistant/runs when the hub omits origin (#25038)", async () => {
+  it("keeps pinned or leader scheduled chats visible in standard All chats", async () => {
+    const list = [
+      conv("main"),
+      conv("pinned-task", { origin: "task", list_bucket: "standard" }),
+      conv("hidden-task", { origin: "task", list_bucket: "scheduled" }),
+    ];
+    hub.fetched = list;
+    hub.state = {
+      assistant: {
+        machine_id: "server",
+        main: "main",
+        pinned_conversations: [{ conversation_id: "pinned-task", machine_id: "server" }],
+        conversations: list,
+      },
+      sessions: { server: list },
+      conn: "connecting",
+    };
+    await mount();
+    expect(titles()).toEqual(["主对话", "对话 pinned-task"]);
+  });
+
+  it("hides fallback-identified scheduled task chats on older hubs while keeping continued and explicit user chats visible", async () => {
     const list = [
       conv("main"),
       conv("own-morning", { title: "晨间简报" }),
@@ -158,16 +146,6 @@ describe("全部对话's filters and marks (#5195)", () => {
       conn: "online",
     };
     await mount();
-
-    expect(mark("晨间简报")?.getAttribute("data-origin-mark")).toBe("task");
-    expect(mark("早报历史")?.getAttribute("data-origin-mark")).toBe("task");
-    expect(mark("1101 | 定时 | 每日巡检")?.getAttribute("data-origin-mark")).toBe("task"); // i18n-ignore
-    expect(mark("我自己的续聊")).toBeNull();
-    expect(mark("1102 | 定时 | 每日巡检")).toBeNull(); // i18n-ignore
-
-    // Switching to the Scheduled filter lists only the fallback-recognized scheduled chats.
-    act(() => root.unmount());
-    await mount("task");
-    expect(titles()).toEqual(["晨间简报", "早报历史", "1101 | 定时 | 每日巡检"]); // i18n-ignore
+    expect(titles()).toEqual(["主对话", "我自己的续聊", "1102 | 定时 | 每日巡检"]); // i18n-ignore
   });
 });

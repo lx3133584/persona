@@ -6,6 +6,7 @@ package sidebar
 import (
 	"cmp"
 
+	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -34,7 +35,7 @@ func Append(out []proto.Session, rows []proto.Session, machine, space string, wi
 func Count(rows []proto.Session, manager string) assistantwire.Sidebar {
 	seen := make(map[string]bool, len(rows))
 	for _, c := range rows {
-		if c.Assistant && !c.Archived && !c.IsDeleted() && !c.IsAgentIntroduced() && c.Space == "" && c.Origin != "aside" && (c.Manager == "" || c.Manager == manager) {
+		if c.Assistant && !c.Archived && !c.IsDeleted() && !c.IsAgentIntroduced() && c.Space == "" && c.Origin != "aside" && !convbucket.IsHiddenSession(c) && (c.Manager == "" || c.Manager == manager) {
 			seen[c.SessionID] = true
 		}
 	}

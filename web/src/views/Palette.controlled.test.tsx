@@ -80,6 +80,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../lib/store", () => ({
   useStore: (...args: unknown[]) => mocks.useStore(...args),
+  onHubEvent: () => () => {},
 }));
 
 vi.mock("../lib/api", () => ({

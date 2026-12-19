@@ -389,8 +389,8 @@ describe("the leader conversations in the sidebar", () => {
     const pad = (d: number) => String(d).padStart(2, "0");
     // 20 older chats of the user's own, c20 the newest of them
     const older = Array.from({ length: 20 }, (_, i) => conversation(`c${pad(i + 1)}`, `Chat ${i + 1}`, `2026-10-${pad(i + 1)}T00:00:00Z`));
-    // the scheduled task's chat no longer takes a Recent row (#6228): the rest, whoever opened it, newest first
-    const own = ["twin", "newest", "wx", "mine", ...older.map((c) => c.session_id).reverse()];
+    // scheduled-task and inbox-handling chats stay out of Recent and standard chat counts
+    const own = ["newest", "wx", "mine", ...older.map((c) => c.session_id).reverse()];
     const button = (text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent === text);
     const showMore = () => button(t("sidebar.show_more", { count: 5 }));
     beforeEach(() => {
@@ -402,25 +402,35 @@ describe("the leader conversations in the sidebar", () => {
         ...older,
       ];
     });
+    const standardCount = () => conversations.length - 2;
 
-    it("lists the newest 5 other chats by default, never the scheduled task's chat, with the Inbox chat's origin mark", async () => {
+    it("lists the newest 5 standard chats by default, excluding scheduled-task and inbox chats", async () => {
       await renderSidebar();
       expect(rowIds()).toEqual(["lead-a", "lead-b", ...own.slice(0, 5)]);
       expect(rowIds()).not.toContain("task");
-      expect(host.querySelector('a[href="/history"]')!.textContent).toContain(String(conversations.length));
+      expect(rowIds()).not.toContain("twin");
+      expect(host.querySelector('a[href="/history"]')!.textContent).toContain(String(standardCount()));
       const mark = (id: string) => row(id).querySelector("[data-origin-mark]");
-      expect(mark("twin")?.getAttribute("data-origin-mark")).toBe("inbox");
       for (const id of ["newest", "wx", "mine"]) expect(mark(id), id).toBeNull();
     });
 
-    it("has no Show more or Show less: the rest are one click away under All chats, which counts every chat", async () => {
+    it("does not inject a directly opened scheduled or inbox chat into Recent", async () => {
+      await renderSidebar({ name: "persona", sid: "task" });
+      expect(rowIds()).not.toContain("task");
+      act(() => root.unmount());
+      root = createRoot(host);
+      await renderSidebar({ name: "persona", sid: "twin" });
+      expect(rowIds()).not.toContain("twin");
+    });
+
+    it("has no Show more or Show less: the rest are one click away under All chats, which counts standard chats", async () => {
       await renderSidebar();
       expect(showMore()).toBeUndefined();
       expect(button(t("sidebar.show_less"))).toBeUndefined();
       expect(rowIds()).toEqual(["lead-a", "lead-b", ...own.slice(0, 5)]);
       const allChats = host.querySelector<HTMLAnchorElement>('a[href="/history"]')!;
       expect(allChats.textContent).toContain(t("sidebar.view_all_chats"));
-      expect(allChats.textContent).toContain(String(conversations.length));
+      expect(allChats.textContent).toContain(String(standardCount()));
       // a reload lists the same newest few
       act(() => root.unmount());
       root = createRoot(host);
@@ -446,8 +456,8 @@ describe("the leader conversations in the sidebar", () => {
       // "mine" is unread within the newest 5, c18 unread and c10 working past them
       withStates({ mine: unread, c18: unread, c10: working });
       await renderSidebar();
-      expect(rowIds()).toEqual(["lead-a", "lead-b", "twin", "newest", "wx", "mine", "c20", "c19", "c18", "c10"]);
-      expect(host.querySelector('a[href="/history"]')!.textContent).toContain(String(conversations.length));
+      expect(rowIds()).toEqual(["lead-a", "lead-b", "newest", "wx", "mine", "c20", "c19", "c18", "c17", "c10"]);
+      expect(host.querySelector('a[href="/history"]')!.textContent).toContain(String(standardCount()));
     });
 
     it("lists them all when more chats work or are unread than the count says (#28535)", async () => {
@@ -487,7 +497,7 @@ describe("the leader conversations in the sidebar", () => {
       withStates({ mine: asksYou, c15: needsYou, c05: asksYou, c18: working });
       await renderSidebar();
       expect(waitingIds()).toEqual(["mine", "c15", "c05"]);
-      expect(rowIds()).toEqual(["lead-a", "lead-b", "mine", "c15", "c05", "twin", "newest", "wx", "c20", "c19", "c18"]);
+      expect(rowIds()).toEqual(["lead-a", "lead-b", "mine", "c15", "c05", "newest", "wx", "c20", "c19", "c18", "c17"]);
       // after the pinned directions (and any pinned tag groups), before Recent
       expect(subheadings()).toEqual([t("sidebar.directions"), t("sidebar.waiting_chats"), t("sidebar.recent_chats")]);
       // where a waiting row is drawn follows its state: a press and hold does not move it
@@ -501,7 +511,7 @@ describe("the leader conversations in the sidebar", () => {
       await renderSidebar();
       expect(subheadings()).toEqual([t("sidebar.waiting_chats"), t("sidebar.recent_chats")]);
       expect(row("c15").closest(".sidebar-indent")).toBeNull();
-      expect(row("twin").closest(".sidebar-indent")).toBeNull();
+      expect(row("newest").closest(".sidebar-indent")).toBeNull();
       // pinned directions still set the section a level in, as before
       act(() => root.unmount());
       root = createRoot(host);
@@ -543,7 +553,7 @@ describe("the leader conversations in the sidebar", () => {
       withStates({ ...Object.fromEntries(nums(20, 19).map((id) => [id, needsYou])), ...Object.fromEntries(nums(18, 11).map((id) => [id, working])), ...Object.fromEntries(nums(10, 7).map((id) => [id, unread])) });
       await renderSidebar();
       expect(waitingIds()).toEqual(["c20", "c19"]);
-      expect(rowIds()).toEqual(["lead-a", "lead-b", "c20", "c19", "twin", "newest", "wx", "mine", ...nums(18, 9), "c06"]);
+      expect(rowIds()).toEqual(["lead-a", "lead-b", "c20", "c19", "newest", "wx", "mine", ...nums(18, 9), "c06", "c05"]);
       expect(foldRow()!.textContent).toBe(t("sidebar.more_always_unread", { count: 2 }));
       expect(foldRow()!.getAttribute("aria-expanded")).toBe("false");
       // it looks like View all chats: a chevron after the words, turned around while the rest shows
@@ -552,7 +562,7 @@ describe("the leader conversations in the sidebar", () => {
       // at the end of Recent, before View all chats
       expect(foldRow()!.nextElementSibling?.getAttribute("href")).toBe("/history");
       act(() => foldRow()!.click());
-      expect(rowIds()).toEqual(["lead-a", "lead-b", "c20", "c19", "twin", "newest", "wx", "mine", ...nums(18, 6)]);
+      expect(rowIds()).toEqual(["lead-a", "lead-b", "c20", "c19", "newest", "wx", "mine", ...nums(18, 5)]);
       expect(foldRow()!.textContent).toBe(t("sidebar.show_less"));
       expect(foldRow()!.getAttribute("aria-expanded")).toBe("true");
       expect(chevron().getAttribute("class")).toContain("rotate-180");
@@ -583,7 +593,7 @@ describe("the leader conversations in the sidebar", () => {
       withStates(Object.fromEntries(nums(20, 9).map((id) => [id, working])));
       await renderSidebar();
       expect(foldRow()).toBeNull();
-      expect(rowIds()).toEqual(["lead-a", "lead-b", "twin", "newest", "wx", "mine", ...nums(20, 9), "c08"]);
+      expect(rowIds()).toEqual(["lead-a", "lead-b", "newest", "wx", "mine", ...nums(20, 9), "c08", "c07"]);
     });
 
     it("has no Show more when the count covers every Recent chat", async () => {
@@ -599,7 +609,7 @@ describe("the leader conversations in the sidebar", () => {
       await renderSidebar();
       const heading = recentHeading();
       // the box that clips the recent rows: its grid row goes to 0fr at once when folded (the Collapse's inert follows the animation)
-      const recentBox = () => row("twin").closest(".grid") as HTMLElement;
+      const recentBox = () => row("newest").closest(".grid") as HTMLElement;
       expect(heading.getAttribute("aria-expanded")).toBe("true");
       expect(recentBox().style.gridTemplateRows).toBe("1fr");
       act(() => heading.click());
@@ -608,7 +618,7 @@ describe("the leader conversations in the sidebar", () => {
       expect(recentBox().style.gridTemplateRows).toBe("0fr");
       expect(historyLink()).toBeNull();
       expect(recentHelp()).toBeNull();
-      const countLabel = t("sidebar.unarchived_chat_count", { count: conversations.length });
+      const countLabel = t("sidebar.unarchived_chat_count", { count: standardCount() });
       expect(heading.parentElement!.parentElement!.querySelector(`[title="${countLabel}"]`)).toBeNull();
       act(() => root.unmount());
       root = createRoot(host);

@@ -53,5 +53,6 @@
   "save_search": "Save search",
   "saved_searches_failed": "Could not load search tools.",
   "saved_searches_retry": "Retry",
-  "open_split_stage": "Open split stage"
+  "open_split_stage": "Open split stage",
+  "include_automated": "Include scheduled & inbox"
 }

@@ -22,6 +22,7 @@ struct AssistantFullSearch: View {
     @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var scope: Scope
+    @State private var includeAutomated = false
     /// Where the system puts its bars down the side (the open iPhone Duo on its side): nothing is above the page there.
     @State private var barEdge: HorizontalEdge?
     @FocusState private var focused: Bool
@@ -42,12 +43,26 @@ struct AssistantFullSearch: View {
         _query = State(initialValue: query)
     }
 
-    /// The sidebar's conversations (the latest first), read here: the sidebar under the cover is off the window, and what
-    /// it handed in would not follow a conversation that comes or is renamed meanwhile.
+    private var bucketContext: ConversationBucketContext {
+        ConversationBucketContext(model: model, tasks: AssistantTaskChatsStore.shared.known(on: model.api))
+    }
+
+    private var hasChatQuery: Bool { !AssistantChatSearch.trimmed(chatQuery).isEmpty }
+
+    /// Standard conversations by default, or all buckets when `includeAutomated` is toggled on while searching.
     private var hits: [AssistantSearchMerge.Row] {
-        let local = AssistantSidebarSearch.filter(model.assistantConversations, query)
-        guard let answer = chatSearch?.answer(for: query) else { return local.map { AssistantSearchMerge.Row(session: $0) } }
-        return AssistantSearchMerge.rows(local: local, answer: answer, known: model.assistantConversations + model.archivedConversations)
+        let ctx = bucketContext
+        let wantAutomated = includeAutomated && hasChatQuery
+        let localPool = wantAutomated
+            ? model.assistantConversations
+            : model.assistantConversations.filter { !ConversationListBucket.isHidden($0, context: ctx) }
+        let local = AssistantSidebarSearch.filter(localPool, query)
+        guard let answer = chatSearch?.answer(for: query, includeAutomated: wantAutomated) else {
+            return local.map { AssistantSearchMerge.Row(session: $0) }
+        }
+        let allKnown = model.assistantConversations + model.archivedConversations
+        let known = wantAutomated ? allKnown : allKnown.filter { !ConversationListBucket.isHidden($0, context: ctx) }
+        return AssistantSearchMerge.rows(local: local, answer: answer, known: known)
     }
 
     private var agentQuery: String { scope == .agents ? AssistantChatSearch.trimmed(query) : "" }
@@ -88,6 +103,19 @@ struct AssistantFullSearch: View {
         List {
             switch scope {
             case .chats:
+                if hasChatQuery {
+                    Button {
+                        includeAutomated.toggle()
+                    } label: {
+                        Chip(text: String(localized: "Include scheduled & inbox"), symbol: Theme.Icon.schedule,
+                             look: includeAutomated ? .tint(Theme.accent) : .neutral)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+                    .accessibilityAddTraits(includeAutomated ? .isSelected : [])
+                    .accessibilityIdentifier("full-search-include-automated")
+                }
                 Section {
                     ForEach(hits) { row($0.session, said: $0.hit) }
                 } header: {
@@ -126,7 +154,13 @@ struct AssistantFullSearch: View {
         .onAppear { focused = true }
         .onChange(of: chatQuery, initial: true) { _, q in
             if chatSearch == nil, !q.isEmpty { chatSearch = AssistantChatSearch() }
-            chatSearch?.search(q, api: model.api, on: model.features(model.hub?.group ?? "").contains(AssistantChatSearch.feature))
+            chatSearch?.search(q, api: model.api, on: model.features(model.hub?.group ?? "").contains(AssistantChatSearch.feature),
+                               includeAutomated: includeAutomated)
+        }
+        .onChange(of: includeAutomated) { _, include in
+            if chatSearch == nil, !chatQuery.isEmpty { chatSearch = AssistantChatSearch() }
+            chatSearch?.search(chatQuery, api: model.api, on: model.features(model.hub?.group ?? "").contains(AssistantChatSearch.feature),
+                               includeAutomated: include)
         }
         .task(id: agentQuery) { await searchAgents(agentQuery) }
         .accessibilityAction(.escape) { dismiss() } // VoiceOver's scrub, as on a sheet

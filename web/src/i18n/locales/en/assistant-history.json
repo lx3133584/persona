@@ -67,5 +67,16 @@
   "derived_load_older": "Load older history",
   "derived_view_task": "View task",
   "derived_view_todos": "View to-do",
-  "derived_view_all_todos": "View all {count} to-dos"
+  "derived_view_all_todos": "View all {count} to-dos",
+  "automated_entry": "Scheduled & inbox chats",
+  "automated_title": "Scheduled & inbox chats",
+  "automated_description": "Chats started by scheduled tasks or inbox handling stay out of your main chat list.",
+  "automated_search_placeholder": "Search scheduled & inbox chats",
+  "automated_bucket_tabs": "Filter automated chats",
+  "scheduled_scope_label": "Scheduled chat status",
+  "scheduled_active": "Active",
+  "scheduled_archived": "Archived",
+  "automated_empty_title": "No scheduled or inbox chats",
+  "automated_empty_body": "Chats started automatically by scheduled tasks or inbox handling appear here.",
+  "include_automated": "Include scheduled & inbox"
 }

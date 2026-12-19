@@ -73,6 +73,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/assistant/setuproutes"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/swarmboard"
@@ -1564,6 +1565,10 @@ func (s *Service) seedBookSessionViews(ctx context.Context, cfg Settings) (map[s
 	for id, machine := range archived {
 		view(id, machine).Archived = true
 	}
+	convbucket.AssignViews(views, view, cfg.Main, cfg.Leaders, cfg.normalizedPins(), cfg.BackgroundSupervisor, cfg.BackgroundSupervisorMachineID, func() convbucket.LegacyEvidence {
+		ev := s.gatherOriginEvidence(ctx)
+		return convbucket.LegacyEvidenceFrom(ev.inbox, ev.tasks)
+	})
 	tagRecords, ok := s.conversationTagsRecords()
 	partial = partial || !ok
 	for id, rec := range tagRecords {

@@ -67,5 +67,16 @@
   "derived_load_older": "さらに過去の履歴を読み込む",
   "derived_view_task": "タスクを見る",
   "derived_view_todos": "タスクを見る",
-  "derived_view_all_todos": "すべてのタスク（{count}件）を見る"
+  "derived_view_all_todos": "すべてのタスク（{count}件）を見る",
+  "automated_entry": "定期タスクと受信箱のチャット",
+  "automated_title": "定期タスクと受信箱のチャット",
+  "automated_description": "定期タスクや受信箱の自動処理で始まったチャットはここにまとめられ、通常のチャット一覧には表示されません。",
+  "automated_search_placeholder": "定期タスクと受信箱のチャットを検索",
+  "automated_bucket_tabs": "種類で絞り込む",
+  "scheduled_scope_label": "定期タスクの状態",
+  "scheduled_active": "アクティブ",
+  "scheduled_archived": "アーカイブ済み",
+  "automated_empty_title": "定期タスクや受信箱のチャットはありません",
+  "automated_empty_body": "定期タスクや受信箱の自動処理で始まったチャットがここに表示されます。",
+  "include_automated": "定期タスクと受信箱を含める"
 }

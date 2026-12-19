@@ -37,6 +37,8 @@ export type Route =
   | { name: "persona"; sid?: string; mid?: string; manager?: string; at?: string }
   // "All chats"; `origin` filters it (lib/conversation-origins.ts): the sidebar's "Automatic" rows open it so
   | { name: "history"; origin?: string }
+  // Secondary view for scheduled-task and inbox-handling conversations (`/history/automated[/(scheduled|inbox)]`)
+  | { name: "history-automated"; bucket?: "scheduled" | "inbox" }
   // A feature module's page or its unavailable notice (core/module-host.ts). The enabled module reads `path` itself.
   | { name: "module"; module: string; base: string; path: string[]; manager?: string }
   // a domain space (docs/web/web.md "Domain spaces", #13500): `/tracks/<slug>` opens its latest conversation, `/tracks/<slug>/new`
@@ -181,7 +183,13 @@ export function parse(path: string, search = "", hash = ""): Route {
   if (p[0] === "overview") return { name: "home" };
   if (p[0] === "lark-oauth" && !p[1]) return { name: "lark-oauth" };
   if (p[0] === "authorize-browser" && !p[1]) return authorizeBrowserRoute(search);
-  if (p[0] === "history") return p[1] ? { name: "history", origin: p[1] } : { name: "history" };
+  if (p[0] === "history") {
+    if (p[1] === "automated") {
+      const bucket = p[2] === "scheduled" || p[2] === "inbox" ? p[2] : undefined;
+      return bucket ? { name: "history-automated", bucket } : { name: "history-automated" };
+    }
+    return p[1] ? { name: "history", origin: p[1] } : { name: "history" };
+  }
   if (p[0] === "review-center") return p[1] ? { name: "review-center", id: p[1] } : { name: "review-center" };
   if (p[0] === "report" && p[1] && p[2]) {
     const q = new URLSearchParams(search);
@@ -356,6 +364,8 @@ export function routePath(r: Route): string {
       return "/persona/new";
     case "history":
       return r.origin ? `/history/${encodeURIComponent(r.origin)}` : "/history";
+    case "history-automated":
+      return r.bucket ? `/history/automated/${r.bucket}` : "/history/automated";
     case "module":
       return modulePath(r);
     case "track-new":

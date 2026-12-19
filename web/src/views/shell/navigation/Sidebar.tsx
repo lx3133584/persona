@@ -45,7 +45,7 @@ import { backgroundWaiting, baseName, sessionTitle, stateOf, tabLabel } from "..
 import { cardState } from "../../../lib/card-focus";
 import { agentKey, isSpacePinned, pinnedSessions } from "../../../lib/pins";
 import { firstAndCurrent } from "../../../lib/persona-nav";
-import { isAside } from "../../../lib/conversation-origins";
+import { assistantBucketContext, isAside, isHiddenConversation } from "../../../lib/conversation-origins";
 import { availableConversation } from "../../../lib/conversation-deleted";
 import { useGroupPreview } from "../../../lib/conversation-groups";
 import { groupProfileCurrent } from "../../../lib/conversation-groups-scope";
@@ -284,9 +284,15 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const manager = useShownManager();
   const assistantMachine = assistant?.machine_id;
   const liveChats = useStore((s) => (assistantMachine ? s.sessions[assistantMachine] ?? NO_CONVERSATIONS : NO_CONVERSATIONS));
-  const allConversations = useMemo(
+  const rawConversations = useMemo(
     () => sidebarConversations(assistant?.conversations ?? NO_CONVERSATIONS, liveChats, manager),
     [assistant?.conversations, liveChats, manager],
+  );
+  const taskChats = useTaskChatFallback(rawConversations, assistant?.main, assistant?.background_supervisor);
+  const bucketCtx = useMemo(() => assistantBucketContext(assistant, taskChats), [assistant, taskChats]);
+  const allConversations = useMemo(
+    () => rawConversations.filter((c) => !isHiddenConversation(c, bucketCtx)),
+    [rawConversations, bucketCtx],
   );
   const unarchived = assistant?.sidebar?.unarchived_chat_count ?? allConversations.length;
   const { phase, online, total, main: mainConversation, sections, more, order } = useNavPages();
@@ -405,7 +411,6 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
   const personaBlock = useRef<HTMLDivElement>(null);
   const chatsHeld = useSidebarEngaged(sidebarRoot);
   const heldChats = useHeldPersonaChats(allConversations, chatsHeld, mutes, activeKey?.startsWith("j:") ? activeKey.slice(2) : undefined, treeRunningIds, pinnedIdSet);
-  const taskChats = useTaskChatFallback(allConversations, assistant?.main, assistant?.background_supervisor);
   useReorderGlide(personaBlock, chatsHeld);
   const chatOrder = useMemo(
     () => personaChatOrder({ assistant, conversations: heldChats.conversations, preview, recentCount, mutes, alwaysOpen, codeProjects, treeRunningIds, treeNeedsYouIds, sections: convPlacement, timeOf: heldChats.timeOf, kindOf: heldChats.kindOf, compareRecent: heldChats.compare, taskChats }),
@@ -455,7 +460,7 @@ function SidebarDefault({ route, onSearch, onNewAgent, onNavigate, workspaceActi
     if (listed) return listed;
     const mid = (route.name === "persona" && route.mid) || assistantMachine;
     const chat = mid ? getSession(mid, activeChatId) : undefined;
-    if (chat?.assistant && !chat.space && sameManager(chat.manager, manager) && availableConversation(chat) && !isAside(chat)) return chat;
+    if (chat?.assistant && !chat.space && sameManager(chat.manager, manager) && availableConversation(chat) && !isAside(chat) && !isHiddenConversation(chat, bucketCtx)) return chat;
   });
   // The extra row follows navigation. The ordinary rows and the order editor both keep their original inputs.
   const recent = activeOffWindow ? [activeOffWindow, ...topRecent] : topRecent;

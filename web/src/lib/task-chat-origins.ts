@@ -18,7 +18,7 @@ const noChanges = () => 0;
  *  (#25038). Returns `undefined` when every listed conversation already carries a hub `origin` or when no scheduled
  *  task metadata has been loaded yet. */
 export function useTaskChatFallback(
-  conversations: readonly Pick<Session, "origin" | "session_id">[],
+  conversations: readonly Pick<Session, "origin" | "list_bucket" | "session_id">[],
   main?: string,
   background?: string,
 ): TaskChatFallback | undefined {

@@ -5,7 +5,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../i18n";
 import { useCloseOnBack } from "../../../lib/back-close";
-import { autoOrigin, matchesOrigin, PRIMARY_ORIGIN_FILTERS, primaryOriginLabel, type OriginFilter, type TaskChatFallback } from "../../../lib/conversation-origins";
+import { assistantBucketContext, autoOrigin, isHiddenConversation, matchesOrigin, PRIMARY_ORIGIN_FILTERS, primaryOriginLabel, type OriginFilter, type TaskChatFallback } from "../../../lib/conversation-origins";
 import { useTaskChatFallback } from "../../../lib/task-chat-origins";
 import { conversationPinsOrthogonal, resolveSidebarPinnedConversations } from "../../../lib/assistant-conversation-pins";
 import { conversationTitle, groupByDay } from "../../../lib/conversations";
@@ -64,6 +64,10 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, task
   const effectiveBackground = background ?? assistant?.background_supervisor;
   const fallbackTaskChats = useTaskChatFallback(open && !taskChats ? chats : NO_CHATS, assistant?.main, effectiveBackground);
   const resolvedTaskChats = taskChats ?? fallbackTaskChats;
+  const bucketCtx = useMemo(
+    () => ({ ...assistantBucketContext(assistant, resolvedTaskChats), background: effectiveBackground }),
+    [assistant, resolvedTaskChats, effectiveBackground],
+  );
   const [query, setQuery] = useState("");
   const [composingSearch, setComposingSearch] = useState(false);
   const [filter, setFilter] = useState<OriginFilter>("all");
@@ -89,7 +93,8 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, task
   // Filter first, then separate Pinned (and legacy Directions) ahead of date groups.
   const groups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const shown = chats.filter((s) => (!originFilters || matchesOrigin(s, filter, effectiveBackground, resolvedTaskChats))
+    const shown = chats.filter((s) => !isHiddenConversation(s, bucketCtx)
+      && (!originFilters || matchesOrigin(s, filter, effectiveBackground, resolvedTaskChats))
       && (!orthogonal || !directionsOnly || leaderSet.has(s.session_id))
       && (!q || `${conversationTitle(s)}\n${s.last_text ?? ""}`.toLowerCase().includes(q)));
     const byId = new Map(shown.map((s) => [s.session_id, s]));
@@ -116,7 +121,7 @@ export function AllChatsPopover({ open, onClose, anchor, chats, background, task
     if (pinned.length) out.push({ title: t("sidebar.pinned_section"), items: pinned });
     out.push(...days);
     return out;
-  }, [chats, query, originFilters, filter, effectiveBackground, resolvedTaskChats, assistant, orthogonal, directionsOnly, leaderIds, leaderSet]);
+  }, [chats, query, originFilters, filter, effectiveBackground, resolvedTaskChats, bucketCtx, assistant, orthogonal, directionsOnly, leaderIds, leaderSet]);
   const flat = useMemo(() => groups.flatMap((g) => g.items), [groups]);
 
   useLayoutEffect(() => {

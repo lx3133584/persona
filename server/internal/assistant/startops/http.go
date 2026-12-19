@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -214,6 +215,7 @@ func ReconciledSession(machine, sid, space, origin, originRef, openedBy string, 
 	}
 	sess.MachineID, sess.SessionID, sess.Assistant, sess.Space = machine, sid, true, space
 	sess.Origin, sess.OriginRef, sess.OpenedBy = origin, originRef, openedBy
+	sess.SetListBucket(convbucket.Classify(convbucket.Input{Origin: origin, Title: sess.Title}))
 	return sess
 }
 

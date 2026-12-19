@@ -901,9 +901,10 @@ struct AssistantSidebar: View {
         ui.feed.conversations(drawer?.isOut ?? true ? model.assistantConversations : nil)
     }
 
-    /// The same for Archived's count: it reads every session too (all of them redrew this while it was closed).
+    /// The same for Archived's count: excludes hidden scheduled/inbox buckets so the count matches ArchivedConversationsView.
     private var shownArchived: Int {
-        ui.feed.archived(drawer?.isOut ?? true ? model.archivedConversations.count : nil)
+        let ctx = ConversationBucketContext(model: model, tasks: taskChats.known(on: model.api))
+        return ui.feed.archived(drawer?.isOut ?? true ? model.archivedConversations.count { !ConversationListBucket.isHidden($0, context: ctx) } : nil)
     }
 
     @ViewBuilder private var whole: some View {
@@ -1129,10 +1130,12 @@ enum AssistantSidebarPart {
 @MainActor @Observable final class AssistantSidebarUI {
     var query = ""
     var searchOpen = false
+    var includeAutomated = false
 
     func resetSearch() {
         query = ""
         searchOpen = false
+        includeAutomated = false
     }
     #if os(iOS)
     /// The search over the whole window: the Sidebar layout's one search from its foot (#4206).
@@ -1208,9 +1211,15 @@ private struct AskChatSearch: ViewModifier {
     let ui: AssistantSidebarUI
 
     func body(content: Content) -> some View {
-        content.onChange(of: ui.query) { _, q in
-            ui.chatSearch.search(q, api: model.api, on: model.features(model.hub?.group ?? "").contains(AssistantChatSearch.feature))
-        }
+        content
+            .onChange(of: ui.query) { _, q in
+                ui.chatSearch.search(q, api: model.api, on: model.features(model.hub?.group ?? "").contains(AssistantChatSearch.feature),
+                                     includeAutomated: ui.includeAutomated)
+            }
+            .onChange(of: ui.includeAutomated) { _, include in
+                ui.chatSearch.search(ui.query, api: model.api, on: model.features(model.hub?.group ?? "").contains(AssistantChatSearch.feature),
+                                     includeAutomated: include)
+            }
     }
 }
 
@@ -2303,14 +2312,31 @@ extension AssistantSidebar {
         }
     }
 
-    /// The search's rows: the local matches, and once the manager answers, its results first (archived chats too).
+    /// The search's rows: standard chats by default, or all buckets when `ui.includeAutomated` is toggled on.
     private func searchRows(_ all: [Session]) -> [AssistantSearchMerge.Row] {
-        let local = AssistantSidebarSearch.filter(all, ui.query, names: model.directionNames)
-        guard let answer = ui.chatSearch.answer(for: ui.query) else { return local.map { AssistantSearchMerge.Row(session: $0) } }
-        return AssistantSearchMerge.rows(local: local, answer: answer, known: all + model.archivedConversations)
+        let ctx = ConversationBucketContext(model: model, tasks: taskChats.known(on: model.api))
+        let localPool = ui.includeAutomated ? all : all.filter { !ConversationListBucket.isHidden($0, context: ctx) }
+        let local = AssistantSidebarSearch.filter(localPool, ui.query, names: model.directionNames)
+        guard let answer = ui.chatSearch.answer(for: ui.query, includeAutomated: ui.includeAutomated) else {
+            return local.map { AssistantSearchMerge.Row(session: $0) }
+        }
+        let allKnown = all + model.archivedConversations
+        let known = ui.includeAutomated ? allKnown : allKnown.filter { !ConversationListBucket.isHidden($0, context: ctx) }
+        return AssistantSearchMerge.rows(local: local, answer: answer, known: known)
     }
 
     @ViewBuilder private func results(_ hits: [AssistantSearchMerge.Row]) -> some View {
+        Button {
+            ui.includeAutomated.toggle()
+        } label: {
+            Chip(text: String(localized: "Include scheduled & inbox"), symbol: Theme.Icon.schedule,
+                 look: ui.includeAutomated ? .tint(Theme.accent) : .neutral)
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, Theme.Space.m)
+        .padding(.vertical, Theme.Space.xs)
+        .accessibilityAddTraits(ui.includeAutomated ? .isSelected : [])
+        .accessibilityIdentifier("sidebar-search-include-automated")
         if hits.isEmpty {
             VStack(spacing: Theme.Space.sm) {
                 ThemedIcon(Theme.Icon.search).font(Theme.Font.title).foregroundStyle(.tertiary)
@@ -2320,7 +2346,7 @@ extension AssistantSidebar {
             .padding(.top, 40)
         } else {
             heading(String(localized: "\(hits.count) Chats [Assistant Sidebar a72a2a]")) { EmptyView() }
-            if ui.chatSearch.answer(for: ui.query)?.partial == true {
+            if ui.chatSearch.answer(for: ui.query, includeAutomated: ui.includeAutomated)?.partial == true {
                 Text("Still going through older chats; some may not show yet.")
                     .font(Theme.Font.label).foregroundStyle(.secondary)
                     .padding(.horizontal, Theme.Space.m)
@@ -3175,14 +3201,16 @@ nonisolated enum AssistantSidebarGroups {
         sections(sessions, leaders: leaders, pinned: pinned, main: main, background: background, tasks: tasks, withTasks: withTasks, order: order).recent
     }
 
-    /// Recent's list before any limit: the chats `recent` describes, in the user's order, then by time.
+    /// Recent's list before any limit: standard conversations only (excluding main, leaders, pinned, scheduled, inbox, and background supervisor).
     static func ordered(_ sessions: [Session], leaders: [String], pinned: [String] = [], main: SessionKey?, background: String?, tasks: AssistantTaskChats = .none,
                         withTasks: Bool = false, order: [String] = []) -> [Session] {
+        _ = withTasks
         let lead = Set(leaders)
         let pin = Set(pinned)
+        let ctx = ConversationListBucket.Context(main: main?.sessionID, background: background, leaders: lead, pins: pin, tasks: tasks)
         let rest = sessions.filter {
             $0.key != main && !lead.contains($0.sessionID) && !pin.contains($0.sessionID)
-                && (withTasks || ($0.sessionID != background && AutoConversations.source(of: $0, tasks: tasks) != .task))
+                && !ConversationListBucket.isHidden($0, context: ctx)
         }
         return ConversationOrder.sorted(newestFirst(rest), by: order)
     }
@@ -3219,11 +3247,11 @@ nonisolated enum AssistantSidebarGroups {
         let shownPinnedIDs = pinnedRows.map(\.sessionID)
         let excludedLeaders = orthogonal ? [] : model.assistantLeaders
         let drawn = Self.sections(all, leaders: excludedLeaders, pinned: shownPinnedIDs, main: main, background: background, tasks: tasks,
-                                  withTasks: model.recentTaskChats, order: model.conversationOrder, open: open,
+                                  withTasks: false, order: model.conversationOrder, open: open,
                                   runningConversationHomes: running, needsYouConversationHomes: needsYou)
         let shown = Set((drawn.waiting + drawn.recent).map(\.sessionID))
         let list = ordered(all, leaders: excludedLeaders, pinned: shownPinnedIDs, main: main, background: background, tasks: tasks,
-                           withTasks: model.recentTaskChats, order: model.conversationOrder)
+                           withTasks: false, order: model.conversationOrder)
         let allDirections = directions(all, leaders: model.assistantLeaders, main: main, outside: model.outsideDirections)
         return Chats(directions: orthogonal ? [] : allDirections,
                      pinned: pinnedRows,

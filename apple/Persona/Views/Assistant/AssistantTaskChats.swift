@@ -42,10 +42,10 @@ nonisolated struct AssistantTaskChats: Equatable, Sendable {
 
     func contains(_ s: Session) -> Bool { contains(sessionID: s.sessionID, title: s.title) }
 
-    /// All Chats' Mine on a hub that never says who opened a conversation: the conversations without the tasks', except
-    /// the open one (`current`), which keeps its row.
+    /// All Chats' Mine on a hub that never says who opened a conversation: excludes scheduled-task chats even when open.
     func recent(_ sessions: [Session], current: SessionKey?) -> [Session] {
-        sessions.filter { $0.key == current || !contains($0) }
+        _ = current
+        return sessions.filter { !contains($0) }
     }
 
     /// One conversation a task's runs went into, and when a run last went into it.

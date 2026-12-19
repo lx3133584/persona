@@ -19,9 +19,18 @@ func TestCount(t *testing.T) {
 	archived.Archived = true
 	deleted.SetDeleted(true)
 	health.Space, aside.Origin, other.Manager, agent.Assistant = "health", "aside", "other", false
-	rows := []proto.Session{main, main, chat("ordinary"), archived, deleted, health, aside, other, agent}
-	if got := sidebar.Count(rows, "manager").UnarchivedChatCount; got != 2 {
-		t.Fatalf("count = %d, want main and ordinary only", got)
+	scheduled := chat("scheduled")
+	scheduled.Origin = "task"
+	scheduled.SetListBucket(proto.ListBucketScheduled)
+	inbox := chat("inbox")
+	inbox.Origin = "inbox"
+	inbox.SetListBucket(proto.ListBucketInbox)
+	pinnedScheduled := chat("pinned-scheduled")
+	pinnedScheduled.Origin = "task"
+	pinnedScheduled.SetListBucket(proto.ListBucketStandard)
+	rows := []proto.Session{main, main, chat("ordinary"), pinnedScheduled, scheduled, inbox, archived, deleted, health, aside, other, agent}
+	if got := sidebar.Count(rows, "manager").UnarchivedChatCount; got != 3 {
+		t.Fatalf("count = %d, want main, ordinary, and pinned scheduled only", got)
 	}
 }
 

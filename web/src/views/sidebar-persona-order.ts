@@ -112,17 +112,19 @@ export function personaChatOrder(o: {
   // If the user hid `core/navigation.conversation-pinned-section`, pinned chats fall back cleanly to their normal groups/Recent.
   const displayedPins = showPinnedSection ? pinned : NO_SESSIONS;
   const displayedPinIds = displayedPins.map((c) => c.session_id);
+  const allPinIds = (a?.pinned_conversations ?? []).map((p) => p.conversation_id).filter(Boolean);
   const own = recentConversations(
     o.conversations,
     a?.main,
     orthogonal ? [] : leaders,
     a?.background_supervisor,
-    a?.recent_task_chats === true,
+    false,
     a?.conversation_order,
     o.timeOf,
     displayedPinIds,
     o.compareRecent,
     o.taskChats,
+    allPinIds,
   );
   const chats = withPendingTags(own, o.preview.tags);
   const groupableChats = displayedPins.length > 0 ? withPendingTags([...displayedPins, ...own], o.preview.tags) : chats;

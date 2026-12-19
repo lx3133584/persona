@@ -1,5 +1,6 @@
 import { conversationDeleted, conversationDeletionRevision, conversationDeletionScope } from "../../../lib/conversation-deleted";
-import { isAside } from "../../../lib/conversation-origins";
+import { assistantBucketContext, isAside, isHiddenConversation, type TaskChatFallback } from "../../../lib/conversation-origins";
+import { useTaskChatFallback } from "../../../lib/task-chat-origins";
 import { shownManager, useShownManager } from "../../../lib/manager-choice";
 // ⌘K: Beautiful UI's Search, over every agent and Persona conversation — and the terminal panes of the computers
 // (lib/terminals.ts, the /terminal page's data). `>` first (or ⌘⇧P) is command mode: the registered commands with their
@@ -254,7 +255,7 @@ export interface PaletteProps {
   /** Controlled terminal panes loader replacing `api("/machines/:mid/panes")`. */
   loadMachinePanes?: (machineId: string, signal: AbortSignal) => Promise<PanesResponse>;
   /** Controlled assistant chat search replacing `searchAssistantChats`. */
-  searchAssistant?: (query: string, signal: AbortSignal) => Promise<AssistantSearchAnswer | null | undefined>;
+  searchAssistant?: (query: string, signal: AbortSignal, includeAutomated?: boolean) => Promise<AssistantSearchAnswer | null | undefined>;
   /** Controlled assistant snippet highlighter paired with `searchAssistant`. */
   markAssistantSnippet?: typeof import("../../../lib/assistant-search").markParts;
   /** Controlled extension discovery replacing `discoverExtensions`. */
@@ -318,6 +319,7 @@ interface PaletteSources {
   revision: number;
   controlledScope: boolean;
   isDeleted: (machineId: string, sessionId: string) => boolean;
+  taskChats?: TaskChatFallback;
 }
 
 interface ResolvedPaletteProps extends PaletteProps {
@@ -423,6 +425,12 @@ function DefaultPaletteSources(props: PaletteProps) {
     several,
   });
   const hasControlledQuery = props.query !== undefined;
+  const resolvedAssistant = props.assistant !== undefined ? props.assistant : defaultAssistant;
+  const taskChats = useTaskChatFallback(
+    props.open ? (resolvedAssistant?.conversations ?? NO_CONVERSATIONS) : NO_CONVERSATIONS,
+    resolvedAssistant?.main,
+    resolvedAssistant?.background_supervisor,
+  );
   return (
     <PaletteWithSaved
       {...props}
@@ -433,7 +441,8 @@ function DefaultPaletteSources(props: PaletteProps) {
         hasControlledQuery,
         setQ: props.onQueryChange ?? (hasControlledQuery ? NOOP : setPaletteQuery),
         sessions: props.sessions ?? defaultSessions,
-        assistant: props.assistant !== undefined ? props.assistant : defaultAssistant,
+        assistant: resolvedAssistant,
+        taskChats,
         machines: props.machines ?? defaultMachines,
         pins,
         interactions: props.interactions ?? defaultInteractions,
@@ -743,11 +752,21 @@ function PaletteView({
   const listId = useId();
   const optionId = (i: number) => `${listId}-${i}`;
 
+  const [includeAutomated, setIncludeAutomated] = useState(false);
   useLayoutEffect(() => {
     if (open) setSelection({ query: q, key: "" });
+    else setIncludeAutomated(false);
     // Query changes independently start at the first result. Reopening also drops the previous choice.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
+
+  const rawAssistantConversations = assistant?.conversations ?? NO_CONVERSATIONS;
+  const bucketCtx = useMemo(() => assistantBucketContext(assistant, sources.taskChats), [assistant, sources.taskChats]);
+  const visibleAssistantConversations = useMemo(
+    () => rawAssistantConversations.filter((s) => !isHiddenConversation(s, bucketCtx)),
+    [rawAssistantConversations, bucketCtx],
+  );
+  const wantAutomated = includeAutomated && text.trim().length > 0;
 
   // loaded on intent (the palette is idle-tier, src/startup-preload.ts IDLE_TIER_BUDGET): the first query typed loads
   // lib/assistant-search.ts; asked 200 ms after the last key, each query cancelling the one before
@@ -757,25 +776,25 @@ function PaletteView({
   const markSnippetRef = useRef(markAssistantSnippet);
   markSnippetRef.current = markAssistantSnippet;
   const searchSeqRef = useRef(0);
-  const [found, setFound] = useState<{ q: string; scope?: string; token: number; answer?: AssistantSearchAnswer; marks?: typeof import("../../../lib/assistant-search").markParts }>({ q: "", token: 0 });
+  const [found, setFound] = useState<{ q: string; scope?: string; automated?: boolean; token: number; answer?: AssistantSearchAnswer; marks?: typeof import("../../../lib/assistant-search").markParts }>({ q: "", token: 0 });
   // a found chat's line starts just before its match, as much of a lead-in as the row's width holds (#7045)
   const phone = useMedia(PHONE);
   const asked = open && !managing && mode === "jump" && !operators && searchOn && Boolean(assistant) ? text.trim() : "";
   useLayoutEffect(() => {
-    if (priorAccount.current !== account) { priorAccount.current = account; onClose(); }
+    if (priorAccount.current !== account) { priorAccount.current = account; setIncludeAutomated(false); onClose(); }
   }, [account, onClose]);
   useEffect(() => {
     const token = ++searchSeqRef.current;
-    setFound({ q: "", scope, token });
+    setFound({ q: "", scope, automated: includeAutomated, token });
     if (!asked) return;
     const ctrl = new AbortController();
     const id = window.setTimeout(() => {
       if (searchAssistantRef.current) {
         Promise.resolve()
-          .then(() => searchAssistantRef.current!(asked, ctrl.signal))
+          .then(() => searchAssistantRef.current!(asked, ctrl.signal, includeAutomated))
           .then((answer) => {
             if (ctrl.signal.aborted || searchSeqRef.current !== token || !currentScope()) return;
-            setFound({ q: asked, scope, token, answer: answer ?? undefined, marks: markSnippetRef.current ?? markSnippetParts });
+            setFound({ q: asked, scope, automated: includeAutomated, token, answer: answer ?? undefined, marks: markSnippetRef.current ?? markSnippetParts });
           })
           .catch(() => {});
         return;
@@ -783,8 +802,8 @@ function PaletteView({
       void import("../../../lib/assistant-search")
         .then((m) => {
           if (ctrl.signal.aborted || searchSeqRef.current !== token || !currentScope()) return;
-          return m.searchAssistantChats(asked, ctrl.signal).then((answer) => {
-            if (!ctrl.signal.aborted && searchSeqRef.current === token && currentScope()) setFound({ q: asked, scope, token, answer: answer ?? undefined, marks: m.markParts });
+          return m.searchAssistantChats(asked, ctrl.signal, undefined, includeAutomated).then((answer) => {
+            if (!ctrl.signal.aborted && searchSeqRef.current === token && currentScope()) setFound({ q: asked, scope, automated: includeAutomated, token, answer: answer ?? undefined, marks: m.markParts });
           });
         })
         .catch(() => {}); // a failed search leaves the local matches
@@ -794,9 +813,9 @@ function PaletteView({
       clearTimeout(id);
       ctrl.abort();
     };
-  }, [asked, scope, currentScope, hasSearchAssistant]);
+  }, [asked, scope, includeAutomated, currentScope, hasSearchAssistant]);
   useEffect(() => { setFound((f) => f.answer ? { ...f, answer: { ...f.answer, results: f.answer.results.filter((r) => !isDeleted(r.machine_id, r.session_id)) } } : f); }, [revision, isDeleted]);
-  const answer = asked && found.q === asked && found.scope === scope ? found.answer : undefined;
+  const answer = asked && found.q === asked && found.scope === scope && found.automated === includeAutomated ? found.answer : undefined;
   const discoverOn = open && !managing && mode === "jump" && !operators && text.trim().length > 0 && (Boolean(controlledDiscoverExtensions) || !controlledScope);
   const extDiscoverMod = extensionDiscoverParts.useModule(discoverOn);
   const [extensionRows, setExtensionRows] = useState<ExtensionOfferRow[]>([]);
@@ -814,7 +833,7 @@ function PaletteView({
     const merged = runtimeSearch.mergeHits?.(out, sessions, runtimeSearch);
     const remoteKeys = merged?.remoteKeys ?? new Set<string>();
     out = merged?.hits ?? out;
-    for (const s of operators ? [] : assistant?.conversations ?? []) {
+    for (const s of operators ? [] : (wantAutomated ? rawAssistantConversations : visibleAssistantConversations)) {
       if (isAside(s)) continue; // in its parent's Side sessions panel only
       const sc = Math.max(score(s, query, "persona", true), s.session_id === assistant?.main ? matchPaletteWords(t("sidebar.main_chat"), query, "") : 0);
       if (sc) out.push({ key: `j:${s.session_id}`, s, to: conversationRouteFor(s), assistant: true, score: sc });
@@ -832,8 +851,9 @@ function PaletteView({
         known.to = conversationRouteFor(known.s, at);
         continue;
       }
-      const s = (assistant?.conversations ?? []).find((c) => c.session_id === r.session_id)
-        ?? ({ machine_id: r.machine_id, session_id: r.session_id, title: r.title, cwd: "", status: "idle", assistant: true, archived: r.archived, updated_at: r.updated_at } as Session);
+      const s = rawAssistantConversations.find((c) => c.session_id === r.session_id)
+        ?? ({ machine_id: r.machine_id, session_id: r.session_id, title: r.title, cwd: "", status: "idle", assistant: true, archived: r.archived, updated_at: r.updated_at, origin: r.origin, list_bucket: r.list_bucket } as Session);
+      if (!wantAutomated && isHiddenConversation(s, bucketCtx)) continue;
       out.push({ key, s, to: conversationRouteFor(s, at), assistant: true, score: r.title_match ? 80 : 40, said: hit });
     }
     // nothing typed: the conversations opened here come first, newest first, without the one on the page (#2191); the
@@ -857,7 +877,7 @@ function PaletteView({
     let others = 0;
     const window = all.filter((row) => remoteKeys.has(row.key) || others++ < 40);
     return [...recentRows, ...savedRows, ...orderGroups<Row & { score: number }>([window, mail, goRows]).flat()];
-  }, [mode, text, operators, agentSearch, homeOn, sessions, assistant, machines, pins, interactions, machinePanes, inboxItems, places, recentChats, answer, saved.state.document, saved.state.unsupported, runtimeSearch.hits, runtimeSearch.loaded, runtimeSearch.supported, runtimeSearch.loading, runtimeSearch.loadingMore, runtimeSearch.hasMore, runtimeSearch.error, runtimeSearch.moreError, runtimeSearch.mergeHits, revision, preferTab, isDeleted, conversationRouteFor]);
+  }, [mode, text, operators, agentSearch, homeOn, sessions, assistant, rawAssistantConversations, visibleAssistantConversations, bucketCtx, wantAutomated, machines, pins, interactions, machinePanes, inboxItems, places, recentChats, answer, saved.state.document, saved.state.unsupported, runtimeSearch.hits, runtimeSearch.loaded, runtimeSearch.supported, runtimeSearch.loading, runtimeSearch.loadingMore, runtimeSearch.hasMore, runtimeSearch.error, runtimeSearch.moreError, runtimeSearch.mergeHits, revision, preferTab, isDeleted, conversationRouteFor]);
 
   // command mode: what other modules offer for here, then the registered commands with their shortcuts
   const commands = useMemo((): Row[] => {
@@ -1057,7 +1077,7 @@ function PaletteView({
             scope={scope}
             query={text}
             sessions={aiSessions}
-            assistantConversations={assistant?.conversations ?? NO_CONVERSATIONS}
+            assistantConversations={wantAutomated ? rawAssistantConversations : visibleAssistantConversations}
             machines={machines}
             preferTab={preferTab}
             onChange={setAiState}
@@ -1119,12 +1139,26 @@ function PaletteView({
             <Kbd>Esc</Kbd>
           </span>
         </label>
+        {!command && Boolean(assistant) && text.trim().length > 0 && (
+          <div className="flex items-center gap-2 border-b border-line px-4 py-1.5">
+            <button
+              type="button"
+              aria-pressed={includeAutomated}
+              data-palette-include-automated=""
+              onClick={() => setIncludeAutomated((v) => !v)}
+              className={`inline-flex h-6 items-center gap-1.5 rounded-control px-2 text-label transition-colors ${includeAutomated ? "bg-ink font-medium text-surface" : "bg-hover text-ink-2 hover:text-ink"}`}
+            >
+              <Icon name="clock" size={11} stroke={2} />
+              <span>{t("palette.include_automated")}</span>
+            </button>
+          </div>
+        )}
         <div ref={list} className="relative max-h-[52vh] overflow-y-auto p-1.5" onMouseLeave={() => {}}>
           {!command && aiMod && aiState && (
             <aiMod.AiSearchResultsPanel
               ai={aiState}
               sessions={aiSessions}
-              assistantConversations={assistant?.conversations ?? NO_CONVERSATIONS}
+              assistantConversations={wantAutomated ? rawAssistantConversations : visibleAssistantConversations}
               machines={machines}
               preferTab={preferTab}
               onOpenRoute={openAiRoute}

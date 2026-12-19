@@ -108,6 +108,29 @@ struct AssistantChatSearchTests {
         #expect(await calls.list == ["/api/v1/assistant/search?BlueLane", "/api/v1/assistant/search?trip"])
         #expect(search.answer(for: "again") == nil)
     }
+
+    @Test func passesIncludeAutomatedQueryOnlyWhenRequested() async throws {
+        let calls = Calls()
+        let body = Data(Self.answerJSON.utf8)
+        let client = APIClient(config: ServerConfig(url: URL(string: "https://fake.invalid")!, token: "t"), transport: { req in
+            await calls.add(req.path + "?q=" + (req.query["q"] ?? "") + "&auto=" + (req.query["include_automated"] ?? "none"))
+            return body
+        })
+        let search = AssistantChatSearch()
+        search.search("BlueLane", api: client, on: true, includeAutomated: false)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(search.answer(for: "BlueLane", includeAutomated: false)?.results.count == 4)
+        #expect(search.answer(for: "BlueLane", includeAutomated: true) == nil)
+
+        search.search("BlueLane", api: client, on: true, includeAutomated: true)
+        try await Task.sleep(for: .milliseconds(500))
+        #expect(search.answer(for: "BlueLane", includeAutomated: true)?.results.count == 4)
+        #expect(search.answer(for: "BlueLane", includeAutomated: false) == nil)
+        #expect(await calls.list == [
+            "/api/v1/assistant/search?q=BlueLane&auto=none",
+            "/api/v1/assistant/search?q=BlueLane&auto=1",
+        ])
+    }
 }
 
 private actor Calls {

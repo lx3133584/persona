@@ -1,5 +1,63 @@
 import Foundation
 
+/// Visibility bucket of an assistant conversation (docs/protocol/protocol.md "Conversation list bucket").
+/// Scheduled-task and inbox-handling conversations stay out of default lists, archived views, and default searches.
+nonisolated enum ConversationListBucket: String, Hashable, Sendable {
+    case standard
+    case scheduled
+    case inbox
+
+    /// Context needed to classify conversations consistently across modern hubs (`list_bucket`) and older hubs (`origin` + legacy task fallback).
+    nonisolated struct Context: Sendable {
+        var main: String?
+        var background: String?
+        var leaders: Set<String> = []
+        var pins: Set<String> = []
+        var tasks: AssistantTaskChats = .none
+
+        init(main: String? = nil, background: String? = nil, leaders: Set<String> = [], pins: Set<String> = [],
+             tasks: AssistantTaskChats = .none) {
+            self.main = main
+            self.background = background
+            self.leaders = leaders
+            self.pins = pins
+            self.tasks = tasks
+        }
+
+        @MainActor init(model: AppModel, tasks: AssistantTaskChats) {
+            self.init(
+                main: model.assistantMain?.sessionID,
+                background: model.assistantConfig?.backgroundSupervisor,
+                leaders: Set(model.assistantLeaders),
+                pins: Set(model.pinnedConversationIDs),
+                tasks: tasks
+            )
+        }
+    }
+
+    static func resolve(_ s: Session, context: Context = Context()) -> ConversationListBucket {
+        let sid = s.sessionID
+        if !sid.isEmpty, sid == context.main || context.leaders.contains(sid) || context.pins.contains(sid) {
+            return .standard
+        }
+        if let raw = s.listBucket?.trimmingCharacters(in: .whitespaces), let bucket = ConversationListBucket(rawValue: raw) {
+            return bucket
+        }
+        if let bg = context.background, !bg.isEmpty, sid == bg { return .scheduled }
+        let origin = s.origin?.trimmingCharacters(in: .whitespaces) ?? ""
+        if origin == AutoConversationSource.task.id { return .scheduled }
+        if origin == AutoConversationSource.inbox.id { return .inbox }
+        if origin.isEmpty, context.tasks.contains(s) { return .scheduled }
+        return .standard
+    }
+
+    static func isHidden(_ s: Session, context: Context = Context()) -> Bool {
+        resolve(s, context: context) != .standard
+    }
+}
+
+typealias ConversationBucketContext = ConversationListBucket.Context
+
 /// What opened an assistant conversation the user did not start (#3264, docs/protocol/protocol.md「Origin of assistant chats」): the hub's
 /// `origin`, with its name and symbol for the sidebar's Auto Chats and the list of conversations. Origins this app does
 /// not know share Other.
@@ -76,11 +134,14 @@ nonisolated struct AutoConversations: Equatable, Sendable {
             return
         }
         for s in sessions {
-            if Self.source(of: s, tasks: tasks) == nil {
-                mine.append(s)
-            } else {
+            if let src = Self.source(of: s, tasks: tasks) {
                 auto.append(s)
-                if s.key == current { mine.append(s) }
+                if s.key == current, !ConversationListBucket.isHidden(s, context: .init(tasks: tasks)),
+                   src != .task, src != .inbox {
+                    mine.append(s)
+                }
+            } else {
+                mine.append(s)
             }
         }
     }

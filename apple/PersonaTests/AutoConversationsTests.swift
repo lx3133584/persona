@@ -6,9 +6,12 @@ import PersonaWire
 /// The conversations Persona opened by itself (#3264, docs/protocol/protocol.md「Origin of assistant chats」): All Chats' filters by
 /// source, and the mark a row of one carries (#5195); a hub that never says who opened them lists them as before.
 struct AutoConversationsTests {
-    private func session(_ id: String, origin: String? = nil, state: String = "idle", title: String = "") throws -> Session {
+    private func session(_ id: String, origin: String? = nil, listBucket: String? = nil, archived: Bool? = nil,
+                         state: String = "idle", title: String = "") throws -> Session {
         var o: [String: Any] = ["machine_id": "server", "session_id": id, "status": "idle", "state": state, "title": title, "assistant": true]
         if let origin { o["origin"] = origin }
+        if let listBucket { o["list_bucket"] = listBucket }
+        if let archived { o["archived"] = archived }
         return try JSON.decoder.decode(Session.self, from: JSONSerialization.data(withJSONObject: o))
     }
 
@@ -38,11 +41,16 @@ struct AutoConversationsTests {
         #expect(split.unread == 1)
     }
 
-    @Test func theOpenOneKeepsItsRow() throws {
-        let inbox = try session("in1", origin: "inbox")
-        let split = AutoConversations([try session("me", origin: "user"), inbox], tasks: tasks, current: inbox.key)
-        #expect(split.mine.map(\.sessionID) == ["me", "in1"])
-        #expect(split.auto.map(\.sessionID) == ["in1"])
+    @Test func theOpenOneKeepsItsRowOnlyForStandardBuckets() throws {
+        let lark = try session("lk1", origin: "lark_agent")
+        let inbox = try session("in1", origin: "inbox", listBucket: "inbox")
+        let split = AutoConversations([try session("me", origin: "user"), lark], tasks: tasks, current: lark.key)
+        #expect(split.mine.map(\.sessionID) == ["me", "lk1"])
+        #expect(split.auto.map(\.sessionID) == ["lk1"])
+        // Hidden inbox/scheduled chats must never be injected into Mine even when currently open.
+        let hiddenSplit = AutoConversations([try session("me", origin: "user"), inbox], tasks: tasks, current: inbox.key)
+        #expect(hiddenSplit.mine.map(\.sessionID) == ["me"])
+        #expect(hiddenSplit.auto.map(\.sessionID) == ["in1"])
     }
 
     /// A hub with the feature whose conversations are all the user's: none in Auto Chats, the tasks' ones still are.
@@ -100,5 +108,52 @@ struct AutoConversationsTests {
         for origin in [nil, "", "user", "channel"] {
             #expect(AutoConversations.source(of: try session("me", origin: origin), tasks: tasks) == nil, "\(origin ?? "nil")")
         }
+    }
+
+    @Test func resolvesListBucketWithAnchorsAndOlderHubFallback() throws {
+        let ctx = ConversationListBucket.Context(
+            main: "main",
+            background: "bg",
+            leaders: ["lead-task"],
+            pins: ["pin-inbox"],
+            tasks: tasks
+        )
+        #expect(try session("a", listBucket: "scheduled").listBucket == "scheduled")
+        #expect(try session("a").listBucket == nil)
+        #expect(ConversationListBucket.resolve(try session("main", origin: "task", listBucket: "scheduled"), context: ctx) == .standard)
+        #expect(ConversationListBucket.resolve(try session("lead-task", origin: "task", listBucket: "scheduled"), context: ctx) == .standard)
+        #expect(ConversationListBucket.resolve(try session("pin-inbox", origin: "inbox", listBucket: "inbox"), context: ctx) == .standard)
+        #expect(ConversationListBucket.resolve(try session("t1", origin: "user", listBucket: "scheduled"), context: ctx) == .scheduled)
+        #expect(ConversationListBucket.resolve(try session("i1", origin: "user", listBucket: "inbox"), context: ctx) == .inbox)
+        #expect(ConversationListBucket.resolve(try session("promoted", origin: "task", listBucket: "standard"), context: ctx) == .standard)
+        #expect(ConversationListBucket.resolve(try session("bg"), context: ctx) == .scheduled)
+        #expect(ConversationListBucket.resolve(try session("old-task", origin: "task"), context: ctx) == .scheduled)
+        #expect(ConversationListBucket.resolve(try session("old-inbox", origin: "inbox"), context: ctx) == .inbox)
+        #expect(ConversationListBucket.resolve(try session("task"), context: ctx) == .scheduled)
+        #expect(ConversationListBucket.resolve(try session("normal", origin: "user"), context: ctx) == .standard)
+    }
+
+    @Test func automatedConversationsFilterHandlesTabsAndArchivedInboxProjection() throws {
+        let ctx = ConversationListBucket.Context(main: "main", background: "bg", tasks: tasks)
+        let rows = [
+            try session("main", origin: "user"),
+            try session("plain", origin: "user"),
+            try session("bg", origin: "task", listBucket: "scheduled"),
+            try session("sched-active", origin: "task", listBucket: "scheduled", archived: false),
+            try session("sched-arch", origin: "task", listBucket: "scheduled", archived: true),
+            try session("inbox-1", origin: "inbox", listBucket: "inbox", archived: true),
+        ]
+        let part = AutomatedConversationsFilter.partition(rows, context: ctx)
+        #expect(part.scheduledActive.map(\.sessionID).sorted() == ["bg", "sched-active"])
+        #expect(part.scheduledArchived.map(\.sessionID) == ["sched-arch"])
+        #expect(part.inbox.map(\.sessionID) == ["inbox-1"])
+        #expect(AutomatedConversationsFilter.visible(part, tab: .all, scheduledScope: .active, searching: false).map(\.sessionID).sorted()
+                == ["bg", "inbox-1", "sched-active"])
+        #expect(AutomatedConversationsFilter.visible(part, tab: .scheduled, scheduledScope: .archived, searching: false).map(\.sessionID)
+                == ["sched-arch"])
+        #expect(AutomatedConversationsFilter.visible(part, tab: .inbox, scheduledScope: .active, searching: false).map(\.sessionID)
+                == ["inbox-1"])
+        #expect(AutomatedConversationsFilter.visible(part, tab: .scheduled, scheduledScope: .active, searching: true).map(\.sessionID).sorted()
+                == ["bg", "sched-active", "sched-arch"])
     }
 }

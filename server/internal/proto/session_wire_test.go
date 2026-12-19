@@ -46,6 +46,10 @@ func wireSamples(t *testing.T, ty reflect.Type) []reflect.Value {
 	case ty == reflect.TypeFor[OptionalBool]():
 		add(BoolFalse)
 		add(BoolTrue)
+	case ty == reflect.TypeFor[ListBucket]():
+		for _, bucket := range []ListBucket{ListBucketUnset, ListBucketStandard, ListBucketScheduled, ListBucketInbox, 255} {
+			add(bucket)
+		}
 	case ty == reflect.TypeFor[TitleSource]():
 		for _, source := range []TitleSource{TitleSourceUnknown, TitleSourceManual, TitleSourceAuto, TitleSourcePrompt, TitleSourceRuntime, 255} {
 			add(source)

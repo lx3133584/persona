@@ -36,7 +36,7 @@ func ChangedMachines(old, now map[string]assistantwire.SessionView) []string {
 // Direction changes are published by the direction tree.
 func SameListView(a, b assistantwire.SessionView) bool {
 	return a.MachineID == b.MachineID && a.Title == b.Title && a.Archived == b.Archived &&
-		a.Origin == b.Origin && a.OriginRef == b.OriginRef && a.OpenedBy == b.OpenedBy && a.Supervising == b.Supervising &&
+		a.Origin == b.Origin && a.OriginRef == b.OriginRef && a.OpenedBy == b.OpenedBy && a.ListBucket == b.ListBucket && a.Supervising == b.Supervising &&
 		slices.Equal(a.Tags, b.Tags) && slices.Equal(a.Queued, b.Queued) &&
 		slices.EqualFunc(a.Undelivered, b.Undelivered, sameUndelivered) && sameModelPick(a.ModelPick, b.ModelPick)
 }

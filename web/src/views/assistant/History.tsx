@@ -32,13 +32,12 @@ import { Icon } from "../../ui/icons";
 import { arrange, conversationTitle, filterConversations, hasTopicsNeedsAction, inUseTags, mergeConversations, normalizeTags, splitTitle, withTag, withTopicsNeedsAction, TAG_MAX_LENGTH, TAGS_MAX, type Conversation } from "./conversations";
 import { Empty, inputClass, SectionTitle } from "./parts";
 import { Chip } from "../inbox/InboxParts";
-import { autoConversations, autoOrigin, isAside, matchesOrigin, originLabel, parseOriginFilter, type OriginFilter, type TaskChatFallback } from "../../lib/conversation-origins";
+import { assistantBucketContext, autoConversations, autoOrigin, isAside, isHiddenConversation, matchesOrigin, originLabel, parseOriginFilter, type OriginFilter, type TaskChatFallback } from "../../lib/conversation-origins";
 import { useTaskChatFallback } from "../../lib/task-chat-origins";
 import { backgroundSupervisorTitle, isBackgroundSupervisor } from "../../lib/background-supervisor";
 import { t } from "../../i18n";
 import { ASSISTANT_SEARCH_FEATURE, markParts, mergeSearch, useAssistantSearch, type AssistantSearchHit } from "../../lib/assistant-search";
 import { PHONE, useMedia } from "../../lib/viewport";
-import { saveRecentTaskChats } from "../../lib/recent-task-chats";
 import { useRecentChatsSetting } from "../display-placement-edits";
 import { composing } from "../../lib/send-history";
 import { useConversationArrange } from "../../lib/use-conversation-arrange";
@@ -72,6 +71,7 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
   const [fetched, setFetched] = useState<Conversation[] | null>(null);
   const [error, setError] = useState("");
   const [query, setQuery] = useState("");
+  const [includeAutomated, setIncludeAutomated] = useState(false);
   const [showArchived, setShowArchived] = useState(false);
   const [renaming, setRenaming] = useState<Conversation | null>(null);
   /** The tag whose chip narrows the list ("" = no tag filter). */
@@ -119,9 +119,14 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
   }, [manager, owner, epoch]);
   useLayoutEffect(() => {
     reads.current++;
-    if (priorAccount.current !== account) { priorAccount.current = account; setQuery(""); }
+    if (priorAccount.current !== account) { priorAccount.current = account; setQuery(""); setIncludeAutomated(false); }
     setFetched(null); setError(""); setTitles({}); setMarked({}); setRenaming(null); setActiveTag(""); setNeedsActionOnly(false); setEditingTagFilters(false); setTagEdits({}); setTagging(null);
   }, [manager, account]);
+  useEffect(() => {
+    if (origin === "task" || origin === "inbox") {
+      navigate({ name: "history-automated", bucket: origin === "task" ? "scheduled" : "inbox" }, true);
+    }
+  }, [origin]);
   useEffect(() => {
     void load();
   }, [load]);
@@ -155,7 +160,7 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
     page.current?.querySelector<HTMLElement>("a[href]")?.focus();
   }, [retried]);
 
-  const all = useMemo(
+  const rawAll = useMemo(
     () =>
       mergeConversations(fetched ?? [], assistant?.conversations ?? [], live, manager).filter((s) => availableConversation(s) && !isAside(s)).map((s) => {
         const title = titles[s.session_id];
@@ -168,30 +173,44 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
     [fetched, assistant?.conversations, live, manager, titles, marked, tagEdits, deletionRevision],
   );
   const background = assistant?.background_supervisor;
-  const taskChats = useTaskChatFallback(all, assistant?.main, background);
+  const taskChats = useTaskChatFallback(rawAll, assistant?.main, background);
+  const bucketCtx = useMemo(() => assistantBucketContext(assistant, taskChats), [assistant, taskChats]);
+  const all = useMemo(() => rawAll.filter((s) => !isHiddenConversation(s, bucketCtx)), [rawAll, bucketCtx]);
+  const searching = query.trim() !== "";
+  const wantAutomated = searching && includeAutomated;
   // what was said in them too (#6283): the manager's search, merged into the local matches (titles, last messages), as
   // the filter chips narrow them; a chat found by a message shows it and opens at it
   const searchOn = useStore((s) => s.features.includes(ASSISTANT_SEARCH_FEATURE));
-  const said = useAssistantSearch(query, searchOn);
+  const said = useAssistantSearch(query, searchOn, undefined, wantAutomated);
   // a found chat's line starts just before its match, as much of a lead-in as the row's width holds (#7045)
   const fit = useMedia(PHONE) ? "phone" : "wide";
   const originShown = useMemo(() => all.filter((s) => matchesOrigin(s, filter, background, taskChats)), [all, filter, background, taskChats]);
   const { hits, saidBy } = useMemo(() => {
-    // The dedicated /history/archived view lists only archived rows; the default All view keeps every origin scope.
-    const inScope = originShown.filter((s) => !archivedView || s.archived);
-    const merged = mergeSearch(filterConversations(inScope, query, assistant?.main), said.answer, all, (r): Conversation => {
-      const known = all.find((c) => c.session_id === r.session_id);
+    const knownPool = wantAutomated ? rawAll : all;
+    // The dedicated /history/archived view lists only archived rows; regular views isolate standard conversations unless
+    // the user explicitly toggles includeAutomated while searching.
+    const inScope = (wantAutomated ? rawAll : originShown).filter((s) =>
+      (!archivedView || s.archived)
+      && (!wantAutomated || filter === "all" || matchesOrigin(s, filter, background, taskChats)),
+    );
+    const merged = mergeSearch(filterConversations(inScope, query, assistant?.main), said.answer, knownPool, (r): Conversation => {
+      const known = knownPool.find((c) => c.session_id === r.session_id);
       return {
-        machine_id: r.machine_id, session_id: r.session_id, title: r.title, cwd: "", status: "idle", assistant: true, archived: r.archived, updated_at: r.updated_at, origin: r.origin,
+        machine_id: r.machine_id, session_id: r.session_id, title: r.title, cwd: "", status: "idle", assistant: true, archived: r.archived, updated_at: r.updated_at, origin: r.origin, list_bucket: r.list_bucket,
         // a backend-only hit carries no tags or topic summary of its own; the known row does when this chat is in the list
         tags: known?.tags,
         topic_summary: known?.topic_summary,
       };
-    }).filter(({ chat }) => availableConversation(chat) && matchesOrigin(chat, filter, background, taskChats) && (!archivedView || chat.archived));
+    }).filter(({ chat }) =>
+      availableConversation(chat)
+      && (wantAutomated || !isHiddenConversation(chat, bucketCtx))
+      && (wantAutomated && filter === "all" ? true : matchesOrigin(chat, filter, background, taskChats))
+      && (!archivedView || chat.archived),
+    );
     const byId = new Map<string, AssistantSearchHit>();
     for (const r of said.answer?.results ?? []) if (r.hits[0] && !r.title_match) byId.set(r.session_id, r.hits[0]);
     return { hits: merged.map((m) => m.chat), saidBy: byId };
-  }, [all, originShown, query, filter, background, taskChats, said.answer, assistant?.main, archivedView]);
+  }, [all, rawAll, originShown, query, filter, background, taskChats, bucketCtx, wantAutomated, said.answer, assistant?.main, archivedView]);
   // the sources there are (#3264): "All" · "Mine" · one per kind of automatic conversation, when there are any
   const sources = useMemo(() => autoConversations(all, assistant?.main, background, taskChats).groups, [all, assistant?.main, background, taskChats]);
   const needsActionUnarchived = useMemo(() => originShown.filter((s) => !s.archived && hasTopicsNeedsAction(s)).length, [originShown]);
@@ -216,7 +235,6 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
   // The top Archived chip counts the archived rows the current search/tag/origin scope leaves (the same bucket the
   // folded heading used); the chip itself is a view switch to /history/archived (#21060).
   const archivedCount = archived.length;
-  const searching = query.trim() !== "";
 
   const after = async () => {
     await Promise.allSettled([refreshAssistant(), load()]);
@@ -272,18 +290,10 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
   const loading = fetched === null && !error;
   const options = useMenu();
   const recent = useRecentChatsSetting();
-  // The sidebar's Recent, from here (#8324): "Show scheduled task chats" (the hub's, for all devices; only from a hub
-  // that has it) and how many it lists, the same settings as Settings has.
-  const recentTaskChats = assistant?.recent_task_chats;
   const optionItems: MenuItem[] = [
     ...(conversationOrder?.length ? [{ key: "order-reset", label: t("conversation-order.order_reset"), icon: "clock" as const, onSelect: reset }] : []),
     ...(tagFiltersSupported ? [{ key: "tag-filters", label: t("conversation-tag-filters.customize"), icon: "tag" as const, onSelect: () => setEditingTagFilters(true) }] : []),
-    ...(typeof recentTaskChats === "boolean"
-      ? [{
-          key: "task-chats", label: t("settings-assistantsettings.recent_task_chats"), checked: recentTaskChats,
-          onSelect: () => void saveRecentTaskChats(!recentTaskChats).catch((e) => toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error")),
-        }]
-      : []),
+    { key: "automated-history", label: t("assistant-history.automated_entry"), icon: "clock" as const, onSelect: () => navigate({ name: "history-automated" }) },
     {
       key: "count", label: t("ui-look.recent_chats"), hint: recent.label(recent.count), onSelect: () => {},
       children: recent.options.map((value) => ({ key: `count-${value}`, label: recent.label(value), radio: true, checked: value === recent.count, onSelect: () => recent.save(value) })),
@@ -321,6 +331,14 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
             />
             {query && <IconButton icon="x" label={t("assistant-history.clear_search")} size={22} iconSize={12} onClick={() => setQuery("")} />}
           </label>
+
+          {searching && (
+            <div className="-mt-3 mb-4 flex items-center gap-2">
+              <Chip on={includeAutomated} onClick={() => setIncludeAutomated((v) => !v)}>
+                {t("assistant-history.include_automated")}
+              </Chip>
+            </div>
+          )}
 
           {(sources.length > 0 || filter !== "all" || showTopicsFilter || archivedCount > 0 || archivedView) && (
             <div className="-mt-2 mb-5 flex flex-wrap items-center gap-1.5">
@@ -381,13 +399,13 @@ export function History({ origin, onToggleSidebar }: { origin?: string; onToggle
               <Button size="sm" tone="quiet" icon="retry" busy={retrying} onClick={retry} className="touch-hit">{t("assistant-history-load.retry")}</Button>
             </div>
           )}
-          {!loading && !error && all.length === 0 && !archivedView && (
+          {!loading && !error && !searching && all.length === 0 && !archivedView && (
             <Empty icon="chat" title={t("assistant-history.empty_title")}>
               {t("assistant-history.empty_body")}
             </Empty>
           )}
           {searching && said.answer?.partial && <p className="-mt-3 mb-4 px-1 text-[12px] text-ink-3" role="status">{t("assistant-history.search_partial")}</p>}
-          {!loading && searching && hits.length === 0 && all.length > 0 && <Empty icon="search" title={t("assistant-history.no_results", { query: query.trim() })} />}
+          {!loading && searching && hits.length === 0 && (wantAutomated ? rawAll.length > 0 : all.length > 0 || rawAll.length > 0) && <Empty icon="search" title={t("assistant-history.no_results", { query: query.trim() })} />}
           {!loading && !error && !searching && !activeTag && !needsActionOnly && filter === "external" && all.length > 0 && visible.length === 0 && (
             <Empty icon="at" title={t("assistant-history.external_empty_title")}>
               {t("assistant-history.external_empty_body")}

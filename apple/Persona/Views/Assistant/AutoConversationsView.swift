@@ -37,29 +37,40 @@ struct AutoConversationsView: View {
     @State private var roleConfirm: ConversationRoleConfirm?
     /// The chat whose unified 3-state Direction membership sheet is open in orthogonal mode (#32533).
     @State private var directionMembership: Session?
+    @State private var showAutomated = false
     @State private var deleting = ConversationDeleteController()
     private let taskChats = AssistantTaskChatsStore.shared
     var open: (SessionKey) -> Void
 
     init(source: String?, open: @escaping (SessionKey) -> Void) {
-        _filter = State(initialValue: source.map(Filter.source) ?? .all)
+        if source == AutoConversationSource.task.id || source == AutoConversationSource.inbox.id {
+            _filter = State(initialValue: .all)
+            _showAutomated = State(initialValue: true)
+        } else {
+            _filter = State(initialValue: source.map(Filter.source) ?? .all)
+        }
         self.open = open
     }
 
     var body: some View {
-        let everyone = model.assistantConversations.filter { $0.key != model.assistantMain }
+        let tasks = taskChats.known(on: model.api)
+        let bucketCtx = ConversationBucketContext(model: model, tasks: tasks)
+        let everyone = model.assistantConversations.filter {
+            $0.key != model.assistantMain && !ConversationListBucket.isHidden($0, context: bucketCtx)
+        }
         let leaderIDs = Set(model.assistantLeaders)
         let directions = everyone.filter { leaderIDs.contains($0.sessionID) }
-        let split = AutoConversations(everyone, tasks: taskChats.known(on: model.api), current: nil,
+        let split = AutoConversations(everyone, tasks: tasks, current: nil,
                                       hubSays: model.hubFeatures.contains(AutoConversationSource.feature))
-        let groups = split.bySource(tasks: taskChats.known(on: model.api))
+        // Scheduled-task and inbox-handling chats live in the secondary AutomatedConversationsView, never as top-level chips.
+        let groups = split.bySource(tasks: tasks).filter { $0.source != .task && $0.source != .inbox }
         let shown = ConversationOrder.sorted(
             AssistantSidebarGroups.newestFirst(Self.list(filter, all: everyone, mine: split.mine,
                                                          directions: directions, groups: groups)),
             by: model.conversationOrder
         )
         let ids = shown.map(\.sessionID)
-        let archived = model.archivedConversations
+        let archived = model.archivedConversations.filter { !ConversationListBucket.isHidden($0, context: bucketCtx) }
         let orthogonal = model.conversationPinsOrthogonal
         let orthogonalGroups = orthogonal && filter != .archived
             ? Self.orthogonalSections(shown, pinnedIDs: model.pinnedConversationIDs, customOrder: !model.conversationOrder.isEmpty)
@@ -112,26 +123,29 @@ struct AutoConversationsView: View {
             .toolbar {
                 // ✕ at the leading corner, the page's own menu at the trailing one (#9653).
                 SheetClose { dismiss() }
-                if let on = model.assistantConfig?.recentTaskChats {
-                    ToolbarItem(placement: .primaryAction) { recentMenu(on) }
-                }
+                ToolbarItem(placement: .primaryAction) { optionsMenu }
             }
             .confirmPermanentDelete(deleting)
             .conversationRoleConfirmation($roleConfirm)
             .sheet(item: $directionMembership) { session in
                 DirectionMembershipSheet(session: session)
             }
+            .sheet(isPresented: $showAutomated) {
+                AutomatedConversationsView { key in
+                    showAutomated = false
+                    open(key)
+                }
+            }
         }
     }
 
-    /// The sidebar's Show Scheduled Task Chats (#8324) at the top left, opposite Done: the same setting as Assistant
-    /// Profile's, a check in a menu that applies at once. Only with a hub that keeps the setting.
-    private func recentMenu(_ on: Bool) -> some View {
+    /// Secondary entry for scheduled-task and inbox-handling conversations tucked inside All Chats' ⋯ menu.
+    private var optionsMenu: some View {
         Menu {
-            Section(AssistantProfileView.recentHeading) {
-                Toggle(AssistantProfileView.recentTitle, isOn: Binding(get: { on }, set: { v in Task { await model.setRecentTaskChats(v) } }))
-                    .accessibilityIdentifier("auto-recent-task-chats")
+            Button { showAutomated = true } label: {
+                Label(String(localized: "Scheduled & Inbox Chats"), systemImage: Theme.Icon.schedule)
             }
+            .accessibilityIdentifier("auto-open-automated-conversations")
         } label: {
             ThemedIcon(Theme.Icon.more)
         }

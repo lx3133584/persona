@@ -6,7 +6,7 @@
     "properties": {
       "query": {
         "type": "string",
-        "description": "case-insensitive match on title or last message"
+        "description": "match title or last message"
       },
       "tag": {
         "type": "string",
@@ -14,11 +14,15 @@
       },
       "include_archived": {
         "type": "boolean",
-        "description": "include marked archives"
+        "description": "include archives"
+      },
+      "include_automated": {
+        "type": "boolean",
+        "description": "include scheduled/inbox"
       },
       "former_main": {
         "type": "boolean",
-        "description": "Main chat only: main chats replaced by Clear context or New main chat, newest first (max 10). IDs and times only; conversation_read if needed."
+        "description": "Main only: replaced main chats (max 10); IDs/times."
       },
       "limit": {
         "type": "integer",

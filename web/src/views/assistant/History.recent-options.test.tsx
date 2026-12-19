@@ -57,24 +57,23 @@ afterEach(() => {
   setRecentCount(5);
 });
 
-describe("全部对话's ⋯ (#8324)", () => {
-  it("has the switch with its state and saves the other value at once", async () => {
+describe("全部对话's ⋯ menu", () => {
+  it("opens the secondary scheduled & inbox conversations page from the ⋯ menu", async () => {
     await mount(false);
     const rows = await openOptions();
-    expect(rows.map((r) => r.textContent?.trim().replace(/\s+/g, " "))).toEqual(["显示定时任务的对话", "侧栏最近对话5"]);
+    expect(rows.map((r) => r.textContent?.trim().replace(/\s+/g, " "))).toEqual(["定时与收件箱对话", "侧栏最近对话5"]);
     await act(async () => rows[0].click());
     await flush();
-    expect(hub.saved).toEqual([true]);
+    expect(window.location.pathname).toBe("/history/automated");
   });
 
-  it("has only the count from a hub without the setting, and the count is the sidebar's own setting", async () => {
+  it("keeps the sidebar recent count setting in the ⋯ menu", async () => {
     await mount();
     const rows = await openOptions();
-    expect(rows.map((r) => r.textContent?.trim().replace(/\s+/g, " "))).toEqual(["侧栏最近对话5"]);
-    await act(async () => rows[0].click());
+    expect(rows.map((r) => r.textContent?.trim().replace(/\s+/g, " "))).toEqual(["定时与收件箱对话", "侧栏最近对话5"]);
+    await act(async () => rows[1].click());
     const ten = [...document.querySelectorAll('[role="menuitemradio"]')].find((r) => r.textContent?.trim() === "10") as HTMLElement;
     await act(async () => ten.click());
     expect(recentCount()).toBe(10);
-    expect(hub.saved).toEqual([]);
   });
 });

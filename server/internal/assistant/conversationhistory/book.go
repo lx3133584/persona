@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -93,8 +94,10 @@ func (b *Book[T]) read(ctx context.Context, st BookStore, deleted func(ctx conte
 		if _, gone, err := deleted(ctx, o.MachineID, id); err != nil || gone {
 			continue
 		}
-		rows = append(rows, proto.Session{MachineID: o.MachineID, SessionID: id, Assistant: true, Title: titles[id],
-			Origin: o.Origin, OpenedBy: o.Ext, Status: proto.StatusOffline, UpdatedAt: last[id]})
+		row := proto.Session{MachineID: o.MachineID, SessionID: id, Assistant: true, Title: titles[id],
+			Origin: o.Origin, OpenedBy: o.Ext, Status: proto.StatusOffline, UpdatedAt: last[id]}
+		row.SetListBucket(convbucket.Classify(convbucket.Input{Origin: o.Origin, Title: titles[id]}))
+		rows = append(rows, row)
 	}
 	b.at, b.rows = time.Now(), rows
 	return rows

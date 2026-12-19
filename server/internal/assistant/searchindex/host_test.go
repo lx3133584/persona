@@ -81,3 +81,55 @@ func TestSearchWithoutAnIndexAnswersTitles(t *testing.T) {
 		t.Fatalf("answer %+v: want the trip by its title, partial, none indexed", answer)
 	}
 }
+
+func TestSearchIncludeAutomatedFilter(t *testing.T) {
+	base := platformtest.NewBase(t)
+	scheduled := proto.Session{SessionID: "sched-1", Title: "0412 | 定时 | Budget sync", Assistant: true, Origin: "task", Rev: 1}
+	scheduled.SetListBucket(proto.ListBucketScheduled)
+	inbox := proto.Session{SessionID: "inbox-1", Title: "0412 | 收件箱 | Budget email", Assistant: true, Origin: "inbox", Archived: true, Rev: 1}
+	inbox.SetListBucket(proto.ListBucketInbox)
+	pinnedSched := proto.Session{SessionID: "sched-pin", Title: "0412 | 定时 | Budget pinned", Assistant: true, Origin: "task", Rev: 1}
+	pinnedSched.SetListBucket(proto.ListBucketStandard)
+	ordinary := proto.Session{SessionID: "ord-1", Title: "Budget plan", Assistant: true, Origin: "user", Rev: 1}
+
+	c := New(&fakeHost{FakeBase: base, list: []proto.Session{ordinary, pinnedSched, scheduled, inbox}})
+	c.Routes()
+
+	query := func(rawURL string) searchAnswer {
+		t.Helper()
+		w := httptest.NewRecorder()
+		base.Route("GET /api/v1/assistant/search")(w, httptest.NewRequest(http.MethodGet, rawURL, nil))
+		var ans searchAnswer
+		if err := json.Unmarshal(w.Body.Bytes(), &ans); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("%s -> %d %s: %v", rawURL, w.Code, w.Body.String(), err)
+		}
+		return ans
+	}
+
+	def := query("/api/v1/assistant/search?q=Budget")
+	if def.Indexed.Total != 2 || len(def.Results) != 2 {
+		t.Fatalf("default search included automated chats: total=%d results=%+v", def.Indexed.Total, def.Results)
+	}
+	gotIDs := []string{def.Results[0].SessionID, def.Results[1].SessionID}
+	slices.Sort(gotIDs)
+	if !slices.Equal(gotIDs, []string{"ord-1", "sched-pin"}) {
+		t.Fatalf("default search ids = %v, want [ord-1 sched-pin]", gotIDs)
+	}
+
+	explicitOff := query("/api/v1/assistant/search?q=Budget&include_automated=0")
+	if len(explicitOff.Results) != 2 {
+		t.Fatalf("include_automated=0 results = %+v", explicitOff.Results)
+	}
+
+	all := query("/api/v1/assistant/search?q=Budget&include_automated=1")
+	if all.Indexed.Total != 4 || len(all.Results) != 4 {
+		t.Fatalf("include_automated=1 total=%d results=%+v", all.Indexed.Total, all.Results)
+	}
+	byID := map[string]proto.ListBucket{}
+	for _, r := range all.Results {
+		byID[r.SessionID] = r.ListBucket
+	}
+	if byID["sched-1"] != proto.ListBucketScheduled || byID["inbox-1"] != proto.ListBucketInbox || byID["sched-pin"] != proto.ListBucketStandard || byID["ord-1"] != proto.ListBucketUnset {
+		t.Fatalf("search result list buckets = %+v", byID)
+	}
+}

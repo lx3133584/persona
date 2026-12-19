@@ -15,20 +15,32 @@ vi.hoisted(() => {
   // jsdom lays nothing out: the palette keeps its active row in view
   (g.Element as { prototype: { scrollIntoView?: () => void } }).prototype.scrollIntoView = () => {};
 });
-const fake = vi.hoisted(() => ({ answer: null as unknown, asked: [] as string[], features: ["assistant_search"] }));
+const fake = vi.hoisted(() => ({ answer: null as unknown, asked: [] as string[], askedAutomated: [] as boolean[], features: ["assistant_search"] }));
 const conv = (sid: string, p: Partial<Session> = {}): Session => ({
   machine_id: "server", session_id: sid, title: `对话 ${sid}`, cwd: "/home/me/.persona/assistant", status: "idle", assistant: true, updated_at: "2026-11-01T09:00:00Z", ...p,
 } as Session);
 vi.mock("../lib/store", async (importOriginal) => {
   const real = await importOriginal<typeof import("../lib/store")>();
   // "ctx": a chat started from picked context, titled by its <persona-context> tag (docs/protocol/protocol.md "Tags in messages")
-  const assistant = { machine_id: "server", main: "main", conversations: [conv("main"), conv("trip"), conv("keep"), conv("ctx", { title: '<persona-context kind="context" title="Lark · Release &quot;Fri&quot;" url="">' })] };
+  const assistant = {
+    machine_id: "server",
+    main: "main",
+    conversations: [
+      conv("main"),
+      conv("trip"),
+      conv("keep"),
+      conv("sched-auto", { title: "对话 BlueLane 定时", origin: "task", list_bucket: "scheduled" }),
+      conv("inbox-auto", { title: "对话 BlueLane 收件箱", origin: "inbox", list_bucket: "inbox" }),
+      conv("ctx", { title: '<persona-context kind="context" title="Lark · Release &quot;Fri&quot;" url="">' }),
+    ],
+  };
   return { ...real, useStore: <T,>(select: (s: ReturnType<typeof real.getState>) => T) => select({ ...real.getState(), assistant, features: fake.features } as unknown as ReturnType<typeof real.getState>) };
 });
 vi.mock("../lib/assistant-search", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../lib/assistant-search")>()),
-  searchAssistantChats: async (q: string) => {
+  searchAssistantChats: async (q: string, _signal?: AbortSignal, _manager?: string, includeAutomated = false) => {
     fake.asked.push(q);
+    fake.askedAutomated.push(includeAutomated);
     return fake.answer;
   },
 }));
@@ -44,6 +56,7 @@ beforeEach(() => {
   resetInboxForTests();
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   fake.asked = [];
+  fake.askedAutomated = [];
   fake.features = ["assistant_search"];
   host = document.createElement("div");
   document.body.append(host);
@@ -137,5 +150,31 @@ describe("⌘K with the manager's chat search", () => {
     const body = await search("BlueLane");
     expect(fake.asked).toEqual([]);
     expect(body.querySelector("[data-said]")).toBeNull();
+  });
+
+  it("hides scheduled and inbox chats by default and includes them on toggle", async () => {
+    fake.answer = {
+      results: [
+        { session_id: "trip", machine_id: "server", title: "对话 trip", hits: [{ item_id: "i1#0", seq: 1, role: "user", snippet: "BlueLane normal", ranges: [[0, 8]] }] },
+        { session_id: "sched-auto", machine_id: "server", title: "对话 BlueLane 定时", origin: "task", list_bucket: "scheduled", hits: [{ item_id: "i2#0", seq: 1, role: "assistant", snippet: "BlueLane sched", ranges: [[0, 8]] }] },
+      ],
+      partial: false,
+    };
+    const body = await search("BlueLane");
+    expect(fake.askedAutomated).toEqual([false]);
+    expect(body.textContent).toContain("对话 trip");
+    expect(body.textContent).not.toContain("对话 BlueLane 定时");
+    expect(body.textContent).not.toContain("对话 BlueLane 收件箱");
+
+    const toggle = body.querySelector<HTMLButtonElement>("[data-palette-include-automated]")!;
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    await act(async () => toggle.click());
+    await act(async () => { vi.advanceTimersByTime(210); });
+    await act(async () => { await vi.dynamicImportSettled(); });
+    for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(fake.askedAutomated).toEqual([false, true]);
+    expect(body.textContent).toContain("对话 BlueLane 定时");
+    expect(body.textContent).toContain("对话 BlueLane 收件箱");
   });
 });

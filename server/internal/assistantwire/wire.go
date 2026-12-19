@@ -663,6 +663,9 @@ type SessionView struct {
 	// backfilled, so "" for any other and for one opened before it was noted. Only that extension's token may change
 	// its permission mode (hub/extension_modes.go).
 	OpenedBy string `json:"opened_by,omitempty"`
+	// ListBucket classifies the conversation into standard or a hidden automated bucket ("scheduled", "inbox");
+	// omitted for ordinary standard rows.
+	ListBucket proto.ListBucket `json:"list_bucket,omitempty"`
 	// Supervising: its current turn was started by a supervision message about the tasks it handed out (#3124): the assistant
 	// does not push its normal finish (SupervisedFinish); it pushes what the user needs to know (notify_user).
 	Supervising bool `json:"supervising,omitempty"`

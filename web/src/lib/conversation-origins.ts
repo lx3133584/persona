@@ -7,11 +7,44 @@ import type { IconName } from "../ui/icons";
 import type { BrandId } from "./connectors";
 import { byConversationOrder } from "./conversation-order";
 import { byTime } from "./times";
-import type { AssistantInfo, Item, Session } from "./types";
+import type { AssistantInfo, ConversationListBucket, Item, Session } from "./types";
 
 /** The sidebar's groups of automatic conversations, in its order; `other` is any origin this page doesn't know. */
 export const AUTO_ORIGINS = ["inbox", "task", "lark_agent", "spawned", "extension", "other"] as const;
 export type AutoOrigin = (typeof AUTO_ORIGINS)[number];
+
+/** Conversation list buckets hidden from default conversation lists and searches. */
+export type HiddenConversationBucket = "scheduled" | "inbox";
+export type ResolvedConversationBucket = ConversationListBucket;
+
+/** Context used to resolve a conversation's visibility bucket consistently on both modern and older hubs. */
+export interface ConversationBucketContext {
+  main?: string;
+  background?: string;
+  leaders?: readonly string[] | ReadonlySet<string>;
+  pins?: readonly string[] | ReadonlySet<string>;
+  taskChats?: TaskChatFallback;
+}
+
+function hasSessionId(ids: readonly string[] | ReadonlySet<string> | undefined, id: string | undefined): boolean {
+  if (!ids || !id) return false;
+  return ids instanceof Set ? ids.has(id) : Array.isArray(ids) && ids.includes(id);
+}
+
+/** Builds a ConversationBucketContext from the hub's assistant snapshot and optional legacy task fallback. */
+export function assistantBucketContext(
+  assistant: Pick<AssistantInfo, "main" | "background_supervisor" | "leaders" | "pinned_conversations"> | null | undefined,
+  taskChats?: TaskChatFallback,
+): ConversationBucketContext {
+  const pins = assistant?.pinned_conversations?.map((p) => p.conversation_id).filter(Boolean);
+  return {
+    main: assistant?.main,
+    background: assistant?.background_supervisor,
+    leaders: assistant?.leaders,
+    pins,
+    taskChats,
+  };
+}
 
 /** What "All chats" can be filtered to: everything, the user's own, one group of automatic ones, or every chat an
  *  external source opened (`external`: Lark /agent's and other extensions', EXTERNAL_ORIGINS; the phone tab bar's
@@ -105,16 +138,46 @@ export function isFallbackTaskChat(
 /** True when at least one listed non-main, non-background, non-aside conversation lacks a hub `origin` and therefore
  *  needs the scheduled-task fallback lookup (#25038). Modern hubs that stamp `origin` on every row return false. */
 export function needsTaskChatFallback(
-  conversations: readonly Pick<Session, "origin" | "session_id">[],
+  conversations: readonly Pick<Session, "origin" | "list_bucket" | "session_id">[],
   main?: string,
   background?: string,
 ): boolean {
   for (const c of conversations) {
     if (!c.session_id || c.session_id === main || (background && c.session_id === background)) continue;
-    if (isAside(c)) continue;
+    if (isAside(c) || c.list_bucket) continue;
     if (!c.origin?.trim()) return true;
   }
   return false;
+}
+
+/** Resolves a conversation's visibility bucket using the hub's `list_bucket` when present, falling back to `origin`
+ *  and the legacy scheduled-task matcher on older hubs. Main, leader, and pinned anchors always resolve to "standard". */
+export function conversationListBucket(
+  s: Pick<Session, "origin" | "list_bucket"> & Partial<Pick<Session, "session_id" | "title">>,
+  ctx?: ConversationBucketContext,
+): ResolvedConversationBucket {
+  const sid = s.session_id?.trim();
+  if (sid && (sid === ctx?.main || hasSessionId(ctx?.leaders, sid) || hasSessionId(ctx?.pins, sid))) {
+    return "standard";
+  }
+  if (s.list_bucket === "standard" || s.list_bucket === "scheduled" || s.list_bucket === "inbox") {
+    return s.list_bucket;
+  }
+  if (ctx?.background && sid === ctx.background) return "scheduled";
+  const o = s.origin?.trim() ?? "";
+  if (o === "task") return "scheduled";
+  if (o === "inbox") return "inbox";
+  if (o === "" && isFallbackTaskChat(s, ctx?.taskChats)) return "scheduled";
+  return "standard";
+}
+
+/** True when a conversation belongs to a hidden automated bucket ("scheduled" or "inbox") and stays out of standard
+ *  conversation lists, archived views, and default search results. */
+export function isHiddenConversation(
+  s: Pick<Session, "origin" | "list_bucket"> & Partial<Pick<Session, "session_id" | "title">>,
+  ctx?: ConversationBucketContext,
+): boolean {
+  return conversationListBucket(s, ctx) !== "standard";
 }
 
 /** The origin of a Persona conversation's side chat (lib/side-chat.ts): read-only, folded under the conversation it was
@@ -153,11 +216,10 @@ export function isContinuation(s: Pick<Session, "continued_from" | "title">): bo
   return Boolean(s.continued_from) || /^(接上旧主对话|旧主对话(?:\s*·|$))/.test(s.title?.trim() ?? ""); // i18n-ignore
 }
 
-export const PRIMARY_ORIGIN_FILTERS = ["mine", "task", "all"] as const;
+export const PRIMARY_ORIGIN_FILTERS = ["mine", "all"] as const;
 
 export function primaryOriginLabel(filter: (typeof PRIMARY_ORIGIN_FILTERS)[number]): string {
   if (filter === "mine") return t("assistant-conversations.origin_mine");
-  if (filter === "task") return t("assistant-conversations.origin_task");
   return t("assistant-conversations.origin_all");
 }
 
@@ -272,20 +334,21 @@ export function recentConversations(
   main: string | undefined,
   leaders: readonly string[],
   background?: string,
-  withTasks = false,
+  _withTasks = false,
   order?: readonly string[],
   timeOf: (c: Session) => string | undefined = (c) => c.updated_at,
   excluded?: readonly string[] | ReadonlySet<string>,
   compare?: (a: Session, b: Session) => number,
   taskChats?: TaskChatFallback,
+  pins?: readonly string[] | ReadonlySet<string>,
 ): Session[] {
   const lead = new Set(leaders);
   if (excluded) for (const id of excluded) lead.add(id);
+  const bucketCtx: ConversationBucketContext = { main, background, leaders, pins, taskChats };
   const byRecent = compare ?? ((a: Session, b: Session) =>
     byTime(timeOf(b), timeOf(a)) || (a.session_id < b.session_id ? -1 : a.session_id > b.session_id ? 1 : 0));
   const recent = conversations
-    .filter((c) => c.session_id !== main && !lead.has(c.session_id) && !c.archived
-      && (withTasks || (!(background && c.session_id === background) && autoOrigin(c, background, taskChats) !== "task")))
+    .filter((c) => c.session_id !== main && !lead.has(c.session_id) && !c.archived && !isHiddenConversation(c, bucketCtx))
     .sort(byRecent);
   return byConversationOrder(recent, order);
 }
@@ -312,10 +375,15 @@ export function rowBelongsToAssistant(
  *  counted as the hub counts them (server/internal/assistant/sidebar Count): each id once, the main conversation too,
  *  none archived, deleted, introduced by an agent, a side chat, a space's or another manager's. A pushed total above it
  *  says the hub lists a conversation this answer does not hold (#31841). */
-export function heldChatCount(assistant: Pick<AssistantInfo, "conversations"> & Partial<Pick<AssistantInfo, "manager">>): number {
+export function heldChatCount(
+  assistant: Pick<AssistantInfo, "conversations">
+    & Partial<Pick<AssistantInfo, "manager" | "main" | "background_supervisor" | "leaders" | "pinned_conversations">>,
+): number {
+  const bucketCtx = assistantBucketContext(assistant);
   const ids = new Set<string>();
   for (const c of assistant.conversations) {
     if (c.assistant === false || c.archived || c.deleted || c.agent_introduced || c.space || isAside(c)) continue;
+    if (isHiddenConversation(c, bucketCtx)) continue;
     if (c.manager && assistant.manager && c.manager !== assistant.manager) continue;
     ids.add(c.session_id);
   }

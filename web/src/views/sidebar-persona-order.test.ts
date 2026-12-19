@@ -150,7 +150,7 @@ describe("personaChatOrder with server-backed ordinary pins (#31269)", () => {
     expect(order.own.map((s) => s.session_id)).not.toContain("dir-pinned");
   });
 
-  it("hides fallback-identified scheduled task chats from Recent by default and shows them when recent_task_chats is enabled (#25038)", () => {
+  it("keeps fallback-identified scheduled task chats out of Recent even when recent_task_chats is enabled", () => {
     const conversations = [
       chat("main", 0, { origin: undefined }),
       chat("task-own", 1, { origin: undefined }),
@@ -169,7 +169,7 @@ describe("personaChatOrder with server-backed ordinary pins (#31269)", () => {
     });
     expect(hidden.plan.recent.map((s) => s.session_id)).toEqual(["plain"]);
 
-    const shown = personaChatOrder({
+    const stillHidden = personaChatOrder({
       assistant: { ...assistant, recent_task_chats: true },
       conversations,
       preview: groupPreview(assistant),
@@ -177,6 +177,6 @@ describe("personaChatOrder with server-backed ordinary pins (#31269)", () => {
       mutes: EMPTY_MUTES,
       taskChats,
     });
-    expect(shown.plan.recent.map((s) => s.session_id)).toEqual(["task-own", "plain"]);
+    expect(stillHidden.plan.recent.map((s) => s.session_id)).toEqual(["plain"]);
   });
 });

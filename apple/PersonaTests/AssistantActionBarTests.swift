@@ -215,7 +215,7 @@ struct AssistantActionBarTests {
     @Test func serverTrayExcludesNeedsYouFromStaleVerifyAndCountsTruncatedParkedInFoldedBacklog() {
         let localNeeds = todo("t-needs", agent: "w", ask: ["verdict": "Choose option", "asked_at": iso(2), "outcome": "decide"])
         var p1 = todo("p1")
-        p1.supervision = TodoSupervision(state: "parked")
+        p1.supervision = TaskSupervision(state: "parked")
         let b1 = todo("b1")
         let todosByID = [localNeeds.id: localNeeds, p1.id: p1, b1.id: b1]
         let sessions = [session("w", "working", todo: "t-needs")]
@@ -234,13 +234,13 @@ struct AssistantActionBarTests {
                     backlog: [ConversationTrayRow(key: ConversationTrayRowKey("task:b1"))],
                     backlogN: 10
                 ),
-                parked: ConversationTrayEntry(
-                    n: 250,
-                    rows: [ConversationTrayRow(key: ConversationTrayRowKey("task:p1"))]
-                ),
                 verify: ConversationTrayEntry(
                     n: 1,
                     rows: [ConversationTrayRow(key: ConversationTrayRowKey("task:t-needs"))]
+                ),
+                parked: ConversationTrayEntry(
+                    n: 250,
+                    rows: [ConversationTrayRow(key: ConversationTrayRowKey("task:p1"))]
                 )
             )
         )
@@ -498,7 +498,8 @@ struct AssistantActionBarTests {
                                      "body": ["text": "Can we ship today?", "draft": "Yes, after lunch."]])
         let r = split([], plans: [plan("p", .open, tasks: 3, at: 3)], feed: [card])
         #expect(ids(r.needsYou) == ["plan:p", "message:f1"])
-        #expect(r.needsYou.last == .message(feedID: "f1", itemID: "lark:1"))
+        let expectedMessage: AssistantEntries.Row = .message(feedID: "f1", itemID: "lark:1")
+        #expect(r.needsYou.last == expectedMessage)
         let later = split([], plans: [plan("p", .open, tasks: 3, at: 3)], feed: [card], waits: { _ in false })
         #expect(ids(later.needsYou) == ["plan:p"])
     }

@@ -70,8 +70,8 @@ final class AssistantEntriesFixtureTests: XCTestCase {
             let expectedNeeds = c.expected.needs_you.filter { !expectedVerify.contains($0) }
             XCTAssertEqual(got.needsYou.map(\.id), expectedNeeds, "\(c.name): needs you")
             XCTAssertEqual(got.verify.map(\.id), expectedVerify, "\(c.name): verify")
-            let expectedRunning = c.expected.tray?.running?.rows?.map(\.key.rawValue) ?? c.expected.running
-            let expectedBacklog = c.expected.tray?.running?.backlog?.map(\.key.rawValue) ?? c.expected.backlog ?? c.expected.shelved
+            let expectedRunning = c.expected.tray?.running.map { ($0.rows ?? []).map(\.key.rawValue) } ?? c.expected.running
+            let expectedBacklog = c.expected.tray?.running.map { ($0.backlog ?? $0.shelved ?? []).map(\.key.rawValue) } ?? c.expected.backlog ?? c.expected.shelved
             let expectedParked = c.expected.tray?.parked?.rows?.map(\.key.rawValue) ?? []
             let expectedReview = c.expected.supervisor_review ?? []
             XCTAssertEqual(got.running.map(\.id), expectedRunning, "\(c.name): running")
@@ -81,7 +81,14 @@ final class AssistantEntriesFixtureTests: XCTestCase {
             XCTAssertEqual(got.finished.map(\.id), c.expected.finished ?? [], "\(c.name): finished")
             XCTAssertEqual(got.finished.filter(\.fresh).map(\.id), c.expected.finished_new ?? [], "\(c.name): finished, new")
             // each thing once, and each count matches its top-level rows
-            let all = (got.needsYou + got.verify + got.running + got.backlog + got.parked + got.review).map(\.id) + got.finished.map(\.id)
+            var all: [String] = []
+            all.append(contentsOf: got.needsYou.map(\.id))
+            all.append(contentsOf: got.verify.map(\.id))
+            all.append(contentsOf: got.running.map(\.id))
+            all.append(contentsOf: got.backlog.map(\.id))
+            all.append(contentsOf: got.parked.map(\.id))
+            all.append(contentsOf: got.review.map(\.id))
+            all.append(contentsOf: got.finished.map(\.id))
             XCTAssertEqual(Set(all).count, all.count, "\(c.name): a thing in two places: \(all)")
             var content = ActionTrayContent(got)
             let todosByID = Dictionary(i.todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })

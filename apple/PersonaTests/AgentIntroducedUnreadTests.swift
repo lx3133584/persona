@@ -1,7 +1,7 @@
 import Foundation
 import Testing
 @testable import Persona
-@testable import PersonaWire
+import PersonaWire
 
 @Suite("Quiet Agent-introduced Unread (#19545)")
 struct AgentIntroducedUnreadTests {

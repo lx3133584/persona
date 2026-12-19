@@ -367,7 +367,7 @@ func (c *Component) NodeLaunchersFor(ctx context.Context, stored []StoredLaunche
 		return nil, nil, err
 	}
 	for _, l := range stored {
-		if l.Kind == "api" && !MessagesAPI(l.API) {
+		if l.Kind == "api" && !directAPIRunsOnNode(l) {
 			continue
 		}
 		if c.ScopeReason(l, machine) != "" {
@@ -450,7 +450,7 @@ func (c *Component) PullLauncher(ctx context.Context, machine string, params jso
 		return nil, err
 	}
 	i := slices.IndexFunc(stored, func(l StoredLauncher) bool { return l.Name == p.Name })
-	if i < 0 || (stored[i].Kind == "api" && !MessagesAPI(stored[i].API)) {
+	if i < 0 || (stored[i].Kind == "api" && !directAPIRunsOnNode(stored[i])) {
 		return nil, &rpc.Error{Code: proto.CodeLauncherOutOfScope, Message: i18n.T(lang, "assistant-models_launchers.err_pull_unknown", i18n.Args{"provider": p.Name})}
 	}
 	l := stored[i]

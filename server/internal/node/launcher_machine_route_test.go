@@ -319,3 +319,161 @@ func TestMachineRouteLoopbackHTTPAndNoProxy(t *testing.T) {
 		}
 	})
 }
+
+func TestMachineRouteAPIMessagesLauncher(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/messages" || r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer local-relay-token" {
+			http.Error(w, "wrong route or credential", http.StatusUnauthorized)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	home := t.TempDir()
+	n := &Node{home: home, dir: filepath.Join(home, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+	keyPath := filepath.Join(home, "local-relay.key")
+	if err := os.WriteFile(keyPath, []byte("local-relay-token\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	u, err := url.Parse(srv.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := u.Port()
+	t.Setenv("HTTP_PROXY", "http://proxy.example.com:7897")
+	t.Setenv("HTTPS_PROXY", "http://proxy.example.com:7897")
+	t.Setenv("NO_PROXY", "corp.example.com")
+	t.Setenv("no_proxy", "corp.example.com")
+	t.Setenv("PERSONA_LAUNCHER_CREDENTIALS", `{"local-relay":{"origin":"http://127.0.0.1:`+port+`","file":"~/local-relay.key"}}`)
+
+	name := "relaygate-api-messages"
+	routedCatalog := proto.ManagedLauncher{
+		Name:                 name,
+		Kind:                 "api",
+		API:                  "messages",
+		Channel:              "relaygate",
+		Model:                "claude-haiku-5-5",
+		BaseURL:              "http://127.0.0.1:" + port,
+		Delivery:             proto.DeliveryOnDemand,
+		Rev:                  "relaygate-route-v1",
+		MachineRouteRequired: true,
+	}
+	var route json.RawMessage = []byte(`{"base_url":"http://127.0.0.1:` + port + `/v1","credential_ref":"local-relay"}`)
+	h := &pullHub{answer: func(gotName string) (any, error) {
+		if gotName != name {
+			t.Errorf("unexpected pull for %q", gotName)
+		}
+		pulled := routedCatalog
+		pulled.Withheld = false
+		return map[string]any{"launcher": pulled, "route": route}, nil
+	}}
+	withPullHub(t, n, h)
+	if _, err := nodeCall(t, n, "launchers.catalog", map[string]any{"launchers": []proto.ManagedLauncher{routedCatalog.Public()}}); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("preflight check, launcherEnv, and routeClaudeSettings write machine-route settings for api messages launcher", func(t *testing.T) {
+		checkRes, err := n.checkManagedLauncherRouteRPC(t.Context(), machineRouteCheckParams{Name: name})
+		if err != nil || checkRes["rev"] != routedCatalog.Rev {
+			t.Fatalf("checkManagedLauncherRouteRPC = (%+v, %v), want rev %q", checkRes, err, routedCatalog.Rev)
+		}
+
+		response := n.launcherEnv(name)
+		if errMsg, _ := response["error"].(string); errMsg != "" {
+			t.Fatalf("launcherEnv(%s) error: %s", name, errMsg)
+		}
+		env, _ := response["env"].([]string)
+		if got := envValue(env, "ANTHROPIC_BASE_URL"); got != "http://127.0.0.1:"+port {
+			t.Fatalf("ANTHROPIC_BASE_URL = %q, want http://127.0.0.1:%s", got, port)
+		}
+		if got := envValue(env, "ANTHROPIC_AUTH_TOKEN"); got != "local-relay-token" {
+			t.Fatalf("ANTHROPIC_AUTH_TOKEN = %q, want local-relay-token", got)
+		}
+		if response["machine_route"] == nil {
+			t.Fatal("launcherEnv response missing machine_route")
+		}
+
+		preSettings := n.claudeSettings(t.Context(), name, "", home)
+		preRaw, err := os.ReadFile(preSettings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(preRaw), "http://127.0.0.1:"+port) || strings.Contains(string(preRaw), "local-relay-token") {
+			t.Fatalf("pre-launch claudeSettings unexpected: %s", preRaw)
+		}
+
+		wire, err := json.Marshal(response)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var envResp launcherEnvResponse
+		if err := json.Unmarshal(wire, &envResp); err != nil {
+			t.Fatal(err)
+		}
+
+		// Without --model override, claudeArgs passes the generated machine-route-*.json directly.
+		baseArgv, err := envResp.claudeArgs([]string{"--settings", preSettings}, n.dir, func(string) {})
+		if err != nil {
+			t.Fatalf("claudeArgs(default) failed: %v", err)
+		}
+		routeSettingsPath, idx := settingsArgIndex(baseArgv[1:])
+		if idx < 0 || !strings.HasPrefix(filepath.Base(routeSettingsPath), "machine-route-") {
+			t.Fatalf("claudeArgs(default) did not generate machine-route-*.json: argv=%v", baseArgv)
+		}
+		if filepath.Dir(routeSettingsPath) != filepath.Join(n.dir, "launcher-settings") {
+			t.Fatalf("machine-route settings written to %q, want under %q", routeSettingsPath, filepath.Join(n.dir, "launcher-settings"))
+		}
+
+		// With explicit --model, claudeArgs layers model-override on top of machine-route-*.json, keeping target origin and loopback NO_PROXY.
+		modelArgv, err := envResp.claudeArgs([]string{"--settings", preSettings, "--model", "claude-haiku-5-5"}, n.dir, func(string) {})
+		if err != nil {
+			t.Fatalf("claudeArgs(--model) failed: %v", err)
+		}
+		modelSettingsPath, modelIdx := settingsArgIndex(modelArgv[1:])
+		if modelIdx < 0 {
+			t.Fatalf("claudeArgs(--model) missing --settings: argv=%v", modelArgv)
+		}
+
+		for _, settingsPath := range []string{routeSettingsPath, modelSettingsPath} {
+			outRaw, err := os.ReadFile(settingsPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var parsed struct {
+				APIKeyHelper string            `json:"apiKeyHelper"`
+				Env          map[string]string `json:"env"`
+			}
+			if err := json.Unmarshal(outRaw, &parsed); err != nil {
+				t.Fatal(err)
+			}
+			if parsed.Env["ANTHROPIC_BASE_URL"] != "http://127.0.0.1:"+port {
+				t.Fatalf("%s ANTHROPIC_BASE_URL = %q, want http://127.0.0.1:%s", filepath.Base(settingsPath), parsed.Env["ANTHROPIC_BASE_URL"], port)
+			}
+			if _, leaked := parsed.Env["ANTHROPIC_AUTH_TOKEN"]; leaked || strings.Contains(string(outRaw), "local-relay-token") {
+				t.Fatalf("%s leaked local credential: %s", filepath.Base(settingsPath), outRaw)
+			}
+			if parsed.APIKeyHelper != "" {
+				t.Fatalf("%s apiKeyHelper = %q, want empty", filepath.Base(settingsPath), parsed.APIKeyHelper)
+			}
+			for _, want := range []string{"127.0.0.1", "localhost", "::1", "corp.example.com"} {
+				if !strings.Contains(","+parsed.Env["NO_PROXY"]+",", ","+want+",") {
+					t.Errorf("%s NO_PROXY = %q, missing %q", filepath.Base(settingsPath), parsed.Env["NO_PROXY"], want)
+				}
+			}
+		}
+	})
+
+	t.Run("non-CLI api providers are rejected by resolveMachineLauncher", func(t *testing.T) {
+		r := proto.LauncherMachineRoute{BaseURL: "http://127.0.0.1:" + port + "/v1", CredentialRef: "local-relay"}
+		for _, bad := range []proto.ManagedLauncher{
+			{Name: "relaygate-api-responses", Kind: "api", API: "responses", BaseURL: "https://home-relay.example.com"},
+			{Name: "relaygate-api-chat", Kind: "api", API: "chat", BaseURL: "https://home-relay.example.com"},
+			{Name: "bad-codex-api", Kind: "api", Agent: "codex", API: "messages", BaseURL: "https://home-relay.example.com"},
+		} {
+			if _, err := n.resolveMachineLauncher(bad, r); err == nil {
+				t.Errorf("resolveMachineLauncher(%+v) succeeded, want error", bad)
+			}
+		}
+	})
+}

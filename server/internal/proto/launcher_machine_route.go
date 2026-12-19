@@ -120,7 +120,19 @@ func (r LauncherMachineRoute) ModelID(id string) string {
 }
 
 // AllowsLauncherMachineRoute identifies the managed CLI paths that consume the node-local override.
+// Direct Messages API providers (Kind == "api" with empty or "messages" API) also launch managed
+// Claude Code on nodes, while Responses/Chat direct APIs are hub-only and never routed here.
 // This local patch is shipped for POSIX nodes; the node refuses routes on an unsupported OS.
 func (l ManagedLauncher) AllowsLauncherMachineRoute() bool {
-	return l.Kind != "api" && (l.AgentType() == "claude" || l.AgentType() == "codex")
+	if l.Kind == "api" {
+		return l.AgentType() == "claude" && (l.API == "" || l.API == "messages")
+	}
+	switch l.AgentType() {
+	case "claude":
+		return l.API == "" || l.API == "messages"
+	case "codex":
+		return l.API != "chat"
+	default:
+		return false
+	}
 }

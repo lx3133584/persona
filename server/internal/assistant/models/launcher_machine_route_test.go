@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -178,4 +179,296 @@ func TestLauncherMachineRouteSettingsLoopbackHTTP(t *testing.T) {
 			t.Errorf("PrepareLauncherMachineRoutes(%q) succeeded, want error", bad)
 		}
 	}
+}
+
+func TestLauncherMachineRouteChannelAPIMessagesAndBoundaries(t *testing.T) {
+	s, f := scopeService(t)
+	ctx := t.Context()
+
+	sealedKey, err := s.SealKey("sk-home-relaygate-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ch := StoredChannel{
+		Name:        "relaygate",
+		DisplayName: "RelayGate",
+		BaseURL:     "https://home-relay.example.com",
+		KeySealed:   sealedKey,
+		Endpoints: []proto.ChannelEndpoint{
+			{Protocol: proto.ProtocolAnthropicMessages, API: true},
+			{Protocol: proto.ProtocolOpenAIResponses, API: true},
+			{Protocol: proto.ProtocolOpenAIChat, API: true},
+		},
+		ModelPolicy: &proto.ModelPolicy{Mode: proto.ModelPolicyPassthrough},
+		Models: []proto.ChannelModel{
+			{
+				Canonical: "claude-haiku-5-5",
+				Name:      "Claude Haiku 5.5",
+				Family:    "claude",
+				Edges:     []proto.ChannelEdge{{Protocol: proto.ProtocolAnthropicMessages, Tier: proto.EdgeNative}},
+			},
+			{
+				Canonical: "gpt-6.2-sol",
+				Name:      "GPT-6.2 Sol",
+				Family:    "gpt",
+				Edges:     []proto.ChannelEdge{{Protocol: proto.ProtocolOpenAIResponses, Tier: proto.EdgeNative}},
+			},
+		},
+	}
+	chatOnly := StoredChannel{
+		Name:      "chatonly",
+		BaseURL:   "https://chatonly.example.com",
+		KeySealed: sealedKey,
+		Endpoints: []proto.ChannelEndpoint{
+			{Protocol: proto.ProtocolOpenAIChat, API: true},
+		},
+	}
+	if err := s.PutSetting(ctx, ExecChannelsKey, []StoredChannel{ch, chatOnly}); err != nil {
+		t.Fatal(err)
+	}
+	addProviderM7(t, s, `{"name":"proxied-claude","base_url":"https://proxied-home.example.com","model":"claude-haiku-5-5","api_key":"sk-proxied-000000","proxy":"http://home-proxy.example.com:7890","no_proxy":"home.internal"}`)
+	addProviderM7(t, s, `{"name":"msg-api","kind":"api","api":"messages","base_url":"https://msg-home.example.com","model":"claude-haiku-5-5","api_key":"sk-msg-home-000000"}`)
+	addProviderM7(t, s, `{"name":"resp-api","kind":"api","api":"responses","base_url":"https://resp-home.example.com/v1","model":"gpt-6.2-sol","api_key":"sk-resp-home-000000"}`)
+	addProviderM7(t, s, `{"name":"chat-api","kind":"api","api":"chat","base_url":"https://chat-home.example.com/v1","model":"deepseek-chat","api_key":"sk-chat-home-000000"}`)
+
+	// Verify channel="relaygate" + claude-haiku-5-5 picks relaygate-api-messages by default (no custom AliasNames).
+	decl := s.ExecDecl(ctx)
+	verdict := decl.Resolve(proto.ExecutionSpec{Runtime: "claude", Channel: "relaygate", Model: "claude-haiku-5-5"}, "")
+	if verdict.Launcher != "relaygate-api-messages" {
+		t.Fatalf("ExecDecl.Resolve(claude, relaygate) launcher = %q, want relaygate-api-messages", verdict.Launcher)
+	}
+
+	raw := json.RawMessage(`{
+		"work": {
+			"channel.relaygate": {"base_url": "http://127.0.0.1:18417/v1", "credential_ref": "local_relay_claude"},
+			"relaygate-codex": {"base_url": "http://127.0.0.1:18417/v1", "credential_ref": "local_relay_codex"},
+			"proxied-claude": {"base_url": "http://127.0.0.1:18417/v1", "credential_ref": "local_relay_claude"},
+			"msg-api": {"base_url": "https://msg-work.example.com/v1", "credential_ref": "work_msg"}
+		}
+	}`)
+	_, _, apply, err := s.PrepareLauncherMachineRoutes(ctx, raw)
+	if err != nil || apply == nil {
+		t.Fatalf("PrepareLauncherMachineRoutes failed: %v", err)
+	}
+	if _, err := apply(ctx); err != nil {
+		t.Fatalf("apply machine routes failed: %v", err)
+	}
+
+	t.Run("work catalog and pull route relaygate-api-messages, relaygate-claude, relaygate-codex, proxied-claude, and standalone msg-api without leaking home relay", func(t *testing.T) {
+		calls := s.ManagedNodeCalls(ctx, "work")
+		if len(calls) != 1 || calls[0].Fallback == nil {
+			t.Fatalf("unexpected ManagedNodeCalls: %+v", calls)
+		}
+		var catalog, legacy struct{ Launchers []proto.ManagedLauncher }
+		if err := json.Unmarshal(calls[0].Params, &catalog); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(calls[0].Fallback.Params, &legacy); err != nil {
+			t.Fatal(err)
+		}
+		catByName := map[string]proto.ManagedLauncher{}
+		for _, l := range catalog.Launchers {
+			catByName[l.Name] = l
+		}
+		for _, excluded := range []string{"relaygate-api-responses", "relaygate-api-chat", "resp-api", "chat-api", "chatonly-api-chat"} {
+			if _, ok := catByName[excluded]; ok {
+				t.Errorf("non-CLI API %q unexpectedly included in node catalog", excluded)
+			}
+		}
+		wantRouted := map[string]struct {
+			base string
+			cred string
+		}{
+			"relaygate-api-messages": {base: "http://127.0.0.1:18417", cred: "local_relay_claude"},
+			"relaygate-claude":       {base: "http://127.0.0.1:18417", cred: "local_relay_claude"},
+			"relaygate-codex":        {base: "http://127.0.0.1:18417/v1", cred: "local_relay_codex"},
+			"proxied-claude":         {base: "http://127.0.0.1:18417", cred: "local_relay_claude"},
+			"msg-api":                {base: "https://msg-work.example.com", cred: "work_msg"},
+		}
+		for _, l := range legacy.Launchers {
+			if _, routed := wantRouted[l.Name]; routed {
+				t.Errorf("routed launcher %q leaked into legacy node payload", l.Name)
+			}
+		}
+		for name, want := range wantRouted {
+			cat, ok := catByName[name]
+			if !ok {
+				t.Fatalf("catalog missing %q", name)
+			}
+			if cat.BaseURL != want.base || !cat.Withheld || !cat.MachineRouteRequired || cat.APIKey != "" || cat.Proxy != "" || cat.NoProxy != "" {
+				t.Fatalf("catalog[%q] = %+v, want routed base=%q withheld/required and stripped secrets/proxy", name, cat, want.base)
+			}
+			// Old node pull (machine_route=false) must be refused rather than returning home relay secrets.
+			oldParams, _ := json.Marshal(map[string]any{"name": name})
+			if got, err := s.PullLauncher(ctx, "work", oldParams); err == nil || got != nil {
+				t.Fatalf("old-node PullLauncher(%q) succeeded, want refusal", name)
+			}
+			// Updated node pull must receive routed launcher and route without home secrets.
+			params, _ := json.Marshal(map[string]any{"name": name, "machine_route": true})
+			got, err := s.PullLauncher(ctx, "work", params)
+			if err != nil {
+				t.Fatalf("PullLauncher(%q) failed: %v", name, err)
+			}
+			resp := got.(map[string]any)
+			pulled := resp["launcher"].(proto.ManagedLauncher)
+			route, ok := resp["route"].(proto.LauncherMachineRoute)
+			if !ok {
+				t.Fatalf("PullLauncher(%q) missing route: %+v", name, resp)
+			}
+			if pulled.BaseURL != want.base || pulled.APIKey != "" || pulled.Proxy != "" || pulled.NoProxy != "" || pulled.Rev != cat.Rev || route.CredentialRef != want.cred {
+				t.Fatalf("PullLauncher(%q) = launcher:%+v route:%+v, want base=%q rev=%q cred=%q", name, pulled, route, want.base, cat.Rev, want.cred)
+			}
+		}
+	})
+
+	t.Run("CheckMachineRouteReady enforces node confirmation for relaygate-api-messages", func(t *testing.T) {
+		if err := s.CheckMachineRouteReady(ctx, "work", "relaygate-api-messages"); err == nil {
+			t.Fatal("CheckMachineRouteReady(work, relaygate-api-messages) succeeded without node confirmation")
+		}
+		got, err := s.PullLauncher(ctx, "work", json.RawMessage(`{"name":"relaygate-api-messages","machine_route":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		routedRev := got.(map[string]any)["launcher"].(proto.ManagedLauncher).Rev
+		f.answerNode("launchers.machine_route.check", func(_ string, _ json.RawMessage) (any, error) {
+			return map[string]string{"rev": routedRev}, nil
+		})
+		if err := s.CheckMachineRouteReady(ctx, "work", "relaygate-api-messages"); err != nil {
+			t.Fatalf("CheckMachineRouteReady(work, relaygate-api-messages) failed after confirmation: %v", err)
+		}
+	})
+
+	t.Run("unconfigured machine and hub direct ApiConfig stay on original home relay", func(t *testing.T) {
+		got, err := s.PullLauncher(ctx, "server", json.RawMessage(`{"name":"relaygate-api-messages","machine_route":true}`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp := got.(map[string]any)
+		if resp["route"] != nil {
+			t.Fatalf("unconfigured machine received route: %+v", resp)
+		}
+		l := resp["launcher"].(proto.ManagedLauncher)
+		if l.BaseURL != "https://home-relay.example.com" || l.APIKey != "sk-home-relaygate-secret" {
+			t.Fatalf("unconfigured machine launcher = %+v, want home relay", l)
+		}
+		cfg, err := s.ApiConfig(ctx, assistantwire.ModelBinding{Provider: "launcher.relaygate-api-messages", Model: "claude-haiku-5-5"})
+		if err != nil {
+			t.Fatalf("ApiConfig(relaygate-api-messages) failed: %v", err)
+		}
+		if cfg.BaseURL != "https://home-relay.example.com" || cfg.APIKey != "sk-home-relaygate-secret" {
+			t.Fatalf("ApiConfig(relaygate-api-messages) = %+v, want hub home relay unaffected by machine_routes", cfg)
+		}
+		msgCfg, err := s.ApiConfig(ctx, assistantwire.ModelBinding{Provider: "launcher.msg-api", Model: "claude-haiku-5-5"})
+		if err != nil {
+			t.Fatalf("ApiConfig(msg-api) failed: %v", err)
+		}
+		if msgCfg.BaseURL != "https://msg-home.example.com" || msgCfg.APIKey != "sk-msg-home-000000" {
+			t.Fatalf("ApiConfig(msg-api) = %+v, want hub home relay unaffected by machine_routes", msgCfg)
+		}
+	})
+
+	t.Run("pure non-CLI APIs remain rejected by PrepareLauncherMachineRoutes and PullLauncher", func(t *testing.T) {
+		for _, badSelector := range []string{
+			"relaygate-api-responses",
+			"relaygate-api-chat",
+			"resp-api",
+			"chat-api",
+			"channel.chatonly",
+		} {
+			badRaw, _ := json.Marshal(map[string]any{
+				"work": map[string]any{
+					badSelector: map[string]any{"base_url": "https://work.example.com/v1", "credential_ref": "local"},
+				},
+			})
+			if _, _, _, err := s.PrepareLauncherMachineRoutes(ctx, badRaw); err == nil {
+				t.Errorf("PrepareLauncherMachineRoutes(%q) succeeded, want error", badSelector)
+			}
+		}
+		for _, nonCLI := range []string{"relaygate-api-responses", "relaygate-api-chat", "resp-api", "chat-api"} {
+			params, _ := json.Marshal(map[string]any{"name": nonCLI, "machine_route": true})
+			if got, err := s.PullLauncher(ctx, "work", params); err == nil || got != nil {
+				t.Errorf("PullLauncher(%q) succeeded, want refusal", nonCLI)
+			}
+		}
+	})
+
+	t.Run("non-Claude Messages API stored records are excluded from node admission and PullLauncher", func(t *testing.T) {
+		var saved []StoredLauncher
+		if _, err := s.host.Store().Setting(ctx, LaunchersManagedKey, &saved); err != nil {
+			t.Fatal(err)
+		}
+		badRecords := []StoredLauncher{
+			{
+				ManagedLauncher: proto.ManagedLauncher{
+					Name:    "bad-codex-msg-api",
+					Kind:    "api",
+					Agent:   "codex",
+					API:     "messages",
+					BaseURL: "https://bad-codex.example.com",
+					Model:   "gpt-6.2-sol",
+				},
+				KeySealed: sealedKey,
+			},
+			{
+				ManagedLauncher: proto.ManagedLauncher{
+					Name:    "bad-agy-empty-api",
+					Kind:    "api",
+					Agent:   "agy",
+					API:     "",
+					BaseURL: "https://bad-agy.example.com",
+					Model:   "claude-haiku-5-5",
+				},
+				KeySealed: sealedKey,
+			},
+		}
+		if err := s.PutSetting(ctx, LaunchersManagedKey, append(saved, badRecords...)); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := s.ReadStoredLaunchers(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nodeAll, err := s.NodeLaunchers(stored)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range nodeAll {
+			if l.Name == "bad-codex-msg-api" || l.Name == "bad-agy-empty-api" {
+				t.Errorf("NodeLaunchers included non-Claude API record %q", l.Name)
+			}
+		}
+		catalog, legacy, err := s.NodeLaunchersFor(ctx, stored, nil, "work")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range append(catalog, legacy...) {
+			if l.Name == "bad-codex-msg-api" || l.Name == "bad-agy-empty-api" {
+				t.Errorf("NodeLaunchersFor included non-Claude API record %q", l.Name)
+			}
+		}
+		// Ensure normal non-API Codex launcher is still present in work catalog.
+		foundCodex := false
+		for _, l := range catalog {
+			if l.Name == "relaygate-codex" {
+				foundCodex = true
+			}
+		}
+		if !foundCodex {
+			t.Fatal("NodeLaunchersFor unexpectedly dropped relaygate-codex")
+		}
+		for _, badName := range []string{"bad-codex-msg-api", "bad-agy-empty-api"} {
+			params, _ := json.Marshal(map[string]any{"name": badName, "machine_route": true})
+			if got, err := s.PullLauncher(ctx, "work", params); err == nil || got != nil {
+				t.Errorf("PullLauncher(%q) succeeded, want refusal", badName)
+			}
+			badRaw, _ := json.Marshal(map[string]any{
+				"work": map[string]any{
+					badName: map[string]any{"base_url": "https://work.example.com/v1", "credential_ref": "local"},
+				},
+			})
+			if _, _, _, err := s.PrepareLauncherMachineRoutes(ctx, badRaw); err == nil {
+				t.Errorf("PrepareLauncherMachineRoutes(%q) succeeded, want error", badName)
+			}
+		}
+	})
 }

@@ -89,3 +89,38 @@ func TestLauncherRouteOriginLoopbackHTTP(t *testing.T) {
 		}
 	}
 }
+
+func TestAllowsLauncherMachineRoute(t *testing.T) {
+	cases := []struct {
+		name string
+		l    ManagedLauncher
+		want bool
+	}{
+		{name: "default claude launcher", l: ManagedLauncher{Name: "relaygate-claude"}, want: true},
+		{name: "explicit claude launcher", l: ManagedLauncher{Name: "box", Kind: "launcher", Agent: "claude", API: "messages"}, want: true},
+		{name: "codex launcher", l: ManagedLauncher{Name: "relaygate-codex", Agent: "codex"}, want: true},
+		{name: "codex responses launcher", l: ManagedLauncher{Name: "cx", Kind: "launcher", Agent: "codex", API: "responses"}, want: true},
+		{name: "codex legacy messages api launcher", l: ManagedLauncher{Name: "cx-legacy", Agent: "codex", API: "messages"}, want: true},
+		{name: "channel api messages launcher", l: ManagedLauncher{Name: "relaygate-api-messages", Kind: "api", API: "messages"}, want: true},
+		{name: "standalone legacy empty api launcher", l: ManagedLauncher{Name: "anthropic-api", Kind: "api"}, want: true},
+		{name: "api messages with explicit claude agent", l: ManagedLauncher{Name: "msg-claude", Kind: "api", Agent: "claude", API: "messages"}, want: true},
+		{name: "hub-only responses api", l: ManagedLauncher{Name: "relaygate-api-responses", Kind: "api", API: "responses"}, want: false},
+		{name: "hub-only chat api", l: ManagedLauncher{Name: "relaygate-api-chat", Kind: "api", API: "chat"}, want: false},
+		{name: "hub-only unknown api", l: ManagedLauncher{Name: "custom-api", Kind: "api", API: "completions"}, want: false},
+		{name: "api messages with codex agent", l: ManagedLauncher{Name: "bad-codex-api", Kind: "api", Agent: "codex", API: "messages"}, want: false},
+		{name: "api messages with agy agent", l: ManagedLauncher{Name: "bad-agy-api", Kind: "api", Agent: "agy", API: "messages"}, want: false},
+		{name: "api responses with codex agent", l: ManagedLauncher{Name: "bad-codex-resp-api", Kind: "api", Agent: "codex", API: "responses"}, want: false},
+		{name: "claude launcher with chat api", l: ManagedLauncher{Name: "bad-claude-chat", Kind: "launcher", Agent: "claude", API: "chat"}, want: false},
+		{name: "claude launcher with responses api", l: ManagedLauncher{Name: "bad-claude-resp", Kind: "launcher", Agent: "claude", API: "responses"}, want: false},
+		{name: "codex launcher with chat api", l: ManagedLauncher{Name: "bad-codex-chat", Kind: "launcher", Agent: "codex", API: "chat"}, want: false},
+		{name: "agy launcher", l: ManagedLauncher{Name: "relaygate-agy", Agent: "agy"}, want: false},
+		{name: "omp launcher", l: ManagedLauncher{Name: "relaygate-omp", Agent: "omp"}, want: false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.l.AllowsLauncherMachineRoute(); got != tc.want {
+				t.Fatalf("AllowsLauncherMachineRoute(%+v) = %v, want %v", tc.l, got, tc.want)
+			}
+		})
+	}
+}

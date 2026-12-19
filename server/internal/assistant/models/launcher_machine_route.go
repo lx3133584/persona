@@ -69,6 +69,7 @@ func machineRoutedLauncher(l StoredLauncher, r proto.LauncherMachineRoute) proto
 	m := l.ManagedLauncher.Public()
 	m.BaseURL = r.BaseURL
 	m.BaseURL = m.LaunchBaseURL()
+	m.Proxy, m.NoProxy = "", ""
 	m.MachineRouteRequired = true
 	m.Rev = routeRev(l.SavedRev(), r)
 	m.ProcRev = routeRev(l.ProcRevFor(""), r)

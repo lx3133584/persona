@@ -97,12 +97,19 @@ func (c *Component) ManagedForNodes(ctx context.Context) ([]proto.ManagedLaunche
 	return c.NodeLaunchers(stored)
 }
 
+// directAPIRunsOnNode reports whether a Kind=="api" provider can run managed Claude Code on a node.
+// Matches proto.ManagedLauncher.AllowsLauncherMachineRoute so a stored direct API with a non-Claude Agent
+// or non-Messages protocol cannot slip past machine routing into node catalogs or PullLauncher.
+func directAPIRunsOnNode(l StoredLauncher) bool {
+	return MessagesAPI(l.API) && l.AgentType() == "claude"
+}
+
 // NodeLaunchers opens every provider a node can run (only Messages direct API connections besides launchers): one that
 // does not open holds every publication back (storeManagedLaunchers), as before scopes.
 func (c *Component) NodeLaunchers(stored []StoredLauncher) ([]proto.ManagedLauncher, error) {
 	out := []proto.ManagedLauncher{}
 	for _, l := range stored {
-		if l.Kind == "api" && !MessagesAPI(l.API) {
+		if l.Kind == "api" && !directAPIRunsOnNode(l) {
 			continue
 		}
 		m, err := c.OpenStoredLauncher(l)

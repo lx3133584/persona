@@ -505,8 +505,8 @@ Advanced operators can replace the route on selected computers without changing 
 }
 ```
 
-A shared channel entry applies to its managed Claude Code and Codex launch aliases. An exact launcher entry wins. This setting does
-not route direct APIs or expand device scope. A model map wins over a prefix; its value is exact. A map from a bare model ID also
+A shared channel entry applies to its managed Claude Code (including Messages API launch aliases) and Codex launch aliases. An exact
+launcher entry wins. This setting does not route hub-side direct API calls, non-CLI Responses/Chat APIs, or expand device scope. A model map wins over a prefix; its value is exact. A map from a bare model ID also
 matches that ID with `[1m]`. Set `disable_one_million_suffix` when the replacement does not accept Persona's automatically appended
 `[1m]`. Use original model IDs as sources; replacements cannot themselves map to a different ID. Computers not in the map keep
 their current gateway and credentials. Read and preserve other entries before writing; `{}` clears all overrides.

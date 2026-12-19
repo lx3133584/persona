@@ -186,17 +186,18 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 		cmd = n.codexAssistantCommand(shell, launcher, n.codexAssistantArgs(key, !writePolicy.IsZero()))
 		if route, ok := n.managedLauncher(launcher); ok && route.RouteCodexProvider != "" {
 			bin, err := agentExecutable("codex")
-			if err != nil || !codexCLIExecutable(bin) {
+			managed := managedEnv(route)
+			cmdEnv := withOpGuardEnv(identity.Environment(withoutEnv(os.Environ(), []string{categoriesEnv}), append(managed, "PERSONA_ASSISTANT=1")...), n.dir)
+			if route.Route != nil && proto.IsLoopbackLauncherRoute(route.Route.BaseURL) {
+				cmdEnv = withLoopbackNoProxy(cmdEnv)
+			}
+			if err != nil || !codexMachineRouteExecutable(bin, n.home, root, cmdEnv) {
 				return nil, errors.New("a machine-routed Codex launcher needs the native CLI or its official launcher")
 			}
-			managed := managedEnv(route)
 			prefix := launchArgv("codex", nil, routedCodexArgs(route.Args, route.RouteCodexProvider), "", route.Model, managed, "")
 			args := append(append(prefix[1:], n.codexAssistantArgs(key, !writePolicy.IsZero())...), "app-server")
 			cmd = exec.Command(bin, args...)
-			cmd.Env = withOpGuardEnv(identity.Environment(withoutEnv(os.Environ(), []string{categoriesEnv}), append(managed, "PERSONA_ASSISTANT=1")...), n.dir)
-			if route.Route != nil && proto.IsLoopbackLauncherRoute(route.Route.BaseURL) {
-				cmd.Env = withLoopbackNoProxy(cmd.Env)
-			}
+			cmd.Env = cmdEnv
 		}
 		if source.home != "" {
 			cmd.Env = identity.Environment(cmd.Env, "CODEX_HOME="+source.home)

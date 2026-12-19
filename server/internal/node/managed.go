@@ -696,14 +696,20 @@ func Launch(ctx context.Context, name string, args []string, ticket string) erro
 		env = append(withoutEnv(env, envNames(secrets)), secrets...)
 	}
 	if resp.CodexProvider != "" {
-		if !codexCLIExecutable(exe) {
+		cwd, cwdErr := os.Getwd()
+		if cwdErr != nil {
+			cwd = ""
+		}
+		home, homeErr := os.UserHomeDir()
+		if homeErr != nil {
+			home = ""
+		}
+		if !codexMachineRouteExecutable(exe, home, cwd, env) {
 			return errors.New("a machine-routed Codex launcher needs the native CLI or its official launcher")
 		}
 		if resp.Route == nil || codexChoosesProvider(args) || codexOnRemote(args) {
 			return errors.New("a machine-routed Codex launcher cannot use a different provider or remote host")
 		}
-		cwd, _ := os.Getwd()
-		home, _ := os.UserHomeDir()
 		base := (proto.ManagedLauncher{Agent: "codex", BaseURL: resp.Route.BaseURL}).LaunchBaseURL()
 		if err := checkMachineCodexProvider(append(slices.Clone(resp.Args), args...), envValue(resp.Env, "CODEX_HOME"), cwd, home, resp.CodexProvider, base); err != nil {
 			return err

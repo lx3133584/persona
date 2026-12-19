@@ -111,31 +111,252 @@ struct CodeBlockStack: View {
     }
 
     @ViewBuilder private func block(_ b: CodePageBlock) -> some View {
-        switch b {
+        if b.isDiffBlock {
+            CodeDiffBlockRouter(block: b, model: model, state: state, link: $link,
+                                setViewed: setViewed, run: run)
+        } else {
+            CodePageBlockRouter(block: b, model: model, state: state, link: $link,
+                                drills: drills, openMain: openMain,
+                                send: send, run: run, composerRun: composerRun)
+        }
+    }
+
+    /// The page's diffs by path, for the tree's viewed marks and inline context gaps.
+    static func diffs(in model: ExtensionViewModel) -> [String: ExtensionDiffComponent] {
+        var out: [String: ExtensionDiffComponent] = [:]
+        for case .diff(let d) in (model.view?.sections ?? []).flatMap(\.items) where out[d.path] == nil { out[d.path] = d }
+        return out
+    }
+
+    private var diffs: [String: ExtensionDiffComponent] { Self.diffs(in: model) }
+
+    /// Marked viewed or not at once (and folded when checked); sent with the extension's `mark_viewed` when it has
+    /// one, put back when that fails.
+    private func setViewed(_ d: ExtensionDiffComponent, key: String, _ v: Bool) {
+        let mark = withAnimation(Theme.Motion.state) { state.setViewed(d, key: key, v) }
+        guard let action = d.markViewed, !action.id.isEmpty else { return }
+        Task {
+            let o = await model.quiet(action, with: ["path": d.path, "viewed": v ? "true" : "false"])
+            guard o.error != nil else { return }
+            withAnimation(Theme.Motion.state) { state.viewedFailed(d.path, attempt: mark.attempt, before: mark.before) }
+            ExtensionOutcome.show(o, app: app, link: $link)
+        }
+    }
+
+    typealias ComposerButton = (title: String, tone: String?, id: String, run: () -> Void)
+
+    // MARK: Actions
+
+    /// Sends what was written; an empty box sends nothing. What was written goes once it went through.
+    private func send(_ a: ExtensionAction, id: String, _ values: [String: String], done: (() -> Void)? = nil) {
+        guard !(values["body"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        let execute = model.prepared(a, with: values, displayed: displayed)
+        Task {
+            let o = await execute()
+            if o.error == nil && !o.cancelled {
+                state.drafts[id] = nil
+                done?()
+            }
+            ExtensionOutcome.show(o, app: app, link: $link)
+        }
+    }
+
+    private func composerRun(_ b: ExtensionComposerButton, name: String) {
+        let saved = [name: model.values[name] ?? ""]
+        let go = { run(b.action, saved) }
+        if b.action.confirm?.isEmpty == false, !model.managesConfirmation { pendingConfirm = (b, go) } else { go() }
+    }
+
+    @State private var pendingConfirm: (ExtensionComposerButton, () -> Void)?
+
+    /// Asks first for a composer's button that says so.
+    private var confirming: Binding<Bool> {
+        Binding(get: { pendingConfirm != nil }, set: { if !$0 { pendingConfirm = nil } })
+    }
+
+    private func run(_ a: ExtensionAction, _ values: [String: String] = [:]) {
+        let execute = model.prepared(a, with: values, displayed: displayed)
+        Task { ExtensionOutcome.show(await execute(), app: app, link: $link) }
+    }
+}
+
+/// Non-view classifiers keep each SwiftUI router to a two-way branch so large `CodePageBlock` associated values are
+/// never multiplied across a wide `_ConditionalContent` tree in Debug builds (docs/lessons/ios.md).
+private extension CodePageBlock {
+    var isDiffBlock: Bool {
+        switch self {
+        case .diffHeader, .hunk, .diffNote, .diffLoad, .diffMore, .diffFolded,
+             .diffLine, .diffPair, .reviewTools, .gapBar:
+            true
+        default:
+            false
+        }
+    }
+
+    var isDiffChrome: Bool {
+        switch self {
+        case .diffHeader, .hunk, .diffNote, .diffLoad, .diffMore, .diffFolded: true
+        default: false
+        }
+    }
+
+    var isDiffHeaderOrNote: Bool {
+        switch self {
+        case .diffHeader, .hunk, .diffNote: true
+        default: false
+        }
+    }
+
+    var isDiffLineOrPair: Bool {
+        switch self {
+        case .diffLine, .diffPair: true
+        default: false
+        }
+    }
+
+    var isStructureBlock: Bool {
+        switch self {
+        case .fold, .legacy, .header, .breadcrumb, .treeRow, .treeEmpty, .code: true
+        default: false
+        }
+    }
+
+    var isSectionBlock: Bool {
+        switch self {
+        case .fold, .legacy, .header, .breadcrumb: true
+        default: false
+        }
+    }
+
+    var isInlineDiscussion: Bool {
+        switch self {
+        case .inlineThread, .inlineComposer: true
+        default: false
+        }
+    }
+}
+
+private struct CodeDiffBlockRouter: View {
+    var block: CodePageBlock
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    @Binding var link: LinkTarget?
+    var setViewed: (ExtensionDiffComponent, String, Bool) -> Void
+    var run: (ExtensionAction, [String: String]) -> Void
+
+    var body: some View {
+        if block.isDiffChrome {
+            CodeDiffChromeRouter(block: block, model: model, state: state, setViewed: setViewed, run: run)
+        } else {
+            CodeDiffBodyRouter(block: block, model: model, state: state, link: $link)
+        }
+    }
+}
+
+private struct CodePageBlockRouter: View {
+    var block: CodePageBlock
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    @Binding var link: LinkTarget?
+    var drills: Bool
+    var openMain: (() -> Void)?
+    var send: (ExtensionAction, String, [String: String], (() -> Void)?) -> Void
+    var run: (ExtensionAction, [String: String]) -> Void
+    var composerRun: (ExtensionComposerButton, String) -> Void
+
+    var body: some View {
+        if block.isStructureBlock {
+            CodeStructureBlockRouter(block: block, model: model, state: state, link: $link,
+                                     drills: drills, openMain: openMain, run: run)
+        } else {
+            CodeDiscussionBlockRouter(block: block, model: model, state: state, link: $link,
+                                      send: send, run: run, composerRun: composerRun)
+        }
+    }
+}
+
+private struct CodeStructureBlockRouter: View {
+    var block: CodePageBlock
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    @Binding var link: LinkTarget?
+    var drills: Bool
+    var openMain: (() -> Void)?
+    var run: (ExtensionAction, [String: String]) -> Void
+
+    var body: some View {
+        if block.isSectionBlock {
+            CodeSectionBlockView(block: block, model: model, link: $link, run: run)
+        } else {
+            CodeTreeAndFileBlockView(block: block, model: model, state: state, link: $link,
+                                     drills: drills, openMain: openMain, run: run)
+        }
+    }
+}
+
+/// Section, header and breadcrumb blocks of `CodeBlockStack`.
+private struct CodeSectionBlockView: View {
+    var block: CodePageBlock
+    @Bindable var model: ExtensionViewModel
+    @Binding var link: LinkTarget?
+    var run: (ExtensionAction, [String: String]) -> Void
+
+    var body: some View {
+        switch block {
         case .fold(_, let section, let index):
             ExtensionSectionHead(section: section, title: section.title, index: index, folds: model.sectionFolds,
                                  place: .stack, model: model, link: $link)
                 .padding(.horizontal, Theme.Space.page)
         case .legacy(_, let section, let index, let positions):
-            VStack(alignment: .leading, spacing: Theme.Space.s) {
-                if let title = section.title, !title.isEmpty {
-                    Text(title).font(Theme.Font.sectionHeader).foregroundStyle(.secondary).lineLimit(1)
-                        .padding(.horizontal, Theme.Space.xs)
-                }
-                ExtensionSectionItems(section: section, index: index, positions: positions, model: model, link: $link)
-                    .environment(\.extensionCardInset, CardStyle.padding)
-                    .card()
-                if let footer = section.footer, !footer.isEmpty {
-                    Text(footer).font(Theme.Font.label).foregroundStyle(.secondary).padding(.horizontal, Theme.Space.xs)
-                }
-            }
-            .padding(.horizontal, Theme.Space.page)
-            .padding(.vertical, Theme.Space.s)
+            CodeLegacySectionBlock(section: section, index: index, positions: positions, model: model, link: $link)
         case .header(_, let h):
             CodeHeaderView(header: h, model: model).padding(.horizontal, Theme.Space.page).padding(.vertical, Theme.Space.s)
         case .breadcrumb(_, let c):
-            CodeBreadcrumbView(crumbs: c.crumbs) { a in run(a) }
+            CodeBreadcrumbView(crumbs: c.crumbs) { a in run(a, [:]) }
                 .padding(.horizontal, Theme.Space.page).padding(.vertical, Theme.Space.xs)
+        default:
+            EmptyView()
+        }
+    }
+}
+
+private struct CodeLegacySectionBlock: View {
+    var section: ExtensionSection
+    var index: Int
+    var positions: [Int]
+    @Bindable var model: ExtensionViewModel
+    @Binding var link: LinkTarget?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            if let title = section.title, !title.isEmpty {
+                Text(title).font(Theme.Font.sectionHeader).foregroundStyle(.secondary).lineLimit(1)
+                    .padding(.horizontal, Theme.Space.xs)
+            }
+            ExtensionSectionItems(section: section, index: index, positions: positions, model: model, link: $link)
+                .environment(\.extensionCardInset, CardStyle.padding)
+                .card()
+            if let footer = section.footer, !footer.isEmpty {
+                Text(footer).font(Theme.Font.label).foregroundStyle(.secondary).padding(.horizontal, Theme.Space.xs)
+            }
+        }
+        .padding(.horizontal, Theme.Space.page)
+        .padding(.vertical, Theme.Space.s)
+    }
+}
+
+/// Tree rows and inline code file blocks of `CodeBlockStack`.
+private struct CodeTreeAndFileBlockView: View {
+    var block: CodePageBlock
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    @Binding var link: LinkTarget?
+    var drills: Bool
+    var openMain: (() -> Void)?
+    var run: (ExtensionAction, [String: String]) -> Void
+
+    var body: some View {
+        switch block {
         case .treeRow(_, let tree, let row, let t):
             treeRow(tree: tree, row: row, t: t)
         case .treeEmpty:
@@ -143,117 +364,10 @@ struct CodeBlockStack: View {
         case .code(_, let c):
             CodeFileBlock(code: c, model: model, link: $link, fills: false)
                 .padding(.horizontal, Theme.Space.page).padding(.vertical, Theme.Space.s)
-        case .diffHeader(_, let key, let d, let folded):
-            CodeDiffFileHeader(path: d.path, oldPath: d.oldPath, status: d.status, additions: d.additions,
-                               deletions: d.deletions, folded: folded,
-                               similarity: d.status == "renamed" ? d.similarity : nil,
-                               generated: CodeReview.isGenerated(d.path, said: d.generated),
-                               viewed: state.isViewed(d), setViewed: { setViewed(d, key: key, $0) }) {
-                withAnimation(Theme.Motion.state) { state.toggle(diff: key, initially: state.initiallyFolded(d)) }
-            }
-            .clipShape(UnevenRoundedRectangle(topLeadingRadius: Theme.Radius.control, topTrailingRadius: Theme.Radius.control))
-            .padding(.horizontal, Theme.Space.page)
-            .id(Self.diffAnchor(d.path))
-        case .hunk(_, let d, let i, let header):
-            CodeHunkHeader(header: header, expand: d.context != nil ? nil : d.expand.map { a in { run(a, ["path": d.path, "hunk": String(i), "direction": "up"]) } })
-                .padding(.horizontal, Theme.Space.page)
-        case .diffLine(_, let key, let d, let line, let language, let digits):
-            CodeDiffRow(line: line, language: language, digits: digits,
-                        comment: d.comment == nil ? nil : { compose(key, line) })
-                .overlay { if picked(key, line) { pickedFill } }
-                .padding(.horizontal, Theme.Space.page)
-        case .diffPair(_, let key, let d, let left, let right, let language, let digits):
-            CodeDiffPairRow(left: left, right: right, language: language, digits: digits,
-                            comment: d.comment == nil ? nil : { compose(key, $0) })
-                .overlay { if picked(key, left) || picked(key, right) { pickedFill } }
-                .padding(.horizontal, Theme.Space.page)
-        case .diffNote(_, let text):
-            Text(text).font(Theme.Font.secondary).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(Theme.Space.m)
-                .background(Theme.Fill.chip.opacity(0.5))
-                .padding(.horizontal, Theme.Space.page)
-        case .diffLoad(_, let d):
-            Button { if let a = d.load { run(a, ["path": d.path]) } } label: {
-                HStack(spacing: Theme.Space.s) {
-                    if model.running == d.load?.id { ProgressView().controlSize(.small) }
-                    Text(String(localized: "Load Diff")).lineLimit(1)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(Theme.Space.m)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Theme.accent)
-            .background(Theme.Fill.chip.opacity(0.5))
-            .padding(.horizontal, Theme.Space.page)
-            .accessibilityIdentifier("code-diff-load-\(d.path)")
-        case .diffMore(_, let d, let i):
-            Button { if let a = d.expand { run(a, ["path": d.path, "hunk": String(i), "direction": "down"]) } } label: {
-                Label(String(localized: "Show Lines Below"), systemImage: Theme.Icon.expand).font(Theme.Font.caption).lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Theme.Space.s).padding(.vertical, Theme.Space.xs)
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(Theme.accent)
-            .background(Theme.Fill.chip)
-            .padding(.horizontal, Theme.Space.page)
-        case .inlineThread(let id, let d, let t):
-            inlineThread(id: id, d, t).id(Self.threadAnchor(id))
-        case .diffFolded(_, let key, let note):
-            Button {
-                withAnimation(Theme.Motion.state) { state.setFolded(key, false, initially: true) }
-            } label: {
-                HStack(spacing: Theme.Space.s) {
-                    Text(note).foregroundStyle(.secondary)
-                    Text("Show").foregroundStyle(Theme.accent)
-                }
-                .font(Theme.Font.caption)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity)
-                .padding(Theme.Space.m)
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .background(Theme.Fill.chip.opacity(0.5))
-            .padding(.horizontal, Theme.Space.page)
-            .accessibilityIdentifier("code-diff-folded-\(key)")
-        case .reviewTools(_, let files, let viewed, let open):
-            reviewTools(files: files, viewed: viewed, open: open)
-        case .gapBar(_, let key, let d, let g, let hidden, let first, let last, let header):
-            CodeGapBar(name: "code-gap-\(key)-\(g.at)", hidden: hidden, first: first, last: last, header: header,
-                       busy: state.gapBusy.contains(CodePageState.gapKey(key, g.at))) { way in showGap(d, key: key, g, way) }
-                .padding(.horizontal, Theme.Space.page)
-        case .inlineComposer(let id, let d, let anchor):
-            inlineComposer(id: id, d: d, anchor: anchor)
-        case .threadTitle(_, let title, let resolved):
-            HStack(spacing: Theme.Space.s) {
-                Text(title).font(Theme.Font.sectionHeader).foregroundStyle(.secondary).lineLimit(1)
-                if resolved { Chip(text: String(localized: "Resolved"), look: .tint(Theme.positive)).lineLimit(1) }
-            }
-            .padding(.horizontal, Theme.Space.page + Theme.Space.xs)
-            .padding(.top, Theme.Space.m)
-            .padding(.bottom, Theme.Space.xs)
-        case .comment(_, let c):
-            CodeCommentView(author: c.author, avatar: c.avatar?.url, at: c.at, markdown: c.body ?? "",
-                            badge: c.badge.map { ($0.text, $0.tone) }, event: c.event == true, link: $link)
-                .padding(.horizontal, Theme.Space.page + Theme.Space.xs)
-                .padding(.vertical, Theme.Space.s)
-        case .reply(let id, let action, let placeholder):
-            CodeComposerView(placeholder: placeholder, text: draft(id),
-                             buttons: [(String(localized: "Reply"), nil, action.id, { send(action, id: id, ["body": draftText(id)]) })],
-                             running: model.running, identifier: "code-reply-\(id)")
-                .padding(.horizontal, Theme.Space.page).padding(.vertical, Theme.Space.s)
-        case .composer(_, let c):
-            CodeComposerView(placeholder: c.placeholder ?? "", text: Binding(get: { model.values[c.name] ?? "" }, set: { model.values[c.name] = $0 }),
-                             buttons: c.buttons.map { b in (b.title, b.tone, b.action.id, { composerRun(b, name: c.name) }) },
-                             running: model.running, identifier: "code-composer-\(c.name)")
-                .padding(.horizontal, Theme.Space.page).padding(.vertical, Theme.Space.s)
-        case .gap:
-            Color.clear.frame(height: Theme.Space.l)
+        default:
+            EmptyView()
         }
     }
-
-    // MARK: The tree
 
     @ViewBuilder private func treeRow(tree: String, row: CodeTree.Row, t: ExtensionFileTreeComponent) -> some View {
         let n = row.node
@@ -290,22 +404,379 @@ struct CodeBlockStack: View {
 
     /// A file in the tree marked viewed: its diff's mark when the page has its diff, else the tree's.
     private func viewedFile(_ path: String, entry: CodeTreeEntry?) -> Bool {
-        if let d = diffs[path] { return state.isViewed(d) }
+        if let d = CodeBlockStack.diffs(in: model)[path] { return state.isViewed(d) }
         return entry?.viewed == true
     }
+}
 
-    /// The page's diffs by path, for the tree's viewed marks.
-    private var diffs: [String: ExtensionDiffComponent] {
-        var out: [String: ExtensionDiffComponent] = [:]
-        for case .diff(let d) in (model.view?.sections ?? []).flatMap(\.items) where out[d.path] == nil { out[d.path] = d }
-        return out
+/// Diff header, hunk, note and load/fold chrome blocks of `CodeBlockStack`.
+private struct CodeDiffChromeRouter: View {
+    var block: CodePageBlock
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    var setViewed: (ExtensionDiffComponent, String, Bool) -> Void
+    var run: (ExtensionAction, [String: String]) -> Void
+
+    var body: some View {
+        if block.isDiffHeaderOrNote {
+            CodeDiffHeaderAndNoteBlockView(block: block, state: state, setViewed: setViewed, run: run)
+        } else {
+            CodeDiffActionBlockView(block: block, model: model, state: state, run: run)
+        }
+    }
+}
+
+/// Compact value-only payload extracted outside `@ViewBuilder` so `ExtensionDiffComponent` is never copied per field
+/// inside a SwiftUI `body` in Debug builds.
+private struct CodeDiffHeaderProps {
+    var path: String
+    var oldPath: String?
+    var status: String?
+    var additions: Int?
+    var deletions: Int?
+    var folded: Bool
+    var similarity: Int?
+    var generated: Bool
+    var viewed: Bool?
+    var setViewed: (Bool) -> Void
+    var toggle: () -> Void
+}
+
+private struct CodeHunkProps {
+    var path: String
+    var hasContext: Bool
+    var expand: ExtensionAction?
+    var hunk: Int
+    var header: String
+}
+
+private enum CodeDiffHeaderOrNotePayload {
+    case header(CodeDiffHeaderProps)
+    case hunk(CodeHunkProps)
+    case note(String)
+    case none
+}
+
+private struct CodeDiffHeaderAndNoteBlockView: View {
+    var block: CodePageBlock
+    var state: CodePageState
+    var setViewed: (ExtensionDiffComponent, String, Bool) -> Void
+    var run: (ExtensionAction, [String: String]) -> Void
+
+    private func payload() -> CodeDiffHeaderOrNotePayload {
+        switch block {
+        case .diffHeader(_, let key, let d, let folded):
+            let props = CodeDiffHeaderProps(
+                path: d.path,
+                oldPath: d.oldPath,
+                status: d.status,
+                additions: d.additions,
+                deletions: d.deletions,
+                folded: folded,
+                similarity: d.status == "renamed" ? d.similarity : nil,
+                generated: CodeReview.isGenerated(d.path, said: d.generated),
+                viewed: state.isViewed(d),
+                setViewed: { setViewed(d, key, $0) },
+                toggle: { withAnimation(Theme.Motion.state) { state.toggle(diff: key, initially: state.initiallyFolded(d)) } }
+            )
+            return .header(props)
+        case .hunk(_, let d, let i, let header):
+            return .hunk(CodeHunkProps(path: d.path, hasContext: d.context != nil, expand: d.expand, hunk: i, header: header))
+        case .diffNote(_, let text):
+            return .note(text)
+        default:
+            return .none
+        }
     }
 
-    // MARK: Code review (UI version 5)
+    var body: some View {
+        switch payload() {
+        case .header(let props):
+            CodeDiffHeaderBlock(props: props)
+        case .hunk(let props):
+            CodeHunkBlock(props: props, run: run)
+        case .note(let text):
+            Text(text).font(Theme.Font.secondary).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(Theme.Space.m)
+                .background(Theme.Fill.chip.opacity(0.5))
+                .padding(.horizontal, Theme.Space.page)
+        case .none:
+            EmptyView()
+        }
+    }
+}
 
-    /// Over a page of diffs: how many are viewed, the threads still open (a tap goes to the next one), and the
-    /// page's display options in a menu (docs/design/DESIGN_SYSTEM.md "List controls": display is never a chip).
-    private func reviewTools(files: Int, viewed: Int, open: [(block: String, diff: String, folded: Bool)]) -> some View {
+private struct CodeDiffHeaderBlock: View {
+    var props: CodeDiffHeaderProps
+
+    var body: some View {
+        CodeDiffFileHeader(path: props.path, oldPath: props.oldPath, status: props.status, additions: props.additions,
+                           deletions: props.deletions, folded: props.folded,
+                           similarity: props.similarity,
+                           generated: props.generated,
+                           viewed: props.viewed, setViewed: props.setViewed, toggle: props.toggle)
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: Theme.Radius.control, topTrailingRadius: Theme.Radius.control))
+            .padding(.horizontal, Theme.Space.page)
+            .id(CodeBlockStack.diffAnchor(props.path))
+    }
+}
+
+private struct CodeHunkBlock: View {
+    var props: CodeHunkProps
+    var run: (ExtensionAction, [String: String]) -> Void
+
+    var body: some View {
+        CodeHunkHeader(header: props.header, expand: props.hasContext ? nil : props.expand.map { a in { run(a, ["path": props.path, "hunk": String(props.hunk), "direction": "up"]) } })
+            .padding(.horizontal, Theme.Space.page)
+    }
+}
+
+private enum CodeDiffActionPayload {
+    case load(path: String, action: ExtensionAction?)
+    case more(path: String, action: ExtensionAction?, hunk: Int)
+    case folded(key: String, note: String)
+    case none
+}
+
+private struct CodeDiffActionBlockView: View {
+    var block: CodePageBlock
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    var run: (ExtensionAction, [String: String]) -> Void
+
+    private func payload() -> CodeDiffActionPayload {
+        switch block {
+        case .diffLoad(_, let d): .load(path: d.path, action: d.load)
+        case .diffMore(_, let d, let i): .more(path: d.path, action: d.expand, hunk: i)
+        case .diffFolded(_, let key, let note): .folded(key: key, note: note)
+        default: .none
+        }
+    }
+
+    var body: some View {
+        switch payload() {
+        case .load(let path, let load):
+            CodeDiffLoadBlock(path: path, load: load, isRunning: model.running == load?.id, run: run)
+        case .more(let path, let expand, let hunk):
+            CodeDiffMoreBlock(path: path, expand: expand, hunk: hunk, run: run)
+        case .folded(let key, let note):
+            CodeDiffFoldedBlock(key: key, note: note) {
+                withAnimation(Theme.Motion.state) { state.setFolded(key, false, initially: true) }
+            }
+        case .none:
+            EmptyView()
+        }
+    }
+}
+
+private struct CodeDiffLoadBlock: View {
+    var path: String
+    var load: ExtensionAction?
+    var isRunning: Bool
+    var run: (ExtensionAction, [String: String]) -> Void
+
+    var body: some View {
+        Button { if let a = load { run(a, ["path": path]) } } label: {
+            HStack(spacing: Theme.Space.s) {
+                if isRunning { ProgressView().controlSize(.small) }
+                Text(String(localized: "Load Diff")).lineLimit(1)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(Theme.Space.m)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.accent)
+        .background(Theme.Fill.chip.opacity(0.5))
+        .padding(.horizontal, Theme.Space.page)
+        .accessibilityIdentifier("code-diff-load-\(path)")
+    }
+}
+
+private struct CodeDiffMoreBlock: View {
+    var path: String
+    var expand: ExtensionAction?
+    var hunk: Int
+    var run: (ExtensionAction, [String: String]) -> Void
+
+    var body: some View {
+        Button { if let a = expand { run(a, ["path": path, "hunk": String(hunk), "direction": "down"]) } } label: {
+            Label(String(localized: "Show Lines Below"), systemImage: Theme.Icon.expand).font(Theme.Font.caption).lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.Space.s).padding(.vertical, Theme.Space.xs)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Theme.accent)
+        .background(Theme.Fill.chip)
+        .padding(.horizontal, Theme.Space.page)
+    }
+}
+
+private struct CodeDiffFoldedBlock: View {
+    var key: String
+    var note: String
+    var show: () -> Void
+
+    var body: some View {
+        Button(action: show) {
+            HStack(spacing: Theme.Space.s) {
+                Text(note).foregroundStyle(.secondary)
+                Text("Show").foregroundStyle(Theme.accent)
+            }
+            .font(Theme.Font.caption)
+            .lineLimit(1)
+            .frame(maxWidth: .infinity)
+            .padding(Theme.Space.m)
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .background(Theme.Fill.chip.opacity(0.5))
+        .padding(.horizontal, Theme.Space.page)
+        .accessibilityIdentifier("code-diff-folded-\(key)")
+    }
+}
+
+/// Diff lines, review tools and context gap bars of `CodeBlockStack`.
+private struct CodeDiffBodyRouter: View {
+    var block: CodePageBlock
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    @Binding var link: LinkTarget?
+
+    var body: some View {
+        if block.isDiffLineOrPair {
+            CodeDiffLinesBlockView(block: block, state: state)
+        } else {
+            CodeDiffReviewAndGapBlockView(block: block, model: model, state: state, link: $link)
+        }
+    }
+}
+
+private enum CodeDiffLinePayload {
+    case single(key: String, hasComment: Bool, line: CodeDiffLine, language: SyntaxLanguage?, digits: Int)
+    case pair(key: String, hasComment: Bool, left: CodeDiffLine?, right: CodeDiffLine?, language: SyntaxLanguage?, digits: Int)
+    case none
+}
+
+private struct CodeDiffLinesBlockView: View {
+    var block: CodePageBlock
+    var state: CodePageState
+
+    private func payload() -> CodeDiffLinePayload {
+        switch block {
+        case .diffLine(_, let key, let d, let line, let language, let digits):
+            .single(key: key, hasComment: d.comment != nil, line: line, language: language, digits: digits)
+        case .diffPair(_, let key, let d, let left, let right, let language, let digits):
+            .pair(key: key, hasComment: d.comment != nil, left: left, right: right, language: language, digits: digits)
+        default:
+            .none
+        }
+    }
+
+    var body: some View {
+        switch payload() {
+        case .single(let key, let hasComment, let line, let language, let digits):
+            CodeDiffRow(line: line, language: language, digits: digits,
+                        comment: hasComment ? { compose(key, line) } : nil)
+                .overlay { if picked(key, line) { pickedFill } }
+                .padding(.horizontal, Theme.Space.page)
+        case .pair(let key, let hasComment, let left, let right, let language, let digits):
+            CodeDiffPairRow(left: left, right: right, language: language, digits: digits,
+                            comment: hasComment ? { compose(key, $0) } : nil)
+                .overlay { if picked(key, left) || picked(key, right) { pickedFill } }
+                .padding(.horizontal, Theme.Space.page)
+        case .none:
+            EmptyView()
+        }
+    }
+
+    /// A line number tapped: the comment box on it, or (another line on the same side) on the lines between.
+    private func compose(_ key: String, _ line: CodeDiffLine) {
+        guard let a = line.anchor else { return }
+        withAnimation(Theme.Motion.state) { state.pick(.init(diff: key, side: a.side, line: a.line)) }
+    }
+
+    /// A line the comment being written is on.
+    private func picked(_ key: String, _ line: CodeDiffLine?) -> Bool {
+        guard let c = state.composing, c.start != nil, let a = line?.anchor else { return false }
+        return c.covers(key, a.side, a.line)
+    }
+
+    private var pickedFill: some View {
+        Rectangle().fill(Theme.accent.opacity(Theme.Quote.fillOpacity)).allowsHitTesting(false)
+    }
+}
+
+private struct CodeDiffReviewAndGapBlockView: View {
+    var block: CodePageBlock
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    @Binding var link: LinkTarget?
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        switch block {
+        case .reviewTools(_, let files, let viewed, let open):
+            CodeReviewToolsBar(files: files, viewed: viewed, open: open, state: state, jump: jump)
+        case .gapBar(_, let key, let d, let g, let hidden, let first, let last, let header):
+            CodeGapBar(name: "code-gap-\(key)-\(g.at)", hidden: hidden, first: first, last: last, header: header,
+                       busy: state.gapBusy.contains(CodePageState.gapKey(key, g.at))) { way in showGap(d, key: key, g, way) }
+                .padding(.horizontal, Theme.Space.page)
+        default:
+            EmptyView()
+        }
+    }
+
+    /// The next open thread: its diff unfolded, scrolled to.
+    private func jump(_ open: [(block: String, diff: String, folded: Bool)]) {
+        state.lastJump = (state.lastJump + 1) % open.count
+        let t = open[state.lastJump]
+        if state.isFolded(t.diff, initially: t.folded) {
+            withAnimation(Theme.Motion.state) { state.setFolded(t.diff, false, initially: t.folded) }
+        }
+        state.jump = t.block
+    }
+
+    /// More of a gap's lines: those already here at once, the rest asked of the extension's `context` (the new side,
+    /// `to` "end" when the file's length is not known yet); nothing more shows when none come.
+    private func showGap(_ d: ExtensionDiffComponent, key: String, _ g: CodeReview.Gap, _ way: CodeReview.Reveal) {
+        let r = CodeReview.reveal(g, shown: state.shown(key, g.at), way)
+        let cache = state.lineCaches[d.path]
+        guard let context = d.context, cache?.has(r.need.from, r.need.to) != true else {
+            withAnimation(Theme.Motion.state) { state.setShown(key, g.at, r.shown) }
+            return
+        }
+        state.setGapBusy(key, g.at, true)
+        Task {
+            let o = await model.quiet(context, with: ["path": d.path, "side": "new", "from": String(r.need.from),
+                                                      "to": r.need.to.map(String.init) ?? "end"])
+            state.setGapBusy(key, g.at, false)
+            guard let lines = o.lines, lines.path == d.path else {
+                if o.error != nil { ExtensionOutcome.show(o, app: app, link: $link) }
+                return
+            }
+            state.put(lines)
+            var shown = r.shown
+            // All of a file whose length was not known: as far as it goes.
+            if shown.top == Int.max {
+                let last = state.lineCaches[d.path]?.total ?? (lines.start + lines.lines.count - 1)
+                shown.top = max(0, last - g.from + 1)
+            }
+            withAnimation(Theme.Motion.state) { state.setShown(key, g.at, shown) }
+        }
+    }
+}
+
+/// Over a page of diffs: how many are viewed, the threads still open (a tap goes to the next one), and the
+/// page's display options in a menu (docs/design/DESIGN_SYSTEM.md "List controls": display is never a chip).
+private struct CodeReviewToolsBar: View {
+    var files: Int
+    var viewed: Int
+    var open: [(block: String, diff: String, folded: Bool)]
+    var state: CodePageState
+    var jump: ([(block: String, diff: String, folded: Bool)]) -> Void
+
+    var body: some View {
         HStack(spacing: Theme.Space.m) {
             if files > 1 {
                 HStack(spacing: Theme.Space.s) {
@@ -349,111 +820,131 @@ struct CodeBlockStack: View {
         .padding(.leading, Theme.Space.page)
         .padding(.trailing, Theme.Space.s)
     }
+}
 
-    /// More of a gap's lines: those already here at once, the rest asked of the extension's `context` (the new side,
-    /// `to` "end" when the file's length is not known yet); nothing more shows when none come.
-    private func showGap(_ d: ExtensionDiffComponent, key: String, _ g: CodeReview.Gap, _ way: CodeReview.Reveal) {
-        let r = CodeReview.reveal(g, shown: state.shown(key, g.at), way)
-        let cache = state.lineCaches[d.path]
-        guard let context = d.context, cache?.has(r.need.from, r.need.to) != true else {
-            withAnimation(Theme.Motion.state) { state.setShown(key, g.at, r.shown) }
-            return
+/// Inline threads, comments, composers and vertical gaps of `CodeBlockStack`.
+private struct CodeDiscussionBlockRouter: View {
+    var block: CodePageBlock
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    @Binding var link: LinkTarget?
+    var send: (ExtensionAction, String, [String: String], (() -> Void)?) -> Void
+    var run: (ExtensionAction, [String: String]) -> Void
+    var composerRun: (ExtensionComposerButton, String) -> Void
+
+    var body: some View {
+        if block.isInlineDiscussion {
+            CodeInlineDiscussionView(block: block, model: model, state: state, link: $link, send: send, run: run)
+        } else {
+            CodeCommentAndComposerView(block: block, model: model, state: state, link: $link,
+                                       send: send, composerRun: composerRun)
         }
-        state.setGapBusy(key, g.at, true)
-        Task {
-            let o = await model.quiet(context, with: ["path": d.path, "side": "new", "from": String(r.need.from),
-                                                      "to": r.need.to.map(String.init) ?? "end"])
-            state.setGapBusy(key, g.at, false)
-            guard let lines = o.lines, lines.path == d.path else {
-                if o.error != nil { ExtensionOutcome.show(o, app: app, link: $link) }
-                return
+    }
+}
+
+private struct CodeInlineDiscussionView: View {
+    var block: CodePageBlock
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    @Binding var link: LinkTarget?
+    var send: (ExtensionAction, String, [String: String], (() -> Void)?) -> Void
+    var run: (ExtensionAction, [String: String]) -> Void
+
+    var body: some View {
+        switch block {
+        case .inlineThread(let id, let d, let t):
+            CodeInlineThreadBlock(id: id, diff: d, thread: t, model: model, state: state, link: $link,
+                                  send: send, run: run)
+                .id(CodeBlockStack.threadAnchor(id))
+        case .inlineComposer(let id, let d, let anchor):
+            CodeInlineComposerBlock(id: id, diff: d, anchor: anchor, model: model, state: state, send: send)
+        default:
+            EmptyView()
+        }
+    }
+}
+
+private struct CodeCommentAndComposerView: View {
+    var block: CodePageBlock
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    @Binding var link: LinkTarget?
+    var send: (ExtensionAction, String, [String: String], (() -> Void)?) -> Void
+    var composerRun: (ExtensionComposerButton, String) -> Void
+
+    var body: some View {
+        switch block {
+        case .threadTitle(_, let title, let resolved):
+            HStack(spacing: Theme.Space.s) {
+                Text(title).font(Theme.Font.sectionHeader).foregroundStyle(.secondary).lineLimit(1)
+                if resolved { Chip(text: String(localized: "Resolved"), look: .tint(Theme.positive)).lineLimit(1) }
             }
-            state.put(lines)
-            var shown = r.shown
-            // All of a file whose length was not known: as far as it goes.
-            if shown.top == Int.max {
-                let last = state.lineCaches[d.path]?.total ?? (lines.start + lines.lines.count - 1)
-                shown.top = max(0, last - g.from + 1)
-            }
-            withAnimation(Theme.Motion.state) { state.setShown(key, g.at, shown) }
+            .padding(.horizontal, Theme.Space.page + Theme.Space.xs)
+            .padding(.top, Theme.Space.m)
+            .padding(.bottom, Theme.Space.xs)
+        case .comment(_, let c):
+            CodeCommentView(author: c.author, avatar: c.avatar?.url, at: c.at, markdown: c.body ?? "",
+                            badge: c.badge.map { ($0.text, $0.tone) }, event: c.event == true, link: $link)
+                .padding(.horizontal, Theme.Space.page + Theme.Space.xs)
+                .padding(.vertical, Theme.Space.s)
+        case .reply(let id, let action, let placeholder):
+            CodeComposerView(placeholder: placeholder, text: draft(id),
+                             buttons: [(String(localized: "Reply"), nil, action.id, { send(action, id, ["body": draftText(id)], nil) })],
+                             running: model.running, identifier: "code-reply-\(id)")
+                .padding(.horizontal, Theme.Space.page).padding(.vertical, Theme.Space.s)
+        case .composer(_, let c):
+            CodeComposerView(placeholder: c.placeholder ?? "", text: Binding(get: { model.values[c.name] ?? "" }, set: { model.values[c.name] = $0 }),
+                             buttons: c.buttons.map { b in (b.title, b.tone, b.action.id, { composerRun(b, c.name) }) },
+                             running: model.running, identifier: "code-composer-\(c.name)")
+                .padding(.horizontal, Theme.Space.page).padding(.vertical, Theme.Space.s)
+        case .gap:
+            Color.clear.frame(height: Theme.Space.l)
+        default:
+            EmptyView()
         }
     }
 
-    /// The next open thread: its diff unfolded, scrolled to.
-    private func jump(_ open: [(block: String, diff: String, folded: Bool)]) {
-        state.lastJump = (state.lastJump + 1) % open.count
-        let t = open[state.lastJump]
-        if state.isFolded(t.diff, initially: t.folded) {
-            withAnimation(Theme.Motion.state) { state.setFolded(t.diff, false, initially: t.folded) }
-        }
-        state.jump = t.block
+    private func draft(_ id: String) -> Binding<String> {
+        Binding(get: { state.drafts[id] ?? "" }, set: { state.drafts[id] = $0 })
     }
 
-    /// Marked viewed or not at once (and folded when checked); sent with the extension's `mark_viewed` when it has
-    /// one, put back when that fails.
-    private func setViewed(_ d: ExtensionDiffComponent, key: String, _ v: Bool) {
-        let mark = withAnimation(Theme.Motion.state) { state.setViewed(d, key: key, v) }
-        guard let action = d.markViewed, !action.id.isEmpty else { return }
-        Task {
-            let o = await model.quiet(action, with: ["path": d.path, "viewed": v ? "true" : "false"])
-            guard o.error != nil else { return }
-            withAnimation(Theme.Motion.state) { state.viewedFailed(d.path, attempt: mark.attempt, before: mark.before) }
-            ExtensionOutcome.show(o, app: app, link: $link)
-        }
-    }
+    private func draftText(_ id: String) -> String { state.drafts[id] ?? "" }
+}
 
-    // MARK: Inline comments
+private struct CodeInlineThreadBlock: View {
+    var id: String
+    var diff: ExtensionDiffComponent
+    var thread: ExtensionThread
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    @Binding var link: LinkTarget?
+    var send: (ExtensionAction, String, [String: String], (() -> Void)?) -> Void
+    var run: (ExtensionAction, [String: String]) -> Void
 
-    /// A line number tapped: the comment box on it, or (another line on the same side) on the lines between.
-    private func compose(_ key: String, _ line: CodeDiffLine) {
-        guard let a = line.anchor else { return }
-        withAnimation(Theme.Motion.state) { state.pick(.init(diff: key, side: a.side, line: a.line)) }
-    }
-
-    /// A line the comment being written is on.
-    private func picked(_ key: String, _ line: CodeDiffLine?) -> Bool {
-        guard let c = state.composing, c.start != nil, let a = line?.anchor else { return false }
-        return c.covers(key, a.side, a.line)
-    }
-
-    private var pickedFill: some View {
-        Rectangle().fill(Theme.accent.opacity(Theme.Quote.fillOpacity)).allowsHitTesting(false)
-    }
-
-    /// The text of a diff's lines on the new side, `from`…`to`: from its hunks, else from the lines that came for its
-    /// gaps (UI version 5): what a suggestion starts from, and what one in a comment changes.
-    private func newLines(_ d: ExtensionDiffComponent, _ from: Int, _ to: Int) -> [String] {
-        guard from <= to else { return [] }
-        var byNumber: [Int: String] = [:]
-        for l in state.lines(of: d.hunks ?? []).joined() where l.kind != .del && l.kind != .note {
-            if let n = l.new { byNumber[n] = l.text }
-        }
-        let cache = state.lineCaches[d.path]
-        return (from...to).map { byNumber[$0] ?? cache?.line($0) ?? "" }
-    }
-
-    private func inlineThread(id: String, _ d: ExtensionDiffComponent, _ t: ExtensionThread) -> some View {
+    var body: some View {
         // A resolved thread is folded to its first comment until opened.
-        let folded = t.resolved == true && t.comments.count > 1 && !state.openThreads.contains(id)
-        let comments = folded ? Array(t.comments.prefix(1)) : t.comments
+        let folded = thread.resolved == true && thread.comments.count > 1 && !state.openThreads.contains(id)
+        let comments = folded ? Array(thread.comments.prefix(1)) : thread.comments
         // What a suggestion in it changes: the lines it is on (new side).
-        let original = t.side == "new" && d.suggestions == true ? newLines(d, t.startLine ?? t.line, t.line) : nil
-        return VStack(alignment: .leading, spacing: Theme.Space.s) {
-            if t.pending == true || t.outdated == true || t.resolved == true || t.resolve != nil {
+        let original = thread.side == "new" && diff.suggestions == true
+            ? Self.newLines(diff, thread.startLine ?? thread.line, thread.line, state: state)
+            : nil
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            if thread.pending == true || thread.outdated == true || thread.resolved == true || thread.resolve != nil {
                 HStack(spacing: Theme.Space.s) {
-                    if t.pending == true { Chip(text: String(localized: "Draft"), look: .neutral).lineLimit(1) }
-                    if t.outdated == true { Chip(text: String(localized: "Outdated [Extension Code Stack 1148b6]"), look: .neutral).lineLimit(1) }
-                    if t.resolved == true { Chip(text: String(localized: "Resolved"), look: .tint(Theme.positive)).lineLimit(1) }
+                    if thread.pending == true { Chip(text: String(localized: "Draft"), look: .neutral).lineLimit(1) }
+                    if thread.outdated == true { Chip(text: String(localized: "Outdated [Extension Code Stack 1148b6]"), look: .neutral).lineLimit(1) }
+                    if thread.resolved == true { Chip(text: String(localized: "Resolved"), look: .tint(Theme.positive)).lineLimit(1) }
                     Spacer(minLength: 0)
                     // Resolve / reopen (UI version 5): {thread, resolved}.
-                    if let r = t.resolve, let thread = t.id {
-                        Button { run(r, ["thread": thread, "resolved": t.resolved == true ? "false" : "true"]) } label: {
-                            Text(t.resolved == true ? String(localized: "Reopen") : String(localized: "Resolve")).lineLimit(1)
+                    if let r = thread.resolve, let threadID = thread.id {
+                        Button { run(r, ["thread": threadID, "resolved": thread.resolved == true ? "false" : "true"]) } label: {
+                            Text(thread.resolved == true ? String(localized: "Reopen") : String(localized: "Resolve")).lineLimit(1)
                         }
                         .font(Theme.Font.caption)
                         .buttonStyle(.borderless)
                         .disabled(model.running != nil)
-                        .accessibilityIdentifier("code-thread-resolve-\(thread)")
+                        .accessibilityIdentifier("code-thread-resolve-\(threadID)")
                     }
                 }
             }
@@ -463,15 +954,16 @@ struct CodeBlockStack: View {
             }
             if folded {
                 Button { withAnimation(Theme.Motion.state) { state.openThread(id) } } label: {
-                    Text("\(t.comments.count - 1) more comments").font(Theme.Font.caption).lineLimit(1)
+                    Text("\(thread.comments.count - 1) more comments").font(Theme.Font.caption).lineLimit(1)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityIdentifier("code-thread-more-\(t.id ?? id)")
+                .accessibilityIdentifier("code-thread-more-\(thread.id ?? id)")
             }
-            if let r = t.reply, !folded {
-                CodeComposerView(placeholder: String(localized: "Reply…"), text: draft(id),
-                                 buttons: [(String(localized: "Reply"), nil, r.id, { send(r, id: id, ["body": draftText(id)]) })],
-                                 running: model.running, identifier: "code-thread-reply-\(t.id ?? id)")
+            if let r = thread.reply, !folded {
+                CodeComposerView(placeholder: String(localized: "Reply…"),
+                                 text: Binding(get: { state.drafts[id] ?? "" }, set: { state.drafts[id] = $0 }),
+                                 buttons: [(String(localized: "Reply"), nil, r.id, { send(r, id, ["body": state.drafts[id] ?? ""], nil) })],
+                                 running: model.running, identifier: "code-thread-reply-\(thread.id ?? id)")
             }
         }
         .padding(Theme.Space.m)
@@ -479,33 +971,54 @@ struct CodeBlockStack: View {
         .overlay(alignment: .leading) { Rectangle().fill(Theme.accent).frame(width: Theme.Size.line * 2) }
         .padding(.horizontal, Theme.Space.page)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(String(localized: "Comments on line \(t.line)"))
+        .accessibilityLabel(String(localized: "Comments on line \(thread.line)"))
     }
 
-    /// The comment being written on a line or lines: sent alone (`comment`) or as a draft of the pending review
-    /// (`draft`, UI version 5; first once a review is under way), with a suggestion started from the lines when the
-    /// extension takes them (`suggestions`). Another line number on the same side picks the lines between.
-    private func inlineComposer(id: String, d: ExtensionDiffComponent, anchor: CodePageState.Anchor) -> some View {
+    /// The text of a diff's lines on the new side, `from`…`to`: from its hunks, else from the lines that came for its
+    /// gaps (UI version 5): what a suggestion starts from, and what one in a comment changes.
+    static func newLines(_ d: ExtensionDiffComponent, _ from: Int, _ to: Int, state: CodePageState) -> [String] {
+        guard from <= to else { return [] }
+        var byNumber: [Int: String] = [:]
+        for l in state.lines(of: d.hunks ?? []).joined() where l.kind != .del && l.kind != .note {
+            if let n = l.new { byNumber[n] = l.text }
+        }
+        let cache = state.lineCaches[d.path]
+        return (from...to).map { byNumber[$0] ?? cache?.line($0) ?? "" }
+    }
+}
+
+/// The comment being written on a line or lines: sent alone (`comment`) or as a draft of the pending review
+/// (`draft`, UI version 5; first once a review is under way), with a suggestion started from the lines when the
+/// extension takes them (`suggestions`). Another line number on the same side picks the lines between.
+private struct CodeInlineComposerBlock: View {
+    var id: String
+    var diff: ExtensionDiffComponent
+    var anchor: CodePageState.Anchor
+    @Bindable var model: ExtensionViewModel
+    var state: CodePageState
+    var send: (ExtensionAction, String, [String: String], (() -> Void)?) -> Void
+
+    var body: some View {
         let values = { () -> [String: String] in
-            var v = ["path": d.path, "side": anchor.side, "line": String(anchor.line), "body": draftText(id)]
+            var v = ["path": diff.path, "side": anchor.side, "line": String(anchor.line), "body": state.drafts[id] ?? ""]
             if let s = anchor.start { v["start_line"] = String(s) }
             return v
         }
         let close = { withAnimation(Theme.Motion.state) { state.compose(nil) } }
-        let comment: ComposerButton? = d.comment.map { a in
-            (title: String(localized: "Comment"), tone: nil, id: a.id, run: { send(a, id: id, values()) { close() } })
+        let comment: CodeBlockStack.ComposerButton? = diff.comment.map { a in
+            (title: String(localized: "Comment"), tone: nil, id: a.id, run: { send(a, id, values(), close) })
         }
-        let toReview: ComposerButton? = d.draft.map { a in
-            (title: String(localized: "Add to Review"), tone: nil, id: a.id, run: { send(a, id: id, values()) { close() } })
+        let toReview: CodeBlockStack.ComposerButton? = diff.draft.map { a in
+            (title: String(localized: "Add to Review"), tone: nil, id: a.id, run: { send(a, id, values(), close) })
         }
         let reviewing = (model.view?.review?.count ?? 0) > 0
-        let buttons: [ComposerButton] = (reviewing ? [toReview, comment] : [comment, toReview]).compactMap { $0 }
-        return VStack(alignment: .leading, spacing: Theme.Space.s) {
+        let buttons: [CodeBlockStack.ComposerButton] = (reviewing ? [toReview, comment] : [comment, toReview]).compactMap { $0 }
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(spacing: Theme.Space.s) {
                 Text(caption(anchor)).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer(minLength: 0)
-                if d.suggestions == true, anchor.side == "new" {
-                    Button { suggest(d, anchor, id: id) } label: {
+                if diff.suggestions == true, anchor.side == "new" {
+                    Button { suggest() } label: {
                         Label { Text("Suggest Change").lineLimit(1) } icon: { ThemedIcon(Theme.Icon.edit) }
                     }
                     .font(Theme.Font.caption)
@@ -522,7 +1035,9 @@ struct CodeBlockStack: View {
                 .accessibilityLabel(String(localized: "Cancel"))
                 .accessibilityIdentifier("code-inline-cancel")
             }
-            CodeComposerView(placeholder: String(localized: "Write a comment…"), text: draft(id), buttons: buttons,
+            CodeComposerView(placeholder: String(localized: "Write a comment…"),
+                             text: Binding(get: { state.drafts[id] ?? "" }, set: { state.drafts[id] = $0 }),
+                             buttons: buttons,
                              running: model.running, identifier: "code-inline-comment")
         }
         .padding(Theme.Space.m)
@@ -530,8 +1045,6 @@ struct CodeBlockStack: View {
         .overlay(alignment: .leading) { Rectangle().fill(Theme.accent).frame(width: Theme.Size.line * 2) }
         .padding(.horizontal, Theme.Space.page)
     }
-
-    typealias ComposerButton = (title: String, tone: String?, id: String, run: () -> Void)
 
     private func caption(_ a: CodePageState.Anchor) -> String {
         switch (a.side == "old", a.start) {
@@ -543,50 +1056,10 @@ struct CodeBlockStack: View {
     }
 
     /// A suggestion started from the lines the comment is on, as they are now, after what is written.
-    private func suggest(_ d: ExtensionDiffComponent, _ a: CodePageState.Anchor, id: String) {
-        let block = CodeReview.suggestionBlock(newLines(d, a.start ?? a.line, a.line))
-        let now = draftText(id)
+    private func suggest() {
+        let block = CodeReview.suggestionBlock(CodeInlineThreadBlock.newLines(diff, anchor.start ?? anchor.line, anchor.line, state: state))
+        let now = state.drafts[id] ?? ""
         state.drafts[id] = now.isEmpty ? block : now + "\n" + block
-    }
-
-    private func draft(_ id: String) -> Binding<String> {
-        Binding(get: { state.drafts[id] ?? "" }, set: { state.drafts[id] = $0 })
-    }
-
-    private func draftText(_ id: String) -> String { state.drafts[id] ?? "" }
-
-    // MARK: Actions
-
-    /// Sends what was written; an empty box sends nothing. What was written goes once it went through.
-    private func send(_ a: ExtensionAction, id: String, _ values: [String: String], done: (() -> Void)? = nil) {
-        guard !(values["body"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
-        let execute = model.prepared(a, with: values, displayed: displayed)
-        Task {
-            let o = await execute()
-            if o.error == nil && !o.cancelled {
-                state.drafts[id] = nil
-                done?()
-            }
-            ExtensionOutcome.show(o, app: app, link: $link)
-        }
-    }
-
-    private func composerRun(_ b: ExtensionComposerButton, name: String) {
-        let saved = [name: model.values[name] ?? ""]
-        let go = { run(b.action, saved) }
-        if b.action.confirm?.isEmpty == false, !model.managesConfirmation { pendingConfirm = (b, go) } else { go() }
-    }
-
-    @State private var pendingConfirm: (ExtensionComposerButton, () -> Void)?
-
-    /// Asks first for a composer's button that says so.
-    private var confirming: Binding<Bool> {
-        Binding(get: { pendingConfirm != nil }, set: { if !$0 { pendingConfirm = nil } })
-    }
-
-    private func run(_ a: ExtensionAction, _ values: [String: String] = [:]) {
-        let execute = model.prepared(a, with: values, displayed: displayed)
-        Task { ExtensionOutcome.show(await execute(), app: app, link: $link) }
     }
 }
 

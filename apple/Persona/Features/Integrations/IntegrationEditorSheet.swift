@@ -804,203 +804,47 @@ private struct ExtensionConfigFieldSlice: View {
         "integration-ext-field-\(path.joined(separator: "."))"
     }
 
+    private var isStructuredField: Bool {
+        field.type == "array" || (field.type == "object" && !(field.fields ?? []).isEmpty)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
-            switch field.type {
-            case "boolean":
-                let currentBool = currentValue?.bool ?? field.default?.bool ?? false
-                Toggle(isOn: Binding(
-                    get: { currentBool },
-                    set: { on in
-                        if on, let confirm = field.confirm, !confirm.isEmpty {
-                            onConfirmAction(path.joined(separator: "."), field.label, confirm) {
-                                onUpdate(path, .bool(true))
-                            }
-                        } else {
-                            onUpdate(path, .bool(on))
-                        }
-                    }
-                )) {
-                    Text(field.label).lineLimit(2)
-                }
-                .disabled(disabled)
-                .accessibilityIdentifier(fieldID)
-
-            case "integer", "number":
-                ExtensionNumericFieldControl(
+            if isStructuredField {
+                ExtensionStructuredFieldControl(
                     field: field,
+                    path: path,
+                    config: config,
                     value: currentValue,
                     disabled: disabled,
+                    machines: machines,
+                    launchers: launchers,
+                    loadingLaunchers: loadingLaunchers,
+                    catalogs: catalogs,
                     fieldID: fieldID,
-                    onUpdate: { onUpdate(path, $0) }
+                    onUpdate: onUpdate,
+                    onPickModel: onPickModel,
+                    onPickLauncher: onPickLauncher,
+                    onConfirmAction: onConfirmAction
                 )
-
-            case "object" where !(field.fields ?? []).isEmpty:
-                Text(field.label)
-                    .font(Theme.Font.labelStrong)
-                    .foregroundStyle(.secondary)
-                    .padding(.top, Theme.Space.xs)
-                ForEach(field.fields ?? []) { child in
-                    ExtensionConfigFieldSlice(
-                        field: child,
-                        path: path + [child.name],
-                        config: config,
-                        disabled: disabled,
-                        machines: machines,
-                        launchers: launchers,
-                        loadingLaunchers: loadingLaunchers,
-                        scopeFields: field.fields ?? [],
-                        catalogs: catalogs,
-                        onUpdate: onUpdate,
-                        onPickModel: onPickModel,
-                        onPickLauncher: onPickLauncher,
-                        onConfirmAction: onConfirmAction
-                    )
-                }
-
-            case "array":
-                switch IntegrationsPresentation.arrayControlKind(field, value: currentValue) {
-                case .machineSwitches:
-                    ExtensionMachineSwitchControl(
-                        field: field,
-                        value: currentValue,
-                        machines: machines,
-                        disabled: disabled,
-                        fieldID: fieldID,
-                        onUpdate: { onUpdate(path, $0) },
-                        onConfirmMachine: { machineID, machineName, confirm, action in
-                            onConfirmAction("\(path.joined(separator: ".")).\(machineID)", machineName, confirm, action)
-                        }
-                    )
-
-                case .enumMultiSelect:
-                    ExtensionEnumMultiSelectControl(
-                        field: field,
-                        choices: field.items?.enum ?? [],
-                        value: currentValue,
-                        disabled: disabled,
-                        fieldID: fieldID,
-                        onUpdate: { onUpdate(path, $0) }
-                    )
-
-                case .stringList:
-                    ExtensionStringListControl(
-                        field: field,
-                        value: currentValue,
-                        disabled: disabled,
-                        fieldID: fieldID,
-                        onUpdate: { onUpdate(path, $0) }
-                    )
-
-                case .preservedEntries:
-                    ExtensionPreservedEntryListRow(
-                        field: field,
-                        value: currentValue,
-                        fieldID: fieldID
-                    )
-                }
-
-            default:
-                if let choices = field.enum, !choices.isEmpty {
-                    Picker(selection: Binding(
-                        get: { currentValue?.string ?? "" },
-                        set: { raw in
-                            if raw.isEmpty {
-                                onUpdate(path, nil)
-                            } else if let match = choices.first(where: { $0.id == raw }) {
-                                onUpdate(path, match.value)
-                            }
-                        }
-                    )) {
-                        Text("Not Set").tag("")
-                        ForEach(choices) { choice in
-                            Text(choice.label).lineLimit(1).tag(choice.id)
-                        }
-                    } label: {
-                        Text(field.label).lineLimit(2)
-                    }
-                    .disabled(disabled)
-                    .accessibilityIdentifier(fieldID)
-                } else if field.picksModel {
-                    let ref = ExtensionModelFields.catalogRef(model: field, in: scopeValues, fields: scopeFields)
-                    ExtensionModelPicker(
-                        title: field.label,
-                        value: currentValue?.string ?? "",
-                        launcher: ref?.launcher ?? "",
-                        entry: catalogs.entry(ref),
-                        launchers: launchers?.map(\.name),
-                        disabled: disabled,
-                        identifier: fieldID,
-                        onPick: { onPickModel(path, $0, scopeFields) }
-                    )
-                } else if field.picksEffort {
-                    let ref = ExtensionModelFields.catalogRef(effort: field, in: scopeValues, fields: scopeFields)
-                    ExtensionEffortPicker(
-                        title: field.label,
-                        value: currentValue?.string ?? "",
-                        launcher: ref?.launcher ?? "",
-                        model: ExtensionModelFields.sibling(field.modelField, in: scopeValues, fields: scopeFields),
-                        entry: catalogs.entry(ref),
-                        disabled: disabled,
-                        identifier: fieldID,
-                        onPick: { onUpdate(path, $0.map(JSONValue.string)) }
-                    )
-                } else if field.picksMachine {
-                    let pickerChoices = ExtensionPickerChoice.machines(
-                        field,
-                        current: currentValue?.string,
-                        machines: machines.map { ($0.id, $0.name, $0.os) }
-                    )
-                    ExtensionStringChoicePickerControl(
-                        label: field.label,
-                        choices: pickerChoices,
-                        value: currentValue?.string,
-                        disabled: disabled,
-                        fieldID: fieldID,
-                        onUpdate: { onUpdate(path, $0) }
-                    )
-                } else if field.picksLauncher, let launchers {
-                    let pickerChoices = ExtensionPickerChoice.launchers(
-                        current: currentValue?.string,
-                        launchers: launchers
-                    )
-                    // Through the launcher edit, as a typed one: its followers clear what no longer applies (#26266).
-                    ExtensionStringChoicePickerControl(
-                        label: field.label,
-                        choices: pickerChoices,
-                        value: currentValue?.string,
-                        disabled: disabled,
-                        fieldID: fieldID,
-                        onUpdate: { onPickLauncher(path, $0?.string, scopeFields) }
-                    )
-                } else {
-                    Text(field.label).font(Theme.Font.labelStrong).foregroundStyle(.secondary)
-                    TextField(
-                        field.default?.string ?? field.label,
-                        text: Binding(
-                            get: { currentValue?.string ?? "" },
-                            set: { text in
-                                // A launcher typed while the hub's launchers are not in edits as a picked one does.
-                                if field.format == "launcher" {
-                                    onPickLauncher(path, text.isEmpty ? nil : text, scopeFields)
-                                } else {
-                                    onUpdate(path, text.isEmpty ? nil : .string(text))
-                                }
-                            }
-                        )
-                    )
-                    .textInputAutocapitalization(.never)
-                    .autocorrectionDisabled()
-                    .keyboardType(field.format == "uri" ? .URL : field.format == "email" ? .emailAddress : .default)
-                    .disabled(disabled)
-                    .accessibilityIdentifier(fieldID)
-                    if field.picksLauncher, loadingLaunchers {
-                        Text("Loading launchers…")
-                            .font(Theme.Font.label)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                }
+            } else {
+                ExtensionLeafFieldControl(
+                    field: field,
+                    path: path,
+                    value: currentValue,
+                    scopeValues: scopeValues,
+                    scopeFields: scopeFields,
+                    disabled: disabled,
+                    machines: machines,
+                    launchers: launchers,
+                    loadingLaunchers: loadingLaunchers,
+                    catalogs: catalogs,
+                    fieldID: fieldID,
+                    onUpdate: onUpdate,
+                    onPickModel: onPickModel,
+                    onPickLauncher: onPickLauncher,
+                    onConfirmAction: onConfirmAction
+                )
             }
 
             if let description = field.description, !description.isEmpty {
@@ -1010,6 +854,540 @@ private struct ExtensionConfigFieldSlice: View {
             }
         }
         .padding(.vertical, Theme.Space.xxs)
+    }
+}
+
+private struct ExtensionStructuredFieldControl: View {
+    let field: ExtensionField
+    let path: [String]
+    let config: [String: JSONValue]
+    let value: JSONValue?
+    let disabled: Bool
+    let machines: [Machine]
+    let launchers: [LauncherView]?
+    let loadingLaunchers: Bool
+    let catalogs: ExtensionModelCatalogs
+    let fieldID: String
+    let onUpdate: ([String], JSONValue?) -> Void
+    let onPickModel: ([String], String?, [ExtensionField]) -> Void
+    let onPickLauncher: ([String], String?, [ExtensionField]) -> Void
+    let onConfirmAction: (String, String, String, @escaping () -> Void) -> Void
+
+    var body: some View {
+        if field.type == "array" {
+            ExtensionArrayFieldControl(
+                field: field,
+                path: path,
+                value: value,
+                machines: machines,
+                disabled: disabled,
+                fieldID: fieldID,
+                onUpdate: onUpdate,
+                onConfirmAction: onConfirmAction
+            )
+        } else {
+            ExtensionObjectFieldControl(
+                field: field,
+                path: path,
+                config: config,
+                disabled: disabled,
+                machines: machines,
+                launchers: launchers,
+                loadingLaunchers: loadingLaunchers,
+                catalogs: catalogs,
+                onUpdate: onUpdate,
+                onPickModel: onPickModel,
+                onPickLauncher: onPickLauncher,
+                onConfirmAction: onConfirmAction
+            )
+        }
+    }
+}
+
+private struct ExtensionLeafFieldControl: View {
+    let field: ExtensionField
+    let path: [String]
+    let value: JSONValue?
+    let scopeValues: [String: JSONValue]
+    let scopeFields: [ExtensionField]
+    let disabled: Bool
+    let machines: [Machine]
+    let launchers: [LauncherView]?
+    let loadingLaunchers: Bool
+    let catalogs: ExtensionModelCatalogs
+    let fieldID: String
+    let onUpdate: ([String], JSONValue?) -> Void
+    let onPickModel: ([String], String?, [ExtensionField]) -> Void
+    let onPickLauncher: ([String], String?, [ExtensionField]) -> Void
+    let onConfirmAction: (String, String, String, @escaping () -> Void) -> Void
+
+    var body: some View {
+        switch field.type {
+        case "boolean":
+            ExtensionBooleanFieldControl(
+                label: field.label,
+                defaultBool: field.default?.bool ?? false,
+                confirm: field.confirm,
+                path: path,
+                value: value?.bool,
+                disabled: disabled,
+                fieldID: fieldID,
+                onUpdate: onUpdate,
+                onConfirmAction: onConfirmAction
+            )
+
+        case "integer", "number":
+            ExtensionNumericFieldControl(
+                field: field,
+                value: value,
+                disabled: disabled,
+                fieldID: fieldID,
+                onUpdate: { onUpdate(path, $0) }
+            )
+
+        default:
+            ExtensionScalarFieldControl(
+                field: field,
+                path: path,
+                value: value,
+                scopeValues: scopeValues,
+                scopeFields: scopeFields,
+                disabled: disabled,
+                machines: machines,
+                launchers: launchers,
+                loadingLaunchers: loadingLaunchers,
+                catalogs: catalogs,
+                fieldID: fieldID,
+                onUpdate: onUpdate,
+                onPickModel: onPickModel,
+                onPickLauncher: onPickLauncher
+            )
+        }
+    }
+}
+
+private struct ExtensionBooleanFieldControl: View {
+    let label: String
+    let defaultBool: Bool
+    let confirm: String?
+    let path: [String]
+    let value: Bool?
+    let disabled: Bool
+    let fieldID: String
+    let onUpdate: ([String], JSONValue?) -> Void
+    let onConfirmAction: (String, String, String, @escaping () -> Void) -> Void
+
+    var body: some View {
+        let currentBool = value ?? defaultBool
+        Toggle(isOn: Binding(
+            get: { currentBool },
+            set: { on in
+                if on, let confirm, !confirm.isEmpty {
+                    onConfirmAction(path.joined(separator: "."), label, confirm) {
+                        onUpdate(path, .bool(true))
+                    }
+                } else {
+                    onUpdate(path, .bool(on))
+                }
+            }
+        )) {
+            Text(label).lineLimit(2)
+        }
+        .disabled(disabled)
+        .accessibilityIdentifier(fieldID)
+    }
+}
+
+private struct ExtensionObjectFieldControl: View {
+    let field: ExtensionField
+    let path: [String]
+    let config: [String: JSONValue]
+    let disabled: Bool
+    let machines: [Machine]
+    let launchers: [LauncherView]?
+    let loadingLaunchers: Bool
+    let catalogs: ExtensionModelCatalogs
+    let onUpdate: ([String], JSONValue?) -> Void
+    let onPickModel: ([String], String?, [ExtensionField]) -> Void
+    let onPickLauncher: ([String], String?, [ExtensionField]) -> Void
+    let onConfirmAction: (String, String, String, @escaping () -> Void) -> Void
+
+    var body: some View {
+        Text(field.label)
+            .font(Theme.Font.labelStrong)
+            .foregroundStyle(.secondary)
+            .padding(.top, Theme.Space.xs)
+        ForEach(field.fields ?? []) { child in
+            ExtensionConfigFieldSlice(
+                field: child,
+                path: path + [child.name],
+                config: config,
+                disabled: disabled,
+                machines: machines,
+                launchers: launchers,
+                loadingLaunchers: loadingLaunchers,
+                scopeFields: field.fields ?? [],
+                catalogs: catalogs,
+                onUpdate: onUpdate,
+                onPickModel: onPickModel,
+                onPickLauncher: onPickLauncher,
+                onConfirmAction: onConfirmAction
+            )
+        }
+    }
+}
+
+private struct ExtensionArrayFieldControl: View {
+    let field: ExtensionField
+    let path: [String]
+    let value: JSONValue?
+    let machines: [Machine]
+    let disabled: Bool
+    let fieldID: String
+    let onUpdate: ([String], JSONValue?) -> Void
+    let onConfirmAction: (String, String, String, @escaping () -> Void) -> Void
+
+    var body: some View {
+        switch IntegrationsPresentation.arrayControlKind(field, value: value) {
+        case .machineSwitches:
+            ExtensionMachineSwitchControl(
+                field: field,
+                value: value,
+                machines: machines,
+                disabled: disabled,
+                fieldID: fieldID,
+                onUpdate: { onUpdate(path, $0) },
+                onConfirmMachine: { machineID, machineName, confirm, action in
+                    onConfirmAction("\(path.joined(separator: ".")).\(machineID)", machineName, confirm, action)
+                }
+            )
+
+        case .enumMultiSelect:
+            ExtensionEnumMultiSelectControl(
+                field: field,
+                choices: field.items?.enum ?? [],
+                value: value,
+                disabled: disabled,
+                fieldID: fieldID,
+                onUpdate: { onUpdate(path, $0) }
+            )
+
+        case .stringList:
+            ExtensionStringListControl(
+                field: field,
+                value: value,
+                disabled: disabled,
+                fieldID: fieldID,
+                onUpdate: { onUpdate(path, $0) }
+            )
+
+        case .preservedEntries:
+            ExtensionPreservedEntryListRow(
+                field: field,
+                value: value,
+                fieldID: fieldID
+            )
+        }
+    }
+}
+
+private struct ExtensionScalarFieldControl: View {
+    let field: ExtensionField
+    let path: [String]
+    let value: JSONValue?
+    let scopeValues: [String: JSONValue]
+    let scopeFields: [ExtensionField]
+    let disabled: Bool
+    let machines: [Machine]
+    let launchers: [LauncherView]?
+    let loadingLaunchers: Bool
+    let catalogs: ExtensionModelCatalogs
+    let fieldID: String
+    let onUpdate: ([String], JSONValue?) -> Void
+    let onPickModel: ([String], String?, [ExtensionField]) -> Void
+    let onPickLauncher: ([String], String?, [ExtensionField]) -> Void
+
+    private var usesModelOrEffortPicker: Bool {
+        (field.enum ?? []).isEmpty && (field.picksModel || field.picksEffort)
+    }
+
+    var body: some View {
+        if usesModelOrEffortPicker {
+            ExtensionModelOrEffortFieldControl(
+                field: field,
+                path: path,
+                value: value?.string ?? "",
+                scopeValues: scopeValues,
+                scopeFields: scopeFields,
+                disabled: disabled,
+                launchers: launchers,
+                catalogs: catalogs,
+                fieldID: fieldID,
+                onUpdate: onUpdate,
+                onPickModel: onPickModel
+            )
+        } else {
+            ExtensionChoiceOrTextFieldControl(
+                field: field,
+                path: path,
+                value: value?.string,
+                scopeFields: scopeFields,
+                disabled: disabled,
+                machines: machines,
+                launchers: launchers,
+                loadingLaunchers: loadingLaunchers,
+                fieldID: fieldID,
+                onUpdate: onUpdate,
+                onPickLauncher: onPickLauncher
+            )
+        }
+    }
+}
+
+private struct ExtensionModelOrEffortFieldControl: View {
+    let field: ExtensionField
+    let path: [String]
+    let value: String
+    let scopeValues: [String: JSONValue]
+    let scopeFields: [ExtensionField]
+    let disabled: Bool
+    let launchers: [LauncherView]?
+    let catalogs: ExtensionModelCatalogs
+    let fieldID: String
+    let onUpdate: ([String], JSONValue?) -> Void
+    let onPickModel: ([String], String?, [ExtensionField]) -> Void
+
+    var body: some View {
+        if field.picksModel {
+            let ref = ExtensionModelFields.catalogRef(model: field, in: scopeValues, fields: scopeFields)
+            ExtensionModelPicker(
+                title: field.label,
+                value: value,
+                launcher: ref?.launcher ?? "",
+                entry: catalogs.entry(ref),
+                launchers: launchers?.map(\.name),
+                disabled: disabled,
+                identifier: fieldID,
+                onPick: { onPickModel(path, $0, scopeFields) }
+            )
+        } else {
+            let ref = ExtensionModelFields.catalogRef(effort: field, in: scopeValues, fields: scopeFields)
+            ExtensionEffortPicker(
+                title: field.label,
+                value: value,
+                launcher: ref?.launcher ?? "",
+                model: ExtensionModelFields.sibling(field.modelField, in: scopeValues, fields: scopeFields),
+                entry: catalogs.entry(ref),
+                disabled: disabled,
+                identifier: fieldID,
+                onPick: { onUpdate(path, $0.map(JSONValue.string)) }
+            )
+        }
+    }
+}
+
+private struct ExtensionChoiceOrTextFieldControl: View {
+    let field: ExtensionField
+    let path: [String]
+    let value: String?
+    let scopeFields: [ExtensionField]
+    let disabled: Bool
+    let machines: [Machine]
+    let launchers: [LauncherView]?
+    let loadingLaunchers: Bool
+    let fieldID: String
+    let onUpdate: ([String], JSONValue?) -> Void
+    let onPickLauncher: ([String], String?, [ExtensionField]) -> Void
+
+    private var usesEnumOrMachine: Bool {
+        !(field.enum ?? []).isEmpty || field.picksMachine
+    }
+
+    var body: some View {
+        if usesEnumOrMachine {
+            ExtensionEnumOrMachineFieldControl(
+                field: field,
+                path: path,
+                value: value,
+                disabled: disabled,
+                machines: machines,
+                fieldID: fieldID,
+                onUpdate: onUpdate
+            )
+        } else {
+            ExtensionLauncherOrTextFieldControl(
+                field: field,
+                path: path,
+                value: value,
+                scopeFields: scopeFields,
+                disabled: disabled,
+                launchers: launchers,
+                loadingLaunchers: loadingLaunchers,
+                fieldID: fieldID,
+                onUpdate: onUpdate,
+                onPickLauncher: onPickLauncher
+            )
+        }
+    }
+}
+
+private struct ExtensionEnumOrMachineFieldControl: View {
+    let field: ExtensionField
+    let path: [String]
+    let value: String?
+    let disabled: Bool
+    let machines: [Machine]
+    let fieldID: String
+    let onUpdate: ([String], JSONValue?) -> Void
+
+    var body: some View {
+        if let choices = field.enum, !choices.isEmpty {
+            ExtensionEnumPickerFieldControl(
+                label: field.label,
+                path: path,
+                choices: choices,
+                value: value ?? "",
+                disabled: disabled,
+                fieldID: fieldID,
+                onUpdate: onUpdate
+            )
+        } else {
+            let pickerChoices = ExtensionPickerChoice.machines(
+                field,
+                current: value,
+                machines: machines.map { ($0.id, $0.name, $0.os) }
+            )
+            ExtensionStringChoicePickerControl(
+                label: field.label,
+                choices: pickerChoices,
+                value: value,
+                disabled: disabled,
+                fieldID: fieldID,
+                onUpdate: { onUpdate(path, $0) }
+            )
+        }
+    }
+}
+
+private struct ExtensionLauncherOrTextFieldControl: View {
+    let field: ExtensionField
+    let path: [String]
+    let value: String?
+    let scopeFields: [ExtensionField]
+    let disabled: Bool
+    let launchers: [LauncherView]?
+    let loadingLaunchers: Bool
+    let fieldID: String
+    let onUpdate: ([String], JSONValue?) -> Void
+    let onPickLauncher: ([String], String?, [ExtensionField]) -> Void
+
+    var body: some View {
+        if field.picksLauncher, let launchers {
+            let pickerChoices = ExtensionPickerChoice.launchers(
+                current: value,
+                launchers: launchers
+            )
+            // Through the launcher edit, as a typed one: its followers clear what no longer applies (#26266).
+            ExtensionStringChoicePickerControl(
+                label: field.label,
+                choices: pickerChoices,
+                value: value,
+                disabled: disabled,
+                fieldID: fieldID,
+                onUpdate: { onPickLauncher(path, $0?.string, scopeFields) }
+            )
+        } else {
+            ExtensionTextFieldControl(
+                label: field.label,
+                placeholder: field.default?.string ?? field.label,
+                format: field.format,
+                picksLauncher: field.picksLauncher,
+                path: path,
+                value: value ?? "",
+                scopeFields: scopeFields,
+                disabled: disabled,
+                loadingLaunchers: loadingLaunchers,
+                fieldID: fieldID,
+                onUpdate: onUpdate,
+                onPickLauncher: onPickLauncher
+            )
+        }
+    }
+}
+
+private struct ExtensionEnumPickerFieldControl: View {
+    let label: String
+    let path: [String]
+    let choices: [ExtensionFormChoice]
+    let value: String
+    let disabled: Bool
+    let fieldID: String
+    let onUpdate: ([String], JSONValue?) -> Void
+
+    var body: some View {
+        Picker(selection: Binding(
+            get: { value },
+            set: { raw in
+                if raw.isEmpty {
+                    onUpdate(path, nil)
+                } else if let match = choices.first(where: { $0.id == raw }) {
+                    onUpdate(path, match.value)
+                }
+            }
+        )) {
+            Text("Not Set").tag("")
+            ForEach(choices) { choice in
+                Text(choice.label).lineLimit(1).tag(choice.id)
+            }
+        } label: {
+            Text(label).lineLimit(2)
+        }
+        .disabled(disabled)
+        .accessibilityIdentifier(fieldID)
+    }
+}
+
+private struct ExtensionTextFieldControl: View {
+    let label: String
+    let placeholder: String
+    let format: String?
+    let picksLauncher: Bool
+    let path: [String]
+    let value: String
+    let scopeFields: [ExtensionField]
+    let disabled: Bool
+    let loadingLaunchers: Bool
+    let fieldID: String
+    let onUpdate: ([String], JSONValue?) -> Void
+    let onPickLauncher: ([String], String?, [ExtensionField]) -> Void
+
+    var body: some View {
+        Text(label).font(Theme.Font.labelStrong).foregroundStyle(.secondary)
+        TextField(
+            placeholder,
+            text: Binding(
+                get: { value },
+                set: { text in
+                    // A launcher typed while the hub's launchers are not in edits as a picked one does.
+                    if format == "launcher" {
+                        onPickLauncher(path, text.isEmpty ? nil : text, scopeFields)
+                    } else {
+                        onUpdate(path, text.isEmpty ? nil : .string(text))
+                    }
+                }
+            )
+        )
+        .textInputAutocapitalization(.never)
+        .autocorrectionDisabled()
+        .keyboardType(format == "uri" ? .URL : format == "email" ? .emailAddress : .default)
+        .disabled(disabled)
+        .accessibilityIdentifier(fieldID)
+        if picksLauncher, loadingLaunchers {
+            Text("Loading launchers…")
+                .font(Theme.Font.label)
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+        }
     }
 }
 

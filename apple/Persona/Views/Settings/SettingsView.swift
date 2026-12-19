@@ -534,6 +534,96 @@ private struct SettingsDestinations: ViewModifier {
     }
 
     @ViewBuilder private func page(for page: SettingsPage) -> some View {
+        if page.destinationGroup.isPrimary {
+            SettingsPrimaryDestinationsView(page: page)
+        } else {
+            SettingsSecondaryDestinationsView(page: page)
+        }
+    }
+
+}
+
+private enum SettingsDestinationGroup {
+    case core, appearance, assistant, connectors, behavior, hub, content, channels
+
+    var isPrimary: Bool {
+        switch self {
+        case .core, .appearance, .assistant, .connectors: true
+        case .behavior, .hub, .content, .channels: false
+        }
+    }
+}
+
+private struct SettingsPrimaryDestinationsView: View {
+    let page: SettingsPage
+
+    var body: some View {
+        switch page.destinationGroup {
+        case .core: SettingsCoreDestinationView(page: page)
+        case .appearance: SettingsAppearanceDestinationView(page: page)
+        case .assistant: SettingsAssistantDestinationView(page: page)
+        case .connectors: SettingsConnectorsDestinationView(page: page)
+        default: EmptyView()
+        }
+    }
+}
+
+private struct SettingsSecondaryDestinationsView: View {
+    let page: SettingsPage
+
+    var body: some View {
+        switch page.destinationGroup {
+        case .behavior: SettingsBehaviorDestinationView(page: page)
+        case .hub: SettingsHubDestinationView(page: page)
+        case .content: SettingsContentDestinationView(page: page)
+        case .channels: SettingsChannelsDestinationView(page: page)
+        default: EmptyView()
+        }
+    }
+}
+
+private extension SettingsPage {
+    /// Exhaustive routing key outside SwiftUI's `@ViewBuilder` so `SettingsDestinations.page(for:)` builds an 8-way
+    /// switch instead of a 75-case `_ConditionalContent` tree (docs/lessons/ios.md).
+    var destinationGroup: SettingsDestinationGroup {
+        switch self {
+        case .models, .advanced, .templates, .agents, .labs, .appearance, .about, .devExport, .meetingTapes, .pairing:
+            .core
+        case .computers, .persona, .themeColor, .style, .language, .layout, .conversationLayout, .navigation,
+             .sidebarPages, .knowledgeSelection:
+            .appearance
+        case .colorScheme, .assistant, .assistantProfile, .defaultPermissions, .claude, .codex, .agy, .devices,
+             .phoneData:
+            .assistant
+        #if os(iOS)
+        case .iphoneSetup, .mail, .feishu, .connector, .feishuBot, .meetings, .alarms, .v2Category, .repositories,
+             .launcherQuota:
+            .connectors
+        #else
+        case .iphoneSetup, .mail, .feishu, .connector, .feishuBot:
+            .connectors
+        #endif
+        case .module, .messages, .notifications, .storage, .translation, .triage, .standingAuthorizations,
+             .agentFollowUp, .modelConfiguration:
+            .behavior
+        case .hubs, .sshTunnel, .inAppTunnel, .localProxy, .cloudflareAccess, .hubAddresses, .managers, .manager,
+             .integrations, .connectors:
+            .hub
+        case .sent, .hub, .sharingLinks, .publishedPages, .skills, .plugins, .plugin, .extensionSlot, .pluginPage:
+            .content
+        case .subscriptions, .inboxSources, .sourcesGraph, .pluginMarket, .marketExtension, .pluginMarkets,
+             .channels, .channel:
+            .channels
+        }
+    }
+}
+
+/// Settings destination subsets: splitting `SettingsDestinations.page(for:)` into small groups keeps every Debug
+/// arm64 view function well under the 64 KB fixed stack-frame limit (docs/lessons/ios.md).
+private struct SettingsCoreDestinationView: View {
+    let page: SettingsPage
+
+    var body: some View {
         switch page {
         case .models: ModelConfigurationView()
         case .advanced: SettingsAdvancedPage()
@@ -555,6 +645,16 @@ private struct SettingsDestinations: ViewModifier {
             EmptyView()
             #endif
         case .pairing: SettingsPairingPage()
+        default: EmptyView()
+        }
+    }
+}
+
+private struct SettingsAppearanceDestinationView: View {
+    let page: SettingsPage
+
+    var body: some View {
+        switch page {
         case .computers: MachinesView(settingsScope: true)
         case .persona: PersonaSettingsPage()
         case .themeColor: ThemeColorSettingsPage()
@@ -578,6 +678,16 @@ private struct SettingsDestinations: ViewModifier {
         case .sidebarPages: EmptyView()
         case .knowledgeSelection: EmptyView()
         #endif
+        default: EmptyView()
+        }
+    }
+}
+
+private struct SettingsAssistantDestinationView: View {
+    let page: SettingsPage
+
+    var body: some View {
+        switch page {
         case .colorScheme: ColorSchemeSettingsPage()
         case .assistant:
             #if os(iOS)
@@ -592,6 +702,17 @@ private struct SettingsDestinations: ViewModifier {
         case .agy: ClaudeSettingsView(agent: .agy)
         case .devices: DevicesView()
         case .phoneData: PhoneDataView()
+        default: EmptyView()
+        }
+    }
+}
+
+private struct SettingsConnectorsDestinationView: View {
+    @Environment(AppModel.self) private var model
+    let page: SettingsPage
+
+    var body: some View {
+        switch page {
         case .iphoneSetup:
             #if os(iOS)
             IPhoneSetupGate { IPhoneSetupView() }
@@ -613,6 +734,16 @@ private struct SettingsDestinations: ViewModifier {
                 .themedGroupedPage()
                 .detailTitle(String(localized: "Quota"))
         #endif
+        default: EmptyView()
+        }
+    }
+}
+
+private struct SettingsBehaviorDestinationView: View {
+    let page: SettingsPage
+
+    var body: some View {
+        switch page {
         case .module(let id): Modules.registry.settingsEntry(id: id)?.page()
         case .messages: MessagesSettingsView()
         case .notifications: NotificationSettingsView()
@@ -622,6 +753,16 @@ private struct SettingsDestinations: ViewModifier {
         case .standingAuthorizations: StandingAuthorizationsView()
         case .agentFollowUp: AgentFollowUpView()
         case .modelConfiguration: ModelConfigurationView()
+        default: EmptyView()
+        }
+    }
+}
+
+private struct SettingsHubDestinationView: View {
+    let page: SettingsPage
+
+    var body: some View {
+        switch page {
         case .hubs: HubsView()
         case .sshTunnel(let id): HubSSHTunnelPage(hubID: id)
         case .inAppTunnel(let id): HubInAppTunnelPage(hubID: id)
@@ -637,6 +778,17 @@ private struct SettingsDestinations: ViewModifier {
             EmptyView()
             #endif
         case .connectors: ConnectorsView()
+        default: EmptyView()
+        }
+    }
+}
+
+private struct SettingsContentDestinationView: View {
+    @Environment(AppModel.self) private var model
+    let page: SettingsPage
+
+    var body: some View {
+        switch page {
         case .sent: SentView()
         case .hub: HubSettingsPage()
         case .sharingLinks: SharingSiteSettingsView()
@@ -650,7 +802,19 @@ private struct SettingsDestinations: ViewModifier {
         case .plugins: ExtensionsView()
         case .plugin(let id, let manager): ExtensionDetailView(id: id, manager: manager)
         case .extensionSlot(let route): ExtensionNavPage(route: route)
-        case .pluginPage(let plugin, let ui, let title, let manager): ExtensionPageView(plugin: plugin, ui: ui, title: title, manager: manager ?? model.assistantManagerID)
+        case .pluginPage(let plugin, let ui, let title, let manager):
+            ExtensionPageView(plugin: plugin, ui: ui, title: title, manager: manager ?? model.assistantManagerID)
+        default: EmptyView()
+        }
+    }
+}
+
+private struct SettingsChannelsDestinationView: View {
+    @Environment(AppModel.self) private var model
+    let page: SettingsPage
+
+    var body: some View {
+        switch page {
         case .subscriptions(let state, let manager):
             ExtensionPageView(plugin: SubscriptionsUI.id, ui: SubscriptionsUI.page, title: String(localized: "Subscriptions [Source Subscriptions]"), state: state,
                               manager: manager ?? model.assistantManagerID)
@@ -664,9 +828,9 @@ private struct SettingsDestinations: ViewModifier {
         case .channel(let id, let manager):
             // The Lark bot's channel goes with the hub's Lark module (#15995); every other channel is as it was.
             if id == LarkBotEntry.channelID { LarkBotGate { ChannelDetailView(id: id, manager: manager) } } else { ChannelDetailView(id: id, manager: manager) }
+        default: EmptyView()
         }
     }
-
 }
 
 /// Settings › Connectors › This iPhone: which of the device's data Claude may use (phone_* tools). One switch per source, and

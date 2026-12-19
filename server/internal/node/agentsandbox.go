@@ -15,7 +15,9 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/writeboundary"
 )
 
 // The agent sandbox at Persona's own agent starts (docs/server/agent-sandbox.md, #5357): the assistant's Claude on the CLI
@@ -330,15 +332,37 @@ func codexInnerReason(argv, env []string, cwd, home string) *sandbox.StatusReaso
 		codexHome = filepath.Join(home, ".codex")
 	}
 	codexHome = proto.ExpandHome(codexHome, home)
+	resolvedCodexHome, codexHomeAlias, codexHomeErr := writeboundary.CodexHomeAliases(codexHome)
+	if codexHomeErr != nil {
+		return sandbox.NewStatusReason("node-doctor.sandbox_codex_config_unreadable", nil)
+	}
 	if cwd != "" {
-		for d := filepath.Clean(cwd); ; d = filepath.Dir(d) {
-			if p := filepath.Join(d, ".codex"); p != filepath.Clean(codexHome) {
-				if _, err := os.Stat(filepath.Join(p, "config.toml")); err == nil {
-					return sandbox.NewStatusReason("node-doctor.sandbox_codex_project_config", i18n.Args{"path": filepath.Join(p, "config.toml")})
+		dirs := []string{filepath.Clean(cwd)}
+		realCwd, err := localpath.ResolveExistingStrict(cwd)
+		if err != nil {
+			return sandbox.NewStatusReason("node-doctor.sandbox_codex_config_unreadable", nil)
+		}
+		if realCwd != dirs[0] {
+			dirs = append(dirs, realCwd)
+		}
+		for _, start := range dirs {
+			for d := start; ; d = filepath.Dir(d) {
+				p := filepath.Join(d, ".codex")
+				realDir, err := localpath.ResolveExistingStrict(d)
+				if err != nil {
+					return sandbox.NewStatusReason("node-doctor.sandbox_codex_config_unreadable", nil)
 				}
-			}
-			if d == "/" || d == filepath.Dir(d) {
-				break
+				resolvedDot := filepath.Join(realDir, ".codex")
+				if !writeboundary.IsUserCodexHome(resolvedDot, resolvedCodexHome, codexHomeAlias) {
+					if _, err := os.Stat(filepath.Join(p, "config.toml")); err == nil {
+						return sandbox.NewStatusReason("node-doctor.sandbox_codex_project_config", i18n.Args{"path": filepath.Join(p, "config.toml")})
+					} else if !errors.Is(err, fs.ErrNotExist) {
+						return sandbox.NewStatusReason("node-doctor.sandbox_codex_config_unreadable", nil)
+					}
+				}
+				if d == "/" || d == filepath.Dir(d) {
+					break
+				}
 			}
 		}
 	}

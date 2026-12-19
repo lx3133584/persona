@@ -334,3 +334,52 @@ func TestTaskInstructionsBareResumeRefusesBeforeCreatingATerminal(t *testing.T) 
 		t.Fatalf("resume echo=%+v err=%v", rec, err)
 	}
 }
+
+func TestTaskInstructionsCodexSymlinkHome(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix symlinked HOME shell check")
+	}
+	root := t.TempDir()
+	realHome := filepath.Join(root, "data", "user")
+	linkHome := filepath.Join(root, "home", "user")
+	workDir := filepath.Join(realHome, "work")
+	repoDir := filepath.Join(realHome, "repo")
+	for _, dir := range []string{realHome, filepath.Dir(linkHome), workDir, repoDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(realHome, linkHome); err != nil {
+		t.Fatal(err)
+	}
+	// Node sees symlinked HOME; shell exports the resolved physical CODEX_HOME.
+	n := &Node{home: linkHome, dir: filepath.Join(linkHome, ".persona"), state: newState()}
+	setupTaskCodexCLI(t, n)
+	realCodex := filepath.Join(realHome, ".codex")
+	t.Setenv("CODEX_HOME", realCodex)
+	writeFile(t, filepath.Join(realCodex, "config.toml"), `model = "gpt-6"`)
+	if !n.taskCodexChannel(t.Context(), "codex", workDir, []string{"codex"}, nil) {
+		t.Fatal("taskCodexChannel rejected resolved CODEX_HOME matching symlinked n.codexHome()")
+	}
+	// Project-level instruction overrides under symlinked HOME must still be rejected.
+	writeFile(t, filepath.Join(repoDir, ".codex", "config.toml"), `developer_instructions = "project override"`)
+	for _, cwd := range []string{repoDir, filepath.Join(linkHome, "repo")} {
+		if n.taskCodexChannel(t.Context(), "codex", cwd, []string{"codex"}, nil) {
+			t.Fatalf("taskCodexChannel(cwd=%q) accepted project instruction override", cwd)
+		}
+	}
+	// Distinct CODEX_HOME must still be rejected.
+	otherCodex := filepath.Join(root, "other-codex")
+	if err := os.MkdirAll(otherCodex, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", otherCodex)
+	if n.taskCodexChannel(t.Context(), "codex", workDir, []string{"codex"}, nil) {
+		t.Fatal("taskCodexChannel accepted a distinct CODEX_HOME")
+	}
+	// Missing ".." segment that lexically cleans to n.codexHome() must fail closed.
+	uncleanCodex := linkHome + string(filepath.Separator) + "missing" + string(filepath.Separator) + ".." + string(filepath.Separator) + ".codex"
+	if sameResolvedPath(uncleanCodex, n.codexHome()) {
+		t.Fatal("sameResolvedPath accepted uncleaned missing '..' segment via lexical shortcut")
+	}
+}

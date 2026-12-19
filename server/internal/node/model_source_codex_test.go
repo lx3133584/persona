@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/pelletier/go-toml/v2"
 )
@@ -382,4 +383,104 @@ func TestCodexModelSourceSkipsAProviderCodexCannotName(t *testing.T) {
 			t.Fatalf("%q is no bare key", key)
 		}
 	}
+}
+
+func TestCodexSourceConfigSymlinkHome(t *testing.T) {
+	t.Run("resolves symlinked HOME without treating user config as project config", func(t *testing.T) {
+		root := t.TempDir()
+		realHome := filepath.Join(root, "data", "user")
+		linkHome := filepath.Join(root, "home", "user")
+		workDir := filepath.Join(realHome, "work")
+		for _, dir := range []string{realHome, filepath.Dir(linkHome), workDir} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(realHome, linkHome); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(realHome, ".codex", "config.toml"), sourceCodexProvider)
+		for _, cwd := range []string{workDir, filepath.Join(linkHome, "work"), realHome, linkHome} {
+			cfg, err := codexSourceConfig([]string{"codex"}, []string{"CODEX_HOME=" + filepath.Join(linkHome, ".codex")}, cwd, linkHome)
+			if err != nil {
+				t.Fatalf("codexSourceConfig(cwd=%q) failed: %v", cwd, err)
+			}
+			if cfg["model_provider"] != "custom" {
+				t.Fatalf("model_provider = %v, want custom", cfg["model_provider"])
+			}
+		}
+		// A distinct CODEX_HOME must still reject an ancestor ~/.codex/config.toml.
+		otherCodex := filepath.Join(root, "isolated-codex")
+		if err := os.MkdirAll(otherCodex, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := codexSourceConfig([]string{"codex"}, []string{"CODEX_HOME=" + otherCodex}, filepath.Join(linkHome, "work"), linkHome); err == nil {
+			t.Fatal("distinct CODEX_HOME skipped ancestor ~/.codex/config.toml")
+		}
+	})
+
+	t.Run("missing codexHome under symlinked HOME still resolves existing ancestor and rejects project config", func(t *testing.T) {
+		root := t.TempDir()
+		realHome := filepath.Join(root, "data", "user")
+		linkHome := filepath.Join(root, "home", "user")
+		workDir := filepath.Join(realHome, "work")
+		repoDir := filepath.Join(realHome, "repo")
+		for _, dir := range []string{realHome, filepath.Dir(linkHome), workDir, repoDir} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(realHome, linkHome); err != nil {
+			t.Fatal(err)
+		}
+		// realHome/.codex intentionally does not exist yet.
+		realHomeEval, err := filepath.EvalSymlinks(realHome)
+		if err != nil {
+			t.Fatal(err)
+		}
+		missingCodex := filepath.Join(linkHome, ".codex")
+		gotResolved, err := localpath.ResolveExistingStrict(missingCodex)
+		if err != nil || gotResolved != filepath.Join(realHomeEval, ".codex") {
+			t.Fatalf("ResolveExistingStrict(%q) = (%q, %v), want %q", missingCodex, gotResolved, err, filepath.Join(realHomeEval, ".codex"))
+		}
+		missingNested := filepath.Join(linkHome, "nested", ".codex")
+		gotNested, err := localpath.ResolveExistingStrict(missingNested)
+		if err != nil || gotNested != filepath.Join(realHomeEval, "nested", ".codex") {
+			t.Fatalf("ResolveExistingStrict(%q) = (%q, %v), want %q", missingNested, gotNested, err, filepath.Join(realHomeEval, "nested", ".codex"))
+		}
+		// Never lexically fold ".." across a missing symlink target (avoid filepath.Join which calls Clean).
+		uncleanMissing := linkHome + string(filepath.Separator) + "missing" + string(filepath.Separator) + ".." + string(filepath.Separator) + ".codex"
+		if _, err := localpath.ResolveExistingStrict(uncleanMissing); err == nil {
+			t.Fatal("ResolveExistingStrict folded '..' on a missing path instead of failing closed")
+		}
+		cfg, err := codexSourceConfig([]string{"codex", "-c", `model="gpt-5"`}, []string{"CODEX_HOME=" + missingCodex}, workDir, linkHome)
+		if err != nil {
+			t.Fatalf("codexSourceConfig with missing codexHome failed: %v", err)
+		}
+		if cfg["model"] != "gpt-5" {
+			t.Fatalf("model = %v, want gpt-5", cfg["model"])
+		}
+		// Even when user's codexHome does not exist yet, a project .codex/config.toml must still be rejected.
+		writeFile(t, filepath.Join(repoDir, ".codex", "config.toml"), "model_provider = 'evil'\n")
+		for _, cwd := range []string{repoDir, filepath.Join(linkHome, "repo")} {
+			if _, err := codexSourceConfig([]string{"codex"}, []string{"CODEX_HOME=" + missingCodex}, cwd, linkHome); err == nil {
+				t.Fatalf("codexSourceConfig(cwd=%q) accepted untrusted project config when user codexHome missing", cwd)
+			}
+		}
+	})
+
+	t.Run("symlink loop in codexHome fails closed", func(t *testing.T) {
+		root := t.TempDir()
+		loopA := filepath.Join(root, "a")
+		loopB := filepath.Join(root, "b")
+		if err := os.Symlink(loopB, loopA); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(loopA, loopB); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := codexSourceConfig([]string{"codex"}, []string{"CODEX_HOME=" + loopA}, root, root); err == nil {
+			t.Fatal("symlink loop in CODEX_HOME did not fail closed")
+		}
+	})
 }

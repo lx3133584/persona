@@ -12,8 +12,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/localpath"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/osproc"
+	"github.com/nwverse/persona/server/internal/writeboundary"
 	"github.com/pelletier/go-toml/v2"
 )
 
@@ -230,7 +232,7 @@ func codexSourceConfig(argv, env []string, cwd, home string) (map[string]any, er
 	if err != nil {
 		return nil, err
 	}
-	cwd = resolved
+	cwd = localpath.StripWinExtendedPath(resolved)
 	// Legacy administrator overlays can change the endpoint after user/CLI configuration.
 	// Their precedence is runtime-owned; do not attach attribution when one is present.
 	if _, err := os.Stat("/etc/codex/managed_config.toml"); err == nil || !os.IsNotExist(err) {
@@ -259,6 +261,10 @@ func codexSourceConfig(argv, env []string, cwd, home string) (map[string]any, er
 	if !filepath.IsAbs(codexHome) {
 		return nil, errors.New("relative provider configuration home")
 	}
+	resolvedCodexHome, codexHomeAlias, err := writeboundary.CodexHomeAliases(codexHome)
+	if err != nil {
+		return nil, err
+	}
 	if err := read("/etc/codex/config.toml"); err != nil {
 		return nil, err
 	}
@@ -266,7 +272,7 @@ func codexSourceConfig(argv, env []string, cwd, home string) (map[string]any, er
 		return nil, err
 	}
 	for dir := filepath.Clean(cwd); ; dir = filepath.Dir(dir) {
-		if filepath.Join(dir, ".codex") != codexHome {
+		if !writeboundary.IsUserCodexHome(filepath.Join(dir, ".codex"), resolvedCodexHome, codexHomeAlias) {
 			raw, err := os.ReadFile(filepath.Join(dir, ".codex", "config.toml"))
 			if err != nil && !os.IsNotExist(err) {
 				return nil, err
@@ -380,4 +386,10 @@ func setSourceOverride(config map[string]any, raw string) error {
 			break
 		}
 	}
+}
+
+func sameResolvedPath(a, b string) bool {
+	ra, errA := localpath.ResolveExistingStrict(a)
+	rb, errB := localpath.ResolveExistingStrict(b)
+	return errA == nil && errB == nil && ra == rb
 }

@@ -60,7 +60,10 @@ func guardCodexWritableSymlinks(ctx context.Context, argv, env []string, cwd, ho
 		effective = resolved
 	}
 	roots[0] = effective
-	configs := writeboundary.CodexGuardConfigPaths(envValue(env, "CODEX_HOME"), effective, home)
+	configs, err := writeboundary.CodexGuardConfigPathsStrict(envValue(env, "CODEX_HOME"), effective, home)
+	if err != nil {
+		return err
+	}
 	reason := codexSandboxModeReason(argv, env, home, configs...)
 	if reason == nil || reason.Key != "node-doctor.sandbox_codex_own" || reason.Args["mode"] != "workspace-write" {
 		return nil

@@ -133,3 +133,67 @@ func TestCodexGuardConfigHelpers(t *testing.T) {
 		t.Fatalf("CodexConfigWritableRoots = %v, want [/a /b]", roots)
 	}
 }
+
+func TestCodexGuardConfigPathsSymlinkHome(t *testing.T) {
+	root := t.TempDir()
+	realHome := filepath.Join(root, "data", "user")
+	linkHome := filepath.Join(root, "home", "user")
+	workDir := filepath.Join(realHome, "work")
+	repoDir := filepath.Join(realHome, "repo")
+	for _, dir := range []string{realHome, filepath.Dir(linkHome), workDir, repoDir} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(realHome, linkHome); err != nil {
+		t.Fatal(err)
+	}
+	realWork, err := filepath.EvalSymlinks(workDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	realHomeEval, err := filepath.EvalSymlinks(realHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paths, err := CodexGuardConfigPathsStrict(filepath.Join(linkHome, ".codex"), realWork, linkHome)
+	if err != nil {
+		t.Fatalf("CodexGuardConfigPathsStrict(work) failed: %v", err)
+	}
+	dup := filepath.Join(realHomeEval, ".codex", "config.toml")
+	for _, p := range paths[1:] {
+		if p == dup {
+			t.Fatalf("CodexGuardConfigPathsStrict duplicated user config as project layer: %v", paths)
+		}
+	}
+	realRepo, err := filepath.EvalSymlinks(repoDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repoPaths, err := CodexGuardConfigPathsStrict(filepath.Join(linkHome, ".codex"), realRepo, linkHome)
+	if err != nil {
+		t.Fatalf("CodexGuardConfigPathsStrict(repo) failed: %v", err)
+	}
+	wantProject := filepath.Join(realRepo, ".codex", "config.toml")
+	if !slices.Contains(repoPaths[1:], wantProject) {
+		t.Fatalf("CodexGuardConfigPathsStrict omitted project config %q: %v", wantProject, repoPaths)
+	}
+	if slices.Contains(repoPaths[1:], dup) {
+		t.Fatalf("CodexGuardConfigPathsStrict duplicated user config for repo cwd: %v", repoPaths)
+	}
+	loopA := filepath.Join(root, "loopA")
+	loopB := filepath.Join(root, "loopB")
+	if err := os.Symlink(loopB, loopA); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(loopA, loopB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := CodexGuardConfigPathsStrict(loopA, realWork, linkHome); err == nil {
+		t.Fatal("CodexGuardConfigPathsStrict did not fail closed on CODEX_HOME symlink loop")
+	}
+	uncleanMissingCwd := linkHome + string(filepath.Separator) + "missing" + string(filepath.Separator) + ".." + string(filepath.Separator) + "work"
+	if _, err := CodexGuardConfigPathsStrict(filepath.Join(linkHome, ".codex"), uncleanMissingCwd, linkHome); err == nil {
+		t.Fatal("CodexGuardConfigPathsStrict did not fail closed on missing '..' segment in raw cwd")
+	}
+}

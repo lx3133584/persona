@@ -316,6 +316,54 @@ func TestCodexInner(t *testing.T) {
 			t.Error(why)
 		}
 	})
+	t.Run("symlinked HOME does not misclassify user config as project config", func(t *testing.T) {
+		root := t.TempDir()
+		realHome := filepath.Join(root, "data", "user")
+		linkHome := filepath.Join(root, "home", "user")
+		workDir := filepath.Join(realHome, "work")
+		repoDir := filepath.Join(realHome, "repo")
+		for _, dir := range []string{realHome, filepath.Dir(linkHome), workDir, repoDir} {
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.Symlink(realHome, linkHome); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(realHome, ".codex", "config.toml"), `sandbox_mode = "danger-full-access"`)
+		for _, cwd := range []string{workDir, filepath.Join(linkHome, "work")} {
+			if why := codexInner([]string{"codex", "-c", "model=m"}, nil, cwd, linkHome); why != "" {
+				t.Fatalf("codexInner(cwd=%q, home=%q) unexpectedly refused: %s", cwd, linkHome, why)
+			}
+		}
+		writeFile(t, filepath.Join(repoDir, ".codex", "config.toml"), `sandbox_mode = "read-only"`)
+		for _, cwd := range []string{repoDir, filepath.Join(linkHome, "repo")} {
+			if why := codexInner([]string{"codex", "-c", `sandbox_mode="danger-full-access"`}, nil, cwd, linkHome); why == "" {
+				t.Fatalf("codexInner(cwd=%q) wrapped despite project config", cwd)
+			}
+		}
+		// Symlink loop in cwd must fail closed instead of wrapping.
+		loopA := filepath.Join(root, "cwdLoopA")
+		loopB := filepath.Join(root, "cwdLoopB")
+		if err := os.Symlink(loopB, loopA); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(loopA, loopB); err != nil {
+			t.Fatal(err)
+		}
+		if why := codexInner([]string{"codex", "-c", `sandbox_mode="danger-full-access"`}, nil, loopA, linkHome); why == "" {
+			t.Fatal("codexInner did not fail closed on cwd symlink loop")
+		}
+		// Regular file at .codex (ENOTDIR when statting .codex/config.toml) must fail closed.
+		enotdirRepo := filepath.Join(realHome, "enotdir-repo")
+		if err := os.MkdirAll(enotdirRepo, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(enotdirRepo, ".codex"), "not a directory")
+		if why := codexInner([]string{"codex", "-c", `sandbox_mode="danger-full-access"`}, nil, enotdirRepo, linkHome); why == "" {
+			t.Fatal("codexInner did not fail closed on ENOTDIR at project .codex")
+		}
+	})
 }
 
 // codex-start wraps a Codex that runs danger-full-access in its own process, leaves a managed launcher to `personad

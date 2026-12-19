@@ -106,3 +106,22 @@ func TestCodexGuardChecksConfiguredWritableRoots(t *testing.T) {
 		t.Fatalf("project's read-only mode should allow the link: %v", err)
 	}
 }
+
+func TestCodexGuardFailsClosedOnCodexHomeSymlinkLoop(t *testing.T) {
+	root := t.TempDir()
+	workDir := filepath.Join(root, "work")
+	if err := os.MkdirAll(workDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	loopA := filepath.Join(root, "loopA")
+	loopB := filepath.Join(root, "loopB")
+	if err := os.Symlink(loopB, loopA); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(loopA, loopB); err != nil {
+		t.Fatal(err)
+	}
+	if err := guardCodexWritableSymlinks(context.Background(), []string{"codex"}, []string{"CODEX_HOME=" + loopA}, workDir, root); err == nil {
+		t.Fatal("guardCodexWritableSymlinks did not fail closed on CODEX_HOME symlink loop")
+	}
+}

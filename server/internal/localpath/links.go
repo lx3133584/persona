@@ -272,3 +272,60 @@ func ResolveExisting(p string, eval func(string) (string, error)) string {
 		q = parent
 	}
 }
+
+// HasParentSegment reports whether path contains a ".." path segment before lexical cleaning.
+func HasParentSegment(path string) bool {
+	for _, seg := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// ResolveExistingStrict resolves symlinks in path, or in its deepest existing ancestor when path
+// does not exist yet, and reattaches the remaining relative suffix. Non-ENOENT errors and missing
+// paths containing ".." segments fail closed.
+func ResolveExistingStrict(path string) (string, error) {
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		return StripWinExtendedPath(real), nil
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	} else if HasParentSegment(path) {
+		return "", err
+	}
+	clean := filepath.Clean(StripWinExtendedPath(path))
+	var missing []string
+	for cur := clean; ; {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			real, err := filepath.EvalSymlinks(cur)
+			if err != nil {
+				if errors.Is(err, fs.ErrNotExist) {
+					return clean, nil
+				}
+				return "", err
+			}
+			parts := make([]string, 0, 1+len(missing))
+			parts = append(parts, StripWinExtendedPath(real))
+			for i := len(missing) - 1; i >= 0; i-- {
+				parts = append(parts, missing[i])
+			}
+			return filepath.Join(parts...), nil
+		}
+		missing = append(missing, filepath.Base(cur))
+		cur = parent
+		real, err := filepath.EvalSymlinks(cur)
+		if err == nil {
+			parts := make([]string, 0, 1+len(missing))
+			parts = append(parts, StripWinExtendedPath(real))
+			for i := len(missing) - 1; i >= 0; i-- {
+				parts = append(parts, missing[i])
+			}
+			return filepath.Join(parts...), nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return "", err
+		}
+	}
+}

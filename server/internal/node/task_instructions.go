@@ -76,7 +76,7 @@ func (n *Node) taskCodexChannel(ctx context.Context, launcher, cwd string, argv,
 	}
 	// The generic launcher probe stubs codex and can hide a same-name function.
 	exe, home, configDir := n.codexStartCLI(ctx, argv, pane, nil, cwd)
-	if exe == "" || !filepath.IsAbs(home) || filepath.Clean(home) != filepath.Clean(n.codexHome()) || configDir != "" {
+	if exe == "" || !filepath.IsAbs(home) || !sameResolvedPath(home, n.codexHome()) || configDir != "" {
 		return false
 	}
 	if !codexConfigAllowsTaskInstructions(filepath.Join(home, "config.toml")) {

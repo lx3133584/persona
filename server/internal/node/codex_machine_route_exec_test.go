@@ -1058,6 +1058,11 @@ args += ['--tmpfs', cfg_dir, '--ro-bind', shared, shared, '--perms', '0400', '--
 os.execv(bwrap, args + ['--'] + cmd)
 `
 
+const pythonMaskDirectories = `for p in (h / '.app-home/sub', h / '.config/masked-a', h / '.config/masked-b'):
+    if p.is_dir():
+        args += ['--tmpfs', p, '--chmod', '000', p, '--remount-ro', p]
+`
+
 func TestCodexMachineRouteMountSandbox(t *testing.T) {
 	if runtime.GOOS != "linux" {
 		t.Skip("Linux mount namespace")
@@ -1081,6 +1086,31 @@ func TestCodexMachineRouteMountSandbox(t *testing.T) {
 		}
 	}
 	t.Run("mount checks", func(t *testing.T) { check(t, pythonMountRunner, true) })
+	withMask := func(mask string) string {
+		return strings.Replace(pythonMountRunner, "data = cfg_file", mask+"data = cfg_file", 1)
+	}
+	t.Run("readonly directory mask", func(t *testing.T) { check(t, withMask(pythonMaskDirectories), true) })
+	for name, pair := range map[string][2]string{
+		"missing tmpfs":       {"'--tmpfs', p, ", ""},
+		"other tmpfs":         {"'--tmpfs', p", "'--tmpfs', shared"},
+		"executable mask":     {"'000'", "'0755'"},
+		"writable mask":       {"'000'", "'0777'"},
+		"missing remount":     {", '--remount-ro', p", ""},
+		"other remount":       {"'--remount-ro', p", "'--remount-ro', shared"},
+		"mask target":         {"'000', p", "'000', target"},
+		"mask argv":           {"'000', p", "'000', sys.argv[2]"},
+		"mask home":           {"'000', p", "'000', CODEX_HOME"},
+		"protected mask root": {"h / '.config/masked-b'", "h / '.codex/credentials'"},
+		"dynamic mask root":   {"h / '.app-home/sub'", "pathlib.Path(os.getenv('CODEX_HOME'))"},
+		"traversing mask":     {".app-home/sub", ".config/../../etc"},
+		"absolute mask":       {".app-home/sub", "/etc"},
+		"mask rebound":        {"args +=", "p = shared\n        args +="},
+		"wrong directory":     {"if p.is_dir()", "if shared.is_dir()"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			check(t, withMask(strings.Replace(pythonMaskDirectories, pair[0], pair[1], 1)), false)
+		})
+	}
 	for _, key := range []string{"CODEX_HOME", "OPENAI_API_KEY", "OPENAI_ORG_ID", "MODEL_PROVIDER", "BASE_URL", "HTTP_PROXY", "https_proxy", "ALL_PROXY", "NO_PROXY", "LD_AUDIT", "LD_PRELOAD", "PATH", "NODE_OPTIONS", "PYTHONPATH"} {
 		t.Run("update "+key, func(t *testing.T) {
 			check(t, "#!/usr/bin/python3 -I\nimport os\nos.environ.update("+key+"='example')\nos.execv(str(h / '.local/bin/bwrap'), ['bwrap'])\n", false)
@@ -1139,6 +1169,62 @@ func TestCodexMachineRouteMountSandbox(t *testing.T) {
 		src := strings.Replace(pythonMountRunner, "os.execv(cmd[0], cmd)", "pass", 1)
 		check(t, strings.ReplaceAll(src, "args + ['--'] + cmd", "args + ['--', '/usr/bin/true']"), false)
 	})
+	fixture, err := os.ReadFile("testdata/sandbox-wrapper.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered := strings.Replace(string(fixture), "str(h/'.local/bin/bwrap')", "str(h / '.local/bin/bwrap')", 1)
+	t.Run("filtered environment", func(t *testing.T) { check(t, filtered, true) })
+	t.Run("pipe shadows data", func(t *testing.T) {
+		bad := strings.NewReplacer("r,w =", "data,w =", "inheritable(r,", "inheritable(data,", "str(r)", "str(data)").Replace(filtered)
+		check(t, bad, false)
+	})
+	t.Run("unused mask list", func(t *testing.T) {
+		bad := strings.Replace(filtered, "for p in (h/'.app-home/managers'", "unused = []\nfor p in (h/'.app-home/managers'", 1)
+		check(t, strings.Replace(bad, "args += ['--tmpfs',p,", "unused += ['--tmpfs',p,", 1), false)
+	})
+	for _, key := range []string{"CODEX_HOME", "OPENAI_API_KEY", "MODEL_PROVIDER", "BASE_URL", "HTTP_PROXY", "NO_PROXY", "LD_PRELOAD", "PATH", "NODE_OPTIONS", `CODEX_\x48OME`} {
+		t.Run("filtered key "+key, func(t *testing.T) {
+			check(t, strings.Replace(filtered, "EXAMPLE_KEY_B", key, 1), false)
+		})
+	}
+	for name, pair := range map[string][2]string{
+		"dynamic key":         {"b'EXAMPLE_KEY_A'", "extra"},
+		"unchecked key":       {"if k in allow:", "if k:"},
+		"modified set":        {"config = {}", "allow.add(extra)\nconfig = {}"},
+		"other input":         {"(cfg_dir/'.env').open", "(h/'.env').open"},
+		"writable input":      {".open('rb')", ".open('rb+')"},
+		"injected value":      {"config[k] = v", "config[k] = extra"},
+		"incomplete filter":   {"if config.keys() != allow:", "if False:"},
+		"dynamic output":      {"data = b''.join(k+b'='+v+b'\\n' for k,v in config.items())", "data = external()"},
+		"modified output":     {"r,w = os.pipe()", "data += extra\nr,w = os.pipe()"},
+		"oversized write":     {"4096", "65536"},
+		"unchecked write":     {"!= len(data)", "== len(data)"},
+		"ignored short write": {"!= len(data):\n    sys.exit('err')", "!= len(data):\n    pass"},
+		"extra write":         {"os.close(w)", "os.write(w,extra)\nos.close(w)"},
+		"external write":      {"os.write(w,data)", "os.write(w,external())"},
+		"wrong end":           {"os.write(w,data)", "os.write(r,data)"},
+		"unclosed pipe":       {"os.close(w)", ""},
+		"wrong inherited fd":  {"os.set_inheritable(r,True)", "os.set_inheritable(w,True)"},
+		"permissive mode":     {"'0400'", "'0600'"},
+		"outside config":      {"cfg_file = cfg_dir", "cfg_file = h"},
+		"escaped file":        {"'.filtered-env'", "'../other'"},
+		"root file":           {"'.filtered-env'", "'/'"},
+		"late replacement":    {"deny(cfg_dir/", "os.dup2(0, r)\ndeny(cfg_dir/"},
+		"late close":          {"deny(cfg_dir/", "os.close(r)\ndeny(cfg_dir/"},
+		"late escape":         {"deny(cfg_dir/", "change(r)\ndeny(cfg_dir/"},
+		"unused file list":    {"args += ['--tmpfs',cfg_dir", "unused += ['--tmpfs',cfg_dir"},
+		"shadowed tmpfs":      {"cfg_dir/'bin',cfg_dir/'bin'", "cfg_dir,cfg_dir"},
+		"wrong file":          {"str(r),cfg_file", "str(r),other"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bad := strings.Replace(filtered, pair[0], pair[1], 1)
+			if bad == filtered {
+				t.Fatal("missing fixture pattern")
+			}
+			check(t, bad, false)
+		})
+	}
 	if !bwrapRunnableOnHost() {
 		t.Skip("bubblewrap unavailable")
 	}
@@ -1179,26 +1265,25 @@ PYTHON
 `
 	writePrivateExec(t, filepath.Join(real, ".local/share/fnm/aliases/default/lib/node_modules/@openai/codex/bin/codex.js"), probe+testOfficialCodexJS, 0755)
 	outer := []string{"--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--tmpfs", "/run", "--ro-bind", passwd, "/etc/passwd"}
-	t.Run("account binary", func(t *testing.T) {
+	accountBinary := func(t *testing.T) {
 		// The user namespace maps host root to nobody. Keep the checked interpreters owned by this test user.
 		dir := filepath.Join(root, "interpreters")
 		copyBin("/usr/bin/python3", filepath.Join(dir, "python3"))
 		copyBin("/bin/sh", filepath.Join(dir, "sh"))
-		source, err := os.ReadFile(wrapper)
-		if err != nil {
-			t.Fatal(err)
-		}
-		writePrivateExec(t, wrapper, strings.Replace(string(source), "#!/bin/sh", "#!/usr/bin/sh", 1), 0o700)
 		test, err := os.Executable()
 		if err != nil {
 			t.Fatal(err)
 		}
-		cmd := exec.Command(path, append(outer, "--tmpfs", "/tmp", "--ro-bind", root, root, "--ro-bind", dir, "/usr/bin", "--ro-bind", test, "/tmp/node.test", "--", "/tmp/node.test", "-test.run=^TestCodexMachineRouteMountSandbox$")...)
+		cmd := exec.Command(path, "--dev", "/dev", "--proc", "/proc", "--ro-bind", passwd, "/etc/passwd",
+			"--ro-bind-try", "/lib", "/lib", "--ro-bind-try", "/lib64", "/lib64", "--ro-bind", "/usr", "/usr",
+			"--ro-bind", root, root, "--ro-bind", dir, "/bin", "--ro-bind", dir, "/usr/bin", "--ro-bind", test, "/tmp/node.test",
+			"--chdir", "/", "--", "/tmp/node.test", "-test.run=^TestCodexMachineRouteMountSandbox$")
 		cmd.Env = []string{"EXAMPLE_TEST_MOUNT_ROOT=" + root}
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s: %v", out, err)
 		}
-	})
+	}
+	t.Run("account binary", accountBinary)
 	cfg := filepath.Join(real, ".example")
 	file := filepath.Join(cfg, "settings.json")
 	daemon := filepath.Join(real, ".example-daemon")
@@ -1225,6 +1310,81 @@ PYTHON
 			cmd := exec.Command(path, append(args, "--", wrapper, "debug", "models", "--bundled")...)
 			cmd.Dir = cwd
 			cmd.Env = []string{"HOME=" + home, "CODEX_HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "EXAMPLE_MODE=" + mode, "EXAMPLE_STRIP_A=1"}
+			if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "gpt-5") {
+				t.Fatalf("%s: %v", out, err)
+			}
+		})
+	}
+	// Exercise the unmodified fixture, including the account-relative binary,
+	// real sockets, filtered pipe and the additional read-only directory masks.
+	writePrivateExec(t, filepath.Join(real, ".local/bin/sandbox-wrapper"), string(fixture), 0700)
+	writePrivateExec(t, wrapper, `#!/bin/sh
+exec "$HOME/.local/bin/sandbox-wrapper" codex "$HOME/.local/share/fnm/aliases/default/bin/codex" "$@"
+`, 0700)
+	t.Run("filtered account binary", accountBinary)
+	const filteredProbe = `#!/bin/sh
+/usr/bin/python3 -I - <<'PYTHON' || exit 4
+import os, pathlib, pwd, stat
+h = pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()
+cfg = h / 'workspace/example-stack'
+file = cfg / '.filtered-env'
+assert os.path.ismount(cfg) and not os.access(cfg / '.env', os.R_OK)
+assert file.read_bytes() == b'EXAMPLE_KEY_A=a\nEXAMPLE_KEY_B=b=c\nEXAMPLE_KEY_C=c\n'
+assert stat.S_IMODE(file.stat().st_mode) == 0o400
+assert os.environ['APP_CFG_FILE_A'] == os.environ['APP_CFG_FILE_B'] == str(file)
+assert all('STRIP_ENV_' + str(i) not in os.environ for i in range(1, 5))
+mode = os.environ['EXAMPLE_MODE']
+assert os.getenv('SANDBOX_ACTIVE') == (None if mode == 'nested' else '1')
+for p in (pathlib.Path('/tmp/codex-daemon-' + str(os.getuid())), h/'.codex/app-server-control', h/'.codex/app-server-daemon'):
+    assert os.path.ismount(p) and stat.S_IMODE(p.stat().st_mode) == 0o700
+runtime = pathlib.Path('/run/user') / str(os.getuid())
+for p in (runtime/'bus', runtime/'systemd/private'):
+    assert p.is_file() and not os.access(p, os.R_OK)
+if mode == 'initial':
+    assert os.statvfs(cfg).f_flag & os.ST_RDONLY
+    assert (cfg/'bin/probe').read_text() == 'example'
+    for p in (h/'.app-home/managers', h/'.config/example-masked-a', h/'.config/example-masked-b', h/'.config/example-masked-c'):
+        assert os.path.ismount(p) and stat.S_IMODE(p.stat().st_mode) == 0
+        assert os.statvfs(p).f_flag & os.ST_RDONLY
+    assert not os.access(h/'.app-home/state.json', os.R_OK)
+PYTHON
+`
+	writePrivateExec(t, filepath.Join(real, ".local/share/fnm/aliases/default/lib/node_modules/@openai/codex/bin/codex.js"), filteredProbe+testOfficialCodexJS, 0755)
+	cfg = filepath.Join(real, "workspace/example-stack")
+	file = writePrivateExec(t, filepath.Join(cfg, ".filtered-env"), "EXAMPLE_KEY_A=a\nEXAMPLE_KEY_B=b=c\nEXAMPLE_KEY_C=c\n", 0400)
+	writePrivateExec(t, filepath.Join(cfg, ".env"), "EXAMPLE_KEY_A=a\r\nUNLISTED=omit\nEXAMPLE_KEY_B=b=c\nEXAMPLE_KEY_C=c\n", 0600)
+	writePrivateExec(t, filepath.Join(cfg, "bin/probe"), "example", 0600)
+	writePrivateExec(t, filepath.Join(real, ".app-home/state.json"), "visible", 0600)
+	states := []string{".codex/app-server-control", ".codex/app-server-daemon"}
+	for _, rel := range append(states, ".app-home/managers", ".config/example-masked-a", ".config/example-masked-b", ".config/example-masked-c") {
+		if err := os.MkdirAll(filepath.Join(real, rel), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const prepare = `import os, pathlib, socket, sys
+runtime = pathlib.Path('/run/user') / str(os.getuid())
+(runtime/'systemd').mkdir(parents=True)
+for p in (runtime/'bus', runtime/'systemd/private'):
+    if os.environ['EXAMPLE_MODE'] == 'initial':
+        with socket.socket(socket.AF_UNIX) as s:
+            s.bind(str(p))
+    else:
+        p.touch(mode=0)
+os.execv(sys.argv[1], sys.argv[1:])`
+	for _, mode := range []string{"initial", "nested", "repair"} {
+		t.Run("filtered "+mode, func(t *testing.T) {
+			args := append(outer, "--tmpfs", "/tmp", "--bind", root, root)
+			if mode != "initial" {
+				args = append(args, "--tmpfs", cfg, "--ro-bind", file, file)
+			}
+			if mode == "nested" {
+				for _, p := range []string{fmt.Sprintf("/tmp/codex-daemon-%d", os.Getuid()), filepath.Join(real, states[0]), filepath.Join(real, states[1])} {
+					args = append(args, "--tmpfs", p, "--chmod", "0700", p)
+				}
+			}
+			cmd := exec.Command(path, append(args, "--", "/usr/bin/python3", "-I", "-c", prepare, wrapper, "debug", "models", "--bundled")...)
+			cmd.Dir = cwd
+			cmd.Env = []string{"HOME=" + home, "CODEX_HOME=" + t.TempDir(), "PATH=/usr/bin:/bin", "EXAMPLE_MODE=" + mode, "STRIP_ENV_1=1", "STRIP_ENV_2=2", "STRIP_ENV_3=3", "STRIP_ENV_4=4"}
 			if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "gpt-5") {
 				t.Fatalf("%s: %v", out, err)
 			}

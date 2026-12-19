@@ -11,6 +11,10 @@ import (
 // Match a closed expression using the same lexer as the launcher. Single
 // uppercase names capture identifiers, repeated captures must agree.
 func pyMatch(t []pyToken, expr string) map[string]string {
+	return pyMatchWith(t, expr, map[string]string{})
+}
+
+func pyMatchWith(t []pyToken, expr string, m map[string]string) map[string]string {
 	t = stripPyOuterParens(t)
 	if len(t) == 0 {
 		return nil
@@ -19,10 +23,9 @@ func pyMatch(t []pyToken, expr string) map[string]string {
 	if !ok || len(parsed) != 1 || len(parsed[0].tokens) != len(t) {
 		return nil
 	}
-	m := map[string]string{}
 	for j, want := range parsed[0].tokens {
 		got := t[j]
-		if want.kind != got.kind || got.isBytes || got.isFString {
+		if want.kind != got.kind || got.isBytes != want.isBytes || got.isFString {
 			return nil
 		}
 		switch {
@@ -104,8 +107,7 @@ func pySandboxPrimitives(stmts []pyLogicalStmt) bool {
 	return true
 }
 
-func pyConfigDirectory(stmts []pyLogicalStmt, at int, name string) bool {
-	dir := pyPriorValue(stmts, at, name)
+func pyHomeDirectory(stmts []pyLogicalStmt, at int, dir []pyToken) bool {
 	if len(dir) < 3 || len(dir)%2 == 0 || dir[0].kind != pyTokIdent ||
 		pyMatch(pyPriorValue(stmts, at, dir[0].raw), "pathlib.Path(pwd.getpwuid(os.getuid()).pw_dir).resolve()") == nil {
 		return false
@@ -258,6 +260,9 @@ func pyIsolationMount(stmts []pyLogicalStmt, at int, items []pyTokSlice, k int) 
 	if len(dest) != 1 || dest[0].kind != pyTokIdent || isPySysArgvOrCodexHome(dest) {
 		return false
 	}
+	if literal(k, "--chmod") && literal(k+1, "000") {
+		return pyReadOnlyMask(stmts, at)
+	}
 	// A mask helper must actually use its path parameter. Matching a
 	// helper call alone does not tell us what it will mount.
 	if literal(k, "--chmod") || literal(k, "--ro-bind-data") {
@@ -302,7 +307,7 @@ func pyIsolationMount(stmts []pyLogicalStmt, at int, items []pyTokSlice, k int) 
 	}
 	file := pyPriorValue(stmts, at, dest[0].raw)
 	if len(file) != 3 || file[0].kind != pyTokIdent || file[1].raw != "/" || file[2].kind != pyTokString || file[2].isFString || file[2].isBytes ||
-		!pyConfigDirectory(stmts, at, file[0].raw) || filepath.Base(file[2].val) != file[2].val || file[2].val == ".." || file[2].val == "." {
+		!pyHomeDirectory(stmts, at, pyPriorValue(stmts, at, file[0].raw)) || !pyChildName(file[2].val) {
 		return false
 	}
 	tmpfs := false
@@ -314,34 +319,162 @@ func pyIsolationMount(stmts []pyLogicalStmt, at int, items []pyTokSlice, k int) 
 	if !tmpfs {
 		return false
 	}
-	// Verify the pipe's read end and the origin of the bytes written to it.
-	for j := at - 1; j >= 0 && stmts[j].indent == stmts[at].indent; j-- {
-		pipe := pyMatch(stmts[j].tokens, "R, W = os.pipe()")
-		if pipe == nil || pipe["R"] != fd["F"] {
-			continue
+	// Match the complete pipe lifetime. Only the checked write has a nested
+	// suite, and the only statement in that suite must terminate the wrapper.
+	if at < 4 || stmts[at-1].indent != stmts[at].indent || stmts[at-2].indent != stmts[at].indent ||
+		pyMatch(stmts[at-1].tokens, "os.set_inheritable(R, True)")["R"] != fd["F"] {
+		return false
+	}
+	w := pyMatch(stmts[at-2].tokens, "os.close(W)")["W"]
+	if w == "" || w == fd["F"] {
+		return false
+	}
+	pipe := at - 4
+	guarded := stmts[at-3].indent > stmts[at].indent
+	if guarded {
+		if pipe == 0 || !pyStaticExit(stmts[at-3].tokens) {
+			return false
 		}
-		wrote, inherited := false, false
-		for x := j + 1; x < at; x++ {
-			t := stmts[x].tokens
-			if call := pyMatch(t, "os.write(W, B)"); call != nil && call["W"] == pipe["W"] {
-				src := pyMatch(pyPriorValue(stmts, x, call["B"]), "F.read_bytes()")
-				if wrote || src == nil || src["F"] != dest[0].raw {
-					return false
-				}
-				wrote = true
-				continue
-			}
-			if pyMatch(t, "os.set_inheritable(R, True)")["R"] == pipe["R"] {
-				inherited = true
-				continue
-			}
-			if pyMatch(t, "os.close(W)")["W"] != pipe["W"] {
+		pipe--
+	}
+	bind := map[string]string{"R": fd["F"], "W": w}
+	if stmts[pipe].indent != stmts[at].indent || stmts[pipe+1].indent != stmts[at].indent ||
+		pyMatchWith(stmts[pipe].tokens, "R, W = os.pipe()", bind) == nil {
+		return false
+	}
+	if guarded {
+		// Only an identity bind of a separate child may intervene between
+		// mounting the configuration tmpfs and writing the filtered file.
+		if k == 7 && literal(2, "--ro-bind") {
+			child := item(3)
+			if len(child) != 3 || child[0].raw != file[0].raw || child[1].raw != "/" || child[2].kind != pyTokString ||
+				child[2].isBytes || !pyChildName(child[2].val) || child[2].val == file[2].val || !pyTokensEqual(child, item(4)) {
 				return false
 			}
+		} else if k != 4 {
+			return false
 		}
-		return wrote && inherited
+		return len(items) == k+3 && literal(0, "--tmpfs") && pyTokensEqual(item(1), file[:1]) &&
+			pyMatchWith(stmts[pipe+1].tokens, "if len(B) > 4096 or os.write(W, B) != len(B):", bind) != nil &&
+			pyFilteredConfig(stmts, pipe, file[0].raw, bind) && pyMountReachesExec(stmts, at, bind["R"])
+	}
+	return pyMatchWith(stmts[pipe+1].tokens, "os.write(W, B)", bind) != nil &&
+		pyMatch(pyPriorValue(stmts, pipe, bind["B"]), "F.read_bytes()")["F"] == dest[0].raw
+}
+
+func pyChildName(name string) bool {
+	return filepath.IsLocal(name) && filepath.Base(name) == name && name != "."
+}
+
+// These top-level additions must reach the actual sandbox invocation. Once
+// the descriptor number is in the argument list it must remain pinned.
+func pyMountReachesExec(stmts []pyLogicalStmt, at int, fd string) bool {
+	list := stmts[at].tokens[0].raw
+	for _, st := range stmts[at+1:] {
+		for _, tok := range st.tokens {
+			if fd != "" && (tok.raw == fd || tok.raw == "dup2" || tok.raw == "closerange" || tok.isFString && strings.Contains(tok.val, fd)) {
+				return false
+			}
+			if tok.raw == "execv" {
+				return st.indent == 0 && pyMatch(st.tokens, "os.execv(B, A + ['--'] + C)")["A"] == list
+			}
+		}
 	}
 	return false
+}
+
+// A zero-mode mask is only safe as a complete, read-only tmpfs on the
+// directory just tested. Do not infer the loop variable from its name.
+func pyReadOnlyMask(stmts []pyLogicalStmt, at int) bool {
+	if at < 2 || stmts[at-2].indent != 0 || stmts[at-1].indent == 0 || stmts[at].indent <= stmts[at-1].indent {
+		return false
+	}
+	m := pyMatch(stmts[at].tokens, "A += ['--tmpfs', P, '--chmod', '000', P, '--remount-ro', P]")
+	if m == nil || pyMatch(stmts[at-1].tokens, "if P.is_dir():")["P"] != m["P"] {
+		return false
+	}
+	t := stmts[at-2].tokens
+	if len(t) < 9 || t[0].raw != "for" || t[1].raw != m["P"] || t[2].raw != "in" || t[3].raw != "(" || t[len(t)-2].raw != ")" || t[len(t)-1].raw != ":" {
+		return false
+	}
+	dirs := splitPyTopLevelComma(t[4 : len(t)-2])
+	if len(dirs) == 1 && t[len(t)-3].raw != "," {
+		return false
+	}
+	for _, dir := range dirs {
+		if !pyHomeDirectory(stmts, at-2, dir) || dir[0].raw == m["P"] || isPySysArgvOrCodexHome(dir) {
+			return false
+		}
+	}
+	return pyMountReachesExec(stmts, at, "")
+}
+
+// Match the entire filter, including its control flow. A byte string set is
+// not evidence of filtering if values can enter the dictionary elsewhere.
+func pyFilteredConfig(stmts []pyLogicalStmt, pipe int, dir string, bindings map[string]string) bool {
+	pattern := []struct {
+		level int
+		code  string
+	}{
+		{0, "C = {}"},
+		{0, "with (D / '.env').open('rb') as S:"},
+		{1, "for L in S:"},
+		{2, `K, E, V = L.rstrip(b'\r\n').partition(b'=')`},
+		{2, "if K in A:"},
+		{3, "if not E or not V or K in C:"},
+		{4, "sys.exit"},
+		{3, "C[K] = V"},
+		{0, "if C.keys() != A:"},
+		{1, "sys.exit"},
+		{0, `B = b''.join(K+b'='+V+b'\n' for K,V in C.items())`},
+	}
+	start := pipe - len(pattern) - 1
+	if start < 0 || stmts[start].indent != 0 || stmts[pipe].indent != 0 {
+		return false
+	}
+	set := stmts[start].tokens
+	if len(set) < 5 || set[0].kind != pyTokIdent || set[1].raw != "=" || set[2].raw != "{" || set[len(set)-1].raw != "}" {
+		return false
+	}
+	for _, key := range splitPyTopLevelComma(set[3 : len(set)-1]) {
+		if len(key) != 1 || !key[0].isBytes || key[0].isFString || !envNameRe.MatchString(key[0].val) || protectedPyEnv(key[0].val) || strings.EqualFold(key[0].val, "PATH") {
+			return false
+		}
+	}
+	bindings["A"], bindings["D"] = set[0].raw, dir
+	var depth [5]int
+	for i, want := range pattern {
+		st := stmts[start+1+i]
+		if want.level > 0 && pattern[i-1].level < want.level {
+			if st.indent <= depth[want.level-1] {
+				return false
+			}
+			depth[want.level] = st.indent
+		}
+		if st.indent != depth[want.level] {
+			return false
+		}
+		if want.code == "sys.exit" {
+			if !pyStaticExit(st.tokens) {
+				return false
+			}
+		} else if pyMatchWith(st.tokens, want.code, bindings) == nil {
+			return false
+		}
+	}
+	seen := map[string]bool{}
+	for _, name := range bindings {
+		if seen[name] {
+			return false
+		}
+		seen[name] = true
+	}
+	return true
+}
+
+func pyStaticExit(t []pyToken) bool {
+	return len(t) == 6 && t[0].raw == "sys" && t[1].raw == "." && t[2].raw == "exit" && t[3].raw == "(" &&
+		t[4].kind == pyTokString && !t[4].isFString && t[5].raw == ")"
 }
 
 // A later keyword argument is not a binding of an earlier argument.

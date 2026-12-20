@@ -35,6 +35,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
     /// reads one again.
     var inboxNeedsYou: Int?
     var countsView: Bool?
+    var feedTail: Bool?
     /// Whether this manager advertises `tasks_inbox_v1` task-link governance (`GET /api/v1/managers`).
     var tasksInbox: Bool?
     /// Whether this manager advertises the Core Task write routes (`tasks_write_routes_v1`).
@@ -59,6 +60,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
         case isDefault = "default", lastSeen = "last_seen", inboxNeedsYou = "inbox_needs_you"
         case machineUID = "machine_uid"
         case countsView = "counts_view"
+        case feedTail = "feed_tail"
         case tasksInbox = "tasks_inbox_v1"
         case tasksWriteRoutes = "tasks_write_routes_v1"
         case tasksContracts = "tasks_contracts_v1"
@@ -94,6 +96,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
         installing = try c.decodeIfPresent(Date.self, forKey: .installing)
         inboxNeedsYou = try c.decodeIfPresent(Int.self, forKey: .inboxNeedsYou)
         countsView = try c.decodeIfPresent(Bool.self, forKey: .countsView)
+        feedTail = try c.decodeIfPresent(Bool.self, forKey: .feedTail)
         tasksInbox = try c.decodeIfPresent(Bool.self, forKey: .tasksInbox)
         tasksWriteRoutes = try c.decodeIfPresent(Bool.self, forKey: .tasksWriteRoutes)
         tasksContracts = try c.decodeIfPresent(Bool.self, forKey: .tasksContracts)

@@ -187,6 +187,7 @@ struct AgentSyncWarmingTests {
         try await until("the warmed snapshot is visible before its disk write") { ChatCache.load(key, in: folder)?.covered == 2 }
         #expect((try? Data(contentsOf: file)) == oldBytes)
         let store = model.chat(key) // cancels the warming task, whose result has already been submitted
+        await store.restoreCache()
         #expect(store.items.map(\.seq) == [1, 2])
         #expect(store.covered == 2 && store.history == "h1")
 

@@ -1077,6 +1077,16 @@ extension ChatLines {
         feed.map(\.id)
     }
 
+    static func windowedFeed(_ feed: [FeedItem], earliest: Date?) -> [FeedItem] {
+        guard let earliest, let first = feed.first, first.at < earliest else { return feed }
+        var lower = 0, upper = feed.count
+        while lower < upper {
+            let mid = (lower + upper) / 2
+            if feed[mid].at < earliest { lower = mid + 1 } else { upper = mid }
+        }
+        return Array(feed[lower...])
+    }
+
     /// The feed items an assistant conversation draws (#8237, docs/assistant/unified-entry.md "Receipts"): a task's card
     /// comes once, when it is handed out, and updates in place; how it goes on (a receipt for each stretch of work, its
     /// Agent's reports, its reviews) is its row in Needs You / In Progress, never another card. The hub keeps writing

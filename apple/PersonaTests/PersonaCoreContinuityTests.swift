@@ -45,6 +45,8 @@ final class PersonaCoreContinuityTests: XCTestCase {
         let model = AppModel(stateFolder: folder)
         model.linksUpForTests = false
         let store = model.chat(key)
+        await store.restoreCache()
+        store.apply([item], span: ItemSpan(history: "h", to: 1), backlog: true, hasMore: false)
         store.setContinuityShadowEnabledForFixtureReplay(true)
         XCTAssertEqual(store.covered, 1)
         let requests = Mutex<[String]>([])

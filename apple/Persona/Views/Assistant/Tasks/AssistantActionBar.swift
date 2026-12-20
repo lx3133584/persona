@@ -1125,7 +1125,7 @@ struct AssistantActionBar: View {
         let entries = AssistantEntries.split(
             conversation: conversation, main: model.assistantMain?.sessionID, group: group, todos: todos,
             sessions: taskSessions,
-            interactions: interactions, plans: store.plans,
+            interactions: interactions, plans: store.plans(for: conversation),
             feed: store.feed(conversation), restored: TodoRestores.load(), going: model.goingAgents,
             views: TodoStore.shared.views,
             // the hub's fields, the inbox's word on the item, and Later

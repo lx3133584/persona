@@ -639,10 +639,24 @@ final class ChatStore {
     /// Membership and the rebuild that first sees each new or replaced item. A warm pass can
     /// skip unchanged rows using just their IDs, without reading or hashing message bodies.
     @ObservationIgnored private var itemRevisions: [String: Int] = [:]
+    @ObservationIgnored private var itemPositions: [String: Int] = [:]
+    @ObservationIgnored private var cacheRead = UUID()
+    @ObservationIgnored private var preview = false
+    @ObservationIgnored var backlogRequest: UUID?
+    @ObservationIgnored private(set) var subscriptionRevision = 0
+    @ObservationIgnored var checkingOutbox = false
+    @ObservationIgnored var resumeOutboxFlush = false
+    @ObservationIgnored var fillingRevision: Int?
+    @ObservationIgnored private var browsingHistory = false
+    @ObservationIgnored private var costs: [String: ChatTailBudget.Cost] = [:]
 
     private func reindexItems() {
         var next: [String: Int] = [:]
-        for item in items { next[item.id] = itemRevisions[item.id] ?? rebuildRevision }
+        itemPositions.removeAll(keepingCapacity: true)
+        for (index, item) in items.enumerated() {
+            next[item.id] = itemRevisions[item.id] ?? rebuildRevision
+            itemPositions[item.id] = index
+        }
         itemRevisions = next
     }
 
@@ -729,25 +743,101 @@ final class ChatStore {
     init(key: SessionKey, cacheFolder: URL? = nil) {
         self.key = key
         self.cacheFolder = cacheFolder
-        // Paint the last exchanges from the disk cache right away; the server's backlog merges in after.
-        if let cached = ChatCache.load(key, in: cacheFolder) {
-            clearFloorSeq = cached.clearFloorSeq
-            // Refs again: a cache written before they named a chat's group of hubs (#1555) sent its pictures to the
-            // current group's hub.
-            items = Self.withImageRefs(cached.items, key)
-            reindexItems()
-            for it in items {
-                if let bg = it.branchGroup { branchGroupsByItemID[it.id] = bg }
-            }
-            hasMore = cached.hasMore
-            history = cached.history
-            covered = cached.covered ?? (cached.items.last?.seq ?? 0)
-            rows = ChatStore.buildRows(items)
-            blocks = ChatBlock.build(rows)
-            blocksWindow = makeBlocksWindow(items: items, hasMore: hasMore, loadedOnce: loadedOnce, anchored: anchored, partial: partial)
-            tasks = TaskIndex.build(items)
-            syncPromptMarkers()
+    }
+
+    private nonisolated struct Preview: Sendable {
+        var items: [Item]
+        var positions: [String: Int] = [:]
+        var revisions: [String: Int] = [:]
+        var groups: [String: BranchGroup] = [:]
+        var rows: [ChatRow]
+        var blocks: [ChatBlock]
+        var tasks: TaskIndex
+        var images: [ImagePayload]
+        var history: String?
+        var floor: Int?
+        var covered: Int
+        var hasMore: Bool
+        var earliest: Date?
+        var markers: (String?, String?)
+    }
+
+    @concurrent private static func preparePreview(_ key: SessionKey, folder: URL?) async -> Preview? {
+        guard let cached = ChatCache.load(key, in: folder), !Task.isCancelled else { return nil }
+        let items = withImageRefs(cached.items, key)
+        let rows = buildRows(items)
+        var result = Preview(items: items, rows: rows, blocks: ChatBlock.build(rows), tasks: TaskIndex.build(items),
+                             images: items.compactMap { $0.isWithdrawn ? nil : $0.image }, history: cached.history,
+                             floor: cached.clearFloorSeq, covered: cached.covered ?? cached.items.last?.seq ?? 0,
+                             hasMore: cached.hasMore, earliest: items.lazy.compactMap(\.ts).first(where: \.isMeaningful),
+                             markers: promptMarkers(items))
+        for (index, item) in items.enumerated() {
+            result.positions[item.id] = index
+            result.revisions[item.id] = 0
+            if let group = item.branchGroup { result.groups[item.id] = group }
+        }
+        return result
+    }
+
+    func restoreCache() async {
+        guard items.isEmpty, !anchored, !loadedOnce else { return }
+        let read = UUID(), revision = rebuildRevision
+        cacheRead = read
+        guard let cached = await Self.preparePreview(key, folder: cacheFolder), !Task.isCancelled,
+              cacheRead == read, keepsCache, revision == rebuildRevision, items.isEmpty, !anchored, !loadedOnce,
+              !isReloadingHistory else { return }
+        if let floor = clearFloorSeq {
+            guard let history, cached.history == history, cached.floor == floor else { return }
+        } else if history != nil { return }
+        rebuildRevision += 1
+        preview = true
+        clearFloorSeq = cached.floor
+        items = cached.items
+        itemRevisions = cached.revisions
+        itemPositions = cached.positions
+        branchGroupsByItemID = cached.groups
+        hasMore = cached.hasMore
+        history = cached.history
+        covered = cached.covered
+        rows = cached.rows
+        blocks = cached.blocks
+        images = cached.images
+        tasks = cached.tasks
+        (lastPromptID, latestIndexedInputID) = cached.markers
+        blocksWindow = BlocksWindowSnapshot(history: history, firstSequence: items.first?.seq, hasItems: !items.isEmpty,
+                                            earliestTimestamp: cached.earliest, hasMore: hasMore)
+        version += 1
+    }
+
+    func beginSubscription(now: Date = .now) -> Int? {
+        cacheRead = UUID()
+        subscriptionRevision &+= 1
+        isLoadingOlder = false
+        if anchored, !partial, !isReloadingHistory, covered > 0, let arrivedAt, now.timeIntervalSince(arrivedAt) < 60 {
+            return covered
+        }
+        if preview || anchored || partial || !items.isEmpty || covered > 0 || isReloadingHistory {
+            flushCache()
+            reset()
+            if clearFloorSeq == nil { history = nil }
+            rows = []
+            blocks = []
+            images = []
+            tasks = TaskIndex()
             version += 1
+        }
+        awaitsCacheBaseline = true
+        return nil
+    }
+
+    func endSubscription() {
+        subscriptionRevision &+= 1
+        cacheRead = UUID()
+        backlogRequest = nil
+        isLoadingOlder = false
+        if browsingHistory {
+            browsingHistory = false
+            scheduleRebuild()
         }
     }
 
@@ -780,10 +870,9 @@ final class ChatStore {
         if isReloadingHistory { isReloadingHistory = false }
     }
 
-    private func syncPromptMarkers() {
+    nonisolated private static func promptMarkers(_ items: [Item]) -> (String?, String?) {
         // A withdrawn message is not drawn (`buildRows`): neither marker stands on it.
         let promptID = items.last { $0.role == "user" && $0.kind == .text && !$0.isWithdrawn }?.id
-        if lastPromptID != promptID { lastPromptID = promptID }
         let indexedID = items.last { item in
             item.isUserInput &&
             !item.isWithdrawn &&
@@ -792,6 +881,12 @@ final class ChatStore {
             MessageSource.of(item) == nil &&
             !(item.text ?? "").hasPrefix("/loop")
         }?.entry
+        return (promptID, indexedID)
+    }
+
+    private func syncPromptMarkers() {
+        let (promptID, indexedID) = Self.promptMarkers(items)
+        if lastPromptID != promptID { lastPromptID = promptID }
         if latestIndexedInputID != indexedID { latestIndexedInputID = indexedID }
     }
 
@@ -881,6 +976,7 @@ final class ChatStore {
         earlierBefore = nil
         let removed = Set(items.lazy.filter { $0.seq <= floor }.map(\.id))
         items.removeAll { $0.seq <= floor }
+        reindexItems()
         for id in removed {
             itemRevisions[id] = nil
             branchGroupsByItemID[id] = nil
@@ -896,6 +992,13 @@ final class ChatStore {
         guard acceptsClearBoundary(span) else { return .none }
         adoptClearBoundary(span)
         let new = new.publicRefusals()
+        let emptyLegacyPreview = preview && backlog && new.isEmpty && span.from == nil && span.to == nil &&
+            (span.history == nil || span.history == history)
+        if preview, !fallback, !emptyLegacyPreview,
+           span.from == nil && backlog || !backlog && subscriptionRevision > 0 || (span.from ?? 0) > covered && span.history == history {
+            reset()
+            awaitsCacheBaseline = true
+        }
         if let floor = span.clearFloorSeq, let to = span.to, to == floor,
            covered > to, new.isEmpty { return .none }
         arrivedAt = .now
@@ -955,10 +1058,11 @@ final class ChatStore {
             }
             scheduleRebuild()
         }
-        if !fallback, span.from == 0 || (span.from == nil && (backlog || span.to != nil)) { awaitsCacheBaseline = false }
+        if !fallback, !emptyLegacyPreview, span.from == 0 || (span.from == nil && (backlog || span.to != nil)) ||
+            (backlog && hasMore != nil && span.clearFloorSeq != nil) { awaitsCacheBaseline = false }
         if let h = span.history { history = h }
         guard let to = span.to else {
-            mergeNative(new, backlog: backlog, hasMore: hasMore, fallback: fallback, authoritative: backlog)
+            mergeNative(new, backlog: backlog, hasMore: hasMore, fallback: fallback, authoritative: backlog && !emptyLegacyPreview)
             // Never jump covered from 0 on an unanchored incremental push or degraded fallback page.
             if !fallback && (anchored || backlog || covered > 0) {
                 covered = max(covered, lastSeq)
@@ -1030,7 +1134,8 @@ final class ChatStore {
         }
         // A page from the end.
         if let first = new.first { newestFrom = (first.seq, first.part) }
-        if covered > 0, let first = new.first?.seq, first > covered + 1 {
+        if let first = new.first?.seq, (covered > 0 && first > covered + 1) ||
+            (covered == 0 && !anchored && backlog && !fallback && (items.first?.seq ?? first) < first) {
             replaceNative(with: new, hasMore: hasMore ?? true, span: span, fallback: fallback)
             if backlog && !fallback { loadedOnce = true }
             return .none
@@ -1041,12 +1146,19 @@ final class ChatStore {
     }
 
     private func reset() {
+        costs = [:]
+        browsingHistory = false
+        showingEarlierHistory = false
+        earlierBefore = nil
+        preview = false
+        cacheRead = UUID()
         clearPendingReload()
         prefixReplay = nil
         resets += 1
         invalidateSettled()
         items = []
         itemRevisions = [:]
+        itemPositions = [:]
         opened = [:]
         branchGroupsByItemID = [:]
         tailBranches = []
@@ -1080,6 +1192,7 @@ final class ChatStore {
         let new = new.publicRefusals()
         let commitsAuthoritative = !fallback && (authoritative ?? backlog)
         if commitsAuthoritative {
+            preview = false
             anchored = true
             partial = false
             clearItemsLoadError()
@@ -1102,7 +1215,10 @@ final class ChatStore {
         // Promotion is monotone, including when deduplication or overlapping real work takes a promoted fold's place.
         // Retain it on the replacement items before either kind of overlap removes evidence. Opened folds count too: a repeated
         // folded page can bring authoritative promotion while the UI keeps that work expanded.
-        let evidence = (items + Array(opened.values) + new).filter { $0.supervisionUser == true || $0.fold?.supervisionUser == true }
+        let appending = !deduplicated && opened.isEmpty && new.allSatisfy {
+            $0.seq > lastSeq && !$0.isWork && $0.fold == nil && itemRevisions[$0.id] == nil
+        }
+        let evidence = appending ? [] : (items + Array(opened.values) + new).filter { $0.supervisionUser == true || $0.fold?.supervisionUser == true }
         let promotedIDs = Set(evidence.filter { $0.supervisionUser == true }.map(\.id))
         let promotedFolds = evidence.filter { $0.fold != nil }
         let promotedWork = evidence.filter(\.isWork)
@@ -1159,7 +1275,7 @@ final class ChatStore {
         let batchWork = promoted.filter { $0.isWork && $0.kind != .fold }
         // A partial overlap cannot replace the last plan in a fold. Keep the fold (and its open action) until its
         // complete work arrives. A complete range fetched by unfoldNative removes the fold before merging it.
-        let retainedPlanFolds = partialPlanFolds(in: items, incoming: promoted, overlappedBy: batchWork)
+        let retainedPlanFolds = appending ? [] : partialPlanFolds(in: items, incoming: promoted, overlappedBy: batchWork)
         let fresh = promoted.filter { it in
             guard !stillOpen(it) else { return false }
             if it.kind == .fold {
@@ -1168,10 +1284,7 @@ final class ChatStore {
             return !it.isWork || !retainedPlanFolds.contains { $0.folds(it) }
         }
         if dropFolded(by: fresh) { changed = true }
-        if dropOverlappingFolds(by: fresh) { changed = true }
-        // Pages can repeat an id with new metadata or a completed receipt. The new copy wins, but never erases the
-        // evidence above. Append-only pushes keep the fast path without building an index.
-        let indices = fresh.contains { itemRevisions[$0.id] != nil } ? Dictionary(uniqueKeysWithValues: items.enumerated().map { ($0.element.id, $0.offset) }) : [:]
+        if !appending, dropOverlappingFolds(by: fresh) { changed = true }
         var inOrder = !deduplicated // Keeping the last cached copies can move an older line behind a newer one.
         var added: [Item] = []
         var withdrawn: [String] = [] // client ids of messages withdrawn in this batch (#24231)
@@ -1180,7 +1293,7 @@ final class ChatStore {
                 branchGroupsByItemID[it.id] = group
                 branchOverlayVersion &+= 1
             }
-            if let i = indices[it.id] {
+            if let i = itemPositions[it.id] {
                 if items[i] != it {
                     if (items[i].seq, items[i].part) != (it.seq, it.part) { inOrder = false }
                     if it.isWithdrawn, !items[i].isWithdrawn, let id = it.clientMsgID { withdrawn.append(id) }
@@ -1194,6 +1307,7 @@ final class ChatStore {
             guard itemRevisions[it.id] == nil else { continue }
             if let last = items.last, (it.seq, it.part) < (last.seq, last.part) { inOrder = false }
             itemRevisions[it.id] = rebuildRevision + 1
+            itemPositions[it.id] = items.count
             items.append(it)
             added.append(it)
             if it.isWithdrawn, let id = it.clientMsgID { withdrawn.append(id) }
@@ -1273,7 +1387,7 @@ final class ChatStore {
         }
         if !withdrawn.isEmpty { onWithdrawn?(withdrawn) }
         // Streamed items arrive in order: only older pages / reconnect backlogs need the sort.
-        if !inOrder { items = Self.ordered(items); invalidateSettled() }
+        if !inOrder { items = Self.ordered(items); reindexItems(); invalidateSettled() }
         syncPromptMarkers()
         scheduleRebuild()
         if !fallback { scheduleSave() }
@@ -1305,7 +1419,11 @@ final class ChatStore {
     /// A fold stands for the work in its range: what is here of that work (steps, or the same fold over a shorter
     /// range from an older page) gives way to it.
     private func dropFolded(by new: [Item]) -> Bool {
-        let folds = new.filter { f in f.kind == .fold && !items.contains { $0.id == f.id && $0.fold == f.fold } }
+        let folds = new.filter { fold in
+            guard fold.kind == .fold else { return false }
+            guard let index = itemPositions[fold.id] else { return true }
+            return items[index].fold != fold.fold
+        }
         guard !folds.isEmpty else { return false }
         let before = items.count
         items.removeAll { it in it.isWork && folds.contains { $0.folds(it) } }
@@ -1348,6 +1466,7 @@ final class ChatStore {
         }
         let retained = items.remove(at: i)
         itemRevisions[fold.id] = nil
+        reindexItems()
         opened[fold.id] = retained // the caller may hold an older copy without the latest promotion
         invalidateSettled()
         mergeNative(work.filter { $0.kind != .fold })
@@ -1617,12 +1736,33 @@ final class ChatStore {
             guard let self else { return }
             while true {
                 let revision = self.rebuildRevision
-                let items = self.items, settled = self.settled
-                let (built, images, tasks) = await Task.detached(priority: .userInitiated) {
-                    // The viewer pages through the pictures drawn: not those of a withdrawn message (#24231).
-                    (ChatStore.rebuild(items, settled: settled), items.compactMap { $0.isWithdrawn ? nil : $0.image }, TaskIndex.build(items))
+                let source = self.items, settled = self.settled, costs = self.costs, revisions = self.itemRevisions
+                let browsing = self.browsingHistory || self.showingEarlierHistory || self.isLoadingOlder
+                let live = self.hasLiveText || self.sendFeedback.map { $0.phase != .finished } == true
+                let pendingIDs = Set((self.pending + self.arriving).map { $0.id.uuidString.uppercased() })
+                let (window, built, images, tasks) = await Task.detached(priority: .userInitiated) {
+                    let window = ChatTailBudget.window(source, revisions: revisions, previous: costs, live: live,
+                                                       pending: pendingIDs, browsing: browsing)
+                    let items = window.items
+                    return (window, ChatStore.rebuild(items, settled: window.trimmed ? nil : settled),
+                            items.compactMap { $0.isWithdrawn ? nil : $0.image }, TaskIndex.build(items))
                 }.value
-                guard revision == self.rebuildRevision else { continue }
+                if revision != self.rebuildRevision, self.preview {
+                    self.rebuildScheduled = false
+                    return
+                }
+                guard revision == self.rebuildRevision, !window.trimmed || !self.isLoadingOlder else { continue }
+                let items = window.items
+                self.costs = window.costs
+                if window.trimmed {
+                    self.items = items
+                    self.hasMore = true
+                    self.reindexItems()
+                    self.opened = self.opened.filter { $0.value.seq >= (items.first?.seq ?? 0) }
+                    self.branchGroupsByItemID = self.branchGroupsByItemID.filter { self.itemPositions[$0.key] != nil }
+                    self.invalidateSettled()
+                    self.syncPromptMarkers()
+                }
                 self.rows = built.rows
                 self.blocks = built.blocks
                 // The sent messages' rows are in: their local copies go in the same pass.
@@ -1721,6 +1861,9 @@ final class ChatStore {
         invalidateSettled()
         items = []
         itemRevisions = [:]
+        itemPositions = [:]
+        costs = [:]
+        browsingHistory = false
         opened = [:]
         branchGroupsByItemID = [:]
         newestFrom = latest.first.map { ($0.seq, $0.part) }
@@ -1777,6 +1920,7 @@ final class ChatStore {
     }
 
     func prependNative(_ older: [Item], hasMore: Bool) {
+        if !older.isEmpty { browsingHistory = true }
         self.hasMore = hasMore
         mergeNative(older)
     }
@@ -2183,8 +2327,55 @@ nonisolated enum ScreenParser {
     }
 }
 
-/// On-disk copy of each conversation's last exchanges (Caches/chats), so opening or switching to a chat never
-/// shows a blank page while the hub catches up.
+nonisolated struct ChatTailBudget: Sendable {
+    static let maxCount = 2048
+    static let maxBytes = 16 << 20
+
+    struct Cost: Sendable {
+        let revision: Int
+        let bytes: Int
+    }
+
+    let items: [Item]
+    let costs: [String: Cost]
+    let trimmed: Bool
+
+    static func window(_ items: [Item], revisions: [String: Int], previous: [String: Cost], live: Bool,
+                       pending: Set<String>, browsing: Bool, count: Int = maxCount, bytes: Int = maxBytes) -> Self {
+        var costs: [String: Cost] = [:]
+        var total = 2, start = items.endIndex
+        var protected = items.indices.last ?? 0
+        var waitingForPrompt = live
+        var answered: Set<String> = []
+        for index in items.indices.reversed() {
+            let item = items[index]
+            if let call = item.toolUseID {
+                if item.kind == .toolResult { answered.insert(call) }
+                if item.kind == .toolUse, !answered.contains(call) { protected = index }
+            }
+            if (waitingForPrompt && item.queued == true) || item.clientMsgID.map({ pending.contains($0.uppercased()) }) == true { protected = index }
+            if waitingForPrompt && item.isUserInput && item.queued != true { protected = index; waitingForPrompt = false }
+            let version = revisions[item.id] ?? 0
+            let cost: Cost
+            if let old = previous[item.id], old.revision == version {
+                cost = old
+            } else {
+                cost = Cost(revision: version, bytes: (try? CacheWrites.encoder.encode(item).count) ?? bytes)
+            }
+            costs[item.id] = cost
+            total += cost.bytes + (index == items.count - 1 ? 0 : 1)
+            if total <= bytes, items.count - index <= count { start = index }
+        }
+        if browsing || start == 0 { return Self(items: items, costs: costs, trimmed: false) }
+        while start > 0 && start < items.count && items[start - 1].seq == items[start].seq { start += 1 }
+        if waitingForPrompt { protected = 0 }
+        start = min(start, protected)
+        while start > 0 && items[start - 1].seq == items[start].seq { start -= 1 }
+        for item in items.prefix(start) { costs[item.id] = nil }
+        return Self(items: Array(items[start...]), costs: costs, trimmed: start > 0)
+    }
+}
+
 nonisolated enum ChatCache {
     private struct Entry: Codable, Sendable {
         var items: [Item]
@@ -2193,7 +2384,8 @@ nonisolated enum ChatCache {
         var covered: Int?
         var clearFloorSeq: Int?
     }
-    private static let maxBytes = 6 << 20
+    static let maxBytes = 6 << 20
+    static let maxCount = 500
     /// The caches folder holding the copies. v2: items carry `wake`; older copies would keep the merged turns until
     /// they scrolled out. v3: notices carry `task` (a page's copy of an item never replaces the cached one: old
     /// notices stayed centered blocks). v4: Codex unknown events are retained and external sources have distinct identities.
@@ -2354,18 +2546,34 @@ nonisolated enum ChatCache {
                      history: entry.history, covered: entry.covered, clearFloorSeq: entry.clearFloorSeq)
     }
 
+    static func cachedReceipts(_ key: SessionKey, in root: URL?) -> Set<UUID> {
+        struct Echo: Decodable {
+            let id: String?
+            enum CodingKeys: String, CodingKey { case id = "client_msg_id" }
+        }
+        struct Index: Decodable { let items: [Echo] }
+        let location = CacheLocation(key: key, root: root)
+        let (queued, removing) = pending.withLock {
+            ($0.writes[location], $0.removals.values.contains { $0.matches(location) })
+        }
+        if let queued { return Set(queued.entry.items.compactMap { $0.clientMsgID.flatMap(UUID.init(uuidString:)) }) }
+        guard !removing, let url = url(key, in: root), let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              let index = try? JSON.decoder.decode(Index.self, from: data) else { return [] }
+        return Set(index.items.compactMap { $0.id.flatMap(UUID.init(uuidString:)) })
+    }
+
     static func load(_ key: SessionKey, in root: URL? = nil) -> (items: [Item], hasMore: Bool, history: String?, covered: Int?, clearFloorSeq: Int?)? {
         let location = CacheLocation(key: key, root: root)
         let (queued, removing) = pending.withLock {
             ($0.writes[location], $0.removals.values.contains { $0.matches(location) })
         }
         if let queued {
-            let entry = queued.snapshot
+            guard let (entry, _) = bounded(queued.snapshot) else { return nil }
             if entry.items.isEmpty, entry.clearFloorSeq == nil { return nil }
             return (entry.items, entry.hasMore, entry.history, entry.covered, entry.clearFloorSeq)
         }
-        guard !removing, let url = url(key, in: root), let data = try? Data(contentsOf: url),
-              let entry = try? JSON.decoder.decode(Entry.self, from: data) else { return nil }
+        guard !removing, let url = url(key, in: root), let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              data.count <= maxBytes, let entry = try? JSON.decoder.decode(Entry.self, from: data), entry.items.count <= maxCount else { return nil }
         return (entry.items, entry.hasMore, entry.history, entry.covered, entry.clearFloorSeq)
     }
 
@@ -2390,14 +2598,25 @@ nonisolated enum ChatCache {
             if let views = item.fold?.toolViews { copy.fold?.toolViews = views.filter { $0.view.allowsPersistentCache } }
             return copy
         }
-        var entry = Entry(items: safe, hasMore: hasMore, history: history, covered: covered, clearFloorSeq: clearFloorSeq)
-        guard var data = try? CacheWrites.encoder.encode(entry) else { return }
-        if data.count > maxBytes { // screenshots make turns huge: keep the words, drop the pictures
-            entry.items = safe.filter { $0.kind != .image }
-            guard let slim = try? CacheWrites.encoder.encode(entry) else { return }
-            data = slim
-        }
+        let entry = Entry(items: safe, hasMore: hasMore, history: history, covered: covered, clearFloorSeq: clearFloorSeq)
+        guard let (_, data) = bounded(entry) else { remove(key, in: root); return }
         CacheWrites.writeIfChanged(data, to: url)
+    }
+
+    private static func bounded(_ source: Entry) -> (Entry, Data)? {
+        var entry = source
+        var start = max(0, source.items.count - maxCount)
+        while true {
+            if start > 0 {
+                while start < source.items.count && source.items[start].seq == source.items[start - 1].seq { start += 1 }
+                guard start < source.items.count else { return nil }
+                entry.items = Array(source.items[start...])
+                entry.hasMore = true
+            }
+            guard let data = try? CacheWrites.encoder.encode(entry) else { return nil }
+            if data.count <= maxBytes { return (entry, data) }
+            start += max(1, entry.items.count / 2)
+        }
     }
 
     /// Items from the `turns`-th last user question on; automatic prompts do not consume the budget (never half a transcript line: what a page before

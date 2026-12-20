@@ -220,6 +220,7 @@ final class AgentSync {
         guard model.isSubscribed(key), model.isLive(key.group), let store = model.existingChat(key),
               !catchingUp.contains(key)
         else { return }
+        guard store.backlogRequest == nil else { return lookAgain(key, at: .now.addingTimeInterval(8)) }
         let updatedAt = model.latest(key)?.updatedAt // `session(_:)` keeps an older one on purpose
         guard let at = AgentSyncPacing.catchUpAt(updatedAt: updatedAt, newestLine: store.newestLineAt,
                                                 rev: revReads[key], lastArrival: store.arrivedAt,
@@ -350,10 +351,18 @@ final class AgentSync {
     @discardableResult
     private static func pullInto(_ store: ChatStore, _ key: SessionKey, _ api: APIClient, model: AppModel) async throws -> ChatStore.Gap {
         // Queued work and every follow-up page share the same visibility and store-identity fence.
-        let shouldApply: @MainActor () -> Bool = { model.isSubscribed(key) && model.existingChat(key) === store }
-        guard shouldApply() else { throw CancellationError() }
+        let revision = store.subscriptionRevision
+        let shouldApply: @MainActor () -> Bool = {
+            model.isSubscribed(key) && model.existingChat(key) === store && store.subscriptionRevision == revision
+        }
+        guard shouldApply(), store.backlogRequest == nil else { throw CancellationError() }
+        if !store.anchored {
+            await model.loadInitial(key)
+            guard shouldApply(), store.anchored, !store.partial else { throw CancellationError() }
+            return .none
+        }
         let r = try await api.items(key, afterSeq: store.covered)
-        guard shouldApply() else { throw CancellationError() }
+        guard shouldApply(), r.fallback != true, store.acceptsClearBoundary(r.span) else { throw CancellationError() }
         let gap = model.applyPrefetch(store, items: r.items, span: r.span, moreAfter: r.moreAfter == true)
         switch gap {
         case .none: break

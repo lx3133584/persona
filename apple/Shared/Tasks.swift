@@ -1647,10 +1647,17 @@ nonisolated extension APIClient {
         /// nil: legacy hub; empty: the frozen recovery window is complete.
         var nextCursor: String?
         var clearFloorAt: Date?
+        var watermark: String?
+        var pendingItems: [FeedItem]?
+        var pendingCursor: String?
+        var olderCursor: String?
+        var pendingPlanIDs: [String]?
 
         enum CodingKeys: String, CodingKey {
             case items, plans, views, tray
             case nextCursor = "next_cursor", clearFloorAt = "clear_floor_at"
+            case watermark, pendingItems = "pending_items", pendingCursor = "pending_cursor"
+            case olderCursor = "older_cursor", pendingPlanIDs = "pending_plan_ids"
             case viewActions = "view_actions"
             case viewBlocks = "view_blocks"
         }
@@ -1725,8 +1732,27 @@ nonisolated extension APIClient {
     /// read without `since` gets all of it; a client that does not declare it gets the last day plus open cards (#23048).
     static let feedFullFeature = "feed_full"
 
-    /// A conversation's feed after `since` (nil: all of it), with the plans its `plan` items name.
-    func feed(conversation: String, since: Date? = nil, cursor: String? = nil, beforeClear: Bool = false) async throws -> FeedResponse {
+    nonisolated enum FeedRead: Sendable {
+        case tail(Int), pending(String), older(String), changes(String), next(String)
+
+        var query: [String: String] {
+            switch self {
+            case .tail(let size): ["tail": String(size), "plans": "ref"]
+            case .changes(let mark): ["since": mark, "paginate": "1", "plans": "ref"]
+            case .pending(let cursor): ["pending_cursor": cursor, "snapshot": "0", "plans": "ref"]
+            case .older(let cursor): ["older_cursor": cursor, "snapshot": "0", "plans": "ref"]
+            case .next(let cursor): ["cursor": cursor, "snapshot": "0", "plans": "ref"]
+            }
+        }
+    }
+
+    @concurrent func feed(conversation: String, read: FeedRead) async throws -> FeedResponse {
+        let data = try await request("GET", "/api/v1/assistant/conversations/\(Self.pathPart(conversation))/feed", query: read.query)
+        return try JSON.decoder.decode(FeedResponse.self, from: data)
+    }
+
+    @concurrent func feed(conversation: String, since: Date? = nil, cursor: String? = nil, beforeClear: Bool = false,
+                          compact: Bool = false) async throws -> FeedResponse {
         let id = conversation.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? conversation
         var query: [String: String]
         if let cursor {
@@ -1736,6 +1762,10 @@ nonisolated extension APIClient {
             if let since { query["since"] = Self.feedTime.string(from: since) }
         }
         if beforeClear { query["before_clear"] = "1" }
+        if compact {
+            query["plans"] = "ref"
+            if cursor != nil { query["snapshot"] = "0" }
+        }
         let data = try await request("GET", "/api/v1/assistant/conversations/\(id)/feed", query: query,
                                      extraHeaders: ["X-Persona-Features": Self.feedFullFeature])
         return try JSON.decoder.decode(FeedResponse.self, from: data)

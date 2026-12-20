@@ -44,6 +44,7 @@ struct ProductionContinuityShadowTests {
         ChatCache.save(key, items: [item(1), fold(2, through: 3), fold(5, through: 6)], hasMore: true,
                        history: "h", covered: 3, in: folder)
         let store = ChatStore(key: key, cacheFolder: folder)
+        await store.restoreCache()
         let folds = store.items.filter { $0.kind == .fold }
         _ = store.apply(.batch(.latest, items: store.items, span: ItemSpan(history: "h", to: 3), backlog: true, hasMore: true))
         _ = store.apply(.event(.openFold, fold: folds[0]))
@@ -206,6 +207,30 @@ struct ProductionContinuityShadowTests {
         let result = try await ProductionContinuityShadow.shared.compare(store)
         #expect(result.compared == 4)
         #expect(result.mismatches == 0)
+        ProductionContinuityShadow.shared.close(store)
+    }
+
+    @Test func resubscriptionUsesANewFillGateAndRejectsTheOldResponse() async throws {
+        let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        let hub = FakeHub(), responses = ContinuityFillResponses()
+        var client = hub.client
+        client.transport = { request in try await responses.answer(request) }
+        model.apiForTests = client
+        let key = SessionKey(machineID: "fixture", sessionID: "resubscribe-fill")
+        let store = model.chat(key)
+        store.stopCaching()
+        store.apply([item(1)], span: ItemSpan(history: "h", to: 1), backlog: true)
+        let previous = Task { await model.fill(key) }
+        try await responses.waitForRequests(1)
+        #expect(store.beginSubscription() == 1)
+        store.apply([item(2)], span: ItemSpan(history: "h", from: 1, to: 2), backlog: true, moreAfter: true)
+        let current = Task { await model.fill(key) }
+        try await responses.waitForRequests(2)
+        try await responses.release(after: 2, items: [item(3)], from: 2, to: 3)
+        await current.value
+        try await responses.release(after: 1, items: [item(99)], from: 1, to: 99)
+        await previous.value
+        #expect(store.covered == 3 && store.items.map(\.seq) == [1, 2, 3])
         ProductionContinuityShadow.shared.close(store)
     }
 

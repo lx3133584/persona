@@ -3238,7 +3238,6 @@ final class AppModel {
     @ObservationIgnored private var subscribers: [SessionKey: Set<UUID>] = [:]
     /// Chat views on screen, newest last: `visibleSession` is the top one.
     @ObservationIgnored private var shown: [(owner: UUID, key: SessionKey)] = []
-    @ObservationIgnored private var filling = Set<SessionKey>()
     /// A detail or children lookup already running. The latest hint that arrived during it runs once it ends.
     @ObservationIgnored private var detailHints: [SessionKey: FetchHint] = [:]
     /// The revision each held chat's last exact row answer stands at (`sessions_lookup`): a hint that starts there and
@@ -3549,13 +3548,18 @@ final class AppModel {
         #endif
         forgetAgentLive(key) // a delta that crossed the last unsubscribe
         Task { await refreshSessionDetail(key) }
-        socket(key.group)?.send(subscribeMessage(key))
-        if (socket(key.group)?.state != .connected && (!store.loadedOnce || !store.anchored))
-            || (!store.anchored && store.pageErrorKind != nil) {
+        if let socket = socket(key.group), socket.state == .connected {
+            socket.send(subscribeMessage(key))
+        } else {
+            _ = store.beginSubscription()
+            store.backlogRequest = nil
+        }
+        if socket(key.group)?.state != .connected && (!store.loadedOnce || !store.anchored) {
             let generation = itemsLoadGenerations[key, default: 0]
+            let revision = store.subscriptionRevision
             Task {
-                // Unsubscribe invalidates this queued load before it can start a fresh retry cycle.
-                guard itemsLoadGenerations[key, default: 0] == generation else { return }
+                guard itemsLoadGenerations[key, default: 0] == generation, store.subscriptionRevision == revision else { return }
+                if api(key.group) == nil { await store.restoreCache(); return }
                 await loadInitial(key)
             }
         }
@@ -3565,6 +3569,7 @@ final class AppModel {
         guard var owners = subscribers[key], owners.remove(owner) != nil else { return }
         guard owners.isEmpty else { subscribers[key] = owners; return }
         subscribers[key] = nil
+        chats[key]?.endSubscription()
         cancelItemsAutoRetry(key, invalidateGeneration: true)
         chats[key]?.flushCache()
         #if os(iOS)
@@ -3857,11 +3862,22 @@ final class AppModel {
     /// Asks for everything after what the chat holds without holes (`covered`), or the last exchanges if nothing. Built
     /// only to be sent: the moves of the session's rev heard so far count as read (`AgentSync.subscribing`).
     private func subscribeMessage(_ key: SessionKey) -> [String: Any] {
+        cancelItemsAutoRetry(key, invalidateGeneration: true)
         AgentSync.shared.subscribing(key)
         var msg: [String: Any] = ["type": "subscribe", "machine_id": key.machineID, "session_id": key.sessionID, "lazy_images": true,
                                   "fold_work": true]
-        let covered = chat(key).covered
-        if covered > 0 { msg["since_seq"] = covered }
+        let store = chat(key)
+        let resume = store.beginSubscription()
+        if let resume { msg["since_seq"] = resume }
+        let backlogTimeout: Duration = resume == nil ? .seconds(8) : .seconds(2)
+        let request = UUID()
+        store.backlogRequest = request
+        Task { [weak self, weak store] in
+            try? await Task.sleep(for: backlogTimeout)
+            guard let self, let store, store.backlogRequest == request, self.isSubscribed(key), self.existingChat(key) === store else { return }
+            store.backlogRequest = nil
+            await self.loadInitial(key)
+        }
         return msg
     }
     /// The chat's store if one is in memory (never creates one: background sync writes to the disk cache instead).
@@ -4032,6 +4048,7 @@ final class AppModel {
         store.setRetryingItems(true)
         if isSubscribed(key), socket(key.group)?.state == .connected {
             socket(key.group)?.send(subscribeMessage(key))
+            return
         }
         Task { await loadInitial(key) }
     }
@@ -4053,16 +4070,17 @@ final class AppModel {
             itemsLoadGenerations[key, default: 0] &+= 1
             generation = itemsLoadGenerations[key, default: 0]
         }
+        let store = chat(key), revision = store.subscriptionRevision
         do {
             let res = try await api.items(key, beforeSeq: nil)
-            guard !Task.isCancelled, itemsLoadGenerations[key] == generation else { return }
-            let store = chat(key)
+            guard !Task.isCancelled, itemsLoadGenerations[key] == generation, existingChat(key) === store, store.subscriptionRevision == revision else { return }
             guard store.acceptsClearBoundary(res.span) else { return }
             let isFallback = res.fallback == true
             let gap = applyBatch(store, kind: .latest, items: res.items, span: res.span, backlog: true, hasMore: res.hasMore, fallback: isFallback)
             store.applyBranchOverlay(items: res.items, tailBranches: res.tailBranches)
             store.setRetryingItems(false)
             if !isFallback {
+                store.backlogRequest = nil
                 if itemsAutoRetryTasks[key]?.id == retryTaskID {
                     itemsAutoRetryTasks[key] = nil
                 }
@@ -4078,20 +4096,29 @@ final class AppModel {
                     itemsAutoRetryTasks[key] = nil
                 }
             }
-            settle(key, gap)
+            if !isFallback && gap == .none && store.lastSeq > store.covered && store.covered > 0 {
+                settle(key, .fill)
+            } else {
+                settle(key, gap)
+            }
         } catch {
             #if DEBUG
             ChatTrace.shared.note(key, "items failed: \(ChatTrace.failure(error))" + (isAutoRetry ? " (auto retry)" : ""))
             #endif
-            guard !Task.isCancelled, itemsLoadGenerations[key] == generation else { return }
+            guard !Task.isCancelled, itemsLoadGenerations[key] == generation, existingChat(key) === store, store.subscriptionRevision == revision else { return }
             if (error as? APIError)?.code == "conversation_deleted" {
                 landDeletedConversation(key)
                 return
             }
-            let store = chat(key)
             store.setRetryingItems(false)
             guard let failure = ItemsLoadErrorClassifier.classify(error) else { return }
             store.recordItemsLoadError(failure, historyNotFound: error.isHistoryNotFound)
+            if failure.retryable, !error.isHistoryNotFound, store.items.isEmpty {
+                Task {
+                    guard store.subscriptionRevision == revision, existingChat(key) === store else { return }
+                    await store.restoreCache()
+                }
+            }
             if !error.isHistoryNotFound && failure.retryable && (store.items.isEmpty || !store.anchored) {
                 scheduleItemsAutoRetry(key, generation: generation, replacing: retryTaskID)
             } else {
@@ -4109,10 +4136,10 @@ final class AppModel {
     /// Silently refreshes authoritative `branch_group` and `tail_branches` from `GET /items` without resetting or flashing (#18238).
     func refreshBranchOverlay(_ key: SessionKey) async {
         guard let api = api(key.group) else { return }
-        let store = chat(key)
+        let store = chat(key), revision = store.subscriptionRevision
         do {
             let page = try await api.items(key, beforeSeq: nil)
-            guard store.acceptsClearBoundary(page.span) else { return }
+            guard existingChat(key) === store, store.subscriptionRevision == revision, store.acceptsClearBoundary(page.span) else { return }
             let gap = applyBatch(store, kind: .latest, items: page.items, span: page.span, backlog: true, hasMore: page.hasMore, fallback: page.fallback == true)
             store.applyBranchOverlay(items: page.items, tailBranches: page.tailBranches)
             settle(key, gap)
@@ -4123,34 +4150,35 @@ final class AppModel {
 
     /// Follows up on what a batch left to do (`ChatStore.Gap`).
     private func settle(_ key: SessionKey, _ gap: ChatStore.Gap) {
-        switch gap {
-        case .none: break
-        case .reload: Task { await reload(key) }
-        case .fill:
-            // Fetch at once. A live push can overtake the backlog asked for at subscribe time, so apply returns
-            // .fill while that backlog is still on its way, but nothing needs the wait: fill re-reads `covered`
-            // before every page, the `filling` set collapses concurrent fills for the key, and apply merges by
-            // id and seq (a replaced transcript starts over with .reload). The backlog then only overlaps the
-            // page already in flight; the delay sat on every real gap too (#4267).
-            Task { await fill(key) }
+        guard gap != .none, let store = existingChat(key), store.backlogRequest == nil else { return }
+        let revision = store.subscriptionRevision
+        Task {
+            guard existingChat(key) === store, store.subscriptionRevision == revision else { return }
+            if gap == .reload { await reload(key) } else { await fill(key) }
         }
     }
 
     /// Fetches what comes after the chat's `covered`, page by page, until it is whole; past 8 pages it starts over from
     /// the latest page instead.
     func fill(_ key: SessionKey, shouldApply: (@MainActor () -> Bool)? = nil) async {
-        guard shouldApply?() ?? true, let api = api(key.group), !filling.contains(key) else { return }
-        filling.insert(key)
+        guard shouldApply?() ?? true, let api = api(key.group) else { return }
         let store = chat(key)
+        let revision = store.subscriptionRevision
+        guard store.fillingRevision != revision, store.backlogRequest == nil else { return }
+        store.fillingRevision = revision
         var completed = false
         defer {
-            filling.remove(key)
+            if store.fillingRevision == revision { store.fillingRevision = nil }
             #if DEBUG && os(iOS)
             ProductionContinuityShadow.shared.fillCompleted(completed, in: store)
             #endif
         }
+        if !store.anchored && !store.loadedOnce {
+            await loadInitial(key)
+            return
+        }
         for _ in 0..<8 {
-            guard shouldApply?() ?? true else { return }
+            guard shouldApply?() ?? true, existingChat(key) === store, store.subscriptionRevision == revision else { return }
             let response: APIClient.NewerResponse?
             do {
                 response = try await api.items(key, afterSeq: store.covered)
@@ -4161,7 +4189,8 @@ final class AppModel {
                 response = nil
             }
             guard shouldApply?() ?? true else { return }
-            guard let r = response, store.acceptsClearBoundary(r.span) else { return }
+            guard let r = response, existingChat(key) === store, store.subscriptionRevision == revision,
+                  store.acceptsClearBoundary(r.span) else { return }
             let gap = applyBatch(store, kind: .after, items: r.items, span: r.span, moreAfter: r.moreAfter == true, fallback: r.fallback == true)
             store.applyTailBranches(r.tailBranches, authoritative: false)
             switch gap {
@@ -4180,21 +4209,21 @@ final class AppModel {
             if shouldApply?() ?? true { chat(key).clearPendingReload() }
             return
         }
+        let store = chat(key), revision = store.subscriptionRevision
         var applied = false
         #if DEBUG && os(iOS)
         var completed = false
-        let store = chat(key)
         #endif
         defer {
-            if !applied { chat(key).clearPendingReload() }
+            if !applied, existingChat(key) === store, store.subscriptionRevision == revision { store.clearPendingReload() }
             #if DEBUG && os(iOS)
             if !completed { ProductionContinuityShadow.shared.failed(.fillFailed, in: store) }
             #endif
         }
         do {
             let page = try await api.items(key, beforeSeq: nil)
-            guard shouldApply?() ?? true else { return }
-            let targetStore = chat(key)
+            guard shouldApply?() ?? true, existingChat(key) === store, store.subscriptionRevision == revision else { return }
+            let targetStore = store
             guard targetStore.acceptsClearBoundary(page.span) else { return }
             let isFallback = page.fallback == true
             replaceBatch(targetStore, items: page.items, hasMore: page.hasMore, span: page.span, fallback: isFallback)
@@ -4215,8 +4244,7 @@ final class AppModel {
             ChatTrace.shared.note(key, "reload failed: \(ChatTrace.failure(error))")
             #endif
             // The defer reports one failed completion for both transport errors and fence cancellation.
-            if shouldApply?() ?? true {
-                let store = chat(key)
+            if shouldApply?() ?? true, existingChat(key) === store, store.subscriptionRevision == revision {
                 if error.isHistoryNotFound {
                     store.error = error.shown
                     store.historyNotFound = true
@@ -4277,14 +4305,17 @@ final class AppModel {
         guard let api = api(key.group), store.hasMore, !store.isLoadingOlder,
               let first = store.items.first(where: { $0.seq > (store.clearFloorSeq ?? -1) }) else { return false }
         let requestedHistory = store.history
+        let revision = store.subscriptionRevision
         store.isLoadingOlder = true
         #if DEBUG && os(iOS)
         ProductionContinuityShadow.shared.loadOlder(store)
         #endif
-        defer { store.isLoadingOlder = false }
+        defer { if store.subscriptionRevision == revision { store.isLoadingOlder = false } }
         do {
             let res = try await api.items(key, beforeSeq: first.seq, turns: turns)
-            guard !Task.isCancelled, store.history == requestedHistory, store.acceptsClearBoundary(res.span) else { return false }
+            guard !Task.isCancelled, existingChat(key) === store, store.subscriptionRevision == revision,
+                  store.items.first(where: { $0.seq > (store.clearFloorSeq ?? -1) })?.seq == first.seq,
+                  store.history == requestedHistory, store.acceptsClearBoundary(res.span) else { return false }
             if store.adoptableClearChange(res.span) {
                 applyClearBoundary(res.span, to: store)
                 await reload(key)
@@ -4292,8 +4323,12 @@ final class AppModel {
             }
             guard requestedHistory == nil || res.history == nil || requestedHistory == res.history else { return false }
             prependBatch(store, items: res.items, hasMore: res.hasMore)
+            if isSubscribed(key) {
+                TasksStore.shared.olderFeed(key.sessionID, through: res.hasMore ? ChatLines.loadedFrom(store.items) : nil)
+            }
             return true
         } catch {
+            guard existingChat(key) === store, store.subscriptionRevision == revision else { return false }
             let missing = error.isHistoryNotFound
             #if DEBUG && os(iOS)
             if !missing { ProductionContinuityShadow.shared.failed(.olderFailed, in: store) }
@@ -4316,11 +4351,12 @@ final class AppModel {
         }
         guard let api = api(key.group), let history = store.history,
               let before = store.showingEarlierHistory ? store.earlierBefore : floor + 1 else { return false }
+        let revision = store.subscriptionRevision
         store.isLoadingOlder = true
-        defer { store.isLoadingOlder = false }
+        defer { if store.subscriptionRevision == revision { store.isLoadingOlder = false } }
         do {
             let page = try await api.items(key, beforeSeq: before, turns: turns, includeBeforeClear: true)
-            guard !Task.isCancelled, store.history == history else { return false }
+            guard !Task.isCancelled, existingChat(key) === store, store.subscriptionRevision == revision, store.history == history else { return false }
             if store.adoptableClearChange(page.span) {
                 applyClearBoundary(page.span, to: store)
                 await reload(key)
@@ -4330,7 +4366,7 @@ final class AppModel {
             store.appendEarlierHistory(page, requestedBefore: before)
             return true
         } catch {
-            if !Task.isCancelled { show(error) }
+            if !Task.isCancelled, existingChat(key) === store, store.subscriptionRevision == revision { show(error) }
             return false
         }
     }
@@ -4397,15 +4433,6 @@ final class AppModel {
             // right after the catch-up, so the answer goes on being written instead of blanking for a moment.
             if plan.refetch { chat(key).dropLive() }
             link.live.send(subscribeMessage(key))
-            // After a full refresh the chat also reads what came after its `covered` itself, as the web does (#4315):
-            // the subscription's backlog is the only other way those lines arrive, and it can fail (the node not back
-            // yet after a hub restart answers it with an error frame) or never come. Messages sent from another device
-            // while this socket was down then stayed missing until the next push. Both merge by id and seq, and `fill`
-            // collapses concurrent reads for the chat. A chat with nothing yet gets its latest page from the subscription.
-            if plan.refetch, chat(key).covered > 0 {
-                let store = chat(key)
-                Task { await fill(key, shouldApply: { self.isSubscribed(key) && self.existingChat(key) === store }) }
-            }
         }
         guard plan.refetch else { return }
         // Questions answered on the computer while the socket was down are gone from the hub: drop their cards.
@@ -5300,6 +5327,8 @@ final class AppModel {
             if backlog { connection.caughtUp(Self.catchUpPart(key)) }
             let store = chat(key)
             guard store.acceptsClearBoundary(span) else { break }
+            let awaiting = store.backlogRequest != nil
+            if backlog && !fallback { store.backlogRequest = nil }
             #if os(iOS)
             if backlog {
                 if moreAfter, isSubscribed(key), UIDevice.current.userInterfaceIdiom == .phone { pendingSpeechBacklog.insert(key) }
@@ -5313,11 +5342,16 @@ final class AppModel {
             let gap = applyBatch(store, kind: backlog && span.from == nil ? .latest : .pushed, items: items, span: span,
                                  backlog: backlog, hasMore: hasMore, moreAfter: moreAfter, fallback: fallback)
             if backlog && !fallback && !moreAfter {
+                store.setRetryingItems(false)
                 cancelItemsAutoRetry(key, invalidateGeneration: false)
             }
             if let tailBranches { store.applyTailBranches(tailBranches, authoritative: true) }
             ChatTrace.shared.note(key, ChatTrace.batch(items, span: span, backlog: backlog, gap: gap, resets: store.resets, covered: store.covered))
-            settle(key, gap)
+            if backlog && awaiting && !fallback && !moreAfter && gap == .none && store.lastSeq > store.covered {
+                settle(key, .fill)
+            } else {
+                settle(key, gap)
+            }
             if !backlog, tailBranches == nil, hadTailBranches,
                items.contains(where: { $0.role == "user" && $0.kind == .text && $0.queued != true }) {
                 Task { await refreshBranchOverlay(key) }

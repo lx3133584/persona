@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import Testing
 @testable import Persona
 import PersonaWire
@@ -10,6 +11,225 @@ struct TasksFeedPagesTests {
 
     private func store() -> TasksStore {
         TasksStore(todoStore: TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {}), viewStore: AssistantViewsStore())
+    }
+
+    @Test(arguments: [true, false]) func readsTailThenPendingAndOnlyPagesHistoryOnDemand(main: Bool) async throws {
+        let hub = FakeHub()
+        let tasks = store()
+        let owner = UUID()
+        let mark = "2026-10-01T00:00:00.123456789Z"
+        let next = "2026-10-02T00:00:00.000000001Z"
+        let row = #"{"id":"recent","conversation":"conversation","kind":"notice","at":"2026-09-30T12:00:00Z"}"#
+        let pending = #"{"id":"draft","conversation":"conversation","kind":"message","at":"2021-01-01T00:00:00Z","body":{"draft":"Example"}}"#
+        let old = #"{"id":"old","conversation":"conversation","kind":"notice","at":"2022-01-01T00:00:00Z"}"#
+        var calls = 0
+        hub.on("GET", Self.route) { request in
+            calls += 1
+            #expect(request.headers[APIClient.managerHeader] == "owner")
+            let query = request.query
+            #expect(query["plans"] == "ref")
+            if calls == 1 {
+                #expect(query == ["tail": main ? "40" : "200", "plans": "ref"])
+                return Data(#"{"items":[\#(row)],"watermark":"\#(mark)","pending_cursor":"p+/=","older_cursor":"o?"}"#.utf8)
+            }
+            if calls == 2 {
+                #expect(tasks.feed("conversation").map(\.id) == ["recent"])
+                #expect(query["pending_cursor"] == "p+/=" && query["snapshot"] == "0")
+                return Data(#"{"items":[],"pending_items":[\#(pending)],"pending_cursor":"p2"}"#.utf8)
+            }
+            if calls == 3 {
+                #expect(query["pending_cursor"] == "p2" && query["snapshot"] == "0")
+                return Data(#"{"items":[],"pending_items":[\#(pending)],"pending_cursor":""}"#.utf8)
+            }
+            if calls == 4 {
+                #expect(query["older_cursor"] == "o?" && query["snapshot"] == "0")
+                return Data(#"{"items":[\#(old)],"older_cursor":""}"#.utf8)
+            }
+            if calls == 5 {
+                #expect(query["since"] == mark && query["paginate"] == "1")
+                return Data(#"{"items":[],"next_cursor":"more","watermark":"\#(next)"}"#.utf8)
+            }
+            if calls == 6 {
+                #expect(query["cursor"] == "more" && query["snapshot"] == "0")
+                return Data(#"{"items":[],"next_cursor":"","watermark":"2026-10-02T00:00:00.000000000Z"}"#.utf8)
+            }
+            if calls == 7 { #expect(query["since"] == next) }
+            return Data(#"{"items":[],"next_cursor":""}"#.utf8)
+        }
+        let manager = try JSON.decoder.decode(HubManager.self, from: Data(#"{"id":"owner","online":true,"feed_tail":true}"#.utf8))
+        #expect(manager.feedTail == true)
+        let api = hub.client.manager(manager.id)
+        await tasks.showFeed("conversation", owner: owner, api: api, main: main, tail: true, refreshTodos: false)?.value
+        #expect(calls == 3)
+        #expect(tasks.feed("conversation").map(\.id) == ["draft", "recent"])
+        await tasks.olderFeed("conversation", through: .distantPast)?.value
+        #expect(tasks.feed("conversation").map(\.id) == ["draft", "old", "recent"])
+        for _ in 0..<2 { for refresh in tasks.reconnected() { await refresh.value } }
+        #expect(calls == 7)
+        tasks.hideFeed("conversation", owner: owner)
+        #expect(tasks.reconnected().isEmpty)
+    }
+
+    @Test func leavingCancelsPendingAndRejectsALateOwner() async {
+        let tasks = store(), owner = UUID(), hub = FakeHub()
+        hub.onAsync("GET", Self.route) { request in
+            if request.query["pending_cursor"] == nil {
+                return Data(#"{"items":[],"watermark":"2026-02-01T00:00:00Z","pending_cursor":"p"}"#.utf8)
+            }
+            tasks.hideFeed("conversation", owner: owner)
+            #expect(Task.isCancelled)
+            return Data(#"{"items":[],"pending_items":[{"id":"late","conversation":"conversation","kind":"notice","at":"2025-01-01T00:00:00Z"}]}"#.utf8)
+        }
+        await tasks.showFeed("conversation", owner: owner, api: hub.client.manager("first"), main: false, tail: true, refreshTodos: false)?.value
+        #expect(hub.sent("GET", Self.route).count == 2)
+        #expect(tasks.feed("conversation").isEmpty)
+        #expect(tasks.reconnected().isEmpty)
+    }
+
+    @Test func aRolledBackManagerDoesNotTreatAnOldPageAsATail() async {
+        let tasks = store(), hub = FakeHub()
+        tasks.received(FeedItem(id: "prior", conversation: "conversation", at: .now, kind: .notice))
+        hub.on("GET", Self.route) { request in
+            if request.query["tail"] != nil { return Data(#"{"items":[]}"#.utf8) }
+            #expect(request.query == ["paginate":"1"])
+            return Data(#"{"items":[],"next_cursor":""}"#.utf8)
+        }
+        await tasks.showFeed("conversation", owner: UUID(), api: hub.client, main: false, tail: true, refreshTodos: false)?.value
+        #expect(hub.sent("GET", Self.route).count == 2)
+    }
+
+    @Test func revalidatingTheSameClearFloorAcceptsNewItemsButNotOlderPushes() async {
+        let tasks = store(), hub = FakeHub()
+        let page = #"{"items":[{"id":"latest","conversation":"conversation","kind":"notice","at":"2026-05-02T00:00:00Z"}],"clear_floor_at":"2026-05-01T00:00:00Z","watermark":"2026-05-03T00:00:00Z"}"#
+        hub.on("GET", Self.route, json: page)
+        await tasks.showFeed("conversation", owner: UUID(), api: hub.client, main: false, tail: true, refreshTodos: false)?.value
+        tasks.resetFeedAfterClear("conversation", group: hub.client.group, at: nil, api: hub.client)
+        await tasks.load("conversation", refreshTodos: false, api: hub.client)?.value
+        tasks.received(FeedItem(id: "obsolete", conversation: "conversation", at: .distantPast, kind: .notice), group: hub.client.group)
+        tasks.received(FeedItem(id: "fresh", conversation: "conversation", at: .distantFuture, kind: .notice), group: hub.client.group)
+        #expect(tasks.feed("conversation").map(\.id) == ["latest", "fresh"])
+    }
+
+    @Test func pendingFailureDoesNotAdvanceWatermarkOrDropAPush() async {
+        let tasks = TasksStore(toast: { _ in }), hub = FakeHub()
+        var pendingReads = 0
+        hub.on("GET", Self.route) { request in
+            if request.query["pending_cursor"] == nil {
+                #expect(request.query["tail"] == "200" && request.query["since"] == nil)
+                return Data(#"{"items":[],"pending_cursor":"more","watermark":"2026-06-01T00:00:00Z"}"#.utf8)
+            }
+            pendingReads += 1
+            if pendingReads == 1 { throw URLError(.timedOut) }
+            tasks.received(FeedItem(id: "same", conversation: "conversation", at: .now, kind: .notice), group: hub.client.group)
+            return Data(#"{"items":[],"pending_items":[{"id":"same","conversation":"conversation","kind":"message","at":"2026-01-01T00:00:00Z"}]}"#.utf8)
+        }
+        await tasks.showFeed("conversation", owner: UUID(), api: hub.client, main: false, tail: true, refreshTodos: false)?.value
+        #expect(tasks.feedRecoveryPending.contains("conversation"))
+        for task in tasks.reconnected() { await task.value }
+        #expect(pendingReads == 2 && tasks.feedRecoveryPending.isEmpty)
+        #expect(tasks.feed("conversation").map(\.kind) == [.notice])
+    }
+
+    @Test func managerSwitchRejectsARequestAlreadyInFlightAndScopesOtherPlans() async throws {
+        let tasks = store(), hub = FakeHub(), owner = UUID()
+        let first = hub.client.manager("first"), second = hub.client.manager("second")
+        var late: Task<Void, Never>?
+        hub.on("GET", Self.route) { request in
+            if request.query["older_cursor"] != nil {
+                late = tasks.showFeed("conversation", owner: owner, api: second, main: true, tail: true, refreshTodos: false)
+                #expect(Task.isCancelled)
+                return Data(#"{"items":[{"id":"late","conversation":"conversation","kind":"notice","at":"2025-01-01T00:00:00Z"}]}"#.utf8)
+            }
+            if request.headers[APIClient.managerHeader] == "first" {
+                return Data(#"{"items":[],"watermark":"2026-06-01T00:00:00Z","older_cursor":"more","pending_plan_ids":["plan"],"plans":{"plan":{"id":"plan","conversation":"other","state":"open","tasks":[]}}}"#.utf8)
+            }
+            return Data(#"{"items":[],"watermark":"2026-06-01T00:00:00Z","pending_plan_ids":[]}"#.utf8)
+        }
+        await tasks.showFeed("conversation", owner: owner, api: first, main: true, tail: true, refreshTodos: false)?.value
+        #expect(tasks.plans(for: "conversation")["plan"]?.state == .open)
+        tasks.routes["conversation"] = "old-task"
+        await tasks.olderFeed("conversation", through: nil)?.value
+        await late?.value
+        #expect(tasks.routes["conversation"] == nil)
+        let unlisted = try JSON.decoder.decode(TaskPlan.self, from: Data(#"{"id":"unknown","conversation":"unlisted","state":"open","tasks":[]}"#.utf8))
+        tasks.received(unlisted)
+        #expect(late != nil && tasks.feed("conversation").isEmpty && tasks.plans(for: "conversation").isEmpty)
+        #expect(tasks.feedAPI(for: "conversation")?.managerID == "second")
+    }
+
+    @Test func explicitHistorySurvivesTheTailBudgetUntilTheLastReaderLeaves() async {
+        let tasks = store(), hub = FakeHub(), first = UUID(), second = UUID()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        hub.on("GET", Self.route) { request in
+            if request.query["since"] != nil { return Data(#"{"items":[],"next_cursor":""}"#.utf8) }
+            let page = request.query["older_cursor"].flatMap(Int.init) ?? 11
+            let rows = (page * 200..<(page + 1) * 200).map { index in
+                FeedItem(id: "id-\(index)", conversation: "conversation", at: start.addingTimeInterval(Double(index)), kind: .notice)
+            }
+            let encoded = String(decoding: try JSON.encoder.encode(rows), as: UTF8.self)
+            let next = page == 0 ? "" : String(page - 1)
+            return Data(#"{"items":\#(encoded),"watermark":"2026-06-01T00:00:00Z","older_cursor":"\#(next)"}"#.utf8)
+        }
+        for owner in [first, second] {
+            await tasks.showFeed("conversation", owner: owner, api: hub.client, main: false, tail: true, refreshTodos: false)?.value
+        }
+        #expect(tasks.feed("conversation").count == 200)
+        await tasks.olderFeed("conversation", through: start)?.value
+        tasks.hideFeed("conversation", owner: first)
+        #expect(tasks.feed("conversation").map(\.id) == (0..<2400).map { "id-\($0)" })
+        tasks.hideFeed("conversation", owner: second)
+        #expect(tasks.feed("conversation").isEmpty && tasks.reconnected().isEmpty)
+    }
+
+    @Test func aReturningReaderCanResumePureFeedHistoryWithoutPrefetchingOnEntry() async {
+        let tasks = store(), hub = FakeHub(), owner = UUID()
+        hub.on("GET", Self.route) { request in
+            let page = request.query["older_cursor"].flatMap(Int.init) ?? 3
+            return Data(#"{"items":[{"id":"card-\#(page)","conversation":"conversation","kind":"notice","at":"2026-01-0\#(page)T00:00:00Z"}],"watermark":"2026-01-04T00:00:00Z","older_cursor":"\#(page - 1)"}"#.utf8)
+        }
+        await tasks.showFeed("conversation", owner: owner, api: hub.client, main: false, tail: true, refreshTodos: false)?.value
+        await tasks.olderFeed("conversation", through: nil)?.value
+        tasks.hideFeed("conversation", owner: owner)
+        await tasks.showFeed("conversation", owner: owner, api: hub.client, main: false, tail: true, refreshTodos: false)?.value
+        #expect(tasks.feed("conversation").map(\.id) == ["card-3"])
+        await tasks.resumeFeedHistory("conversation", owner: owner, through: nil)?.value
+        #expect(tasks.feed("conversation").map(\.id) == ["card-2", "card-3"])
+        tasks.hideFeed("conversation", owner: owner)
+        let other = UUID()
+        await tasks.showFeed("conversation", owner: other, api: hub.client, main: false, tail: true, refreshTodos: false)?.value
+        await tasks.resumeFeedHistory("conversation", owner: other, through: nil)?.value
+        #expect(tasks.feed("conversation").map(\.id) == ["card-3"])
+    }
+
+    @Test func unopenedFeedBoundsRepeatedEvidenceWithoutLosingActiveTasks() throws {
+        let todo = try JSON.decoder.decode(TodoItem.self, from: Data(#"{"id":"active","title":"Example","origin":"conversation"}"#.utf8))
+        let todos = TodoStore(cachedTodos: [todo], cacheWriter: nil, hubListChanged: {})
+        let tasks = TasksStore(todoStore: todos, viewStore: AssistantViewsStore())
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        tasks.received(FeedItem(id: "dispatch", conversation: "conversation", at: start, kind: .task, ref: "active"))
+        for index in 1...2400 {
+            tasks.received(FeedItem(id: "progress-\(index)", conversation: "conversation", at: start.addingTimeInterval(Double(index)), kind: .report, ref: "active"))
+        }
+        let rows = tasks.feed("conversation")
+        #expect(rows.count <= 2048 && rows.first?.id == "dispatch" && rows.last?.id == "progress-2400")
+    }
+
+    @Test func indexedFeedKeepsOrderWithoutRepublishingDuplicates() {
+        let buffer = FeedBuffer()
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let rows = (0..<20_000).map { FeedItem(id: "row-\($0)", conversation: "conversation", at: start.addingTimeInterval(Double($0)), kind: .notice) }
+        buffer.insert([rows[0]], pending: [rows[0]])
+        for offset in stride(from: 0, to: rows.count, by: 200) { buffer.insert(Array(rows[offset..<(offset + 200)])) }
+        nonisolated(unsafe) var observed = false
+        withObservationTracking { _ = buffer.item("row-1") } onChange: { observed = true }
+        buffer.insert([rows[1], rows[1]])
+        #expect(!observed && buffer.rows == rows)
+        var moved = rows[1]
+        moved.at = .distantFuture
+        buffer.insert([moved, rows[3]])
+        #expect(observed && buffer.rows.last == moved && buffer.item(rows[2].id) == rows[2])
+        buffer.trim(to: 200) { _ in false }
+        #expect(buffer.rows.count == 201 && buffer.rows.first == rows[0] && buffer.rows.last == moved)
     }
 
     @Test func aColdStartReadsEveryPage() async {

@@ -56,6 +56,17 @@ struct OutboxRestoreTests {
         return restored
     }
 
+    @Test func oversizedLegacyPreviewStillSuppliesReceiptIDs() throws {
+        defer { clean() }
+        let pending = message(.sending)
+        let directory = folder.appending(path: ChatCache.folder)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let items = Array(repeating: copy(of: pending), count: ChatCache.maxCount + 1)
+        let bytes = try JSONEncoder().encode(["items": items])
+        try bytes.write(to: directory.appending(path: "box_outbox-restore.json"))
+        #expect(ChatCache.cachedReceipts(key, in: folder) == [pending.id])
+    }
+
     @Test func aSentMessageWaitingForItsCopyComesBackAsSent() async throws {
         let p = message(.sent)
         let back = try await relaunched(with: [p])

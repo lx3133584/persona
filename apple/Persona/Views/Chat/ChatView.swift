@@ -337,6 +337,7 @@ struct ChatView: View {
     @State private var editBranches = ChatRewindEditController()
     /// This view's claim on its subscriptions and on `visibleSession` (another view of the same chat has its own).
     @State private var owner = UUID()
+    @State private var feedVisible = false
 
     /// What the chat shows: the main agent, or the subagent picked in the agent strip.
     private var shownKey: SessionKey { Self.shownKey(key, viewing: viewing) }
@@ -379,9 +380,19 @@ struct ChatView: View {
     /// whichever assistant the page shows. nil for the default's and with one manager: that client names none (and
     /// drops the page's current selection, `APIClient.manager`).
     private var feedManager: String? { model.feedManager(listed: session, opened: itemManager, group: key.group) }
+    private var feedScope: FeedScope? {
+        guard style == .assistant, feedVisible else { return nil }
+        let roster = model.rosterAnswered(for: key.group) ? model.managerRosters[key.group] : nil
+        let manager = feedManager ?? roster?.defaultID
+        let tail = roster?.managers.first(where: { $0.id == manager })?.feedTail == true
+        return FeedScope(key: key, manager: manager, tail: tail, main: key == model.assistantMain, ready: roster != nil)
+    }
     nonisolated private struct FeedScope: Hashable {
         var key: SessionKey
         var manager: String?
+        var tail: Bool
+        var main: Bool
+        var ready: Bool
     }
     /// The latest state of the subagent being viewed (the list refreshes with the session).
     private var viewedAgent: Subagent? {
@@ -702,10 +713,17 @@ struct ChatView: View {
         #endif
         // A Workflow call the hub folded into a turn's work (#3436): that fold is fetched, so the run's card comes out.
         .task(id: workflowFolds.map(\.id)) { await unfoldWorkflowCalls(workflowFolds) }
-        .task(id: FeedScope(key: key, manager: feedManager)) {
-            guard style == .assistant else { return }
-            TasksStore.shared.load(key.sessionID, api: model.api(key.group)?.manager(feedManager))
+        .task(id: feedScope) {
+            guard let scope = feedScope else { return }
+            if !scope.ready, !model.managerRosterUnsupported.contains(key.group) { await model.refreshManagerRoster(key.group) }
+            guard !Task.isCancelled, scope == feedScope, let api = model.api(key.group)?.manager(scope.manager) else { return }
+            let load = TasksStore.shared.showFeed(key.sessionID, owner: owner, api: api, main: scope.main, tail: scope.tail)
             if key == model.assistantMain { TasksStore.shared.loadToday(key.sessionID) }
+            if userScrolled {
+                await load?.value
+                guard !Task.isCancelled, scope == feedScope else { return }
+                TasksStore.shared.resumeFeedHistory(key.sessionID, owner: owner, through: store.blocksWindow.earliestTimestamp)
+            }
             #if DEBUG
             // `-showTaskDetail <todo id>` / `-showTaskBoard YES`: a task's detail or the board, for screenshots.
             if let id = UserDefaults.standard.string(forKey: "showTaskDetail") {
@@ -987,11 +1005,16 @@ struct ChatView: View {
             rememberReadPosition()
         }
         .onTabVisibility(sceneAware: true, appear: {
+            if style == .assistant { feedVisible = true }
             registerScrollCallbacks()
             scratch.presentationActive = true
             scratch.reading.beginVisit()
             if entry != nil { landEntry(currentLines()) }
         }, disappear: {
+            if style == .assistant {
+                feedVisible = false
+                TasksStore.shared.hideFeed(key.sessionID, owner: owner)
+            }
             scratch.presentationActive = false
             invalidateScrollWork()
             pin.unregisterCallbacks()
@@ -1114,7 +1137,9 @@ struct ChatView: View {
     /// Projected active or historical branch view (#18238).
     private var branchProjection: BranchViewProjection {
         let activeItems = store.itemsWithBranchGroups
-        let activeFeed = style == .assistant ? ChatLines.drawnFeed(TasksStore.shared.feed(shownKey.sessionID, includeBeforeClear: store.showingEarlierHistory)) : []
+        let earliest = !editBranches.viewingHistory && store.blocksWindow.hasMore ? store.blocksWindow.earliestTimestamp : nil
+        let activeFeed = style == .assistant ? ChatLines.drawnFeed(ChatLines.windowedFeed(
+            TasksStore.shared.feed(shownKey.sessionID, includeBeforeClear: store.showingEarlierHistory), earliest: earliest)) : []
         return editBranches.projection(
             activeItems: activeItems,
             activeFeed: activeFeed,
@@ -1163,9 +1188,9 @@ struct ChatView: View {
         if feedWindow.holdUnanchored {
             allFeed = []
         } else if let branchFeed = branchView?.visibleFeed {
-            allFeed = branchFeed
+            allFeed = ChatLines.windowedFeed(branchFeed, earliest: feedWindow.earliest)
         } else if style == .assistant {
-            allFeed = ChatLines.drawnFeed(TasksStore.shared.feed(shownKey.sessionID, includeBeforeClear: store.showingEarlierHistory))
+            allFeed = ChatLines.drawnFeed(ChatLines.windowedFeed(TasksStore.shared.feed(shownKey.sessionID, includeBeforeClear: store.showingEarlierHistory), earliest: feedWindow.earliest))
         } else {
             allFeed = []
         }
@@ -2105,7 +2130,7 @@ struct ChatView: View {
     }
 
     private func loadEarlierDirectionFeed() async {
-        guard let api = model.api(key.group)?.manager(feedManager) else { return }
+        guard let api = model.api(key.group)?.manager(feedScope?.manager ?? feedManager) else { return }
         if let current = TasksStore.shared.load(key.sessionID, refreshTodos: false, api: api) { await current.value }
         guard !Task.isCancelled else { return }
         do {
@@ -2235,15 +2260,7 @@ struct ChatView: View {
             if lines.contains(where: { $0.id == saved }) {
                 id = saved
             } else if store.backlogBuilt {
-                // Further up than what is loaded: a cold start has the last two turns (the cache, the hub's first
-                // page). Older pages until it shows, a few at most (#597); judged only on built lines, the page merges
-                // before they are. Not found: stay at the newest. Left waiting, it used to yank the list there (and
-                // stop following) whenever paging up later happened to load that line.
-                if store.hasMore, scratch.entryPages < Self.entryPageLimit {
-                    searchOlderForEntry()
-                } else {
-                    entry = nil
-                }
+                entry = nil
                 return
             }
         }
@@ -4412,16 +4429,20 @@ struct ChatView: View {
             let hasLoadingEarlierLeg = false
             let earlierLegTaskKey = ""
             #endif
-            if store.hasMore || hasLoadingEarlierLeg || (store.showingEarlierHistory && store.earlierBefore != nil) {
+            let feedCursor = style == .assistant ? TasksStore.shared.olderCursor(shownKey.sessionID) ?? "" : ""
+            let hasOlderFeed = !feedCursor.isEmpty
+            if store.hasMore || hasOlderFeed || hasLoadingEarlierLeg || (store.showingEarlierHistory && store.earlierBefore != nil) {
                 // Reaching the far (oldest) end loads the page before it — only once the user has dragged the list.
                 ProgressView()
                     .controlSize(.small)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, Theme.Space.sm)
-                    .task(id: "\(rows.first?.id ?? "")|\(store.earlierBefore ?? 0)|\(earlierLegTaskKey)|\(userScrolled)") {
+                    .task(id: "\(rows.first?.id ?? "")|\(store.earlierBefore ?? 0)|\(earlierLegTaskKey)|\(userScrolled)|\(store.hasMore ? "" : feedCursor)") {
                         guard userScrolled else { return }
                         if store.hasMore || (store.showingEarlierHistory && store.earlierBefore != nil) {
                             await model.loadOlder(shownKey)
+                        } else if hasOlderFeed {
+                            await TasksStore.shared.olderFeed(shownKey.sessionID, through: nil)?.value
                         } else {
                             #if canImport(PersonaAgentSwitch)
                             if let next = scratch.nextEngineWindow,

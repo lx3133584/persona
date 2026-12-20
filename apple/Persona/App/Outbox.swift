@@ -150,7 +150,8 @@ extension AppModel {
     /// out (ChatStore.apply).
     func flushOutbox() {
         let waiting = chats.compactMap { key, store in
-            outboxCanFlush(key, store) ? key : nil
+            if store.checkingOutbox { store.resumeOutboxFlush = true }
+            return outboxCanFlush(key, store) ? key : nil
         }
         let batches = OutboxFlush.batches(waiting, ready: { self.isLive($0) }, busy: flushingOutbox)
         for (group, keys) in batches {
@@ -249,7 +250,7 @@ extension AppModel {
     }
 
     private func outboxCanFlush(_ key: SessionKey, _ store: ChatStore) -> Bool {
-        guard let firstWaiting = store.pending.first(where: { $0.state == .waiting }),
+        guard !store.checkingOutbox, let firstWaiting = store.pending.first(where: { $0.state == .waiting }),
               effortRequests[key] == nil, latest(key)?.pendingEffort == nil,
               !agentSwitch.blocksOutboxFlush(for: key, firstWaitingID: firstWaiting.id) else { return false }
         return !store.pending.contains { $0.state == .sending && $0.requiredEffort != nil }
@@ -277,6 +278,7 @@ extension AppModel {
     /// (#1455). One whose copy is already in the chat's cache does not come back: copies are looked for only among
     /// the items that arrive from now on, and it showed twice until its wait ran out.
     func restoreOutbox() {
+        var restored: [SessionKey: Set<UUID>] = [:]
         for e in StateCache.load(Self.outboxName, as: [OutboxEntry].self, in: stateFolder) ?? [] {
             guard !isDeletedConversation(e.key) else { continue }
             var msg = e.message
@@ -292,7 +294,28 @@ extension AppModel {
             guard !store.pending.contains(where: { $0.id == msg.id }),
                   !store.items.contains(where: { PendingMessage.tied($0, to: msg.id) == true }) else { continue }
             store.pending.append(msg)
+            restored[e.key, default: []].insert(msg.id)
             if msg.state == .sent { settleSend(e.key, msg.id, .sent) } // its wait for the copy starts again
+        }
+        let checks = restored.map { (key: $0.key, ids: $0.value, store: chat($0.key)) }
+        for check in checks { check.store.checkingOutbox = true }
+        let folder = stateFolder
+        Task {
+            var resume = false
+            for (key, ids, store) in checks {
+                let echoes = await Task.detached {
+                    ids.intersection(ChatCache.cachedReceipts(key, in: folder))
+                }.value
+                guard existingChat(key) === store else { continue }
+                store.checkingOutbox = false
+                resume = resume || store.resumeOutboxFlush
+                store.resumeOutboxFlush = false
+                if !echoes.isEmpty {
+                    store.pending.removeAll { echoes.contains($0.id) }
+                    saveOutbox()
+                }
+            }
+            if resume { flushOutbox() }
         }
     }
 }

@@ -161,7 +161,7 @@ final class SyncRun {
         let d = SyncDevice(name: name, key: key, folder: folder)
         d.model.clock = clock
         if let cursor = cachedInitialThrough {
-            // Load the seeded store before background prefetch can advance the on-disk copy.
+            await d.model.chat(key).restoreCache()
             #expect(d.model.chat(key).covered == cursor)
             #expect(!d.model.chat(key).backlogBuilt)
         }
@@ -188,8 +188,8 @@ final class SyncRun {
             d.model.session(self.key) != nil && d.model.chat(self.key).backlogBuilt
                 && Set(d.model.interactions(for: self.key).map(\.id)) == cards
         }
-        if let cursor = cachedInitialThrough {
-            #expect(d.requests.contains { $0["ws"]?.string == "subscribe" && $0["since_seq"]?.int == cursor })
+        if cachedInitialThrough != nil {
+            #expect(d.requests.contains { $0["ws"]?.string == "subscribe" && $0["since_seq"] == nil })
         }
         d.answersSubscribe = nil
         d.requests = []

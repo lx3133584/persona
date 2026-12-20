@@ -10,6 +10,130 @@ struct ChatStoreTests {
         Item(id: "\(seq)#0", seq: seq, ts: nil, role: role, kind: kind, text: text, toolUseID: id, toolName: tool, toolInput: nil, isError: nil, image: nil)
     }
 
+    @Test func coldPreviewNeverResumesAnOldCursorAndTheTailKeepsOvertakingPushes() async throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let key = SessionKey(machineID: "fixture", sessionID: "tail")
+        ChatCache.save(key, items: [item(2, .text)], hasMore: true, history: "sample", covered: 2, in: folder)
+        let store = ChatStore(key: key, cacheFolder: folder)
+        #expect(store.items.isEmpty && store.covered == 0)
+        await store.restoreCache()
+        #expect(store.items.count == 1 && !store.anchored)
+        #expect(store.beginSubscription() == nil)
+        #expect(store.items.isEmpty && store.blocks.isEmpty && store.covered == 0)
+        store.apply([item(20_001, .text)], span: ItemSpan(history: "sample", from: 20_000, to: 20_001))
+        #expect(store.covered == 0)
+        store.apply([item(20_000, .text)], span: ItemSpan(history: "sample", to: 20_000), backlog: true, hasMore: true)
+        await store.restoreCache()
+        #expect(store.items.map(\.seq) == [20_000, 20_001])
+        #expect(store.covered == 20_000 && store.anchored)
+        #expect(store.beginSubscription() == 20_000)
+        #expect(store.beginSubscription(now: Date().addingTimeInterval(600)) == nil)
+        store.stopCaching()
+    }
+
+    @Test func unanchoredPushFromAnInterruptedSubscriptionIsNotATail() {
+        let store = ChatStore(key: SessionKey(machineID: "fixture", sessionID: "interrupted"))
+        _ = store.beginSubscription()
+        store.apply([item(50, .text)], span: ItemSpan(history: "sample", from: 49, to: 50))
+        #expect(store.covered == 0 && store.lastSeq == 50)
+        #expect(store.beginSubscription() == nil)
+        store.apply([item(100, .text)], span: ItemSpan(history: "sample", to: 100), backlog: true, hasMore: true)
+        #expect(store.items.map(\.seq) == [100] && store.covered == 100 && store.hasMore)
+        store.stopCaching()
+    }
+
+    @Test(arguments: [1, 900]) func offlinePreviewDoesNotStartAFillWhenALivePushOvertakesIt(from: Int) async {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = SessionKey(machineID: "fixture", sessionID: "offline-push")
+        ChatCache.save(key, items: [item(1, .text)], hasMore: false, history: "one", covered: 1, in: root)
+        let store = ChatStore(key: key, cacheFolder: root)
+        _ = store.beginSubscription()
+        await store.restoreCache()
+        #expect(!store.anchored && store.items.first?.seq == 1)
+        _ = store.beginSubscription()
+        await store.restoreCache()
+        #expect(store.items.first?.seq == 1)
+        #expect(store.apply([item(from + 1, .text)], span: ItemSpan(history: "one", from: from, to: from + 1)) == .none)
+        #expect(store.covered == 0)
+        store.apply([item(from, .text)], span: ItemSpan(history: "one", to: from), backlog: true, hasMore: true)
+        #expect(store.items.map(\.seq) == [from, from + 1] && store.anchored)
+        store.stopCaching()
+    }
+
+    @Test func offlineReopenRequiresTheSameClearBoundary() async {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = SessionKey(machineID: "fixture", sessionID: "offline-clear")
+        let store = ChatStore(key: key, cacheFolder: root)
+        let current = item(42, .text)
+        ChatCache.save(key, items: [current], hasMore: false, history: "new", covered: 42, clearFloorSeq: 41, in: root)
+        await store.restoreCache()
+        #expect(store.items == [current] && !store.anchored)
+        #expect(store.beginSubscription() == nil)
+        for (history, floor) in [("old", 41), ("new", 40)] {
+            ChatCache.save(key, items: [current], hasMore: false, history: history, covered: 42, clearFloorSeq: floor, in: root)
+            await store.restoreCache()
+            #expect(store.items.isEmpty && store.history == "new" && store.clearFloorSeq == 41)
+        }
+        ChatCache.save(key, items: [current], hasMore: false, history: "new", covered: 42, clearFloorSeq: 41, in: root)
+        await store.restoreCache()
+        #expect(store.items == [current] && !store.anchored)
+        #expect(store.beginSubscription() == nil)
+        store.stopCaching()
+    }
+
+    @Test(arguments: [true, false]) func onlyAnEmptyLegacyPageKeepsThePreviewWithoutResumingIt(legacy: Bool) async {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = SessionKey(machineID: "fixture", sessionID: "empty-backlog")
+        let rows = [item(1, .text), item(2, .text)]
+        ChatCache.save(key, items: rows, hasMore: true, history: "one", covered: 1, in: root)
+        let store = ChatStore(key: key, cacheFolder: root)
+        await store.restoreCache()
+        store.apply([], span: ItemSpan(history: "one", to: legacy ? nil : 0), backlog: true, hasMore: false)
+        #expect(store.items == (legacy ? rows : []))
+        #expect(store.covered == (legacy ? 2 : 0))
+        #expect(store.loadedOnce && store.anchored == !legacy)
+        #expect(store.beginSubscription() == nil)
+        store.stopCaching()
+    }
+
+    @Test func diskAndMemoryUseWholeSequenceGroupsAndByteLimits() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = SessionKey(machineID: "fixture", sessionID: "budget")
+        let big = String(repeating: "a", count: 3 << 20)
+        let newest = item(3, .text, text: "Newest")
+        var part = item(2, .text, text: big)
+        part.id = "2#1"
+        let items = [item(1, .text), item(2, .text, text: big), part, newest]
+        ChatCache.save(key, items: items, hasMore: false, history: "one", covered: 3, in: root)
+        let data = try Data(contentsOf: root.appending(path: ChatCache.folder).appending(path: "fixture_budget.json"))
+        #expect(data.count <= ChatCache.maxBytes)
+        let cached = try #require(ChatCache.load(key, in: root))
+        #expect(cached.items == [newest] && cached.hasMore && cached.covered == 3)
+        let window = ChatTailBudget.window(items, revisions: [:], previous: [:], live: false, pending: [], browsing: false, bytes: 4 << 20)
+        #expect(window.items == [newest])
+        ChatCache.save(key, items: [item(4, .text, text: big + big)], hasMore: true, in: root)
+        #expect(ChatCache.load(key, in: root) == nil)
+    }
+
+    @Test func largeWindowPreservesLiveAndPendingWork() {
+        var items = (1...20_000).map { item($0, .text, text: "Message") }
+        let result = ChatTailBudget.window(items, revisions: [:], previous: [:], live: false, pending: [], browsing: false)
+        #expect(result.items.count == ChatTailBudget.maxCount && result.items.last?.seq == 20_000)
+        items[2].queued = true
+        let settled = ChatTailBudget.window(items, revisions: [:], previous: [:], live: false, pending: [], browsing: false)
+        #expect(settled.items.count == ChatTailBudget.maxCount)
+        items[4].clientMsgID = "waiting"
+        items[5] = item(6, .toolUse, tool: "AskUserQuestion", id: "open")
+        items[8].role = "user"
+        let retained = ChatTailBudget.window(items, revisions: [:], previous: [:], live: true, pending: ["WAITING"], browsing: false)
+        #expect(retained.items.first?.seq == 5 && retained.items.last?.seq == 20_000)
+    }
+
     @Test func cachedTranscriptKeepsOnlyPublicExtensionViews() throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -63,6 +187,7 @@ struct ChatStoreTests {
         model.unsubscribe(key, by: another)
         await CacheWrites.drain()
         let reopened = ChatStore(key: key, cacheFolder: folder)
+        await reopened.restoreCache()
         #expect(reopened.items == [first, second])
         #expect(reopened.covered == 3)
     }
@@ -101,6 +226,7 @@ struct ChatStoreTests {
         let file = folder.appending(path: ChatCache.folder).appending(path: "cache_reopen.json")
         let originalBytes = try Data(contentsOf: file)
         let store = model.chat(key)
+        await store.restoreCache()
         let writerGate = DispatchSemaphore(value: 0)
         CacheWrites.enqueue { _ = writerGate.wait(timeout: .now() + 5) }
         defer { writerGate.signal() }
@@ -112,6 +238,7 @@ struct ChatStoreTests {
         #expect(model.existingChat(key) == nil)
         #expect(try Data(contentsOf: file) == originalBytes, "eviction has submitted the write, but disk still has the older file")
         let reopened = model.chat(key)
+        await reopened.restoreCache()
         #expect(reopened !== store)
         #expect(reopened.items == [first, second])
         #expect(reopened.history == "sample" && reopened.covered == 2 && reopened.hasMore)
@@ -134,6 +261,7 @@ struct ChatStoreTests {
         let second = item(2, .text, text: "Old second item")
         ChatCache.save(key, items: [first], hasMore: false, history: "old", covered: 1, in: folder)
         let store = ChatStore(key: key, cacheFolder: folder)
+        await store.restoreCache()
         if pendingOldSnapshot {
             // Leave a scheduled write that will read the store's state when it runs.
             store.apply([second], span: ItemSpan(history: "old", from: 1, to: 2))
@@ -145,6 +273,7 @@ struct ChatStoreTests {
         store.flushCache()
         await CacheWrites.drain()
         let firstReopen = ChatStore(key: key, cacheFolder: folder)
+        await firstReopen.restoreCache()
         let oldItems = pendingOldSnapshot ? [first, second] : [first]
         #expect(firstReopen.items == oldItems)
         #expect(firstReopen.history == "old" && firstReopen.covered == oldItems.count)
@@ -160,6 +289,7 @@ struct ChatStoreTests {
         store.flushCache()
         await CacheWrites.drain()
         let secondReopen = ChatStore(key: key, cacheFolder: folder)
+        await secondReopen.restoreCache()
         #expect(secondReopen.items == [replacement])
         #expect(secondReopen.history == "new" && secondReopen.covered == 5)
 
@@ -176,12 +306,15 @@ struct ChatStoreTests {
         let old = item(1, .text, text: "First")
         ChatCache.save(key, items: [old], hasMore: false, in: folder)
         let store = ChatStore(key: key, cacheFolder: folder)
+        await store.restoreCache()
         let waitForRemoval = DispatchSemaphore(value: 0)
         CacheWrites.enqueue { _ = waitForRemoval.wait(timeout: .now() + 5) }
         store.apply([item(2, .text, text: "Second")], span: ItemSpan(history: "old", from: 1, to: 2))
         store.flushCache()
         ChatCache.queueRemoval(group: key.group, in: folder)
-        #expect(ChatStore(key: key, cacheFolder: folder).items.isEmpty)
+        let removed = ChatStore(key: key, cacheFolder: folder)
+        await removed.restoreCache()
+        #expect(removed.items.isEmpty)
         waitForRemoval.signal()
         await CacheWrites.drain()
         #expect(ChatCache.load(key, in: folder) == nil)
@@ -243,7 +376,7 @@ struct ChatStoreTests {
         #expect(Set(left) == Set(others))
     }
 
-    @Test func duplicateCachedIDsDoNotCrashWhenBacklogRepeatsThem() throws {
+    @Test func duplicateCachedIDsDoNotCrashWhenBacklogRepeatsThem() async throws {
         let key = SessionKey(machineID: "test", sessionID: UUID().uuidString)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -251,6 +384,7 @@ struct ChatStoreTests {
         let cached = item(1, .text, text: "cached")
         ChatCache.save(key, items: [cached, cached], hasMore: false, in: folder)
         let s = ChatStore(key: key, cacheFolder: folder)
+        await s.restoreCache()
         var fresh = cached
         fresh.text = "fresh"
         #expect(s.apply([fresh], span: ItemSpan(history: "h", from: nil, to: 1), backlog: true, hasMore: false) == .none)
@@ -268,7 +402,7 @@ struct ChatStoreTests {
         #expect(s.items.first?.text == "newest")
     }
 
-    @Test func duplicateCachedIDsKeepTheNewestCopyBeforeAnEmptyMerge() throws {
+    @Test func duplicateCachedIDsKeepTheNewestCopyBeforeAnEmptyMerge() async throws {
         let key = SessionKey(machineID: "test", sessionID: UUID().uuidString)
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -280,6 +414,7 @@ struct ChatStoreTests {
         newest.supervisionUser = nil
         ChatCache.save(key, items: [old, newest], hasMore: false, in: folder)
         let s = ChatStore(key: key, cacheFolder: folder)
+        await s.restoreCache()
         s.merge([])
         #expect(s.items.count == 1)
         #expect(s.items.first?.text == "newest")
@@ -297,6 +432,7 @@ struct ChatStoreTests {
         newest.text = "newest"
         ChatCache.save(key, items: [old, answer, newest], hasMore: false, in: folder)
         let s = ChatStore(key: key, cacheFolder: folder)
+        await s.restoreCache()
         s.merge([])
         #expect(s.items.map(\.id) == ["1#0", "2#0"])
         for _ in 0..<50 where s.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }
@@ -324,6 +460,7 @@ struct ChatStoreTests {
         let replay = [call, result, picture, answer]
         ChatCache.save(key, items: replay + replay, hasMore: false, in: folder)
         let s = ChatStore(key: key, cacheFolder: folder)
+        await s.restoreCache()
         let span = ItemSpan(history: "h", from: nil, to: 4)
         #expect(s.apply(replay, span: span, backlog: true, hasMore: false) == .none)
         #expect(s.apply(replay, span: span, backlog: true, hasMore: false) == .none)
@@ -1202,6 +1339,7 @@ struct TurnTests {
         let cachedItems = [dated(1, at: yesterday, role: "user", text: "Yesterday"), dated(2, at: yesterday.addingTimeInterval(30), text: "Reply")]
         ChatCache.save(cachedKey, items: cachedItems, hasMore: true, history: "hc", covered: 2, in: folder)
         let cached = ChatStore(key: cachedKey, cacheFolder: folder)
+        await cached.restoreCache()
         #expect(!cached.blocksWindow.anchored && !cached.unanchoredFeedSettled)
         #expect(feedWindow(for: cached).holdUnanchored)
 
@@ -1244,6 +1382,7 @@ struct TurnTests {
 
         // 4. Cached store whose authoritative empty replacement clears stale blocks waits for rebuild before settling.
         let cleared = ChatStore(key: cachedKey, cacheFolder: folder)
+        await cleared.restoreCache()
         cleared.replace(with: [], hasMore: false, span: ItemSpan(history: "hc2", from: nil, to: 0))
         #expect(cleared.isRebuilding && !cleared.blocksWindow.anchored && feedWindow(for: cleared).holdUnanchored)
         for _ in 0..<50 where cleared.isRebuilding { try await Task.sleep(for: .milliseconds(20)) }

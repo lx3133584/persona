@@ -22,7 +22,7 @@ func TestAcceptRouteSaysTheTerminalDialogBlocksIt(t *testing.T) {
 	for _, lang := range []i18n.Lang{i18n.ZhHans, i18n.En} {
 		s, f, todo, _, _ := conclusionService(t, false)
 		waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")                                                                                                                                       // i18n-ignore
-		reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"}) // i18n-ignore
+		reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"}) // i18n-ignore
 		a := askOf(s, todo.ID)
 		f.mu.Lock()
 		f.failSend = &rpc.Error{Code: "dialog_open", Message: "a dialog is open in the terminal"}
@@ -53,7 +53,7 @@ func TestAcceptRouteSaysTheTerminalDialogBlocksIt(t *testing.T) {
 func TestAcceptRouteKeepsDecisionWhenPromptIsNotDelivered(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "Choose a verification target.")
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "Which target?", "recommend": "Use staging."})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "Which target?", "recommend": "Use staging."})
 	asked, _ := json.Marshal(askOf(s, todo.ID).AskedAt)
 	answer := `{"asked_at":` + string(asked) + `}`
 	f.mu.Lock()
@@ -79,7 +79,7 @@ func TestAcceptRouteRecordsADecisionWhoseAgentCannotTakeIt(t *testing.T) {
 	database := todoTestDB(t)
 	s, f, todo, _, _ := conclusionServiceOn(t, database, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")                                                                                                                                       // i18n-ignore
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"}) // i18n-ignore
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"}) // i18n-ignore
 	a := askOf(s, todo.ID)
 	f.mu.Lock()
 	f.failSend = &rpc.Error{Message: "Authentication required"}

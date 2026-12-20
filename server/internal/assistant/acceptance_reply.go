@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -147,6 +148,14 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 			why := decisionNotDeliveredReason(result.undelivered, l)
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-reports.accept_decided_not_sent", i18n.Args{"error": why}))
 		} else if result.taken {
+			if result.supervisorHandled {
+				if cur, ok := s.askCopy(id); ok {
+					ask = cur
+				}
+				if ask.TextDelivery == "" {
+					ask.TextDelivery = decisionTextRecorded
+				}
+			}
 			s.chat().Note(ctx, larkhost.Target{}, messageID, acceptedNote(l, &ask))
 		} else { // not this round that waits: answered as its button answers (the lark module's card_actions.go), not swallowed
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-feishu_cards.already_handled"))
@@ -165,8 +174,13 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 			case !result.taken:
 				s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-feishu_cards.already_handled"))
 			default:
-				if option != ask.Recommend {
+				if cur, ok := s.askCopy(id); ok {
+					ask = cur
+				} else if option != ask.Recommend {
 					ask.Chosen, ask.OptionTaken = option, true
+				}
+				if result.supervisorHandled && ask.TextDelivery == "" {
+					ask.TextDelivery = decisionTextRecorded
 				}
 				s.chat().Note(ctx, larkhost.Target{}, messageID, withMediaDropped(l, acceptedNote(l, &ask), media))
 			}
@@ -249,13 +263,29 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		s.deadlineAnswered(ctx, id, ask.AskedAt) // the owner answered: no default at its deadline, even if the send fails
 	}
 	if st := s.todoDB(); st != nil {
-		at := decisionNow()
-		if ok, err := s.insertDecision(ctx, st, db.TodoDecisionRow{ID: "dec_" + randomHex(8), TodoID: id,
+		at, decID := decisionNow(), "dec_"+randomHex(8)
+		if ok, err := s.insertDecision(ctx, st, db.TodoDecisionRow{ID: decID, TodoID: id,
 			Question: question, Choice: decisionText(text), Source: db.DecisionManual,
 			SourceMessage: "feishu-" + messageID, CreatedAt: at}); err != nil {
 			s.logf("task %s: acceptance decision: %v", id, err)
 		} else if ok {
+			if decideAsk(&ask) {
+				s.ownerDecided(id, decID, current.WhyOwner)
+			}
 			s.decisionsChanged(ctx, id, at)
+		}
+	}
+	if decideAsk(&ask) {
+		if routeTarget, routeReason := s.decisionRouteForAnswer(ctx, t, &current, "", text, false, nil, false); routeTarget == assistantwire.TodoDecisionOptionRouteSupervisor {
+			if _, endErr := s.finishDecisionRoutedToSupervisor(ctx, t, &current, decisionText(text), routeReason); endErr != nil {
+				s.logf("task %s: finish decision routed to supervisor: %v", id, endErr)
+				s.chat().Note(ctx, larkhost.Target{}, messageID, withMediaDropped(l, i18n.T(l, "assistant-reports.accept_not_taken", i18n.Args{"error": clip(oneLine(i18n.Localize(endErr, l)), 120)}), media))
+				return true
+			}
+			s.endAskWithTextDelivery(ctx, id, current.AskedAt, "", decisionText(text), decisionTextRecorded)
+			note := i18n.T(l, "assistant-reports.decision_chosen_for_supervisor", i18n.Args{"option": decisionText(text)})
+			s.chat().Note(ctx, larkhost.Target{}, messageID, withMediaDropped(l, note, media))
+			return true
 		}
 	}
 	sendCtx := ctx
@@ -263,6 +293,17 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		sendCtx = withTaskDecisionSend(withOwnerDecisionAnswer(ctx), ask.AskedAt)
 	}
 	if _, err := s.relayToTask(sendCtx, t.Origin, id, msg, text, nil); err != nil {
+		if reason, ok := decisionRelaySupervisorReason(err); decideAsk(&ask) && ok {
+			if _, endErr := s.finishDecisionRoutedToSupervisor(ctx, t, &current, decisionText(text), reason); endErr != nil {
+				s.logf("task %s: finish decision routed to supervisor: %v", id, endErr)
+				s.chat().Note(ctx, larkhost.Target{}, messageID, withMediaDropped(l, i18n.T(l, "assistant-reports.accept_not_taken", i18n.Args{"error": clip(oneLine(i18n.Localize(endErr, l)), 120)}), media))
+				return true
+			}
+			s.endAskWithTextDelivery(ctx, id, current.AskedAt, "", decisionText(text), decisionTextRecorded)
+			note := i18n.T(l, "assistant-reports.decision_chosen_for_supervisor", i18n.Args{"option": decisionText(text)})
+			s.chat().Note(ctx, larkhost.Target{}, messageID, withMediaDropped(l, note, media))
+			return true
+		}
 		s.logf("task %s: acceptance to agent: %v", id, err)
 		why := clip(oneLine(err.Error()), 120)
 		if !decideAsk(&ask) {
@@ -324,11 +365,12 @@ func withMediaDropped(l i18n.Lang, note string, media bool) string {
 // acceptResult is what came of one accept operation. The zero value means the round was not taken. undelivered is
 // non-nil only for a decision that was recorded and handed to its supervisor because no Agent could receive it.
 type acceptResult struct {
-	taken             bool
-	undelivered       error
-	supervisorHandled bool
-	delivery          string         // "pending" when the answer is durable but Agent delivery is not confirmed
-	stillRunning      *taskCloseWork // the owner's Pass closed it while its Agent ran this (#25811)
+	taken               bool
+	undelivered         error
+	supervisorHandled   bool
+	supervisorReasonKey string
+	delivery            string         // "pending" when the answer is durable but Agent delivery is not confirmed
+	stillRunning        *taskCloseWork // the owner's Pass closed it while its Agent ran this (#25811)
 }
 
 func acceptSucceeded() acceptResult { return acceptResult{taken: true} }
@@ -665,6 +707,9 @@ func (s *Service) applyAcceptanceLocked(ctx context.Context, id, card string, as
 	if cur := b.asks[id]; cur != nil && cur.AskedAt.Equal(cp.AskedAt) {
 		if cur.AcceptedAt.IsZero() {
 			cur.AcceptedAt = time.Now().UTC()
+		}
+		if result.supervisorHandled && cur.TextDelivery == "" {
+			cur.TextDelivery = decisionTextRecorded
 		}
 		if byDefault {
 			cur.ByDefault = true

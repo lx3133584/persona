@@ -202,7 +202,11 @@ func (s *Service) todoAcceptRoute() {
 			reply.Delivered, reply.Reason = "none", decisionNotDeliveredReason(result.undelivered, s.models().RequestCtxLang(r.Context()))
 		} else if result.supervisorHandled {
 			reply.Delivered = "none"
-			reply.Reason = i18n.T(s.models().RequestCtxLang(r.Context()), "assistant-reports.finding_drop_for_supervisor")
+			reasonKey := result.supervisorReasonKey
+			if reasonKey == "" {
+				reasonKey = "assistant-reports.finding_drop_for_supervisor"
+			}
+			reply.Reason = i18n.T(s.models().RequestCtxLang(r.Context()), reasonKey)
 		}
 		apierr.WriteJSON(w, reply)
 	})

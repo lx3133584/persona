@@ -116,6 +116,8 @@ func (s *Service) toolTaskDecided(ctx context.Context, machine, self string, arg
 	switch {
 	case result.undelivered != nil:
 		return recorded + " The ask is answered and the supervisor was told to pass the choice on; no running Agent received it.", nil
+	case result.supervisorHandled:
+		return recorded + " The decision was routed to the task's supervisor instead of being relayed directly to its agent.", nil
 	case a.ToldAgent && asked.Check != "":
 		return recorded + " The decision is answered (out of their Needs you); nothing was sent to its agent again. Its recurring progress check raised it, so the choice also went to the task's supervisor as a check signal.", nil
 	case a.ToldAgent:

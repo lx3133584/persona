@@ -213,6 +213,7 @@
   "decision_chosen_for_supervisor": "已选：{option}。已记入待办，供督办处理",
   "verdict_taken_supervisor": "按推荐来，已交给这个任务的督办，没有直接发给 Agent",
   "decision_chosen_supervisor": "已选：{option}。已记入待办的决定并交给它的督办",
+  "decision_routed_to_supervisor": "已记下并转交给这个任务的督办处理，没有直接发给执行端",
   "finding_drop_for_supervisor": "已记下并交给这个任务的督办，没有发给 worker",
   "finding_drop_owner_required": "当前渠道无法验证你的选择。请在 Persona 中打开这项决策并选择。卡片仍可作答。",
   "finding_drop_to_supervisor": "用户已回答调查发现 {finding} 的丢弃决定 {decision}：{option}。已记下供你处理，没有发给 worker；请用 task_review 的 verdict=findings 记录处置。",

@@ -442,7 +442,7 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 // for handover (#5420). An unavailable assigned leader likewise keeps its queue instead of moving work to main.
 func (s *Service) routeTo(ctx context.Context, here Settings, g superviseSignal, there func(string) bool) string {
 	to := s.digestTarget(ctx, here, g)
-	if (g.matterWake() || g.BgJob != nil || g.Kind == sigAgentSendReplies || g.TaskResultID != "") && g.To != "" {
+	if (g.matterWake() || g.supervisorDecisionWake() || g.BgJob != nil || g.Kind == sigAgentSendReplies || g.TaskResultID != "") && g.To != "" {
 		return to // retain an unavailable sender's wake independently of its to-do's route
 	}
 	if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil && t.Supervision.assigned() &&
@@ -1259,16 +1259,17 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	t, ok := s.todoNow(g.Todo)
 	acceptedFeedback := g.Kind == sigInbox && g.Inbox != nil && g.Inbox.AfterAcceptance
 	stuckKind := g.Kind == sigStuck || g.Kind == sigStuckEscalated // a failed start's is stored done (#1077)
-	if !ok || t.Supervision == nil && g.Kind != sigFailed && g.Kind != sigReport ||
+	decisionRouteWake := g.supervisorDecisionWake()
+	if !ok || t.Supervision == nil && g.Kind != sigFailed && g.Kind != sigReport && !decisionRouteWake ||
 		(t.DoneAt != nil || t.Cancelled()) && g.Kind != sigFailed && !acceptedFeedback && !stuckKind {
 		return prompts.SuperviseEntry{}, false, false
 	}
 	v := t.Supervision
 	if v == nil {
-		if g.Kind != sigFailed && g.Kind != sigReport {
+		if g.Kind != sigFailed && g.Kind != sigReport && !decisionRouteWake {
 			return prompts.SuperviseEntry{}, false, false
 		}
-		v = &Supervision{} // a failed start or reporting conversation has no ledger and grants no acceptance authority
+		v = &Supervision{} // a failed start, reporting conversation, or supervisor-routed decision fallback has no ledger and grants no acceptance authority
 	}
 	if !triedQueued && routineSupervisionSuppressed(t, g, time.Now()) {
 		return prompts.SuperviseEntry{}, false, false
@@ -1765,7 +1766,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	if g.Kind == sigCheck {
 		e.Report = g.Report
 		if g.Report == checkDecidedReport { // the owner's option, the decision as asked, whether the Agent has it
-			e.Detail, e.Response, e.Decision, e.Told = "", g.Detail, g.Decision, g.Told
+			e.Detail, e.Response, e.Decision, e.Told = g.DecisionRouteReason, g.Detail, g.Decision, g.Told
 		}
 	}
 	if g.Kind == sigFailed {

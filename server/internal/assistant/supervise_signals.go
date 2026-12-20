@@ -233,6 +233,9 @@ type superviseSignal struct {
 	// Decision: the decision a recheck or an owner_cannot_answer signal is about, as it was asked (decision.go); for
 	// owner_cannot_answer Detail is the owner's answer (decide_yourself, not_what_i_asked, explain_first).
 	Decision *prompts.SuperviseDecision
+	// DecisionRouteReason explains why the platform routed an answered needs_user decision to the supervisor
+	// rather than relaying it directly to a task worker (decision_route.go).
+	DecisionRouteReason string `json:"decision_route_reason,omitempty"`
 	// Told: a check's decided signal whose answer is already in the task Agent's chat (decisionTold, checkDecided).
 	Told bool
 	// Inbox: the Inbox item an inbox signal names, and how many new messages it tells (supervise_inbox.go).
@@ -292,6 +295,9 @@ const (
 
 func (g superviseSignal) matterWake() bool {
 	return g.Kind == truth.Unattended || g.Kind == truth.Escalated
+}
+func (g superviseSignal) supervisorDecisionWake() bool {
+	return g.Kind == sigCheck && g.Report == checkDecidedReport && g.DecisionRouteReason != "" && g.To != ""
 }
 func (g superviseSignal) level() string {
 	if g.Kind == sigParkedSummary {

@@ -401,7 +401,7 @@ func TestLarkSaysTheRecommendationMayHaveArrived(t *testing.T) {
 	s, f, todo, _, notes := conclusionService(t, false)
 	ctx := context.Background()
 	waitsForReview(t, s, f, todo.ID, "Three ryokan fit the dates.")
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "Which ryokan?", "recommend": "Ryokan Hanami"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "Which ryokan?", "recommend": "Ryokan Hanami"})
 	a := askOf(s, todo.ID)
 	failSends(f, context.DeadlineExceeded)
 	pending := i18n.T(s.botLang(ctx), "assistant-reports.decision_chosen_pending_delivery", i18n.Args{"option": "Ryokan Hanami"})

@@ -115,6 +115,9 @@ func decisionAnswerResult(a *acceptAsk) acceptResult {
 		result.delivery = a.Answer.Delivery
 		if a.Answer.LastError != "" {
 			result.undelivered = errors.New(a.Answer.LastError)
+		} else if a.Answer.Delivery == decisionAnswerNone {
+			result.supervisorHandled = true
+			result.supervisorReasonKey = decisionRoutedToSupervisorKey
 		}
 	}
 	return result
@@ -270,7 +273,7 @@ func supervisorDecisionSettlement(ctx context.Context) bool {
 func (s *Service) takeRecordedDecisionAnswer(ctx context.Context, id string, t Todo, a *acceptAsk, row db.TodoDecisionRow, relayText, answer string) (acceptResult, string, error) {
 	// Perform the potentially slow Agent lookup before committing, then re-read the round: the owner may have closed
 	// or reopened the to-do while the lookup was in flight, so a stale answer is not inserted and only then refused.
-	s.taskAgents(ctx, t)
+	preAgents := s.taskAgents(ctx, t)
 	cur, ok := s.todoNow(id)
 	if !ok {
 		return acceptResult{}, "", db.ErrTodoNotFound
@@ -317,7 +320,7 @@ func (s *Service) takeRecordedDecisionAnswer(ctx context.Context, id string, t T
 		s.ownerDecided(id, row.ID, a.WhyOwner)
 		s.decisionsChanged(ctx, id, at)
 	}
-	result, err := s.deliverDecisionAnswerOnce(ctx, id, a.AskedAt)
+	result, err := s.deliverDecisionAnswerOnceWithAgents(ctx, id, a.AskedAt, preAgents, true)
 	return result, row.ID, err
 }
 
@@ -334,6 +337,10 @@ func (s *Service) takeRecordedRecommendation(ctx context.Context, id string, t T
 // deliverDecisionAnswerOnce performs the request's first attempt and translates every outcome into a recorded
 // receipt. Only supervision/check state errors return an error; transport failures never undo the answer.
 func (s *Service) deliverDecisionAnswerOnce(ctx context.Context, id string, askedAt time.Time) (acceptResult, error) {
+	return s.deliverDecisionAnswerOnceWithAgents(ctx, id, askedAt, nil, false)
+}
+
+func (s *Service) deliverDecisionAnswerOnceWithAgents(ctx context.Context, id string, askedAt time.Time, preAgents []proto.Session, hasPreloaded bool) (acceptResult, error) {
 	a, err := s.storedDecisionAnswer(ctx, id, askedAt.Format(timeKeyLayout))
 	if err != nil || a == nil || a.Answer == nil {
 		return acceptResult{}, cmp.Or(err, errAskStale)
@@ -349,6 +356,9 @@ func (s *Service) deliverDecisionAnswerOnce(ctx context.Context, id string, aske
 	if receipt.Attestation != nil { // acceptance attestation feeds the gate, not the worker (#33743)
 		return s.finishAcceptanceAttestation(ctx, id, askedAt, a, receipt)
 	}
+	if routeTarget, routeReason := s.decisionRouteForAnswer(ctx, t, a, receipt.Answer, receipt.Choice, false, preAgents, hasPreloaded); routeTarget == assistantwire.TodoDecisionOptionRouteSupervisor {
+		return s.finishDecisionReceiptToSupervisor(ctx, id, askedAt, t, a, receipt, routeReason)
+	}
 	sendCtx := withTaskDecisionSend(ctx, a.AskedAt)
 	// Only the original recorded answer selects a successor, even on a later retry.
 	sendCtx = context.WithValue(sendCtx, successorRuntimeKey{}, receipt.SuccessorRuntime)
@@ -362,6 +372,9 @@ func (s *Service) deliverDecisionAnswerOnce(ctx context.Context, id string, aske
 		item, sendErr = s.relayToTask(sendCtx, t.Origin, id, receipt.RelayText, receipt.Answer, func(cur Todo) bool {
 			return cur.DoneAt == nil && !acceptAskStale(a, cur)
 		})
+	}
+	if reason, ok := decisionRelaySupervisorReason(sendErr); ok {
+		return s.finishDecisionReceiptToSupervisor(ctx, id, askedAt, t, a, receipt, reason)
 	}
 	if sendErr == nil || writeDelivered(sendErr) == "yes" {
 		if sendErr != nil {

@@ -1749,6 +1749,14 @@ func decisionSendClientMsgID(todoID string, askedAt time.Time, sessionID, text s
 
 // sendToTaskAgent sends text to c, an agent of task todoID, and keeps it in conversation's feed (routeToTaskAs).
 func (s *Service) sendToTaskAgent(ctx context.Context, conversation, todoID string, c proto.Session, text, relay, answer string, guard func(Todo) bool) (FeedItem, error) {
+	if _, isDecision := taskDecisionSend(ctx); isDecision {
+		if sessionIsReadOnlyForDecision(c) {
+			return FeedItem{}, errOwnerAnswerReadOnlyCandidate
+		}
+		if !s.sessionHasOwnerGate(ctx, c) && s.outboundSendBlocked(ctx, c.MachineID, c.SessionID) {
+			return FeedItem{}, errOwnerAnswerPolicyBlocked
+		}
+	}
 	if _, ok := s.device(ctx, c.MachineID); !ok {
 		return FeedItem{}, agentUnavailable("assistant-tasks.route_offline")
 	}

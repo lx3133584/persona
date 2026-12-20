@@ -155,7 +155,7 @@ func TestDecisionCarriesTheRecommendationAndOKTakesIt(t *testing.T) {
 	needsLarkLayer(t)
 	s, f, todo, posts, notes := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	res := reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
+	res := reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%",
 		"note": "要用户定上线方式"})
 	if !strings.Contains(res, `"OK" takes the recommendation`) {
 		t.Fatalf("answer: %s", res)
@@ -255,7 +255,7 @@ func TestRecommendationCannotReachTheAgentStillRecordsTheAnswer(t *testing.T) {
 	s, f, todo, _, _ := conclusionServiceOn(t, database, false)
 	ctx := context.Background()
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	a := askOf(s, todo.ID)
 	f.mu.Lock()
 	f.failSend = errors.New("node down")
@@ -310,7 +310,7 @@ func TestLateTaskDecisionDoesNotSendAfterCompletion(t *testing.T) {
 			t.Run(name, func(t *testing.T) {
 				s, f, todo := newSupervisedService(t)
 				f.setSessions("box", idleAgent(time.Now().Add(-time.Hour)))
-				reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "Choose a rollout", "recommend": "Use staged rollout"})
+				reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "Choose a rollout", "recommend": "Use staged rollout"})
 				a := askOf(s, todo.ID)
 				h := &conclusionLookupHub{fakeHub: f, entered: make(chan struct{}), release: make(chan struct{})}
 				setHub(s, h)
@@ -447,7 +447,7 @@ func TestAcceptRouteRecordsRecommendationBeforeDeliveryFailure(t *testing.T) {
 	s, f, todo, _, _ := conclusionServiceOn(t, database, false)
 	ctx := context.Background()
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	a := askOf(s, todo.ID)
 	f.mu.Lock()
 	f.failSend = errors.New("node down")
@@ -483,7 +483,7 @@ func TestAcceptRouteReasonReadsInTheRequestLanguage(t *testing.T) {
 			f.hello.Locale = tc.bot
 			f.mu.Unlock()
 			waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-			reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+			reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 			a := askOf(s, todo.ID)
 			f.mu.Lock()
 			f.failSend = errors.New("node down")
@@ -514,7 +514,7 @@ func TestDecisionAnsweredInWordsStaysDecidedWhenTheSendFails(t *testing.T) {
 	s, f, todo, _, notes := conclusionService(t, false)
 	ctx := context.Background()
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	a := askOf(s, todo.ID)
 	f.mu.Lock()
 	f.failSend = errors.New("a dialog is open")
@@ -557,7 +557,7 @@ func TestFeishuConclusionQuestionGoesToSupervisorWithoutAnswering(t *testing.T) 
 	needsLarkLayer(t)
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "Two options: start with ten percent or defer the rollout.")
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "Which rollout do you want?", "recommend": "Start with ten percent"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "Which rollout do you want?", "recommend": "Start with ten percent"})
 	a := askOf(s, todo.ID)
 	before := len(sentToAgent(f))
 	var ev botcard.MessageEvent

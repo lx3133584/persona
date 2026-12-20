@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/todo/projection"
 	"github.com/nwverse/persona/server/internal/assistant/visualevidence"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -124,6 +125,8 @@ func acceptedNote(l i18n.Lang, a *acceptAsk) string {
 		return i18n.T(l, "assistant-reports.decision_chosen_noted", i18n.Args{"option": a.Chosen})
 	case decideAsk(a) && a.TextDelivery == decisionTextRecorded && a.Chosen != "":
 		return i18n.T(l, "assistant-reports.decision_chosen_for_supervisor", i18n.Args{"option": a.Chosen})
+	case decideAsk(a) && a.TextDelivery == decisionTextRecorded && a.Chosen == "":
+		return i18n.T(l, "assistant-reports.verdict_taken_supervisor")
 	case decideAsk(a) && a.TextDelivery != "" && a.Chosen != "": // unknown future outcome: do not invent delivery
 		return i18n.T(l, "assistant-reports.decision_chosen_recorded", i18n.Args{"option": a.Chosen})
 	case decideAsk(a) && checkOptionTaken(a) && a.Chosen != "": // a check's option went to the supervisor
@@ -479,7 +482,8 @@ type conclusionInput struct {
 	Checks         []ReviewCheck
 	// Deadline and Reversible: a decision's deadline and whether it can be undone (#3127, decision_deadline.go).
 	Deadline   time.Time
-	Reversible bool
+	Reversible           bool
+	ExplicitIrreversible bool
 	// Decision: a decision's why_owner, options and cost of waiting (#3804, decision.go); the zero value for the rest.
 	Decision reviewDecision
 	Reviewer string // the supervisor raising this decision, for its pending manual-resume refusal
@@ -576,6 +580,7 @@ func (s *Service) askConclusionDelivery(ctx context.Context, t Todo, in conclusi
 		a.Deadline, a.Reversible = in.Deadline, in.Reversible
 	}
 	if in.Outcome == outcomeDecide {
+		a.ExplicitIrreversible = in.ExplicitIrreversible
 		if in.Check == "" && in.Reviewer != "" {
 			a.ResumeTerminal = s.todos.takeResumeTerminal(t.ID, in.Reviewer, a.AskedAt)
 		}
@@ -603,7 +608,7 @@ func (s *Service) askConclusionDelivery(ctx context.Context, t Todo, in conclusi
 		s.prepareDecisionTodoImages(t, &a)
 		a.CostOfWaiting, a.CostOfWaitingFull = in.Decision.CostOfWaiting, in.Decision.CostOfWaitingFull
 		a.From, a.Stands = s.decisionBackground(ctx, t) // the hub's, not the model's: where it came from, where it stands
-		a.ForBriefing, a.Check = in.ForBriefing, in.Check
+		a.ForBriefing, a.Check, a.Reviewer = in.ForBriefing, in.Check, in.Reviewer
 		if a.ForBriefing {
 			a.RaisedBy = in.RaisedBy
 		}
@@ -788,7 +793,12 @@ func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptAsk
 	if a.Check == "" && a.OutsideID == "" && !a.ByDefault && !a.AskedAt.IsZero() {
 		return s.takeRecordedRecommendation(ctx, id, t, &a, row, msg)
 	}
+	var routeTarget assistantwire.TodoDecisionOptionRoute
+	var routeReason string
 	if a.Check == "" && a.OutsideID == "" {
+		routeTarget, routeReason = s.decisionRouteForAnswer(ctx, t, &a, a.Recommend, a.Recommend, false, nil, false)
+	}
+	if a.Check == "" && a.OutsideID == "" && routeTarget != assistantwire.TodoDecisionOptionRouteSupervisor {
 		if !a.AskedAt.IsZero() {
 			if err := s.requireUnrecordedDecision(ctx, id, a.AskedAt); err != nil {
 				return acceptResult{}, err
@@ -798,11 +808,15 @@ func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptAsk
 		if _, err := s.relayToTask(sendCtx, cmp.Or(t.Origin, supervisorOf(t)), id, msg, a.Recommend, func(cur Todo) bool {
 			return cur.DoneAt == nil && !acceptAskStale(&a, cur)
 		}); err != nil {
-			s.logf("task %s: conclusion to agent: %v", id, err)
-			if a.ByDefault || !decisionWaitsForSupervisor(err) {
-				return acceptResult{}, err // a retryable failure or an automatic default takes nothing
+			if reason, ok := decisionRelaySupervisorReason(err); ok {
+				routeTarget, routeReason = assistantwire.TodoDecisionOptionRouteSupervisor, reason
+			} else {
+				s.logf("task %s: conclusion to agent: %v", id, err)
+				if a.ByDefault || !decisionWaitsForSupervisor(err) {
+					return acceptResult{}, err // a retryable failure or an automatic default takes nothing
+				}
+				sendErr = err
 			}
-			sendErr = err
 		}
 	}
 	decisionID := projection.DecisionAskID(a.AskedAt)
@@ -829,6 +843,12 @@ func (s *Service) takeRecommendation(ctx context.Context, id string, a acceptAsk
 		// An outside caller polls the answer; there is no Agent or supervisor to relay to.
 	case a.Check != "":
 		if err := s.checkDecided(ctx, t, &a, a.Recommend, false); err != nil {
+			return acceptResult{}, err
+		}
+	case routeTarget == assistantwire.TodoDecisionOptionRouteSupervisor:
+		var err error
+		result, err = s.finishDecisionRoutedToSupervisor(ctx, t, &a, a.Recommend, routeReason)
+		if err != nil {
 			return acceptResult{}, err
 		}
 	case sendErr != nil:

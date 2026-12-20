@@ -334,7 +334,7 @@ func (s *Service) retargetPendingAsksLocked(ctx context.Context, oldID, target s
 // currentSupervisorSignal uses the same persisted ordinary recipient at admission, dispatch and queue recheck.
 // Ask rungs and owner escalations retain their distinct state. It also repairs a supervisor-write/queue-checkpoint crash.
 func (s *Service) currentSupervisorSignal(g superviseSignal) superviseSignal {
-	if g.matterWake() || g.Kind == sigAgentSendReplies || g.TaskResultID != "" || g.Kind == sigLeaderStuck || g.Kind == sigLeaderDown || (g.Kind == sigDecide && g.Unreachable && g.Recipient != "") {
+	if g.matterWake() || g.supervisorDecisionWake() || g.Kind == sigAgentSendReplies || g.TaskResultID != "" || g.Kind == sigLeaderStuck || g.Kind == sigLeaderDown || (g.Kind == sigDecide && g.Unreachable && g.Recipient != "") {
 		return g // a send already bound to a conversation keeps its destination
 	}
 	if g.Kind != sigAsk {

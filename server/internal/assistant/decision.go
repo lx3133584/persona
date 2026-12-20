@@ -242,6 +242,7 @@ func readDecisionSpec(in decisionSpec, modelLed bool) (reviewDecision, error) {
 		leadsFull := clipWordSafe(oneLine(o.LeadsTo), decisionOptionFullMaxRunes)
 		leadsShort, leadsOverflow := splitDecisionText(leadsFull, decisionOptionLeadsToMaxRunes)
 		o.Label, o.LeadsTo = label, leadsShort
+		o.Route = assistantwire.TodoDecisionOptionRoute(strings.TrimSpace(string(o.Route)))
 		if modelLed && o.Label != "" && o.LeadsTo == "" {
 			o.LeadsTo = o.Label
 		}
@@ -341,6 +342,9 @@ func readDecisionSpec(in decisionSpec, modelLed bool) (reviewDecision, error) {
 			}
 			labels[option.Label] = true
 		}
+	}
+	if err := taskapp.ValidateDecisionOptionRoutes(d.WhyOwner, false, false, d.Options, decisionFollowUpFlags(d.OptionFollowUps)); err != nil {
+		return reviewDecision{}, fmt.Errorf("needs_user is refused: %w", err)
 	}
 	return d, nil
 }
@@ -733,7 +737,12 @@ func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label strin
 		return result, nil
 	}
 	var sendErr error
-	if a.Check == "" { // a recurring check's decision goes to the supervisor instead (checkDecided)
+	var routeTarget assistantwire.TodoDecisionOptionRoute
+	var routeReason string
+	if a.Check == "" {
+		routeTarget, routeReason = s.decisionRouteForAnswer(ctx, t, a, label, label, false, nil, false)
+	}
+	if a.Check == "" && routeTarget != assistantwire.TodoDecisionOptionRouteSupervisor { // a recurring check's or supervisor-routed decision goes to the supervisor instead
 		if err := s.requireUnrecordedDecision(ctx, id, a.AskedAt); err != nil {
 			return acceptResult{}, err
 		}
@@ -741,11 +750,15 @@ func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label strin
 		if _, err := s.relayToTask(sendCtx, t.Origin, id, msg, label, func(cur Todo) bool {
 			return cur.DoneAt == nil && !acceptAskStale(a, cur)
 		}); err != nil {
-			s.logf("task %s: decision to agent: %v", id, err)
-			if !decisionWaitsForSupervisor(err) {
-				return acceptResult{}, err
+			if reason, ok := decisionRelaySupervisorReason(err); ok {
+				routeTarget, routeReason = assistantwire.TodoDecisionOptionRouteSupervisor, reason
+			} else {
+				s.logf("task %s: decision to agent: %v", id, err)
+				if !decisionWaitsForSupervisor(err) {
+					return acceptResult{}, err
+				}
+				sendErr = err
 			}
-			sendErr = err
 		}
 	}
 	decisionID := projection.DecisionAskID(a.AskedAt)
@@ -767,6 +780,8 @@ func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label strin
 	switch {
 	case a.Check != "":
 		err = s.checkDecided(ctx, t, a, label, false)
+	case routeTarget == assistantwire.TodoDecisionOptionRouteSupervisor:
+		result, err = s.finishDecisionRoutedToSupervisor(ctx, t, a, label, routeReason)
 	case sendErr != nil:
 		result, err = s.decisionNotDelivered(ctx, id, a.AskedAt, label, sendErr)
 	default:
@@ -778,7 +793,11 @@ func (s *Service) chooseOptionLocked(ctx context.Context, id, asked, label strin
 		return acceptResult{}, err
 	}
 	s.issueCompositeOneShot(ctx, t, a, i, decisionID)
-	s.endAsk(ctx, id, a.AskedAt, "", label)
+	if routeTarget == assistantwire.TodoDecisionOptionRouteSupervisor {
+		s.endAskWithTextDelivery(ctx, id, a.AskedAt, "", label, decisionTextRecorded)
+	} else {
+		s.endAsk(ctx, id, a.AskedAt, "", label)
+	}
 	completeDismissal()
 	return result, nil
 }

@@ -213,6 +213,7 @@
   "decision_chosen_for_supervisor": "選択：{option}。監督役が対応できるよう ToDo に記録しました",
   "verdict_taken_supervisor": "おすすめで進めます。Agent ではなく、このタスクの監督役に渡しました",
   "decision_chosen_supervisor": "選択：{option}。ToDo の決定に記録し、監督役に渡しました",
+  "decision_routed_to_supervisor": "記録してこのタスクの監督役に渡しました。ワーカーには直接送っていません",
   "finding_drop_for_supervisor": "タスクの監督役向けに記録しました。ワーカーには送っていません",
   "finding_drop_owner_required": "この経路では選択を確認できません。Persona で決定を開いて選択してください。カードは引き続き回答できます。",
   "finding_drop_to_supervisor": "オーナーが調査結果 {finding} の破棄判断 {decision} に回答しました：{option}。監督役向けに記録し、ワーカーには送っていません。task_review の verdict=findings で処理を記録してください。",

@@ -1833,7 +1833,8 @@ func newLarkBatchDecisionEnv(t *testing.T, n int) (*Service, *fakeHub, []Todo) {
 				"prompt":         fmt.Sprintf("Implement task %d and add tests.", i+1),
 				"machine":        "box",
 				"cwd":            fmt.Sprintf("/code/app-%d", i+1),
-				"readonly":       true,
+				"readonly":       false,
+				"user_requested": true,
 				"why":            "The example project is on this computer.",
 				"done_when":      []string{"Tests pass"},
 				"expect_minutes": 30,
@@ -1843,9 +1844,7 @@ func newLarkBatchDecisionEnv(t *testing.T, n int) (*Service, *fakeHub, []Todo) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.toolTaskPlan(context.Background(), "conv1", args); err != nil {
-			t.Fatal(err)
-		}
+		planAndStart(t, s, "conv1", args)
 	}
 	waitFor(t, "all task agent links", func() bool {
 		s.todos.mu.RLock()

@@ -1036,6 +1036,44 @@ public nonisolated struct TodoDecisionOptionID: RawRepresentable, Codable, Hasha
     }
 }
 
+/// Explicit delivery target for an answered decision option. Supervisor routes the owner's choice back to the
+/// supervising conversation instead of relaying it directly to a task worker.
+/// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
+public nonisolated enum TodoDecisionOptionRoute: Codable, Hashable, Sendable {
+    case supervisor
+    case agent
+    /// A value this app does not know, kept as it came.
+    case unknown(String)
+
+    public static let all: [TodoDecisionOptionRoute] = [.supervisor, .agent]
+
+    public init(rawValue: String) {
+        switch rawValue {
+        case "supervisor": self = .supervisor
+        case "agent": self = .agent
+        default: self = .unknown(rawValue)
+        }
+    }
+
+    public var rawValue: String {
+        switch self {
+        case .supervisor: "supervisor"
+        case .agent: "agent"
+        case .unknown(let raw): raw
+        }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self.init(rawValue: raw)
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(rawValue)
+    }
+}
+
 public nonisolated struct TodoDecisionOption: Codable, Hashable, Sendable {
     public var id: TodoDecisionOptionID?
     public var label: String
@@ -1044,13 +1082,18 @@ public nonisolated struct TodoDecisionOption: Codable, Hashable, Sendable {
     /// The owner's explicit option confirms an external deployment or release is live; used as an owner-attested
     /// deployment proof for the delivery gate.
     public var attestsDelivery: Bool?
+    /// Explicit delivery target for this option when answered. Omit to apply platform safety defaults; supervisor
+    /// always routes the answer back to the supervising conversation, while agent permits direct worker relay only
+    /// when platform safety guards allow it.
+    public var route: TodoDecisionOptionRoute?
 
-    public init(id: TodoDecisionOptionID? = nil, label: String = "", leadsTo: String = "", grantsExecute: Bool? = nil, attestsDelivery: Bool? = nil) {
+    public init(id: TodoDecisionOptionID? = nil, label: String = "", leadsTo: String = "", grantsExecute: Bool? = nil, attestsDelivery: Bool? = nil, route: TodoDecisionOptionRoute? = nil) {
         self.id = id
         self.label = label
         self.leadsTo = leadsTo
         self.grantsExecute = grantsExecute
         self.attestsDelivery = attestsDelivery
+        self.route = route
     }
 
     enum CodingKeys: String, CodingKey {
@@ -1059,6 +1102,7 @@ public nonisolated struct TodoDecisionOption: Codable, Hashable, Sendable {
         case leadsTo = "leads_to"
         case grantsExecute = "grants_execute"
         case attestsDelivery = "attests_delivery"
+        case route
     }
 
     public init(from decoder: Decoder) throws {
@@ -1068,6 +1112,7 @@ public nonisolated struct TodoDecisionOption: Codable, Hashable, Sendable {
         self.leadsTo = (try? c.decodeIfPresent(String.self, forKey: .leadsTo)) ?? ""
         self.grantsExecute = try? c.decodeIfPresent(Bool.self, forKey: .grantsExecute)
         self.attestsDelivery = try? c.decodeIfPresent(Bool.self, forKey: .attestsDelivery)
+        self.route = try? c.decodeIfPresent(TodoDecisionOptionRoute.self, forKey: .route)
     }
 }
 

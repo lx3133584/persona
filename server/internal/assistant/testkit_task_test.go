@@ -1148,10 +1148,8 @@ func newDecisionAnswerServiceOn(t *testing.T, st Store) (*Service, *fakeHub, Tod
 	t.Helper()
 	s, f := newQuietServiceTimed(t, st, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
 	f.judge = `{"verdict":"done","reason":"The example change is reviewed."}`
-	args := json.RawMessage(`{"tasks":[{"title":"Fix the example UI","prompt":"Fix the example UI and add regression tests.","machine":"box","cwd":"/code/app","readonly":true,"why":"The example project is on this computer.","done_when":["The change is reviewed","Regression tests pass"],"expect_minutes":30}]}`)
-	if _, err := s.toolTaskPlan(context.Background(), "conv1", args); err != nil {
-		t.Fatal(err)
-	}
+	args := json.RawMessage(`{"tasks":[{"title":"Fix the example UI","prompt":"Fix the example UI and add regression tests.","machine":"box","cwd":"/code/app","readonly":false,"user_requested":true,"why":"The example project is on this computer.","done_when":["The change is reviewed","Regression tests pass"],"expect_minutes":30}]}`)
+	planAndStart(t, s, "conv1", args)
 	waitFor(t, "the task agent link", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	return s, f, onlyTodo(s)
 }

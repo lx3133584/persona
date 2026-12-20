@@ -37,7 +37,7 @@ func TestTodoListCarriesTheDecisionWaiting(t *testing.T) {
 	if ask := listedAsk(t, s, todo.ID); ask != nil {
 		t.Fatalf("an ask before any conclusion: %v", ask)
 	}
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	ask := listedAsk(t, s, todo.ID)
 	asked := askOf(s, todo.ID).AskedAt
 	if ask == nil || ask["outcome"] != "decide" || ask["verdict"] != "🤔 要你拍板：先灰度还是直接全量" || ask["recommend"] != "先灰度 10%" {
@@ -124,7 +124,7 @@ func TestTodoListCarriesAConclusionWithoutRecommendation(t *testing.T) {
 func TestTodoAskEndsWhenTheReviewMovesOn(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	if listedAsk(t, s, todo.ID) == nil {
 		t.Fatal("no ask while the decision waits")
 	}
@@ -267,7 +267,7 @@ func TestTodoAskChangesTellTheApps(t *testing.T) {
 func TestDecisionPushCarriesTheTodoAndItsRound(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	pushes := decidePushes(t, f)
 	if len(pushes) != 1 {
 		t.Fatalf("%d decide pushes: %v", len(pushes), f.pushed())
@@ -370,7 +370,7 @@ func TestDecisionWithoutRecommendationIsNotPushedForOK(t *testing.T) {
 func TestOKOfAnEarlierRoundTakesNothing(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	pushes := decidePushes(t, f)
 	if len(pushes) != 1 {
 		t.Fatalf("%d decide pushes", len(pushes))
@@ -380,7 +380,7 @@ func TestOKOfAnEarlierRoundTakesNothing(t *testing.T) {
 	waitFor(t, "the clock to advance past the first decision", func() bool {
 		return time.Now().UTC().After(firstAt)
 	})
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "灰度比例定多少", "recommend": "灰度 5%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "灰度比例定多少", "recommend": "灰度 5%"})
 	pushes = decidePushes(t, f)
 	if len(pushes) != 2 {
 		t.Fatalf("%d decide pushes", len(pushes))
@@ -410,7 +410,7 @@ func TestOKOfAnEarlierRoundTakesNothing(t *testing.T) {
 func TestDecisionWithoutTheBotIsPushedAndTheSupervisorStillAsks(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	if len(decidePushes(t, f)) != 1 {
 		t.Fatalf("no decide push with the bot off: %v", f.pushed())
 	}
@@ -425,7 +425,7 @@ func TestDecisionWithTheBotIsCardedAndPushedOnce(t *testing.T) {
 	needsLarkLayer(t)
 	s, f, todo, posts, _ := conclusionService(t, false)
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	if n := len(cardsWith(posts(), "拍板：")); n != 1 {
 		t.Fatalf("%d decision cards", n)
 	}
@@ -439,7 +439,7 @@ func TestDecisionOfAMutedConversationIsNotPushed(t *testing.T) {
 	s, f, todo, _, _ := conclusionService(t, false)
 	setMutes(s, Pins{Sessions: []string{"server/" + todo.Origin}})
 	waitsForReview(t, s, f, todo.ID, "两种走法：A 先灰度，B 直接全量。")
-	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
+	reviewTask(t, s, todo.ID, map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "verdict": "needs_user", "why_owner": whyPriority, "reason": "先灰度还是直接全量", "recommend": "先灰度 10%"})
 	if pushes := decidePushes(t, f); len(pushes) != 0 {
 		t.Fatalf("decide pushes for a muted conversation: %v", pushes)
 	}

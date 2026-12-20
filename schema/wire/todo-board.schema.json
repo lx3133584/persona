@@ -685,6 +685,15 @@
       "type": "string",
       "x-id": "TodoDecisionOptionID"
     },
+    "TodoDecisionOptionRoute": {
+      "description": "Explicit delivery target for an answered decision option. Supervisor routes the owner's choice back to the supervising conversation instead of relaying it directly to a task worker.",
+      "type": "string",
+      "x-enum": "closed",
+      "enum": [
+        "supervisor",
+        "agent"
+      ]
+    },
     "TodoDecisionOption": {
       "type": "object",
       "required": [
@@ -707,6 +716,10 @@
         "attests_delivery": {
           "type": "boolean",
           "description": "The owner's explicit option confirms an external deployment or release is live; used as an owner-attested deployment proof for the delivery gate."
+        },
+        "route": {
+          "$ref": "#/$defs/TodoDecisionOptionRoute",
+          "description": "Explicit delivery target for this option when answered. Omit to apply platform safety defaults; supervisor always routes the answer back to the supervising conversation, while agent permits direct worker relay only when platform safety guards allow it."
         }
       }
     },

@@ -213,6 +213,7 @@
   "decision_chosen_for_supervisor": "Chosen: {option}. Kept in the to-do for supervisor follow-up",
   "verdict_taken_supervisor": "Taken: it went to the task's supervisor, not its Agent",
   "decision_chosen_supervisor": "Chosen: {option}. Kept in the to-do's decisions and passed to its supervisor",
+  "decision_routed_to_supervisor": "Recorded and routed to the task's supervisor; it was not sent directly to the worker",
   "finding_drop_for_supervisor": "Recorded for the task's supervisor; it was not sent to the worker",
   "finding_drop_owner_required": "This channel cannot verify your choice. Open the decision in Persona and choose there. The card is still open.",
   "finding_drop_to_supervisor": "The owner answered the finding-drop decision {decision} for finding {finding}: {option}. It was kept for you and not sent to the worker; record the disposition with task_review verdict=findings.",

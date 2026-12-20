@@ -365,6 +365,28 @@ export function todoDecisionOptionID(raw: string): TodoDecisionOptionID {
   return raw as TodoDecisionOptionID;
 }
 
+/**
+ * Explicit delivery target for an answered decision option. Supervisor routes the owner's choice back to the
+ * supervising conversation instead of relaying it directly to a task worker.
+ */
+export type TodoDecisionOptionRoute = "supervisor" | "agent";
+export const TODO_DECISION_OPTION_ROUTES: readonly TodoDecisionOptionRoute[] = ["supervisor", "agent"];
+
+/** A TodoDecisionOptionRoute this app does not know, kept as it came. */
+export interface UnknownTodoDecisionOptionRoute {
+  unknown: string;
+}
+
+/** A raw TodoDecisionOptionRoute: one this app knows, or UnknownTodoDecisionOptionRoute with the raw value. */
+export function parseTodoDecisionOptionRoute(raw: string): TodoDecisionOptionRoute | UnknownTodoDecisionOptionRoute {
+  const known = TODO_DECISION_OPTION_ROUTES.find((value) => value === raw);
+  if (known !== undefined) {
+    return known;
+  }
+  const unknown: UnknownTodoDecisionOptionRoute = { unknown: raw };
+  return unknown;
+}
+
 export interface TodoDecisionOption {
   id?: TodoDecisionOptionID;
   label: string;
@@ -375,6 +397,12 @@ export interface TodoDecisionOption {
    * deployment proof for the delivery gate.
    */
   attests_delivery?: boolean;
+  /**
+   * Explicit delivery target for this option when answered. Omit to apply platform safety defaults; supervisor always
+   * routes the answer back to the supervising conversation, while agent permits direct worker relay only when
+   * platform safety guards allow it.
+   */
+  route?: TodoDecisionOptionRoute;
 }
 
 export interface TodoDecisionOrigin {

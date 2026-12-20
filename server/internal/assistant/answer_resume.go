@@ -34,6 +34,14 @@ func (s *Service) resumeForOwnerAnswer(ctx context.Context, t Todo, c proto.Sess
 			return FeedItem{}, false, db.ErrTodoCompleted
 		}
 	}
+	if _, isDecision := taskDecisionSend(ctx); isDecision {
+		if sessionIsReadOnlyForDecision(c) {
+			return FeedItem{}, false, errOwnerAnswerReadOnlyCandidate
+		}
+		if !s.sessionHasOwnerGate(ctx, c) && s.outboundSendBlocked(ctx, c.MachineID, c.SessionID) {
+			return FeedItem{}, false, errOwnerAnswerPolicyBlocked
+		}
+	}
 	am, ok := s.device(ctx, c.MachineID)
 	if !ok || !am.Reachable {
 		return FeedItem{}, false, agentUnavailable("assistant-tasks.route_offline")
@@ -268,7 +276,8 @@ func answerResumeCanTakeOver(err error) bool {
 		return false
 	}
 	if errors.Is(err, db.ErrTodoCompleted) || errors.Is(err, db.ErrTodoNotFound) || errors.Is(err, errAcceptStore) ||
-		errors.Is(err, errOwnerAnswerActiveAgent) {
+		errors.Is(err, errOwnerAnswerActiveAgent) || errors.Is(err, errOwnerAnswerReadOnlyCandidate) ||
+		errors.Is(err, errOwnerAnswerPolicyBlocked) {
 		return false
 	}
 	return true

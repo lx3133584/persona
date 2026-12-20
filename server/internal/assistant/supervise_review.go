@@ -301,6 +301,11 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 	case *a.Reversible && recommendedHasFollowUp:
 		return taskReviewCall{}, fmt.Errorf("deadline: a decision option with follow_up_message is never taken by default: reversible must be false")
 	}
+	if decided && a.Reversible != nil && !*a.Reversible {
+		if err := taskapp.ValidateDecisionOptionRoutes(decision.WhyOwner, true, false, decision.Options, decisionFollowUpFlags(decision.OptionFollowUps)); err != nil {
+			return taskReviewCall{}, fmt.Errorf("needs_user is refused: %w", err)
+		}
+	}
 	return taskReviewCall{args: a, decision: decision, decided: decided, withdraw: withdraw, park: park, deadline: deadline,
 		recommendedHasFollowUp: recommendedHasFollowUp}, nil
 }
@@ -704,6 +709,21 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	var priorReply *decisionAgentReply
 	reworkOverPre, _, _ := t.Supervision.reworkBlockedWithLimit(a.ReworkKind, modelLed, reworkCap)
 	mayRaiseDecision := verdict == reviewNeedsUser || verdict == reviewRework && decided && reworkOverPre
+	var decisionReadOnly, decisionReadOnlyUnknown bool
+	var decisionWorkMode string
+	if mayRaiseDecision && decided {
+		var roErr error
+		decisionReadOnly, roErr = s.readonlyStage(ctx, t.ID)
+		decisionReadOnlyUnknown = roErr != nil
+		if brief, ok := s.briefOfTodo(t.ID); ok {
+			decisionWorkMode = string(brief.WorkModeNow)
+		}
+		nonWritableTask := decisionReadOnlyUnknown || decisionReadOnly ||
+			decisionWorkMode == string(assistantwire.WorkModeResearch) || decisionWorkMode == string(assistantwire.WorkModeCoordinate)
+		if err := taskapp.ValidateDecisionOptionRoutes(decision.WhyOwner, a.Reversible != nil && !*a.Reversible, nonWritableTask, decision.Options, decisionFollowUpFlags(decision.OptionFollowUps)); err != nil {
+			return "", fmt.Errorf("needs_user is refused: %w", err)
+		}
+	}
 	_, findingDrop := findingDropID(decision.Reason)
 	if mayRaiseDecision && !findingDrop && checkSource == "" {
 		priorReply = s.priorDecisionReply(ctx, t, cmp.Or(
@@ -1328,7 +1348,8 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		conclusion.AskedAt, conclusion.Reviewer = reviewedAt, self
 		conclusion.Check = checkSource // recurring check, or the internal-delay consent answer path
 		deadline = decisionDeadline
-		conclusion.Deadline, conclusion.Reversible = deadline, reversible
+		explicitIrreversible := a.Reversible != nil && !*a.Reversible
+		conclusion.Deadline, conclusion.Reversible, conclusion.ExplicitIrreversible = deadline, reversible, explicitIrreversible
 		if over { // the note is the rework asked for, written to the agent: not the owner's question
 			conclusion.Note = ""
 		}
@@ -1386,16 +1407,25 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		// A recommendation is also pushed to their phone, whose OK takes it (todo_ask.go), with the bot on or off. The hub
 		// taking the push does not say a device got it, nor that the app shows its OK: without a card the supervisor still
 		// asks, and is told OK may come first.
+		routesToSupervisor := taskapp.DecisionAskRoutesToSupervisor(
+			decision.WhyOwner, !deadline.IsZero(), reversible, explicitIrreversible,
+			decisionReadOnly, decisionReadOnlyUnknown, decisionWorkMode,
+			decision.Options, decision.Recommend, decisionFollowUpFlags(decision.OptionFollowUps),
+		)
 		pushed := ""
 		switch {
 		case deadline.IsZero():
 			pushed = " It is never taken by default (" + decision.WhyOwner + "): the hub raises it to the user again once a day, and hands it " +
 				"back to you after a day to confirm its facts still hold."
 		case reversible:
-			pushed = fmt.Sprintf(" If the user has not answered by %s, the hub takes the recommendation by default (it goes to the agent and is "+
+			defaultDest := "it goes to the agent"
+			if routesToSupervisor {
+				defaultDest = "it is routed back to you"
+			}
+			pushed = fmt.Sprintf(" If the user has not answered by %s, the hub takes the recommendation by default (%s and is "+
 				"recorded on the to-do as taken at the deadline). Their answer on the card, the push or the to-do ends that; if they answer you "+
 				"anywhere else (in this chat), review the task with their decision (task_review) before then, or the recommendation is still taken.",
-				deadline.In(s.location(ctx)).Format(toolTimeLayout))
+				deadline.In(s.location(ctx)).Format(toolTimeLayout), defaultDest)
 		default:
 			pushed = fmt.Sprintf(" It cannot be undone: at the deadline (%s) the user is only reminded again, nothing is taken.",
 				deadline.In(s.location(ctx)).Format(toolTimeLayout))
@@ -1434,14 +1464,27 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			pushed += " can_wait was ignored (" + notHeld + "): it is pushed as usual."
 		}
 		if phone {
-			pushed += " A push with your recommendation also went to their phone; its \"OK\" takes the recommendation and sends it " +
-				"to the task's agent, which ends the decision too (drop a question of yours about it then)."
+			if routesToSupervisor {
+				pushed += " A push with your recommendation also went to their phone; its \"OK\" takes the recommendation and hands it " +
+					"back to you (not sent directly to the task's agent), which ends the decision too (drop a question of yours about it then)."
+			} else {
+				pushed += " A push with your recommendation also went to their phone; its \"OK\" takes the recommendation and sends it " +
+					"to the task's agent, which ends the decision too (drop a question of yours about it then)."
+			}
 		}
 		if carded {
-			said := "a card with what they are to decide went to them in Lark, and their answer goes to the task's agent"
-			if conclusion.Recommend != "" {
+			var said string
+			switch {
+			case routesToSupervisor && conclusion.Recommend != "":
+				said = "a card with what they are to decide and your recommendation went to them in Lark; \"OK\" takes the " +
+					"recommendation, and their answer comes back to you (not sent directly to the task's agent)"
+			case routesToSupervisor:
+				said = "a card with what they are to decide went to them in Lark, and their answer comes back to you (not sent directly to the task's agent)"
+			case conclusion.Recommend != "":
 				said = "a card with what they are to decide and your recommendation went to them in Lark; \"OK\" takes the " +
 					"recommendation, and their answer goes to the task's agent"
+			default:
+				said = "a card with what they are to decide went to them in Lark, and their answer goes to the task's agent"
 			}
 			if over {
 				return fmt.Sprintf("Task %s%s waits for the user (needs_user): %s. Don't ask them "+

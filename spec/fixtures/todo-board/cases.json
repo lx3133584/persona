@@ -291,8 +291,8 @@
                   "headline": "Release today?",
                   "detail": "The release checks passed; the rollout takes about an hour.",
                   "options": [
-                    {"id": "opt_proceed", "label": "Proceed", "leads_to": "Start the rollout"},
-                    {"label": "Hold", "leads_to": "Review tomorrow"}
+                    {"id": "opt_proceed", "label": "Proceed", "leads_to": "Start the rollout", "route": "agent"},
+                    {"label": "Hold", "leads_to": "Review tomorrow", "route": "supervisor"}
                   ],
                   "resume_terminal": {"machine_id": "test-machine", "session_id": "test-session"},
                   "terminal_option": "Proceed",
@@ -462,9 +462,10 @@
                       {
                         "id": "opt_proceed",
                         "label": "Proceed",
-                        "leads_to": "Start the rollout"
+                        "leads_to": "Start the rollout",
+                        "route": "agent"
                       },
-                      {"label": "Hold", "leads_to": "Review tomorrow"}
+                      {"label": "Hold", "leads_to": "Review tomorrow", "route": "supervisor"}
                     ],
                     "resume_terminal": {"machine_id": "test-machine", "session_id": "test-session"},
                     "terminal_option": "Proceed",
@@ -784,8 +785,8 @@
                 "headline": "Release today?",
                 "detail": "The release checks passed; the rollout takes about an hour.",
                 "options": [
-                  {"id": "opt_proceed", "label": "Proceed", "leads_to": "Start the rollout"},
-                  {"label": "Hold", "leads_to": "Review tomorrow"}
+                  {"id": "opt_proceed", "label": "Proceed", "leads_to": "Start the rollout", "route": "agent"},
+                  {"label": "Hold", "leads_to": "Review tomorrow", "route": "supervisor"}
                 ],
                 "resume_terminal": {"machine_id": "test-machine", "session_id": "test-session"},
                 "terminal_option": "Proceed",
@@ -1031,8 +1032,8 @@
                   "headline": "Release today?",
                   "detail": "The release checks passed; the rollout takes about an hour.",
                   "options": [
-                    {"id": "opt_proceed", "label": "Proceed", "leads_to": "Start the rollout"},
-                    {"label": "Hold", "leads_to": "Review tomorrow"}
+                    {"id": "opt_proceed", "label": "Proceed", "leads_to": "Start the rollout", "route": "agent"},
+                    {"label": "Hold", "leads_to": "Review tomorrow", "route": "supervisor"}
                   ],
                   "resume_terminal": {"machine_id": "test-machine", "session_id": "test-session"},
                   "terminal_option": "Proceed",

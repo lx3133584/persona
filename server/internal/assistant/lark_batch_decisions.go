@@ -72,7 +72,14 @@ func batchRecommendEligible(t Todo, a *acceptAsk) bool {
 	// match (o.Label == strings.TrimSpace(label) && label == a.Recommend) cannot 400 on legacy
 	// asks with untrimmed whitespace.
 	rec := a.Recommend
-	if rec == "" || rec != strings.TrimSpace(rec) || !slices.ContainsFunc(a.Options, func(o DecisionOption) bool { return o.Label == rec }) {
+	recIdx := slices.IndexFunc(a.Options, func(o DecisionOption) bool { return o.Label == rec })
+	if rec == "" || rec != strings.TrimSpace(rec) || recIdx < 0 {
+		return false
+	}
+	if r := a.Options[recIdx].Route; r != "" && (!r.Valid() || r == assistantwire.TodoDecisionOptionRouteSupervisor) {
+		return false
+	}
+	if recIdx < len(a.OptionFollowUps) && a.OptionFollowUps[recIdx] != nil {
 		return false
 	}
 	why := strings.TrimSpace(a.WhyOwner)

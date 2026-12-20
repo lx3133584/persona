@@ -163,6 +163,21 @@ func settledTo(t *testing.T, s *Service, f *fakeHub, id, want string, sent int) 
 	}
 }
 
+// settledToSupervisor fails unless to-do id's decision settled on the owner's option want, routed back to the
+// supervisor without relaying directly to the worker (for irreversible/outward/read-only decisions).
+func settledToSupervisor(t *testing.T, s *Service, f *fakeHub, id, want string, sent int) {
+	t.Helper()
+	if got := askOf(s, id); got == nil || got.AcceptedAt.IsZero() || got.Chosen != want || got.ByDefault || got.TextDelivery != decisionTextRecorded {
+		t.Fatalf("the supervisor-routed choice did not settle cleanly: %+v", got)
+	}
+	if delivered := workerSends(f)[sent:]; len(delivered) != 0 {
+		t.Fatalf("the irreversible choice was relayed directly to the worker: %q", delivered)
+	}
+	if s.supervisorSettlePending(id, time.Now()) {
+		t.Fatal("the settled choice still waits")
+	}
+}
+
 // Review on #13189: a failed send the hub keeps goes in later from the manager's own queue, which tells no
 // session.assistant_sent. The choice keeps holding the default while the message is kept (past the keep grace and
 // past the deadline), and settles on the owner's option when the kept message goes in.
@@ -493,7 +508,11 @@ func TestSupervisorChoiceArrivingAfterTheSweepLookedBeatsTheDefault(t *testing.T
 				t.Fatalf("%d overdue reminders while the owner's choice was on its way", n-pushes)
 			}
 			sentNotice(s, supervisorRef(), "msg-raced", assistantwire.ConversationDelivered)
-			settledTo(t, s, f, todo.ID, want, sent)
+			if name == "irreversible" {
+				settledToSupervisor(t, s, f, todo.ID, want, sent)
+			} else {
+				settledTo(t, s, f, todo.ID, want, sent)
+			}
 		})
 	}
 }
@@ -734,7 +753,11 @@ func TestSupervisorChoiceBeingSettledBeatsTheDefault(t *testing.T) {
 			if n := deadlinePushes(f, todo.ID); n != pushes {
 				t.Fatalf("%d overdue reminders over a delivered choice about to settle", n-pushes)
 			}
-			settledTo(t, s, f, todo.ID, want, sent)
+			if name == "irreversible" {
+				settledToSupervisor(t, s, f, todo.ID, want, sent)
+			} else {
+				settledTo(t, s, f, todo.ID, want, sent)
+			}
 			if n := bookSize(s); n != 0 {
 				t.Fatalf("%d entries left in the book after the settlement", n)
 			}

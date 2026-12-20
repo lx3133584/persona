@@ -380,6 +380,28 @@ type TodoDecisionOptionID string
 // String returns the ID as it is on the wire.
 func (v TodoDecisionOptionID) String() string { return string(v) }
 
+// TodoDecisionOptionRoute: explicit delivery target for an answered decision option. Supervisor routes the owner's
+// choice back to the supervising conversation instead of relaying it directly to a task worker.
+// A value this side does not know keeps its raw string and is not Valid.
+type TodoDecisionOptionRoute string
+
+const (
+	TodoDecisionOptionRouteSupervisor TodoDecisionOptionRoute = "supervisor"
+	TodoDecisionOptionRouteAgent      TodoDecisionOptionRoute = "agent"
+)
+
+// TodoDecisionOptionRoutes are the values of TodoDecisionOptionRoute, in order.
+var TodoDecisionOptionRoutes = []TodoDecisionOptionRoute{TodoDecisionOptionRouteSupervisor, TodoDecisionOptionRouteAgent}
+
+// Valid reports whether v is one of TodoDecisionOptionRoutes.
+func (v TodoDecisionOptionRoute) Valid() bool {
+	switch v {
+	case TodoDecisionOptionRouteSupervisor, TodoDecisionOptionRouteAgent:
+		return true
+	}
+	return false
+}
+
 type TodoDecisionOption struct {
 	ID            TodoDecisionOptionID `json:"id,omitempty"`
 	Label         string               `json:"label"`
@@ -388,6 +410,10 @@ type TodoDecisionOption struct {
 	// The owner's explicit option confirms an external deployment or release is live; used as an owner-attested
 	// deployment proof for the delivery gate.
 	AttestsDelivery bool `json:"attests_delivery,omitempty"`
+	// Explicit delivery target for this option when answered. Omit to apply platform safety defaults; supervisor always
+	// routes the answer back to the supervising conversation, while agent permits direct worker relay only when platform
+	// safety guards allow it.
+	Route TodoDecisionOptionRoute `json:"route,omitempty"`
 }
 
 type TodoDecisionOrigin struct {

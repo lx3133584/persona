@@ -65,9 +65,10 @@ type acceptAsk struct {
 	// Deadline: a decision's deadline (#3127, decision_deadline.go); zero: none. Past it unanswered, a Reversible one
 	// takes Recommend by default (ByDefault), one that is not is reminded once and keeps waiting; DueAt is when the
 	// deadline was handled either way.
-	Deadline   time.Time `json:"deadline,omitzero"`
-	Reversible bool      `json:"reversible,omitempty"`
-	DueAt      time.Time `json:"due_at,omitzero"`
+	Deadline             time.Time `json:"deadline,omitzero"`
+	Reversible           bool      `json:"reversible,omitempty"`
+	ExplicitIrreversible bool      `json:"explicit_irreversible,omitempty"`
+	DueAt                time.Time `json:"due_at,omitzero"`
 	ByDefault  bool      `json:"by_default,omitempty"`
 	// AgentReply pauses the default while the supervisor checks an owner message in the task's Agent chat.
 	// A handled reply takes the ask out of the owner's queue and leaves verification to the supervisor.
@@ -116,6 +117,9 @@ type acceptAsk struct {
 	// to hear of it once it is pushed after all: the task's leader conversation, or the background supervisor, whose
 	// tasks' ledgers name the main conversation (heldEscalates, supervise_background.go).
 	RaisedBy string `json:"raised_by,omitempty"`
+	// Reviewer is the supervising conversation that issued this ask round, retained so supervisor-routed answers
+	// can fall back to the issuing conversation even when no supervision ledger entry names a supervisor.
+	Reviewer string `json:"reviewer,omitempty"`
 	// MainToldAt: the main conversation was already told about this held decision because it blocked
 	// the direction's only active work (#33596), or by the no-briefing fallback. The later push-time
 	// escalation skips an ask with this set, so each decision is told once. Zero on old ledgers.

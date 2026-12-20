@@ -605,3 +605,70 @@ func TestQuotaHubAccountsMostCapExcludesOmittedRowsFromBoardMeta(t *testing.T) {
 	}
 }
 
+func TestQuotaHubBoardProjection(t *testing.T) {
+	now := time.Date(2026, 12, 1, 8, 0, 0, 0, time.UTC)
+	at := now.Format(time.RFC3339)
+	num := func(v float64) *float64 { return &v }
+	claude := quotaHubUpstreamAccount{
+		ID: "one", Provider: "claude", Status: "active",
+		Quotas: []quotaHubQuotaItem{
+			{Kind: "weekly", UsedRatio: num(.965), RemainingPct: num(4), CheckedAt: at},
+			{Kind: "fable", UsedRatio: num(.25), CheckedAt: at},
+		},
+	}
+	t.Run("use ratio before rounded remaining and accept Fable alias", func(t *testing.T) {
+		out := buildClaudeBoardAccount("test", claude, now)
+		if out.weeklyRem != 3 || out.fableRem != 75 || !out.hasFable {
+			t.Errorf("weekly=%d fable=%d reported=%v", out.weeklyRem, out.fableRem, out.hasFable)
+		}
+	})
+	t.Run("only contemporaneous Pro Fable readings count", func(t *testing.T) {
+		pro := claude
+		pro.Subscription = &quotaHubSubscription{Plan: "pro"}
+		pro.Quotas = []quotaHubQuotaItem{{Kind: "weekly", UsedRatio: num(.1)}, {Kind: "weekly_fable", UsedRatio: num(1), CheckedAt: at}}
+		if got := buildClaudeBoardAccount("test", pro, now); got.hasFable || got.fableMissing != proto.UsageWindowNone {
+			t.Error("an undated weekly sample cannot confirm a Pro Fable window")
+		}
+	})
+	t.Run("provider scoped identity after filtering", func(t *testing.T) {
+		disabled := claude
+		disabled.Status = "disabled"
+		accounts := []quotaHubUpstreamAccount{disabled, claude, claude, {ID: "one", Provider: "codex", Status: "active"}}
+		got := buildQuotaHubResult("test", nil, quotaHubQuotasResponse{Accounts: accounts}, false, nil, nil, nil, now)
+		if len(got.Accounts) != 2 || got.BoardMeta.WeeklyReported != 1 {
+			t.Errorf("got %d accounts, %d in weekly average", len(got.Accounts), got.BoardMeta.WeeklyReported)
+		}
+	})
+	t.Run("cooldown with two low readings prioritizes the week", func(t *testing.T) {
+		seat := claude
+		seat.Status = "cooldown"
+		seat.Quotas = []quotaHubQuotaItem{{Kind: "weekly", RemainingPct: num(2)}, {Kind: "five_hour", RemainingPct: num(1)}}
+		if got := buildClaudeBoardAccount("test", seat, now); got.account.Board.SeatState != proto.UsageSeatWeekExhausted {
+			t.Error("weekly recovery must win when both clues are weak")
+		}
+	})
+	t.Run("dedicated model groups replace only the same generic account", func(t *testing.T) {
+		generic := quotaHubQuotasResponse{Accounts: []quotaHubUpstreamAccount{
+			{ID: "one", Provider: "agy", Status: "active"},
+			{ID: "two", Provider: "agy", Status: "active"},
+		}}
+		resp := quotaHubAgyResponse{Status: "ok", Accounts: []quotaHubAgyAccount{
+			{ID: "one", Status: "ok", SelectedOn: []string{"laptop"}},
+		}}
+		got := buildQuotaHubResult("test", nil, generic, true, &resp, nil, nil, now)
+		if len(got.Accounts) != 2 || got.Accounts[0].Ref != "two" || !slices.Equal(got.Accounts[1].Board.SelectedOn, []string{"laptop"}) {
+			t.Error("expected one generic and one dedicated account without duplicate IDs")
+		}
+		plain := buildQuotaHubResult("test", nil, generic, false, nil, nil, nil, now)
+		if len(plain.Accounts) != 2 || plain.Accounts[0].Ref != "one" {
+			t.Error("disabled dedicated feed must preserve both generic accounts")
+		}
+	})
+	t.Run("non-ok caches stay stale and keep all selected machines", func(t *testing.T) {
+		resp := quotaHubAgyResponse{Status: "ok", Accounts: []quotaHubAgyAccount{{ID: "one", EmailPrefix: "alpha", Status: "empty", SelectedOn: []string{"desk", "laptop", "desk"}}}}
+		got := buildAntigravityBoardAccounts("test", &resp, nil, nil, now)
+		if !got.accounts[0].Board.IsStale || !slices.Equal(got.accounts[0].Board.SelectedOn, []string{"desk", "laptop"}) {
+			t.Error("cache status or selected machines lost")
+		}
+	})
+}

@@ -37,6 +37,7 @@ import {
 import { isWindowPaused, unifiedTimeline, type TimelineLane, type UnifiedTimelineRow } from "../lib/usage-timeline";
 import { canAliasUsageAccount, canonicalUsageProvider, isBalanceAccount, isPinnableUsageAccount, liveAccounts, protectReserve, remainingPercent, remainingTone, resetPinnedUsageAccounts, sampleAge, selectSidebarUsageItems, setUsagePercentScale, sourceNames, togglePinnedUsageAccount, usageCanRefresh, usageWindowPinId, usedPercent, usePinnedUsageAccounts, useUsageBoardMeta, useUsagePercentScale, useUsageWindows, windowKey, type UnconnectedProvider, type UsageAccount, type UsageBoardMeta, type UsagePercentScale, type UsageWindow } from "../lib/usage-windows";
 import {
+  quotaDisplayAccounts,
   boardFableMissing,
   boardResetCredits,
   boardSeatState,
@@ -1430,8 +1431,8 @@ export function UsagePanel({
   }, [fixed]);
   const now = fixed ?? tick;
   const given = useMemo(
-    () => (controlledAccounts ?? liveAccounts(storeAccounts, now)),
-    [controlledAccounts, storeAccounts, now],
+    () => (controlledAccounts ?? (inPage ? quotaDisplayAccounts : liveAccounts)(storeAccounts, now)),
+    [controlledAccounts, inPage, storeAccounts, now],
   );
   const unconnected = controlledUnconnected ?? loadedUnconnected;
 
@@ -1596,7 +1597,9 @@ export function UsagePanel({
               {groups.flatMap((g) => g.historicalReadings.map((a) => <HistoricalReading key={a.id} a={a} scale={percentScale} now={now} />))}
             </>
           ) : groups.length > 0 || boardMeta?.antigravity_status === "error" || boardMeta?.antigravity_status === "stale" ? (
-            <div className="grid grid-cols-1 gap-2.5 @[680px]:grid-cols-2">
+            <div className={inPage
+              ? "columns-1 gap-2.5 @[680px]:columns-2 [&>section]:break-inside-avoid [&>section+section]:mt-2.5"
+              : "grid grid-cols-1 gap-2.5 @[680px]:grid-cols-2"}>
               {groups.map((g) => (
                 <ProviderCard key={g.provider} g={g} now={now} pinnedSet={pinnedSet} overlaps={overlaps} onEditAlias={editAlias} scale={percentScale} boardMeta={boardMeta} className="!mb-0" />
               ))}

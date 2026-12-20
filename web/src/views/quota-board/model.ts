@@ -1,5 +1,6 @@
 // Pure projection, state derivation, and SVG ring geometry for the 2x2 fullscreen QuotaBoard.
 // Keeps all calculations deterministic and testable without DOM dependencies.
+import { t } from "../../i18n";
 import {
   boardFableMissing,
   boardResetCredits,
@@ -187,7 +188,7 @@ function toWindowMetric(w: UsageWindow | undefined, floorPct = false): BoardWind
   const frac = windowRemainingFraction(w);
   const rawPct = typeof w.board?.remaining_pct === "number" && Number.isFinite(w.board.remaining_pct)
     ? clamp(w.board.remaining_pct, 0, 100)
-    : (floorPct ? Math.floor(frac * 100) : Math.round(windowRemainingPct(w)));
+    : (floorPct ? Math.floor(frac * 100 + 1e-9) : Math.round(windowRemainingPct(w)));
   const resetsAt = w.resets_at
     || (w.board?.resets_at_unix && w.board.resets_at_unix > 0
       ? new Date(w.board.resets_at_unix * 1000).toISOString()
@@ -331,7 +332,7 @@ export function agyRingGeometry(radius: number, index: number, totalSegments: nu
     const sy = AGY_RING.center + r * Math.sin(startRad);
     const ex = AGY_RING.center + r * Math.cos(endRad);
     const ey = AGY_RING.center + r * Math.sin(endRad);
-    return `M ${sx.toFixed(2)} ${sy.toFixed(2)} A ${r} ${r} 0 ${largeArc} 1 ${ex.toFixed(2)} ${ey.toFixed(2)}`;
+    return `M ${sx.toFixed(3)} ${sy.toFixed(3)} A ${r} ${r} 0 ${largeArc} 1 ${ex.toFixed(3)} ${ey.toFixed(3)}`;
   };
 
   return {
@@ -396,18 +397,36 @@ export function formatAgyPartnerSeries(values: readonly (number | null)[]): stri
   return values.map((v) => (v === null ? "—" : `${v}%`)).join(" / ");
 }
 
-export function formatCompactCountdown(resetsAt: string | null, now: number, soonLabel: string): string {
+/** Ring labels and the partner series must describe the same visible rows. */
+export function summarizeAgy(rows: AgyAccountView[], meta?: UsageBoardMeta) {
+  const status = deriveAgyVisibleStatus(meta, rows);
+  const latestFetchedAtMs = unixToMs(meta?.antigravity_latest_fetched_at_unix)
+    ?? rows.reduce<number | null>((best, a) =>
+      a.fetchedAtMs !== null && (best === null || a.fetchedAtMs > best) ? a.fetchedAtMs : best, null);
+  return {
+    status,
+    authTag: formatAgyAuthTag(rows, status),
+    latestFetchedAtMs,
+    partnerFiveHourText: formatAgyPartnerSeries(rows.map(a => a.partnerFiveHour.remainingPct)),
+    partnerWeeklyText: formatAgyPartnerSeries(rows.map(a => a.partnerWeekly.remainingPct)),
+  };
+}
+
+export function formatCompactCountdown(resetsAt: string | null, now: number, mode: "normal" | "dense" | "ring"): string {
   const at = parseIsoMs(resetsAt);
-  if (at === null) return "";
-  const diff = at - now;
-  if (diff <= 0) return soonLabel;
-  const totalMin = Math.ceil(diff / 60_000);
-  const days = Math.floor(totalMin / 1440);
-  const hours = Math.floor((totalMin % 1440) / 60);
-  const mins = totalMin % 60;
-  if (days > 0) return hours > 0 ? `${days}d ${hours}h` : `${days}d`;
-  if (hours > 0) return mins > 0 ? `${hours}h ${mins}m` : `${hours}h`;
-  return `${Math.max(1, mins)}m`;
+  if (at === null) return mode === "ring" ? t("usage.board_reset_missing") : "--";
+  const total = Math.floor((at - now) / 60_000);
+  if (at <= now || (total === 0 && mode !== "ring")) {
+    return mode === "ring" ? t("usage.board_ring_soon") : t("usage.board_reset_soon");
+  }
+  const days = Math.floor(total / 1440);
+  const hours = Math.floor((total % 1440) / 60);
+  const mins = total % 60;
+  const h = t("usage.board_hours", { hours });
+  const m = t("usage.board_minutes", { mins: Math.max(1, mins) });
+  if (days) return t("usage.board_days", { days }) + (mode !== "dense" && hours ? h : "");
+  if (hours) return h + (mode === "normal" && mins ? t("usage.board_minutes_short", { mins }) : "");
+  return m;
 }
 
 export function formatResetMonthDayTime(resetsAt: string | null): string {
@@ -423,18 +442,28 @@ export function projectQuotaBoard(
   meta: UsageBoardMeta | undefined,
   now: number,
 ): QuotaBoardSnapshot {
-  const codexRaw = accounts.filter((a) => canonicalUsageProvider(a.provider) === "codex" && !isHistoricalCodexReading(a));
-  const claudeRaw = accounts.filter((a) => canonicalUsageProvider(a.provider) === "claude");
-  const agyRaw = accounts.filter((a) => canonicalUsageProvider(a.provider) === "antigravity").slice(0, AGY_MAX_ACCOUNTS);
+  // Local launcher samples and gateway snapshots can coexist. Mixing them doubles
+  // seats and makes the hub's averages disagree with the visible account list.
+  const seatsFor = (provider: string) => {
+    const rows = accounts.filter(a => canonicalUsageProvider(a.provider) === provider && !isHistoricalCodexReading(a));
+    const board = rows.filter(a => a.board);
+    return board.length ? board : rows;
+  };
+  const codexRaw = seatsFor("codex");
+  const claudeRaw = seatsFor("claude");
+  const agyRows = seatsFor("antigravity");
+  // The dedicated feed and generic provider rows can both carry board metadata.
+  const agyRaw = meta?.antigravity_status ? agyRows.filter(a => a.board && (
+    a.board.plan_family || a.windows.some(w => w.board?.pool_group === "primary" || w.board?.pool_group === "partner")
+  )) : agyRows;
 
-  // --- Codex ---
   const codexSeats: CodexSeatView[] = codexRaw.map((a) => {
     const weekly = toWindowMetric(a.windows.find(isWeeklyWindow));
     const fiveHour = toWindowMetric(a.windows.find(isFiveHourWindow));
     const fiveHourUnlimited = isFiveHourUnlimited(a);
     const seatState = deriveBoardSeatState(a, weekly, fiveHour, fiveHourUnlimited, now);
     const weeklyTone = vesselToneOf(weekly.remainingPct);
-    const weeklyLevel = weekly.remainingPct === null ? 0 : (weekly.remainingPct <= 0 ? 0 : clamp(weekly.remainingPct, 6, 100));
+    const weeklyLevel = weekly.remainingPct ?? 0;
     return {
       id: a.id,
       shortName: shortAccountName(a),
@@ -449,7 +478,7 @@ export function projectQuotaBoard(
       resetCredits: boardResetCredits(a),
     };
   });
-  const totalResetCredits = codexSeats.reduce((sum, s) => sum + (s.seatState !== "down" ? (s.resetCredits ?? 0) : 0), 0);
+  const totalResetCredits = codexSeats.reduce((sum, s) => sum + (s.seatState === "active" ? (s.resetCredits ?? 0) : 0), 0);
   const codexReady = codexSeats.filter((s) => s.seatState === "active").length;
 
   // --- Claude ---
@@ -486,8 +515,7 @@ export function projectQuotaBoard(
 
     const weeklyResetMs = parseIsoMs(weekly.resetsAt);
     const fableResetMs = parseIsoMs(fableMetric.resetsAt);
-    const showFableReset = seatState === "active"
-      && fableResetMs !== null
+    const showFableReset = fableResetMs !== null
       && (weeklyResetMs === null || Math.abs(fableResetMs - weeklyResetMs) > 3600_000);
 
     return {
@@ -511,13 +539,14 @@ export function projectQuotaBoard(
   const claudeReady = claudeSeats.filter((s) => s.seatState === "active").length;
 
   // Header paired weekly / Fable summary: prefer authoritative Stage 1 BoardMeta, derive locally when absent.
-  const localWeeklyReported = claudeSeats.filter((s) => s.weekly.remainingPct !== null);
+  const eligible = claudeSeats.filter(s => s.seatState !== "down");
+  const localWeeklyReported = eligible.filter((s) => s.weekly.remainingPct !== null);
   const localWeeklyAvg = localWeeklyReported.length > 0
     ? Math.round(localWeeklyReported.reduce((acc, s) => acc + (s.weekly.remainingPct ?? 0), 0) / localWeeklyReported.length)
     : null;
-  const localFableExcluded = claudeSeats.filter((s) => s.fable.missing === "none").length;
-  const localFableEligible = claudeSeats.length - localFableExcluded;
-  const localFableReported = claudeSeats.filter((s) => s.fable.missing !== "none" && s.fable.remainingPct !== null);
+  const localFableExcluded = eligible.filter((s) => s.fable.missing === "none").length;
+  const localFableEligible = eligible.length - localFableExcluded;
+  const localFableReported = eligible.filter((s) => s.fable.missing !== "none" && s.fable.remainingPct !== null);
   const localFableAvg = localFableReported.length > 0
     ? Math.round(localFableReported.reduce((acc, s) => acc + (s.fable.remainingPct ?? 0), 0) / localFableReported.length)
     : null;
@@ -533,7 +562,7 @@ export function projectQuotaBoard(
   const claudeSummary: ClaudePoolSummary = {
     weeklyAvgPct: hasMetaClaude ? (meta.weekly_avg_remaining_pct ?? null) : localWeeklyAvg,
     weeklyReported: hasMetaClaude ? (meta.weekly_reported ?? localWeeklyReported.length) : localWeeklyReported.length,
-    weeklyTotal: hasMetaClaude ? (meta.weekly_total ?? claudeSeats.length) : claudeSeats.length,
+    weeklyTotal: hasMetaClaude ? (meta.weekly_total ?? eligible.length) : eligible.length,
     fableAvgPct: hasMetaClaude ? (meta.fable_avg_remaining_pct ?? null) : localFableAvg,
     fableReported: hasMetaClaude ? (meta.fable_reported ?? localFableReported.length) : localFableReported.length,
     fableTotal: hasMetaClaude ? (meta.fable_total ?? localFableEligible) : localFableEligible,
@@ -550,7 +579,7 @@ export function projectQuotaBoard(
     const g7 = toWindowMetric(findPrimaryAgyWindow(a, "weekly"), true);
     const p5 = toWindowMetric(findPartnerAgyWindow(a, "five_hour"), true);
     const p7 = toWindowMetric(findPartnerAgyWindow(a, "weekly"), true);
-    const fetchedAtMs = unixToMs(a.board?.fetched_at_unix) ?? parseIsoMs(a.sampled_at);
+    const fetchedAtMs = a.board ? unixToMs(a.board.fetched_at_unix) : parseIsoMs(a.sampled_at);
     const selectedOn = boardSelectedOn(a);
     return {
       id: a.id,
@@ -566,7 +595,8 @@ export function projectQuotaBoard(
       partnerWeekly: p7,
     };
   });
-  const agyStatus = deriveAgyVisibleStatus(meta, agyAccounts);
+  const summary = summarizeAgy(agyAccounts, meta);
+  const agyStatus = summary.status;
   const agyReady = agyStatus === "error"
     ? 0
     : agyAccounts.filter((a, i) => {
@@ -577,30 +607,23 @@ export function projectQuotaBoard(
       return (a.geminiWeekly.remainingPct === null || a.geminiWeekly.remainingPct > 0)
         && (a.geminiFiveHour.remainingPct === null || a.geminiFiveHour.remainingPct > 0);
     }).length;
-  const agyLatestFetchedMs = unixToMs(meta?.antigravity_latest_fetched_at_unix)
-    ?? agyAccounts.reduce<number | null>((best, a) => (a.fetchedAtMs !== null && (best === null || a.fetchedAtMs > best) ? a.fetchedAtMs : best), null);
-
   const antigravity: AgyBoardView = {
+    ...summary,
     accounts: agyAccounts,
-    status: agyStatus,
     errorText: meta?.antigravity_error?.trim() ?? "",
-    authTag: formatAgyAuthTag(agyAccounts, agyStatus),
-    latestFetchedAtMs: agyLatestFetchedMs,
-    partnerFiveHourText: formatAgyPartnerSeries(agyAccounts.map((a) => a.partnerFiveHour.remainingPct)),
-    partnerWeeklyText: formatAgyPartnerSeries(agyAccounts.map((a) => a.partnerWeekly.remainingPct)),
     readyCount: agyReady,
     totalCount: agyAccounts.length,
   };
 
   // --- Unified Data Age & Health ---
-  const codexCheckedAtMs = unixToMs(meta?.codex_checked_at_unix)
-    ?? codexRaw.reduce<number | null>((oldest, a) => {
+  const codexCheckedAtMs = meta ? unixToMs(meta.codex_checked_at_unix)
+    : codexRaw.reduce<number | null>((oldest, a) => {
       const ms = parseIsoMs(a.sampled_at);
       return ms !== null && (oldest === null || ms < oldest) ? ms : oldest;
     }, null);
 
   let shownCheckedAtMs = unixToMs(meta?.shown_checked_at_unix);
-  if (shownCheckedAtMs === null) {
+  if (shownCheckedAtMs === null && !meta) {
     const shownPool = [...codexRaw, ...claudeRaw];
     const source = shownPool.length > 0 ? shownPool : agyRaw;
     for (const a of source) {
@@ -617,10 +640,10 @@ export function projectQuotaBoard(
     && claudeSeats.every((s) => s.seatState === "down")
     && (agyAccounts.length === 0 || agyStatus === "error");
 
-  const boardPool = [...codexRaw, ...claudeRaw, ...agyRaw];
+  const boardPool = [...codexRaw, ...claudeRaw];
   let health: BoardHealth = "active";
   if (totalAccounts === 0 || allDown) health = "offline";
-  else if (isDataStale || agyStatus === "stale" || agyStatus === "error" || boardPool.some((a) => a.stale)) health = "stale";
+  else if (isDataStale || boardPool.some(a => a.stale || a.problem)) health = "stale";
 
   return {
     health,

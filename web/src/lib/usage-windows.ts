@@ -704,6 +704,13 @@ let usageAccounts = emptyAccounts;
 let usageHidden = noProviders;
 let usageBoardMeta: UsageBoardMeta | undefined;
 let usageReady = false;
+interface UsageSync {
+  checkedAt: number;
+  latency: number;
+  failed: boolean;
+}
+let usageSync: UsageSync | undefined;
+
 let stopPolling: (() => void) | undefined;
 let updatePollTimer: (() => void) | undefined;
 const fastPolls = new Map<symbol, number>();
@@ -752,7 +759,15 @@ export const usageCanRefresh = () => refreshable;
 /** The Refresh now in flight, for the credential it was made with: the poll leaves the windows to it meanwhile. */
 let refreshing: { owner: string } | undefined;
 
-function take(r: UsageRefresh) {
+function take(r: UsageRefresh, started: number) {
+  if (listeners.size) {
+    const checked = Date.parse(r.checked_at ?? "");
+    usageSync = {
+      checkedAt: Number.isFinite(checked) ? checked : Date.now(),
+      latency: Math.round(performance.now() - started),
+      failed: false,
+    };
+  }
   refreshable = r.can_refresh === true;
   if (listeners.size) publishUsage(r.accounts ?? emptyAccounts, true, r.hidden_providers?.map(canonicalUsageProvider) ?? noProviders, r.board_meta);
 }
@@ -761,11 +776,12 @@ function take(r: UsageRefresh) {
  *  counts while it is still the newest request for this credential, and `take` puts that answer in the store. */
 export function startUsageRefresh(owner: string) {
   const mine = ++sequence;
+  const started = performance.now();
   const hold = { owner };
   refreshing = hold;
   return {
     current: () => sequence === mine && owner === credentialOwner(),
-    take,
+    take: (r: UsageRefresh) => take(r, started),
     end: () => {
       if (refreshing === hold) refreshing = undefined;
     },
@@ -785,12 +801,14 @@ function pollUsage() {
     if (owner !== prev || document.visibilityState !== "visible" || refreshing?.owner === owner) return;
     const mine = ++sequence;
     const current = () => !dead && mine === sequence && owner === credentialOwner();
+    const started = performance.now();
     api<UsageRefresh>("/usage/windows")
-      .then((r) => current() && take(r))
+      .then((r) => current() && take(r, started))
       .catch((e: unknown) => {
         if (!current()) return;
         const missing = e instanceof ApiError && e.status === 404;
         if (missing) refreshable = false;
+        usageSync = missing || !usageSync ? undefined : { ...usageSync, failed: true };
         publishUsage(
           missing ? emptyAccounts : usageAccounts.slice(),
           missing ? false : usageReady,
@@ -815,6 +833,7 @@ function pollUsage() {
     sequence++;
     refreshing = undefined;
     refreshable = false;
+    usageSync = undefined;
     publishUsage(emptyAccounts, false, noProviders, undefined);
     if (getToken()) load();
   };
@@ -847,6 +866,7 @@ function subscribeUsage(listener: () => void) {
       usageAccounts = emptyAccounts;
       usageHidden = noProviders;
       usageBoardMeta = undefined;
+      usageSync = undefined;
       usageReady = false;
     }
   };
@@ -863,6 +883,11 @@ export function useUsageWindows(enabled = true): UsageAccount[] {
 /** The canonical providers the owner hid from the usage bars, so the strip leaves them out everywhere (#13179). */
 export function useHiddenUsageProviders(): readonly string[] {
   return useSyncExternalStore(subscribeUsage, () => usageHidden, () => noProviders);
+}
+
+/** Timing of the last successful usage request, independent of the providers' sample ages. */
+export function useUsageSync(): UsageSync | undefined {
+  return useSyncExternalStore(subscribeUsage, () => usageSync, () => undefined);
 }
 
 /** Optional cross-account board metadata from Quota Hub sources, undefined when absent. */

@@ -16,7 +16,6 @@ import { fetchUsageHours, type UsageHours } from "../../lib/usage-history";
 import {
   canonicalUsageProvider,
   isBalanceAccount,
-  liveAccounts,
   protectReserve,
   remainingTone,
   resetLabel,
@@ -29,6 +28,7 @@ import {
   type UsageWindow,
 } from "../../lib/usage-windows";
 import {
+  quotaDisplayAccounts,
   boardFableMissing,
   boardResetCredits,
   boardSeatState,
@@ -443,7 +443,7 @@ function useQuotaAccounts(): UsageAccount[] {
   }, []);
   return useMemo(
     () =>
-      liveAccounts(stored, now)
+      quotaDisplayAccounts(stored, now)
         .filter((a) => a.windows.length > 0 || isBalanceAccount(a) || Boolean(a.headline?.trim() || a.notice?.trim() || a.board))
         .sort((a, b) => tightestRemaining(a).headroom - tightestRemaining(b).headroom),
     [stored, now],

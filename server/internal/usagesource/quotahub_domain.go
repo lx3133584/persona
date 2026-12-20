@@ -128,20 +128,13 @@ func buildQuotaHubResult(
 	poolFilters := buildPoolFilterMap(opts)
 
 	var (
-		codexRaw []quotaHubUpstreamAccount
+		codexRaw  []quotaHubUpstreamAccount
 		claudeRaw []quotaHubUpstreamAccount
-		otherRaw []quotaHubUpstreamAccount
-		seenIDs  = map[string]bool{}
+		otherRaw  []quotaHubUpstreamAccount
+		seenIDs   = map[[2]string]bool{}
 	)
 
 	for _, a := range quotasResp.Accounts {
-		id := strings.TrimSpace(a.ID)
-		if id != "" {
-			if seenIDs[id] {
-				continue
-			}
-			seenIDs[id] = true
-		}
 		if strings.EqualFold(strings.TrimSpace(a.Status), "disabled") {
 			continue
 		}
@@ -154,6 +147,14 @@ func buildQuotaHubResult(
 		}
 		if !matchesPoolFilter(poolFilters, provider, a.Pools) {
 			continue
+		}
+		// Only an eligible row may claim the provider's account ID across pools.
+		if id := strings.TrimSpace(a.ID); id != "" {
+			key := [2]string{provider, id}
+			if seenIDs[key] {
+				continue
+			}
+			seenIDs[key] = true
 		}
 		switch provider {
 		case "codex":
@@ -250,8 +251,21 @@ func buildQuotaHubResult(
 		}
 	}
 
+	// A dedicated model-group reading and a generic meter can share the same
+	// upstream identity. Keep the richer row without dropping unrelated meters.
+	var agy agyBuildOutcome
+	dedicated := make(map[string]bool)
+	if includeAgy {
+		agy = buildAntigravityBoardAccounts(sourceID, agyResp, agyErr, prevAgy, now)
+		for _, acct := range agy.accounts {
+			dedicated[acct.ID] = true
+		}
+	}
 	for _, a := range otherRaw {
 		acct := buildGenericBoardAccount(sourceID, a, now)
+		if dedicated[acct.ID] {
+			continue
+		}
 		if !appendAccount(acct) {
 			break
 		}
@@ -275,7 +289,6 @@ func buildQuotaHubResult(
 	res.BoardMeta.TightestFable = tightestFable
 
 	if includeAgy {
-		agy := buildAntigravityBoardAccounts(sourceID, agyResp, agyErr, prevAgy, now)
 		res.BoardMeta.AntigravityStatus = agy.status
 		res.BoardMeta.AntigravityError = agy.errCode
 		res.BoardMeta.AntigravityLatestFetchedAtUnix = agy.latestFetchedAtUnix
@@ -506,6 +519,9 @@ func buildClaudeBoardAccount(sourceID string, a quotaHubUpstreamAccount, now tim
 	fiveRaw := latestQuotaByKind(a.Quotas, "five_hour")
 	weeklyRaw := latestQuotaByKind(a.Quotas, "weekly")
 	fableRaw := latestQuotaByKind(a.Quotas, "weekly_fable")
+	if fableRaw == nil {
+		fableRaw = latestQuotaByKind(a.Quotas, "fable")
+	}
 
 	var newestCheckedAt time.Time
 	trackChecked := func(t time.Time) {
@@ -579,7 +595,7 @@ func buildClaudeBoardAccount(sourceID string, a quotaHubUpstreamAccount, now tim
 		if t, ok := parseRFC3339Time(fableRaw.CheckedAt); ok {
 			fableChecked = t
 		}
-		if isPro && !weeklyChecked.IsZero() && (fableChecked.IsZero() || weeklyChecked.Sub(fableChecked) > proZombieFableLag) {
+		if isPro && (weeklyChecked.IsZero() || fableChecked.IsZero() || weeklyChecked.Sub(fableChecked) > proZombieFableLag) {
 			fableRaw = nil
 			fableChecked = time.Time{}
 		}
@@ -621,11 +637,11 @@ func buildClaudeBoardAccount(sourceID string, a quotaHubUpstreamAccount, now tim
 		seatState = proto.UsageSeatWeekExhausted
 	case fiveLive && (fiveBreached || fiveRem <= 0):
 		seatState = proto.UsageSeatFiveExhausted
-	// Cooldown circumstantial evidence (only when status == "cooldown"): 5h first, then week.
-	case statusLower == "cooldown" && fiveLive && fiveRem <= 2:
-		seatState = proto.UsageSeatFiveExhausted
+	// Only use weak evidence after both hard checks, in the same order.
 	case statusLower == "cooldown" && weekLive && weeklyRem <= 2:
 		seatState = proto.UsageSeatWeekExhausted
+	case statusLower == "cooldown" && fiveLive && fiveRem <= 2:
+		seatState = proto.UsageSeatFiveExhausted
 	case statusLower == "cooldown":
 		seatState = proto.UsageSeatCooling
 	default:
@@ -991,7 +1007,7 @@ func buildAntigravityBoardAccounts(
 		}
 
 		acctStatusLower := strings.ToLower(strings.TrimSpace(a.Status))
-		isStale := a.IsStale || acctStatusLower == "stale" || acctStatusLower == "error"
+		isStale := a.IsStale || acctStatusLower != "ok"
 		if isStale {
 			anyStale = true
 		}
@@ -1220,16 +1236,16 @@ func codexRemainingPct(q quotaHubQuotaItem) (rem int, used float64, ok bool) {
 	return 0, 0, false
 }
 
-// claudeRemainingPct prefers remaining_pct, otherwise 100 - round(used_ratio * 100) for consistency.
+// Claude gates and readouts use the same rounded usage. A rounded remainder can disagree at half points.
 func claudeRemainingPct(q quotaHubQuotaItem) (rem int, used int, ok bool) {
-	if q.RemainingPct != nil && isFinite(*q.RemainingPct) {
-		r := int(math.Round(clampFloat(*q.RemainingPct, 0, 100)))
-		return r, 100 - r, true
-	}
 	if q.UsedRatio != nil && isFinite(*q.UsedRatio) {
 		ratio := clampFloat(*q.UsedRatio, 0, 1)
 		u := int(math.Round(ratio * 100))
 		return 100 - u, u, true
+	}
+	if q.RemainingPct != nil && isFinite(*q.RemainingPct) {
+		r := int(math.Round(clampFloat(*q.RemainingPct, 0, 100)))
+		return r, 100 - r, true
 	}
 	return 0, 0, false
 }

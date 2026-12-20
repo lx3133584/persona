@@ -508,6 +508,20 @@ describe("QuotaBoard pure model & geometry", () => {
     });
   });
 
+  it("prefers dedicated groups over generic samples, leaves stale cache local, and shows real vessel levels", () => {
+    const { accounts, meta } = makeSanitizedFixture();
+    const codex = accounts[0];
+    const generic = { ...codex, provider: "antigravity", id: "meter", board: { email_prefix: "generic" } };
+    const plain = { ...codex, id: "local", board: undefined };
+    const snap = projectQuotaBoard([plain, generic, ...accounts], { ...meta, antigravity_status: "stale" }, NOW);
+    expect(snap.codex.seats).toHaveLength(2);
+    expect(snap.antigravity.accounts.map(a => a.id)).not.toContain("meter");
+    expect(snap.health).toBe("active");
+    const low = { ...codex, windows: [{ ...codex.windows[0], board: { ...codex.windows[0].board, remaining_pct: 3 } }] };
+    expect(projectQuotaBoard([low], undefined, NOW).codex.seats[0].weeklyLevel).toBe(3);
+    expect(projectQuotaBoard([plain], undefined, NOW).codex.seats).toHaveLength(1);
+  });
+
   it("assigns Claude density tiers for 4 / 5 / 6 seats", () => {
     const { accounts, meta } = makeSanitizedFixture();
     const claudeOnly = accounts.filter((a) => a.provider === "claude");
@@ -561,7 +575,7 @@ describe("QuotaBoardOverlay DOM, lifecycle, and interactions", () => {
     const liquidBefore = claudeSeatBefore?.querySelector(".qb-tube-liquid") as HTMLElement | null;
     const codexSeatBefore = document.body.querySelector('[data-codex-seat="codex-pro-1"]');
     const agyCardBefore = document.body.querySelector('[data-agy-card="agy-1"]');
-    expect(liquidBefore?.style.getPropertyValue("--level")).toBe("75%");
+    expect(liquidBefore?.closest<HTMLElement>(".tube-slot")?.style.getPropertyValue("--level")).toBe("75%");
 
     // Mutate levels as if a 15s polling refresh arrived
     const updated = accounts.map((a) =>
@@ -587,10 +601,10 @@ describe("QuotaBoardOverlay DOM, lifecycle, and interactions", () => {
     expect(liquidAfter).toBe(liquidBefore);
     expect(codexSeatAfter).toBe(codexSeatBefore);
     expect(agyCardAfter).toBe(agyCardBefore);
-    expect(liquidAfter?.style.getPropertyValue("--level")).toBe("60%");
+    expect(liquidAfter?.closest<HTMLElement>(".tube-slot")?.style.getPropertyValue("--level")).toBe("60%");
   });
 
-  it("keeps top HUD hidden by default, reveals on top-edge interaction, auto-hides after 3s, persists theme, and enforces cooldown", async () => {
+  it("keeps controls in the clock header, isolates cache warnings, persists theme and enforces cooldown", async () => {
     vi.useFakeTimers();
     const { accounts, meta } = makeSanitizedFixture();
     const refreshSpy = vi.spyOn(usageRefresh, "refreshUsageWindows").mockResolvedValue(undefined);
@@ -614,17 +628,12 @@ describe("QuotaBoardOverlay DOM, lifecycle, and interactions", () => {
     });
 
     const qbRoot = document.body.querySelector("[data-qb-root]")!;
-    const hud = document.body.querySelector("[data-qb-hud]")!;
-    const trigger = document.body.querySelector("[data-qb-hud-trigger]") as HTMLElement;
-
-    expect(hud.getAttribute("data-visible")).toBe("false");
-    expect(document.body.querySelector("[data-qb-hud-agy-degraded]")?.textContent).toBe("AGY CACHE");
-
-    // Reveal on top-edge interaction
-    act(() => {
-      trigger.click();
-    });
-    expect(hud.getAttribute("data-visible")).toBe("true");
+    const header = qbRoot.querySelector('[data-qb-card="clock"] header')!;
+    expect(header.querySelector("[data-qb-exit]")).toBeTruthy();
+    expect(header.querySelector("[data-qb-refresh]")).toBeTruthy();
+    expect(header.querySelector("[data-qb-theme-toggle]")).toBeTruthy();
+    expect(qbRoot.querySelector("[data-qb-agy-tag]")?.textContent).toBe("CACHE");
+    expect(header.querySelector('[data-health="active"]')).toBeTruthy();
 
     // Cooldown button disabled with countdown
     const refreshBtn = document.body.querySelector("[data-qb-refresh]") as HTMLButtonElement;
@@ -640,11 +649,8 @@ describe("QuotaBoardOverlay DOM, lifecycle, and interactions", () => {
     expect(qbRoot.getAttribute("data-theme")).toBe("light");
     expect(localStorage.getItem(QUOTA_BOARD_THEME_STORAGE_KEY)).toBe("light");
 
-    // Auto-hides after 3s idle
-    act(() => {
-      vi.advanceTimersByTime(3_050);
-    });
-    expect(hud.getAttribute("data-visible")).toBe("false");
+    act(() => { vi.advanceTimersByTime(3_050); });
+    expect(header.querySelector("[data-qb-exit]")).toBeTruthy();
 
     // Exit button calls onClose
     const exitBtn = document.body.querySelector("[data-qb-exit]") as HTMLButtonElement;
@@ -691,6 +697,37 @@ describe("QuotaBoardOverlay DOM, lifecycle, and interactions", () => {
       },
     ];
     expect(projectQuotaBoard(emptyAgy, { antigravity_status: "ok" }, NOW).pools.antigravity.ready).toBe(0);
+  });
+
+  it("pages overflow accounts in place without dropping any pool or changing the totals", async () => {
+    const { accounts, meta } = makeSanitizedFixture();
+    const large = [...accounts, ...accounts.map(a => ({ ...a, id: a.id + "-more" }))];
+    await act(async () => root.render(<QuotaBoardOverlay onClose={vi.fn()} accounts={large} boardMeta={meta} now={NOW} />));
+    for (const [provider, selector, max] of [["codex", "[data-codex-seat]", 3], ["claude", "[data-seat-id]", 6], ["antigravity", "[data-agy-card]", 3]] as const) {
+      const card = document.querySelector('[data-qb-card="' + provider + '"]')!;
+      const before = Array.from(card.querySelectorAll(selector));
+      expect(before.length).toBeLessThanOrEqual(max);
+      const next = card.querySelector<HTMLButtonElement>("[data-qb-next]")!;
+      expect(next).toBeTruthy();
+      act(() => next.click());
+      const after = Array.from(card.querySelectorAll(selector));
+      expect(after.length + before.length).toBe(large.filter(a => a.provider === provider).length);
+      expect(after.every(node => !before.includes(node))).toBe(true);
+    }
+  });
+
+  it("keeps stale markers and account counts local to each visible ring page", async () => {
+    const { accounts, meta } = makeSanitizedFixture();
+    const first = accounts.find(a => a.provider === "antigravity")!;
+    const stale = { ...first, id: "old", stale: true };
+    await act(async () => root.render(<QuotaBoardOverlay onClose={vi.fn()} accounts={[...accounts, stale]}
+      boardMeta={{ ...meta, antigravity_status: "stale" }} now={NOW} />));
+    const card = document.querySelector('[data-qb-card="antigravity"]')!;
+    const tag = card.querySelector("[data-qb-agy-tag]")!;
+    expect(tag.textContent).toBe("ULTRA × 3");
+    act(() => card.querySelector<HTMLButtonElement>("[data-qb-next]")!.click());
+    expect(tag.textContent).toBe("CACHE");
+    expect(card.querySelectorAll(".agy-ring.is-stale")).toHaveLength(1);
   });
 
   it("does not lock 60s cooldown when manual refresh fails and shows error state", async () => {
@@ -864,7 +901,8 @@ describe("QuotaBoard CSS & token guard invariants", () => {
   const stripCssComments = (css: string) => css.replace(/\/\*[\s\S]*?\*\//g, "");
   const boardCssRaw = readFileSync(resolve(process.cwd(), "src/views/quota-board/quota-board.css"), "utf8");
   const boardCss = stripCssComments(boardCssRaw);
-  const overlayTsx = readFileSync(resolve(process.cwd(), "src/views/quota-board/QuotaBoardOverlay.tsx"), "utf8");
+  const overlayTsx = ["quota-board/QuotaBoardOverlay", "machines/QuotaDashboard"]
+    .map(file => readFileSync(resolve(process.cwd(), "src/views/" + file + ".tsx"), "utf8")).join("\n");
   const stylesCss = stripCssComments(readFileSync(resolve(process.cwd(), "src/styles.css"), "utf8"));
 
   it("fixes the historical portrait --fable-h typo and sets --tube-h-fable: 5.75rem", () => {

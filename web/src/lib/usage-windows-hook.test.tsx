@@ -133,6 +133,29 @@ describe("useUsageWindows", () => {
     act(() => root!.render(<Bars />));
   });
 
+  it("keeps the last sync time on a failed poll and clears the warning on recovery", async () => {
+    function Status() {
+      const sync = usage.useUsageSync();
+      return <output>{sync ? [sync.checkedAt, sync.failed, sync.latency >= 0].join("/") : "none"}</output>;
+    }
+    act(() => root!.render(<><Bars /><Status /></>));
+    const value = () => host.querySelector("output")!.textContent;
+    const checked = "2026-01-01T00:00:00Z";
+    const time = Date.parse(checked);
+    expect(value()).toBe("none");
+    await settle(() => calls[0].resolve({ accounts: [], checked_at: checked }));
+    expect(value()).toBe(time + "/false/true");
+    backToFront();
+    await settle(() => calls[1].reject(new Error("offline")));
+    expect(value()).toBe(time + "/true/true");
+    backToFront();
+    await settle(() => calls[2].resolve({ accounts: [], checked_at: checked }));
+    expect(value()).toBe(time + "/false/true");
+    backToFront();
+    await settle(() => calls[3].reject(new ApiError(404, "disabled", {})));
+    expect(value()).toBe("none");
+  });
+
   it("shares the request and response across consumers", async () => {
     act(() => root!.render(<><Bars /><Bars /></>));
     expect(calls).toHaveLength(1);

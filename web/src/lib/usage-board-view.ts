@@ -1,4 +1,5 @@
 import {
+  liveAccounts,
   remainingPercent,
   usedPercent,
   windowMinutes,
@@ -125,4 +126,13 @@ export function formatSelectedMachines(names: readonly string[] | undefined): st
 export function boardSelectedOn(a: UsageAccount): string[] {
   const raw = a.board?.selected_on ?? [];
   return raw.map((s) => s.trim()).filter(Boolean);
+}
+
+/** A board row is the gateway's latest snapshot. A cache can legitimately be older than
+ *  the local sample cutoff. Keep the reading and its age together until the server retires it. */
+export function quotaDisplayAccounts(accounts: UsageAccount[], now: number): UsageAccount[] {
+  const board = accounts.filter(a => a.board).map(a =>
+    !a.stale && (a.board?.is_stale || (a.stale_at && Date.parse(a.stale_at) <= now))
+      ? { ...a, stale: true } : a);
+  return [...board, ...liveAccounts(accounts.filter(a => !a.board), now)];
 }

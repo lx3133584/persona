@@ -325,11 +325,18 @@ final class AppModel {
                 answerDeliveryChangedAt[uid] = nil
                 interactionSourceObservedAt[uid] = nil
             }
+            syncInteractionCells()
             saveSnapshot(); countBadges(); withdrawSettled(settled)
             PermissionDiff.prewarm(interactions.lazy.filter { oldValue[$0.key] == nil }.map(\.value))
             lookUpCardSessions()
         }
     }
+    /// Per-session pending interaction indexes and observable cells (P5): a task card, action bar, or chat watching
+    /// one session's pending questions is not redrawn when an unrelated session asks or answers.
+    @ObservationIgnored private var aggregateInteractionsBySession: [SessionKey: [Interaction]] = [:]
+    @ObservationIgnored private var targetInteractionsBySession: [SessionKey: [Interaction]] = [:]
+    @ObservationIgnored private var sessionInteractionCells: [SessionKey: SessionInteractionCell] = [:]
+    @ObservationIgnored private var sessionTargetInteractionCells: [SessionKey: SessionInteractionCell] = [:]
     /// Pending cards' sessions no list holds, from an exact lookup each (#8584): a paging hub leaves directory-hidden
     /// and off-page sessions out of its list but sends every pending card, so whether a card shows (Needs you, the
     /// scoped attention views, the badges) is read from this row when the list has none (`cardSession`). Kept while the
@@ -3040,8 +3047,68 @@ final class AppModel {
         if sessionIndex[target] == nil { Task { await refreshSessionDetail(target) } }
     }
 
+    private func syncInteractionCells() {
+        var aggregate: [SessionKey: [Interaction]] = [:]
+        var targets: [SessionKey: [Interaction]] = [:]
+        for ix in interactions.values {
+            let ownKey = ix.sessionKey
+            if !ix.isDisplayMirror {
+                aggregate[ownKey, default: []].append(ix)
+            }
+            targets[ownKey, default: []].append(ix)
+            let home = ix.requestHomeKey
+            if home != ownKey {
+                targets[home, default: []].append(ix)
+            }
+            if let side = ix.foldedSide {
+                let sideKey = SessionKey(group: ix.group, machineID: ix.machineID, sessionID: side)
+                if sideKey != ownKey && sideKey != home {
+                    targets[sideKey, default: []].append(ix)
+                }
+            }
+        }
+        for key in aggregate.keys {
+            aggregate[key]?.sort { ($0.createdAt ?? .distantPast, $0.id) < ($1.createdAt ?? .distantPast, $1.id) }
+        }
+        for key in targets.keys {
+            targets[key]?.sort { ($0.createdAt ?? .distantPast, $0.id) < ($1.createdAt ?? .distantPast, $1.id) }
+        }
+        aggregateInteractionsBySession = aggregate
+        targetInteractionsBySession = targets
+        for (key, cell) in sessionInteractionCells {
+            let next = aggregate[key] ?? []
+            if cell.value != next { cell.value = next }
+        }
+        for (key, cell) in sessionTargetInteractionCells {
+            let next = targets[key] ?? []
+            if cell.value != next { cell.value = next }
+        }
+    }
+
+    /// Pending non-mirror interactions owned by one session, oldest first (P5: unrelated sessions never invalidate).
+    func aggregateInteractions(for key: SessionKey) -> [Interaction] {
+        if let cell = sessionInteractionCells[key] { return cell.value }
+        let cell = SessionInteractionCell(aggregateInteractionsBySession[key] ?? [])
+        sessionInteractionCells[key] = cell
+        return cell.value
+    }
+
+    /// Whether one session has any pending non-mirror interaction (P5 per-session cell).
+    func hasAggregateInteraction(for key: SessionKey) -> Bool {
+        !aggregateInteractions(for: key).isEmpty
+    }
+
     func interactions(for key: SessionKey) -> [Interaction] {
-        pendingInteractions.filter { showsInteraction($0, in: key) }
+        let cell: SessionInteractionCell
+        if let existing = sessionTargetInteractionCells[key] {
+            cell = existing
+        } else {
+            cell = SessionInteractionCell(targetInteractionsBySession[key] ?? [])
+            sessionTargetInteractionCells[key] = cell
+        }
+        let rows = cell.value
+        guard !rows.isEmpty else { return [] }
+        return rows.filter { $0.sessionKey == key || session(key) != nil }
     }
 
     private func showsInteraction(_ ix: Interaction, in key: SessionKey) -> Bool {
@@ -8330,6 +8397,12 @@ final class SendReceiptStore {
 @Observable final class WorkflowCell {
     var value: WorkflowRun?
     init(_ value: WorkflowRun?) { self.value = value }
+}
+
+/// One session's pending interactions as `AppModel.aggregateInteractions(for:)` and `interactions(for:)` hand them out.
+@Observable final class SessionInteractionCell {
+    var value: [Interaction]
+    init(_ value: [Interaction]) { self.value = value }
 }
 
 /// Which Workflow call of which session a `WorkflowCell` follows.

@@ -1088,14 +1088,14 @@ struct AssistantText: View, Equatable {
     /// In the new layout's box (not the words between an agent's steps).
     private var boxed: Bool { layout.on && !quiet }
     /// Keep inline `persona-view` cards directly on the chat canvas instead of nesting them inside the prose box.
-    private var splitsCardsOutOfBox: Bool {
-        boxed && cardConversation != nil && !AssistantViewBlocks.parse(item.text ?? "").isEmpty
+    private func splitsCardsOutOfBox(_ d: AssistantRowText) -> Bool {
+        boxed && cardConversation != nil && d.rich.hasCards
     }
 
     /// The answer's words, in their box when there is one (also what a long press lifts).
     private func answer(_ d: AssistantRowText, key: String) -> some View {
         let translation = ReplyTranslations.shared.row(key)
-        let splitBox = splitsCardsOutOfBox && translation.shown(for: item.text ?? "") == nil
+        let splitBox = splitsCardsOutOfBox(d) && translation.shown(for: item.text ?? "") == nil
         // Its translation in its place, or under its blocks, while one shows (#20662).
         return ReplyTranslationSwitch(row: translation, text: item.text ?? "") { entry in
             ReplyTranslationWords(entry: entry, itemID: item.id, memoKey: key)
@@ -2025,6 +2025,8 @@ nonisolated struct AssistantRowText {
     let chips: [String]
     /// It has a web link: its blocks read where their links are, for a long press on one (#26211, `pressableLinks`).
     let pressesLinks: Bool
+    /// Pre-parsed inline `persona-view` cards and prose segments (empty for plain replies), built once per message.
+    let rich: AssistantRichDocument
     init(_ text: String) {
         pressesLinks = !Links.scan(text).isEmpty
         // Steps that go on at "5." under a line of text are a list (`ReplyBreaks`, #2088); bold next to CJK punctuation
@@ -2042,6 +2044,7 @@ nonisolated struct AssistantRowText {
         chips = files.filter { file in
             !FileThumbnails.isDocument(file) && (!inline.contains(file) || FilePaths.isMedia(file)) && !pictures.contains { $0.contains(file) }
         }
+        rich = AssistantRichDocument(text)
     }
 }
 

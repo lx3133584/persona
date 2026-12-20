@@ -14,7 +14,25 @@ nonisolated struct AssistantViewScope: Hashable, Sendable {
 final class AssistantViewsStore {
     static let shared = AssistantViewsStore()
 
-    private(set) var snapshots: [AssistantViewScope: [String: ExtensionAssistantView]] = [:]
+    private(set) var snapshots: [AssistantViewScope: [String: ExtensionAssistantView]] = [:] {
+        didSet {
+            snapshotsSnapshot = snapshots
+            for (scope, cell) in scopeSnapshotCells {
+                let next = snapshots[scope] ?? [:]
+                if cell.value != next { cell.value = next }
+            }
+        }
+    }
+    @ObservationIgnored private var snapshotsSnapshot: [AssistantViewScope: [String: ExtensionAssistantView]] = [:]
+    @ObservationIgnored private var scopeSnapshotCells: [AssistantViewScope: AssistantViewScopeSnapshotsCell] = [:]
+
+    /// Live-card snapshots for one conversation scope only: updates in other conversations never redraw observers (P5).
+    func snapshots(for scope: AssistantViewScope) -> [String: ExtensionAssistantView] {
+        if let cell = scopeSnapshotCells[scope] { return cell.value }
+        let cell = AssistantViewScopeSnapshotsCell(snapshotsSnapshot[scope] ?? [:])
+        scopeSnapshotCells[scope] = cell
+        return cell.value
+    }
     /// Active stream protocol 2 (`assistant_surface_stream`) reducers scoped per conversation and surface_id.
     private(set) var surfaces: [AssistantViewScope: [String: ExtensionSurfaceStreamReducer]] = [:]
     /// Reply records survive a card update. Keys are opaque: neither slashes nor prefixes are interpreted here.
@@ -124,7 +142,7 @@ final class AssistantViewsStore {
     }
 
     func view(_ id: String, conversation: String, group: String) -> ExtensionAssistantView? {
-        snapshots[AssistantViewScope(group: group, conversation: conversation)]?[id]
+        snapshots(for: AssistantViewScope(group: group, conversation: conversation))[id]
     }
 
     /// Ignore invalid ownership and stale or repeated versions, including old creation events after newer updates.
@@ -182,5 +200,18 @@ final class AssistantViewsStore {
         presentations[scope] = nil
     }
 
-    func forget() { epoch &+= 1; snapshots = [:]; surfaces = [:]; actions = [:]; attempts = [:]; registeredBlocks = [:]; presentations = [:] }
+    func forget() {
+        epoch &+= 1
+        snapshots = [:]
+        surfaces = [:]
+        actions = [:]
+        attempts = [:]
+        registeredBlocks = [:]
+        presentations = [:]
+    }
+}
+
+@Observable final class AssistantViewScopeSnapshotsCell {
+    var value: [String: ExtensionAssistantView]
+    init(_ value: [String: ExtensionAssistantView]) { self.value = value }
 }

@@ -22,7 +22,24 @@ nonisolated struct ChatPlan: Equatable, Sendable {
     let current: String?
 
     var allDone: Bool { total > 0 && done == total }
+    /// Completed plans stay in the transcript as historical records and leave the floating pill above the composer.
+    var showsInComposerPill: Bool { !allDone }
     private var isDisplayable: Bool { total >= 2 && !todos.isEmpty }
+
+    /// The plan shown in the floating pill above the composer, or nil when all steps are done, while viewing a
+    /// subagent, while the plan's own row is visible on screen, or while a pending card suppresses it.
+    static func composerPill(
+        latest: ChatPlan?,
+        visiblePlanCallID: String?,
+        viewingSubagent: Bool,
+        hasPendingCards: Bool,
+        screenStepsEnabled: Bool
+    ) -> ChatPlan? {
+        guard !viewingSubagent, let plan = latest, plan.showsInComposerPill,
+              visiblePlanCallID != plan.callID,
+              !hasPendingCards || !screenStepsEnabled else { return nil }
+        return plan
+    }
 
     private init(callID: String, todos: [Todo], done: Int, total: Int, step: Int?, current: String?) {
         self.callID = callID

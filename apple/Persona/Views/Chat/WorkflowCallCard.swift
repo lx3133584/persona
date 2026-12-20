@@ -39,9 +39,15 @@ struct WorkflowCallCard: View {
     nonisolated static let foldRetry: Double = 5
     nonisolated static let foldRetryMax: Double = 60
 
-    /// Fetches the folds that hold listed runs' calls (`WorkflowRun.foldsHoldingCalls`), and those that did not come
-    /// again after a wait, doubled each round, until all have come or the task ends (the chat closed, or the folds to
-    /// fetch changed and a new task took over). `fetch` says whether a fold came.
+    /// Only active running workflows auto-unfold their turn in the background; completed/failed/stopped/stalled
+    /// historical runs stay folded and load step details on demand when the user opens them.
+    nonisolated static func autoFolds(in items: [Item], runs: [WorkflowRun]) -> [Item] {
+        WorkflowRun.foldsHoldingCalls(items, runs: runs, activeOnly: true)
+    }
+
+    /// Fetches the folds that hold active runs' calls (`autoFolds`), and those that did not come again after a wait,
+    /// doubled each round, until all have come or the task ends (the chat closed, or the folds to fetch changed and
+    /// a new task took over). `fetch` says whether a fold came.
     static func fetchFolds(_ folds: [Item], fetch: (Item) async -> Bool,
                            sleep: (Double) async -> Void = { try? await Task.sleep(for: .seconds($0)) }) async {
         var left = folds

@@ -15,12 +15,18 @@ final class TasksStore {
 
     var todos: [String: TodoItem] { todoStore.byID }
     var views: [String: TodoSummary] { todoStore.views }
-    private(set) var plans: [String: TaskPlan] = [:]
+    private(set) var plans: [String: TaskPlan] = [:] {
+        didSet { syncPlanCells() }
+    }
     /// Conversation id → its feed, oldest first.
-    private var buffers: [String: FeedBuffer] = [:]
+    private var buffers: [String: FeedBuffer] = [:] {
+        didSet { syncBufferCells() }
+    }
     var feeds: [String: [FeedItem]] { buffers.mapValues(\.rows) }
     /// Conversation id → its server-authoritative tray projection (`assistant_tray` and `FeedResponse.tray`).
-    private(set) var trays: [String: ConversationTray] = [:]
+    private(set) var trays: [String: ConversationTray] = [:] {
+        didSet { syncTrayCells() }
+    }
     /// Conversation id → the task the next message goes straight to (Message “xx”), set by @ or Message.
     var routes: [String: String] = [:]
     /// The task whose detail sheet is open, and whether the board is.
@@ -81,7 +87,9 @@ final class TasksStore {
         var plans: Set<String> = []
     }
     @ObservationIgnored private var reads: [UUID: ReadFence] = [:]
-    private var planAPIs: [String: APIClient] = [:]
+    private var planAPIs: [String: APIClient] = [:] {
+        didSet { syncPlanCells() }
+    }
     @ObservationIgnored private var browsing: Set<String> = []
     @ObservationIgnored private var needsFullRead: Set<String> = []
     @ObservationIgnored private var todayLoads: [String: Task<Void, Never>] = [:]
@@ -92,7 +100,23 @@ final class TasksStore {
     @ObservationIgnored private var awaitingFeedFloor: Set<String> = []
     @ObservationIgnored private var feedWindows: [String: UUID] = [:]
     @ObservationIgnored private var feedCursors: [String: String] = [:]
-    @ObservationIgnored private var feedAPIs: [String: APIClient] = [:]
+    @ObservationIgnored private var feedAPIs: [String: APIClient] = [:] {
+        didSet { syncPlanCells() }
+    }
+    // Fine-grained observable cells (P5): isolate per-plan, per-conversation plan scope, per-todo plan task,
+    // per-conversation tray, and per-conversation feed buffer from cross-conversation invalidation.
+    @ObservationIgnored private var plansSnapshot: [String: TaskPlan] = [:]
+    @ObservationIgnored private var planAPIsSnapshot: [String: APIClient] = [:]
+    @ObservationIgnored private var traysSnapshot: [String: ConversationTray] = [:]
+    @ObservationIgnored private var buffersSnapshot: [String: FeedBuffer] = [:]
+    @ObservationIgnored private var planTaskByTodoID: [String: PlanTask] = [:]
+    @ObservationIgnored private var plannedTodoIDsByConversation: [String: Set<String>] = [:]
+    @ObservationIgnored private var planCells: [String: TaskPlanCell] = [:]
+    @ObservationIgnored private var conversationPlanCells: [String: ConversationPlansCell] = [:]
+    @ObservationIgnored private var planTaskCells: [String: PlanTaskCell] = [:]
+    @ObservationIgnored private var planCoverageCells: [PlanCoverageKey: TaskPlanCoverageCell] = [:]
+    @ObservationIgnored private var trayCells: [String: ConversationTrayCell] = [:]
+    @ObservationIgnored private var bufferCells: [String: FeedBufferCell] = [:]
     @ObservationIgnored private let showToast: (Toast) -> Void
     @ObservationIgnored private let sessionLookup: (@MainActor (SessionKey) -> Session?)?
     @ObservationIgnored private let openTodoHandler: (@MainActor (String) -> Void)?
@@ -174,6 +198,9 @@ final class TasksStore {
         feedWindows = [:]
         feedRecoveryPending = []
         reads = [:]
+        // Keep active cell instances alive (as `AppModel.sessionCells` does): resetting `plans`, `trays`, `buffers`,
+        // `planAPIs`, and `feedAPIs` already clears their values in-place so mounted views holding empty cells never
+        // lose updates after switching hubs or toggling Demo Mode.
     }
 
     /// Full Screen in the detail sheet: the sheet goes down and the agent's page is pushed onto the assistant page, the
@@ -403,12 +430,123 @@ final class TasksStore {
         return task
     }
 
-    func plans(for conversation: String) -> [String: TaskPlan] {
-        guard let scope = feedAPIs[conversation] else { return plans.filter { $0.value.conversation == conversation } }
-        return plans.filter { id, plan in
-            guard let owner = planAPIs[id] ?? feedAPIs[plan.conversation] else { return plan.conversation == conversation }
+    private func computedPlans(for conversation: String) -> [String: TaskPlan] {
+        guard let scope = feedAPIs[conversation] else {
+            return plansSnapshot.filter { $0.value.conversation == conversation }
+        }
+        return plansSnapshot.filter { id, plan in
+            guard let owner = planAPIsSnapshot[id] ?? feedAPIs[plan.conversation] else {
+                return plan.conversation == conversation
+            }
             return scope.sameSettingsScope(as: owner)
         }
+    }
+
+    private func computedIsTaskCoveredByPlan(_ key: PlanCoverageKey) -> Bool {
+        if let scope = feedAPIs[key.conversation] {
+            for (id, plan) in plansSnapshot where plan.conversation == key.conversation {
+                if let owner = planAPIsSnapshot[id] ?? feedAPIs[plan.conversation], !scope.sameSettingsScope(as: owner) {
+                    continue
+                }
+                if plan.tasks.contains(where: { $0.todoID == key.todoID }) { return true }
+            }
+            return false
+        }
+        return plannedTodoIDsByConversation[key.conversation]?.contains(key.todoID) == true
+    }
+
+    private func syncPlanCells() {
+        plansSnapshot = plans
+        planAPIsSnapshot = planAPIs
+        var nextPlanTasks: [String: PlanTask] = [:]
+        var nextCovered: [String: Set<String>] = [:]
+        for plan in plansSnapshot.values.sorted(by: { $0.id < $1.id }) {
+            for task in plan.tasks {
+                guard let todoID = task.todoID, !todoID.isEmpty else { continue }
+                nextCovered[plan.conversation, default: []].insert(todoID)
+                if plan.state != .dismissed, nextPlanTasks[todoID] == nil {
+                    nextPlanTasks[todoID] = task
+                }
+            }
+        }
+        planTaskByTodoID = nextPlanTasks
+        plannedTodoIDsByConversation = nextCovered
+
+        for (id, cell) in planCells {
+            let next = plansSnapshot[id]
+            if cell.value != next { cell.value = next }
+        }
+        for (conversation, cell) in conversationPlanCells {
+            let next = computedPlans(for: conversation)
+            if cell.value != next { cell.value = next }
+        }
+        for (todoID, cell) in planTaskCells {
+            let next = nextPlanTasks[todoID]
+            if cell.value != next { cell.value = next }
+        }
+        for (key, cell) in planCoverageCells {
+            let next = computedIsTaskCoveredByPlan(key)
+            if cell.value != next { cell.value = next }
+        }
+    }
+
+    private func syncTrayCells() {
+        traysSnapshot = trays
+        for (conversation, cell) in trayCells {
+            let next = traysSnapshot[conversation]
+            if cell.value != next { cell.value = next }
+        }
+    }
+
+    private func syncBufferCells() {
+        buffersSnapshot = buffers
+        for (conversation, cell) in bufferCells {
+            let next = buffersSnapshot[conversation]
+            if cell.value !== next { cell.value = next }
+        }
+    }
+
+    /// One plan by id: redraws only when that plan changes, not on unrelated plan updates (P5).
+    func plan(_ id: String) -> TaskPlan? {
+        if let cell = planCells[id] { return cell.value }
+        let cell = TaskPlanCell(plansSnapshot[id])
+        planCells[id] = cell
+        return cell.value
+    }
+
+    /// One conversation's server-authoritative tray projection: updates in other conversations never redraw observers (P5).
+    func tray(for conversation: String) -> ConversationTray? {
+        if let cell = trayCells[conversation] { return cell.value }
+        let cell = ConversationTrayCell(traysSnapshot[conversation])
+        trayCells[conversation] = cell
+        return cell.value
+    }
+
+    /// Plans visible to one conversation's manager scope: isolated per conversation so other managers/conversations
+    /// changing plans never redraw this conversation (P5).
+    func plans(for conversation: String) -> [String: TaskPlan] {
+        if let cell = conversationPlanCells[conversation] { return cell.value }
+        let cell = ConversationPlansCell(computedPlans(for: conversation))
+        conversationPlanCells[conversation] = cell
+        return cell.value
+    }
+
+    /// Whether any plan in `conversation` (within its manager scope) already owns `todoID`, backed by a per-(conversation,
+    /// todoID) boolean cell so new plans never invalidate unrelated historical task cards (P5).
+    func isTaskCoveredByPlan(_ todoID: String, conversation: String) -> Bool {
+        let key = PlanCoverageKey(conversation: conversation, todoID: todoID)
+        if let cell = planCoverageCells[key] { return cell.value }
+        let cell = TaskPlanCoverageCell(computedIsTaskCoveredByPlan(key))
+        planCoverageCells[key] = cell
+        return cell.value
+    }
+
+    /// One conversation's feed buffer cell: prevents another conversation's feed creation/reset from invalidating this one.
+    private func feedBuffer(for conversation: String) -> FeedBuffer? {
+        if let cell = bufferCells[conversation] { return cell.value }
+        let cell = FeedBufferCell(buffersSnapshot[conversation])
+        bufferCells[conversation] = cell
+        return cell.value
     }
 
     private func applyPlans(_ page: APIClient.FeedResponse, conversation: String, fence: ReadFence) {
@@ -790,17 +928,70 @@ final class TasksStore {
 
     // MARK: What a conversation shows
 
+    /// One to-do by id: redraws only when that to-do changes, not on unrelated to-do updates (P5).
+    func todo(_ id: String) -> TodoItem? { todoStore.item(id) }
+
+    /// One to-do by id only while open or failed-to-start: completed edits never invalidate, reopening wakes immediately (P5).
+    func openOrFailedTodo(_ id: String) -> TodoItem? { todoStore.openOrFailedItem(id) }
+
+    /// Unobserved snapshot of one to-do by id for tap actions and one-shot reads (P5).
+    func todoNow(_ id: String) -> TodoItem? { todoStore.byIDNow[id] }
+
+    /// One to-do's server view summary by id (P5).
+    func todoView(_ id: String) -> TodoSummary? { todoStore.view(id) }
+
     func feed(_ conversation: String, includeBeforeClear: Bool = false) -> [FeedItem] {
-        let current = buffers[conversation]?.rows ?? []
+        let current = feedBuffer(for: conversation)?.rows ?? []
         guard includeBeforeClear else { return current }
         return (earlierFeeds[conversation]?.rows ?? []) + current
     }
 
-    /// The tasks the conversation opened, newest first.
-    func tasks(of conversation: String) -> [TodoItem] {
-        todos.values.filter { $0.origin == conversation }
-            .sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
+    /// O(1) lookup of one feed item in `conversation` via its `FeedBuffer` position index.
+    func feedItem(_ id: String, in conversation: String) -> FeedItem? {
+        feedBuffer(for: conversation)?.item(id)
     }
+
+    /// Pending/historical `.message` cards of `conversation`: ignores task/receipt/report/view feed churn (P5).
+    func messageItems(for conversation: String) -> [FeedItem] {
+        feedBuffer(for: conversation)?.messages ?? []
+    }
+
+    /// First feed timestamp per referenced to-do id in `conversation`: ignores repeated receipts for known tasks (P5).
+    func taskRefDates(for conversation: String) -> [String: Date] {
+        feedBuffer(for: conversation)?.taskRefDates ?? [:]
+    }
+
+    /// The tasks the conversation opened, newest first (per-conversation cell, P5).
+    func tasks(of conversation: String) -> [TodoItem] {
+        todoStore.originatedTasks(of: conversation)
+    }
+
+    /// Tasks originated or supervised by `conversation`, newest first (per-conversation cell, P5).
+    func conversationTodos(of conversation: String) -> [TodoItem] {
+        todoStore.conversationTodos(of: conversation)
+    }
+
+    /// Open or failed-to-start tasks originated or supervised by `conversation`, newest first (per-conversation cell, P5).
+    func openOrFailedTodos(of conversation: String) -> [TodoItem] {
+        todoStore.openOrFailedTodos(of: conversation)
+    }
+
+    /// All open or failed-to-start tasks across conversations, newest first (shared cell, P5).
+    var openOrFailedTodosAll: [TodoItem] { todoStore.openOrFailedTodosAll }
+
+    /// All to-dos pre-sorted newest first (shared cell built once on list update, P4/P5).
+    var sortedTodosNewestFirst: [TodoItem] { todoStore.sortedTodosNewestFirst }
+
+    /// All `part_of` descendants of `rootID` via `TodoStore`'s parent index (eliminates per-row full scans in `RowSteps`).
+    func subtaskDescendants(of rootID: String) -> [TodoItem] {
+        todoStore.descendants(of: rootID)
+    }
+
+    /// Active `"machineID/sessionID"` keys owned by open originated tasks (shared cell, P5).
+    var activeOriginAgentKeys: Set<String> { todoStore.activeOriginAgentKeys }
+
+    /// Manual (no `origin`) to-do IDs (shared cell, P5).
+    var manualTodoIDs: Set<String> { todoStore.manualTodoIDs }
 
     /// The agents going on that the conversation's action bar and board show besides its tasks (#1113): in the main
     /// conversation the ones no task stands for (opened by hand on the Agents page); in the others none.
@@ -808,19 +999,18 @@ final class TasksStore {
         let model = AppModel.shared
         guard let main = model.assistantMain?.sessionID, conversation == main else { return [] }
         let group = model.hub?.group ?? ""
-        let tasks = todos.values.filter { !($0.origin ?? "").isEmpty && $0.doneAt == nil }
-        let keys = Set(tasks.flatMap { t in
-            t.activeAgents.map { SessionKey(group: group, machineID: $0.machineID, sessionID: $0.sessionID) }
+        let keys = Set(todoStore.activeOriginAgentKeys.compactMap { raw -> SessionKey? in
+            guard let slash = raw.firstIndex(of: "/") else { return nil }
+            return SessionKey(group: group, machineID: String(raw[..<slash]), sessionID: String(raw[raw.index(after: slash)...]))
         })
-        let manual = todos.values.filter { ($0.origin ?? "").isEmpty }.map(\.id)
         return DockAgent.shown(model.goingAgents, conversation: conversation, main: main, group: group,
-                               taskAgents: keys, manualTodos: Set(manual))
+                               taskAgents: keys, manualTodos: todoStore.manualTodoIDs)
     }
 
     /// The task (a todo from an assistant conversation, not done) an agent works for.
     func task(of key: SessionKey) -> TodoItem? {
         guard key.group == (AppModel.shared.hub?.group ?? "") else { return nil }
-        return todos.values.first { t in
+        return todoStore.openOrFailedTodosAll.first { t in
             t.origin != nil && t.doneAt == nil && t.activeAgents.contains { $0.machineID == key.machineID && $0.sessionID == key.sessionID }
         }
     }
@@ -833,19 +1023,32 @@ final class TasksStore {
         return todo.activeAgents.compactMap { lookup(SessionKey(group: group, machineID: $0.machineID, sessionID: $0.sessionID)) }
     }
 
+    /// The task's agents for status/count projections (action bar, dock): reads `AppModel.session(_:)` so streaming
+    /// last-line text and tool-step ticks do not redraw the bar (`Session.sameForItsPage`, P5).
+    func statusSessions(_ todo: TodoItem, group: String? = nil, model: AppModel = .shared) -> [Session] {
+        let resolvedGroup = group ?? model.hub?.group ?? ""
+        let lookup = sessionLookup ?? { model.session($0) }
+        return todo.activeAgents.compactMap { lookup(SessionKey(group: resolvedGroup, machineID: $0.machineID, sessionID: $0.sessionID)) }
+    }
+
     /// Calm superseded info when a failed start is covered by a related active or finished to-do, or marked superseded
-    /// by the hub's view (#21809).
-    func supersededInfo(for todo: TodoItem, now: Date = .now) -> TodoSupersededInfo? {
-        let view = todoStore.views[todo.id]
-        let target: TodoSupersededTarget? = (todo.failedToStart || view?.isSuperseded == true)
-            ? TodoTriageLogic.supersededFailedStartTargets(todoStore.todos, now: now, views: todoStore.views)[todo.id]
-            : nil
-        return TodoTriageLogic.supersededSummary(
-            view: view,
-            superseded: target != nil,
-            target: target,
-            titleOf: { self.todoStore.byID[$0]?.title }
-        )
+    /// by the hub's view (#21809). When `now` is omitted, reads the shared per-ID cell without per-card full scans.
+    func supersededInfo(for todo: TodoItem, now: Date? = nil) -> TodoSupersededInfo? {
+        if let now {
+            let view = todoStore.viewsNow[todo.id]
+            let target: TodoSupersededTarget? = (todo.failedToStart || view?.isSuperseded == true)
+                ? TodoTriageLogic.supersededFailedStartTargets(todoStore.todosNow, now: now, views: todoStore.viewsNow)[todo.id]
+                : nil
+            return TodoTriageLogic.supersededSummary(
+                view: view,
+                superseded: target != nil,
+                target: target,
+                titleOf: { self.todoStore.byIDNow[$0]?.title }
+            )
+        }
+        // `supersededSummary(for:)` already tracks only `supersededCells[id]` (derived from `viewsSnapshot` + failed
+        // starts), so ordinary cards never subscribe to `viewCells[id]` or redraw on `view.run` ticks (P5).
+        return todoStore.supersededSummary(for: todo.id)
     }
 
     func state(_ todo: TodoItem) -> TaskState {
@@ -861,13 +1064,12 @@ final class TasksStore {
 
     /// Rolled-up active state from the server's step view (`hasActiveStepView`) or open direct `part_of` subtasks.
     private func activeSubtaskState(for todo: TodoItem) -> TaskState? {
-        var rolled = todoStore.views[todo.id]?.activeStepTaskState
+        var rolled = todoStore.view(todo.id)?.activeStepTaskState
         if rolled == .working { return .working }
-        for child in todos.values {
-            guard child.partOf == todo.id, child.id != todo.id,
-                  !child.isDone, !child.isCancelled, !child.id.hasPrefix("todo_od_") else { continue }
+        for child in todoStore.directChildren(of: todo.id) {
+            guard child.id != todo.id, !child.isDone, !child.isCancelled, !child.id.hasPrefix("todo_od_") else { continue }
             var childState = TaskState(todo: child, sessions: sessions(child))
-            if childState == .notStarted, let viewState = todoStore.views[child.id]?.activeStepTaskState {
+            if childState == .notStarted, let viewState = todoStore.view(child.id)?.activeStepTaskState {
                 childState = viewState
             }
             if childState == .working { return .working }
@@ -889,7 +1091,17 @@ final class TasksStore {
     }
 
     /// The plan task behind this to-do, including one a plan took over without leaving `plan_id` on the to-do.
-    func planTask(_ todo: TodoItem) -> PlanTask? { TaskStartRemedy.planTask(of: todo, in: plans) }
+    /// Reads per-plan or per-todo cells so unrelated plans never redraw this card (P5).
+    func planTask(_ todo: TodoItem) -> PlanTask? {
+        if let id = todo.planID, !id.isEmpty,
+           let own = plan(id)?.tasks.first(where: { $0.todoID == todo.id }) {
+            return own
+        }
+        if let cell = planTaskCells[todo.id] { return cell.value }
+        let cell = PlanTaskCell(planTaskByTodoID[todo.id])
+        planTaskCells[todo.id] = cell
+        return cell.value
+    }
 
     func retryLauncher(_ todo: TodoItem, features: Set<String> = AppModel.shared.hubFeatures) -> String? {
         TaskStartRemedy.retryLauncher(planTask(todo), features: features)
@@ -931,10 +1143,49 @@ final class TasksStore {
         }
     }
 
-    /// What the task's agents are asking the user, oldest first.
+    /// What the task's agents are asking the user, oldest first, using per-session interaction cells (P5).
     func interactions(_ todo: TodoItem) -> [Interaction] {
-        let keys = Set(sessions(todo).map(\.key))
-        return AppModel.shared.aggregatePendingInteractions.filter { keys.contains($0.sessionKey) }
+        let model = AppModel.shared
+        let group = model.hub?.group ?? ""
+        let keys: [SessionKey]
+        if let sessionLookup {
+            keys = todo.activeAgents.compactMap { sessionLookup(SessionKey(group: group, machineID: $0.machineID, sessionID: $0.sessionID))?.key }
+        } else {
+            keys = todo.activeAgents.map { SessionKey(group: group, machineID: $0.machineID, sessionID: $0.sessionID) }
+        }
+        var seen: Set<String> = []
+        var result: [Interaction] = []
+        for key in keys {
+            for ix in model.aggregateInteractions(for: key) where seen.insert(ix.uid).inserted {
+                result.append(ix)
+            }
+        }
+        if result.count > 1 {
+            result.sort { ($0.createdAt ?? .distantPast, $0.id) < ($1.createdAt ?? .distantPast, $1.id) }
+        }
+        return result
+    }
+
+    /// Pending task interaction cards originated by `conversation`, backed by `TodoStore`'s per-conversation active-agent
+    /// projection and `AppModel`'s per-session interaction cells (shared by `QuestionDock` and `AssistantActionBar`, P5).
+    func dockCards(own: [DockCard], conversation: String, model: AppModel = .shared) -> [DockCard] {
+        let group = model.hub?.group ?? ""
+        var tasks: [String: DockCard] = [:]
+        var items: [QuestionDockLogic.Item] = []
+        for ref in todoStore.originatedActiveAgents(of: conversation) {
+            for agent in ref.agents {
+                let key = SessionKey(group: group, machineID: agent.machineID, sessionID: agent.sessionID)
+                if let sessionLookup, sessionLookup(key) == nil { continue }
+                for ix in model.aggregateInteractions(for: key) where tasks[ix.id] == nil {
+                    tasks[ix.id] = DockCard(interaction: ix, from: ref.title, task: true)
+                    items.append(.init(id: ix.id, createdAt: ix.createdAt))
+                }
+            }
+        }
+        var byID = tasks
+        for card in own { byID[card.id] = card }
+        let order = QuestionDockLogic.order(own: own.map { .init(id: $0.id, createdAt: $0.interaction.createdAt) }, tasks: items)
+        return order.compactMap { byID[$0] }
     }
 
     /// The main conversation's Today card, once a day: the hub makes it on the first ask and answers it after that.
@@ -1241,7 +1492,10 @@ final class TasksStore {
     enum MessageState { case open, sent, filed, dismissed }
 
     func messageCard(_ card: FeedItem) -> FeedItem {
-        buffers[card.conversation]?.item(card.id) ?? card
+        if card.kind == .message {
+            return feedBuffer(for: card.conversation)?.messageItem(card.id) ?? card
+        }
+        return feedBuffer(for: card.conversation)?.item(card.id) ?? card
     }
 
     private func cardItem(_ itemID: String, conversation: String) -> InboxItem? {
@@ -1252,8 +1506,13 @@ final class TasksStore {
     }
 
     func messageState(_ card: FeedItem, itemID: String) -> MessageState {
-        Self.messageState(messageCard(card), inbox: cardItem(itemID, conversation: card.conversation),
-                          sentHere: sentMessages.contains(card.id), refused: filedMessages.contains(card.id))
+        let latest = messageCard(card)
+        // Server-settled sent/dismissed cards never depend on `sentMessages` or `InboxStore.items` (P5).
+        if latest.sentAt != nil { return .sent }
+        if latest.dismissedAt != nil { return .dismissed }
+        if sentMessages.contains(card.id) { return .sent }
+        return Self.messageState(latest, inbox: cardItem(itemID, conversation: card.conversation),
+                                 sentHere: false, refused: filedMessages.contains(card.id))
     }
 
     /// A dismissal belongs to this card even while its Inbox reference is still open; a future card is independent.
@@ -1437,4 +1696,39 @@ nonisolated struct TaskDetailRoute: Hashable, Sendable {
     var agent: SessionKey?
     /// A dispatch's resolved Agent, shown first on the task's page.
     var taskAgent: SessionKey?
+}
+
+nonisolated struct PlanCoverageKey: Hashable, Sendable {
+    var conversation: String
+    var todoID: String
+}
+
+@Observable final class TaskPlanCell {
+    var value: TaskPlan?
+    init(_ value: TaskPlan?) { self.value = value }
+}
+
+@Observable final class ConversationPlansCell {
+    var value: [String: TaskPlan]
+    init(_ value: [String: TaskPlan]) { self.value = value }
+}
+
+@Observable final class PlanTaskCell {
+    var value: PlanTask?
+    init(_ value: PlanTask?) { self.value = value }
+}
+
+@Observable final class TaskPlanCoverageCell {
+    var value: Bool
+    init(_ value: Bool) { self.value = value }
+}
+
+@Observable final class ConversationTrayCell {
+    var value: ConversationTray?
+    init(_ value: ConversationTray?) { self.value = value }
+}
+
+@Observable final class FeedBufferCell {
+    var value: FeedBuffer?
+    init(_ value: FeedBuffer?) { self.value = value }
 }

@@ -4,6 +4,73 @@ import PersonaKit
 import SwiftUI
 import PersonaWire
 
+/// Pre-parsed rich segments of an assistant message (`persona-view` fences and surrounding prose): built once inside
+/// `AssistantRowText` (off the main thread via `RowMemo.prewarm`), eliminating per-body fence parsing, Markdown
+/// rewrites, `PathMarkdown` scans, and inline card JSON decoding/validation (P4).
+nonisolated struct AssistantRichDocument {
+    enum Segment: Identifiable {
+        case prose(id: String, markdown: MarkdownContent, paths: PathMarkdown)
+        case card(id: String, ordinal: Int, view: ExtensionView, bindings: ExtensionV14BindingMap)
+        case fallback(id: String, text: String)
+
+        var id: String {
+            switch self {
+            case .prose(let id, _, _), .card(let id, _, _, _), .fallback(let id, _): id
+            }
+        }
+    }
+
+    static var empty: AssistantRichDocument { AssistantRichDocument(segments: []) }
+    let segments: [Segment]
+    var hasCards: Bool { !segments.isEmpty }
+
+    private init(segments: [Segment]) {
+        self.segments = segments
+    }
+
+    init(_ text: String) {
+        // Fast path: genuine `persona-view` blocks always require a backtick or tilde fence.
+        guard text.contains("```") || text.contains("~~~") else {
+            segments = []
+            return
+        }
+        let blocks = AssistantViewBlocks.parse(text)
+        guard !blocks.isEmpty else {
+            segments = []
+            return
+        }
+        var out: [Segment] = []
+        out.reserveCapacity(blocks.count * 2 + 1)
+        var position = text.startIndex
+
+        func appendProse(_ raw: Substring, id: String) {
+            let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty else { return }
+            let source = Links.markdown(MathMarkdown.rewrite(CJKEmphasis.apply(InlineCodeGap.apply(ReplyBreaks.apply(trimmed)))))
+            out.append(.prose(id: id, markdown: MarkdownContent(SingleTildeEscape.apply(source)), paths: PathMarkdown(source)))
+        }
+
+        for block in blocks {
+            if position < block.range.lowerBound {
+                appendProse(text[position..<block.range.lowerBound], id: "text-\(block.ordinal)")
+            }
+            if block.closed, block.ordinal < AssistantViewBlocks.maxBlocks,
+               block.content.utf8.count <= AssistantViewBlocks.maxContentBytes,
+               let decoded = AssistantRichMarkdown.decodeWithBindings(block.content) {
+                out.append(.card(id: "view-\(block.ordinal)", ordinal: block.ordinal, view: decoded.view, bindings: decoded.bindings))
+            } else {
+                let fallback = AssistantCardText.replacingCards(String(text[block.range]))
+                out.append(.fallback(id: "view-\(block.ordinal)", text: fallback))
+            }
+            position = block.range.upperBound
+        }
+        if position < text.endIndex {
+            appendProse(text[position...], id: "tail")
+        }
+        segments = out
+    }
+}
+
 /// Splits only genuine assistant fences. All other Markdown, including code examples, keeps its normal renderer.
 struct AssistantRichMarkdown: View {
     var text: String
@@ -16,67 +83,50 @@ struct AssistantRichMarkdown: View {
     @Environment(\.assistantCardConversation) private var conversation
     @Environment(AppModel.self) private var app
 
-    private struct Part: Identifiable {
-        var id: String
-        var markdown: String?
-        var block: AssistantViewBlocks.Block?
-    }
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
         let _ = PerfTrace.body("AssistantRichMarkdown")
         #endif
-        let parts = pieces
-        if conversation == nil || parts.isEmpty {
+        let segments = memo.rich.segments
+        if conversation == nil || segments.isEmpty {
             LinkedMarkdown(plain: memo.markdown, paths: memo.paths, key: memoKey)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .chatBoxed(Theme.ChatBox.persona, on: boxed)
-        } else {
+        } else if let conversation {
             VStack(alignment: .leading, spacing: Theme.Space.sm) {
-                ForEach(parts) { part in
-                    if let block = part.block, let conversation {
-                        card(block, conversation: conversation)
-                    } else if let markdown = part.markdown?.trimmingCharacters(in: .whitespacesAndNewlines), !markdown.isEmpty {
-                        let source = Links.markdown(MathMarkdown.rewrite(CJKEmphasis.apply(InlineCodeGap.apply(ReplyBreaks.apply(markdown)))))
-                        LinkedMarkdown(plain: MarkdownContent(SingleTildeEscape.apply(source)), paths: PathMarkdown(source), key: memoKey + "/" + part.id)
+                ForEach(segments) { segment in
+                    switch segment {
+                    case .prose(let id, let markdown, let paths):
+                        LinkedMarkdown(plain: markdown, paths: paths, key: memoKey + "/" + id)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .chatBoxed(Theme.ChatBox.persona, on: boxed)
+                    case .card(_, let ordinal, let view, let bindings):
+                        card(ordinal: ordinal, view: view, bindings: bindings, conversation: conversation)
+                    case .fallback(_, let fallbackText):
+                        Text(fallbackText)
+                            .font(Theme.Font.body).textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .card(padding: Theme.Space.m)
+                            .accessibilityIdentifier("assistant-view-fallback")
                     }
                 }
             }
         }
     }
-    private var pieces: [Part] {
-        let blocks = AssistantViewBlocks.parse(text)
-        guard !blocks.isEmpty else { return [] }
-        var parts: [Part] = [], position = text.startIndex
-        for block in blocks {
-            if position < block.range.lowerBound {
-                parts.append(Part(id: "text-\(block.ordinal)", markdown: String(text[position..<block.range.lowerBound])))
-            }
-            parts.append(Part(id: "view-\(block.ordinal)", block: block))
-            position = block.range.upperBound
-        }
-        if position < text.endIndex { parts.append(Part(id: "tail", markdown: String(text[position...]))) }
-        return parts
-    }
-    @ViewBuilder private func card(_ block: AssistantViewBlocks.Block, conversation: SessionKey) -> some View {
-        let location = AssistantCardLocation(key: itemID + "/" + String(block.ordinal),
+
+    @ViewBuilder private func card(ordinal: Int, view: ExtensionView, bindings: ExtensionV14BindingMap,
+                                   conversation: SessionKey) -> some View {
+        let _ = {
+            if !bindings.isEmpty { ExtensionV14BindingCache.shared.store(bindings, for: view) }
+        }()
+        let location = AssistantCardLocation(key: itemID + "/" + String(ordinal),
             scope: AssistantViewScope(group: conversation.group, conversation: conversation.sessionID))
-        if block.closed, block.ordinal < AssistantViewBlocks.maxBlocks,
-           block.content.utf8.count <= AssistantViewBlocks.maxContentBytes,
-           let view = Self.decode(block.content) {
-            InteractiveAssistantViewCard(view: view,
-                registered: app.features(conversation.group).contains("assistant_views") && AssistantViewsStore.shared.isRegistered(location.key, scope: location.scope),
-                location: location, deps: .live(location))
-        } else {
-            Text(AssistantCardText.replacingCards(String(text[block.range])))
-                .font(Theme.Font.body).textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .card(padding: Theme.Space.m)
-                .accessibilityIdentifier("assistant-view-fallback")
-        }
+        InteractiveAssistantViewCard(view: view,
+            registered: app.features(conversation.group).contains("assistant_views") && AssistantViewsStore.shared.isRegistered(location.key, scope: location.scope),
+            location: location, deps: .live(location))
     }
-    static func decode(_ text: String) -> ExtensionView? {
+
+    nonisolated static func decodeWithBindings(_ text: String) -> (view: ExtensionView, bindings: ExtensionV14BindingMap)? {
         guard let data = text.data(using: .utf8), data.count <= AssistantViewBlocks.maxContentBytes,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let fallback = json["fallback"] as? String, !fallback.isEmpty, fallback.count <= 2000 else { return nil }
@@ -97,10 +147,14 @@ struct AssistantRichMarkdown: View {
             }
         }
         guard supports(view), ExtensionV14Bindings.validate(view: view, bindings: bindings).isEmpty else { return nil }
-        return view
+        return (view, bindings)
+    }
+
+    nonisolated static func decode(_ text: String) -> ExtensionView? {
+        decodeWithBindings(text)?.view
     }
     /// Knowing a generated wire type does not mean this UI version can draw it. HTML has its own verified host.
-    static func supports(_ view: ExtensionView) -> Bool {
+    nonisolated static func supports(_ view: ExtensionView) -> Bool {
         guard (view.pages?.count ?? 0) <= 8 else { return false }
         for page in [view] + Array((view.pages ?? [:]).values) {
             guard page.sections.flatMap(\.items).count <= 300 else { return false }

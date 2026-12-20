@@ -483,21 +483,9 @@ struct QuestionDock: View {
 
 extension QuestionDock {
     /// The pager's cards: the conversation's own (`own`, as the chat lists them) and then its tasks' questions and
-    /// approvals, each under its task's name.
+    /// approvals, each under its task's name, backed by `TasksStore`'s shared per-conversation index (P5).
     @MainActor static func cards(own: [DockCard], conversation: String) -> [DockCard] {
-        let store = TasksStore.shared
-        var tasks: [String: DockCard] = [:]
-        var items: [QuestionDockLogic.Item] = []
-        for todo in store.tasks(of: conversation) {
-            for ix in store.interactions(todo) where tasks[ix.id] == nil {
-                tasks[ix.id] = DockCard(interaction: ix, from: todo.title, task: true)
-                items.append(.init(id: ix.id, createdAt: ix.createdAt))
-            }
-        }
-        var byID = tasks
-        for card in own { byID[card.id] = card }
-        let order = QuestionDockLogic.order(own: own.map { .init(id: $0.id, createdAt: $0.interaction.createdAt) }, tasks: items)
-        return order.compactMap { byID[$0] }
+        TasksStore.shared.dockCards(own: own, conversation: conversation)
     }
 }
 

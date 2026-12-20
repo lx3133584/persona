@@ -106,7 +106,8 @@ private struct ReplyTranslationInPlace: View {
         if !text.isEmpty {
             // Keyed by the words: a piece more is another text to link.
             let key = memoKey + "\u{2}in\u{2}" + entry.target + "\u{2}" + String(text.hashValue)
-            AssistantRichMarkdown(text: text, itemID: itemID, memo: AssistantRowText(text), memoKey: key)
+            let memo = RowMemo.assistant(key) { _ in AssistantRowText(text) }
+            AssistantRichMarkdown(text: text, itemID: itemID, memo: memo, memoKey: key)
                 .markdownTheme(.persona)
         }
     }

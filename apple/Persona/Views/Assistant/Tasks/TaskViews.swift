@@ -202,7 +202,27 @@ struct PlanCard: View {
         let byID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let needsSupersede = todos.contains(where: \.failedToStart) || views.values.contains(where: \.isSuperseded)
         let targets = needsSupersede ? TodoTriageLogic.supersededFailedStartTargets(todos, now: now, views: views) : [:]
+        return settledSummary(
+            plan: plan,
+            todoOf: { byID[$0] },
+            supersededOf: { todo in
+                guard todo.failedToStart || views[todo.id]?.isSuperseded == true else { return nil }
+                return TodoTriageLogic.supersededSummary(
+                    view: views[todo.id],
+                    superseded: targets[todo.id] != nil,
+                    target: targets[todo.id],
+                    titleOf: { byID[$0]?.title }
+                )
+            }
+        )
+    }
 
+    /// Narrow-observation overload reading only each plan task's own to-do and superseded cells (P5).
+    nonisolated static func settledSummary(
+        plan: TaskPlan,
+        todoOf: (String) -> TodoItem?,
+        supersededOf: (TodoItem) -> TodoSupersededInfo?
+    ) -> PlanSettledSummary {
         var dispatchedCount = 0
         var failed: [PlanTask] = []
         var covered: [PlanSettledCovered] = []
@@ -214,7 +234,7 @@ struct PlanCard: View {
                     rawURL: task.coveredBy?.todoUrl ?? ""
                 )
                 let rawTitle = task.coveredBy?.todoTitle?.trimmingCharacters(in: .whitespacesAndNewlines)
-                let lookupTitle = parsed.todoID.flatMap { byID[$0]?.title.trimmingCharacters(in: .whitespacesAndNewlines) }
+                let lookupTitle = parsed.todoID.flatMap { todoOf($0)?.title.trimmingCharacters(in: .whitespacesAndNewlines) }
                 let todoTitle = (rawTitle?.isEmpty == false ? rawTitle : nil)
                     ?? (lookupTitle?.isEmpty == false ? lookupTitle : nil)
                 let text: String
@@ -240,14 +260,8 @@ struct PlanCard: View {
 
             let hasError = !(task.error?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "").isEmpty
             if let tid = task.todoID,
-               let todo = byID[tid],
-               (hasError || todo.failedToStart || views[tid]?.isSuperseded == true),
-               let info = TodoTriageLogic.supersededSummary(
-                   view: views[tid],
-                   superseded: targets[tid] != nil,
-                   target: targets[tid],
-                   titleOf: { byID[$0]?.title }
-               ) {
+               let todo = todoOf(tid),
+               let info = supersededOf(todo) {
                 covered.append(PlanSettledCovered(
                     taskTitle: task.title,
                     todoID: info.todoID,
@@ -270,7 +284,11 @@ struct PlanCard: View {
         switch plan.state {
         case .open: open
         case .started:
-            let summary = Self.settledSummary(plan: plan, todos: Array(store.todos.values), views: store.views)
+            let summary = Self.settledSummary(
+                plan: plan,
+                todoOf: { store.todo($0) },
+                supersededOf: { store.supersededInfo(for: $0) }
+            )
             settled(symbol: Theme.Icon.done, text: summary.headerText, failed: summary.failed, covered: summary.covered)
         case .dismissed, .unknown:
             settled(symbol: Theme.Icon.close, text: String(localized: "Not started · \(plan.tasks.count) tasks"), failed: [], covered: [])
@@ -677,16 +695,27 @@ struct FeedLine: View {
 
     var body: some View {
         switch item.kind {
-        case .plan, .task:
-            if let tasks = DispatchedTasks.entries(for: item, plans: store.plans,
-                                                  titleOf: { store.todos[$0]?.title }, fallback: String(localized: "Tasks")) {
+        case .plan:
+            let resolvedPlan = item.ref.flatMap { store.plan($0) } ?? item.plan
+            if let tasks = DispatchedTasks.entries(for: item, plan: resolvedPlan, isPlannedTask: false,
+                                                   titleOf: { store.todo($0)?.title }, fallback: String(localized: "Tasks")) {
                 let model = AppModel.shared
                 let rolesHere = model.collaborationRolesEnabled
                     && model.collaborationRolesEnabled(in: group, manager: model.feedManager(of: item.conversation, group: group))
                 DispatchHandoffCards(tasks: tasks, showsRoles: rolesHere && tasks.contains { $0.role != nil },
                                      excludesSpawned: rolesHere)
-            } else if let id = item.ref, let plan = store.plans[id] ?? item.plan {
+            } else if let plan = resolvedPlan {
                 PlanCard(plan: plan)
+            }
+        case .task:
+            let isPlanned = item.ref.map { store.isTaskCoveredByPlan($0, conversation: item.conversation) } ?? false
+            if let tasks = DispatchedTasks.entries(for: item, plan: nil, isPlannedTask: isPlanned,
+                                                   titleOf: { store.todo($0)?.title }, fallback: String(localized: "Tasks")) {
+                let model = AppModel.shared
+                let rolesHere = model.collaborationRolesEnabled
+                    && model.collaborationRolesEnabled(in: group, manager: model.feedManager(of: item.conversation, group: group))
+                DispatchHandoffCards(tasks: tasks, showsRoles: rolesHere && tasks.contains { $0.role != nil },
+                                     excludesSpawned: rolesHere)
             }
         case .today:
             if let body = item.today { TodayCard(item: item, body: body) }
@@ -751,7 +780,7 @@ struct FeedLine: View {
         }
     }
 
-    private var taskTitle: String { item.ref.flatMap { store.todos[$0]?.title } ?? String(localized: "Tasks") }
+    private var taskTitle: String { item.ref.flatMap { store.todo($0)?.title } ?? String(localized: "Tasks") }
 
     /// What the user said straight to the task (its card's Message): the user's bubble under where it went.
     private var routed: some View {
@@ -839,7 +868,7 @@ struct AnsweredLine: View {
         HStack(spacing: Theme.Space.s) {
             ThemedIcon(Theme.Icon.done).font(Theme.Font.labelStrong)
             HStack(spacing: Theme.Space.xs) {
-                if let id = item.ref, store.todos[id] != nil {
+                if let id = item.ref, store.todo(id) != nil {
                     Button { store.detailTask = id } label: { Text(taskTitle).lineLimit(1) }
                         .buttonStyle(.plain)
                 } else {
@@ -864,7 +893,7 @@ struct AnsweredLine: View {
         .accessibilityIdentifier(item.relayedAnswer ? "relayed-answer-line" : "answered-line")
         .accessibilityValue(expandable ? (open ? String(localized: "Expanded") : String(localized: "Collapsed [Assistant Sidebar e64447]")) : "")
         .accessibilityAction(named: open ? String(localized: "Collapse") : String(localized: "Expand")) { if expandable { toggle() } }
-        .accessibilityAction(named: "Open Task") { if let id = item.ref, store.todos[id] != nil { store.detailTask = id } }
+        .accessibilityAction(named: "Open Task") { if let id = item.ref, store.todoNow(id) != nil { store.detailTask = id } }
     }
 
     private func toggle() {
@@ -898,9 +927,15 @@ struct MessageCard: View {
         let card = store.messageCard(item)
         let state = store.messageState(card, itemID: itemID)
         let filed = state == .filed || state == .dismissed
-        let inboxItem = store.inboxItem(for: itemID, conversation: card.conversation)
-        let eligibleSenders = state == .open && (inboxItem.map(OutboundSenderRules.isEligibleInboxItem) ?? OutboundSenderRules.isEligibleSenderSource(item.source))
-        let senderTaskKey = "\(card.id)|\(itemID)|\(eligibleSenders)|\(OutboundSendersCache.shared.revision)"
+        // Terminal sent/dismissed/filed message cards never subscribe to InboxStore.items or OutboundSendersCache (P5).
+        let eligibleSenders = state == .open && (
+            store.inboxItem(for: itemID, conversation: card.conversation)
+                .map(OutboundSenderRules.isEligibleInboxItem)
+                ?? OutboundSenderRules.isEligibleSenderSource(item.source)
+        )
+        let senderTaskKey = eligibleSenders
+            ? "\(card.id)|\(itemID)|1|\(OutboundSendersCache.shared.revision)"
+            : "\(card.id)|\(itemID)|0"
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(spacing: Theme.Space.s) {
                 ThemedIcon(item.source == "mail" ? Theme.Icon.mail : Theme.Icon.groupChat)
@@ -914,7 +949,7 @@ struct MessageCard: View {
                 .lineLimit(4)
                 .padding(.leading, Theme.Space.m)
                 .overlay(alignment: .leading) { Capsule().fill(Theme.loop).frame(width: Theme.Size.bar) }
-            if let id = item.todoID, let todo = store.todos[id] {
+            if let id = item.todoID, let todo = store.todo(id) {
                 let state = store.state(todo)
                 Button { store.detailTask = id } label: {
                     HStack(spacing: Theme.Space.s) {
@@ -1171,7 +1206,7 @@ struct RouteChip: View {
     static let closeTapTarget = Theme.Size.tapTarget
 
     var body: some View {
-        if let id = store.routes[conversation], let todo = store.todos[id] {
+        if let id = store.routes[conversation], let todo = store.todo(id) {
             HStack(spacing: Theme.Space.xs) {
                 Label("Message “\(todo.title)”", systemImage: Theme.Icon.routeToTask).lineLimit(1)
                 Button {
@@ -1213,7 +1248,7 @@ struct TaskMentionList: View {
     var body: some View {
         MentionMenu(rows: page.rows, empty: query.isEmpty ? .noTasks : .noMatchingTasks, moreTasks: page.more,
                     moreFiltered: page.filtered, tasksOnly: true, pick: { row in
-            guard case .task(let id) = row.kind, let todo = store.todos[id] else { return }
+            guard case .task(let id) = row.kind, let todo = store.todoNow(id) else { return }
             pick(todo)
         })
         .onAppear {

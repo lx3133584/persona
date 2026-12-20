@@ -616,11 +616,11 @@ struct ChatView: View {
         }
     }
 
-    /// The folds holding the Workflow call of a run the hub lists (`WorkflowRun.foldsHoldingCalls`), on the main
-    /// agent's chat. Nothing to look through for a chat without runs.
+    /// The folds holding the Workflow call of an active running workflow (`WorkflowRun.foldsHoldingCalls`), on the main
+    /// agent's chat. Historical/inactive runs stay folded and load on demand when the user opens them.
     private var workflowFolds: [Item] {
         guard viewing == nil, let runs = session?.workflows, !runs.isEmpty else { return [] }
-        return WorkflowRun.foldsHoldingCalls(store.items, runs: runs)
+        return WorkflowCallCard.autoFolds(in: store.items, runs: runs)
     }
 
     /// Fetches them; one that did not come (the hub restarting, the phone offline, not connected yet) is asked for again
@@ -711,8 +711,11 @@ struct ChatView: View {
         #if os(iOS)
         .task(id: "\(key.path)|\(session != nil)") { takeAgentMenuDestination() }
         #endif
-        // A Workflow call the hub folded into a turn's work (#3436): that fold is fetched, so the run's card comes out.
-        .task(id: workflowFolds.map(\.id)) { await unfoldWorkflowCalls(workflowFolds) }
+        // Active Workflow calls folded into a turn's work (#3436): fetch only while the tab is active and a run is live.
+        .tabActiveTask(id: workflowFolds.map(\.id)) {
+            guard !workflowFolds.isEmpty else { return }
+            await unfoldWorkflowCalls(workflowFolds)
+        }
         .task(id: feedScope) {
             guard let scope = feedScope else { return }
             if !scope.ready, !model.managerRosterUnsupported.contains(key.group) { await model.refreshManagerRoster(key.group) }
@@ -4126,9 +4129,15 @@ struct ChatView: View {
                                    agentName: session?.agentLabel ?? "Claude")
                     }
                 }
-                // The newest plan while its line is out of view (#5602): which step of how many; tap, the whole plan.
-                // Folded while a card asks something (#2970): it sat over the card's buttons.
-                if viewing == nil, let plan = latestPlan, visiblePlanCallID != plan.callID, pendingCards.isEmpty || !ScreenStepsLogic.enabled {
+                // The newest unfinished plan while its line is out of view (#5602): completed plans stay in the stream
+                // and leave the composer pill so only active work remains pinned above the input.
+                if let plan = ChatPlan.composerPill(
+                    latest: latestPlan,
+                    visiblePlanCallID: visiblePlanCallID,
+                    viewingSubagent: viewing != nil,
+                    hasPendingCards: !pendingCards.isEmpty,
+                    screenStepsEnabled: ScreenStepsLogic.enabled
+                ) {
                     footerPlanPill(plan)
                 }
                 // The assistant takes modes on Codex too (the node maps them to Codex's sandbox / approvals); a Codex thread
@@ -5133,8 +5142,9 @@ struct ChatView: View {
     }
 
     private func syncPlanLineShown() {
-        let visible = latestPlan.flatMap { plan in
-            scratch.planRowIDs[plan.callID].flatMap { scratch.visibleLines.contains($0) ? plan.callID : nil }
+        let visible = latestPlan.flatMap { plan -> String? in
+            guard plan.showsInComposerPill else { return nil }
+            return scratch.planRowIDs[plan.callID].flatMap { scratch.visibleLines.contains($0) ? plan.callID : nil }
         }
         if visiblePlanCallID != visible { visiblePlanCallID = visible }
     }

@@ -16,7 +16,7 @@ struct DispatchHandoffCards: View {
 
     private var cards: [DispatchedTasks.Entry] {
         tasks.flatMap { entry in
-            DispatchedTasks.cards(of: entry, todo: entry.todoID.flatMap { store.todos[$0] },
+            DispatchedTasks.cards(of: entry, todo: entry.todoID.flatMap { store.todo($0) },
                                   excludeSpawned: excludesSpawned)
         }
     }
@@ -74,22 +74,63 @@ struct DispatchHandoffCard: View {
     }
 
     var body: some View {
-        let todo = entry.todoID.flatMap { store.todos[$0] }
-        let session = agentSession(todo)
+        let todo = entry.todoID.flatMap { store.todo($0) }
+        // `store.supersededInfo(for:)` observes only `supersededCells[id]` (unaffected by `view.run` ticks).
         let superseded = todo.flatMap { store.supersededInfo(for: $0) }
-        let shown = enriched(session: session, superseded: superseded)
-        let meta = meta(entry: shown, todo: todo, session: session, superseded: superseded)
-        let binding = Self.bindingLine(entry: shown, session: session, showsRoles: showsRoles,
-                                       roleName: resolvedRoleName(shown))
-        let missingTodoID = todo == nil ? entry.todoID : nil
-        DispatchHandoffCardBody(entry: shown, meta: meta, binding: binding, disambiguate: disambiguate).equatable()
-            .task(id: missingTodoID) {
-                if let missingTodoID { todoStore.ensureTodo(missingTodoID, writeSeq: entry.todoWriteSeq) }
+        let hasPendingInteraction = Self.hasPendingInteraction(entry: entry, todo: todo)
+        let terminalFailureLine: String? = {
+            guard let todo, todo.doneAt != nil, superseded == nil else { return nil }
+            let hasStartedAgent = !(entry.sessionID?.isEmpty ?? true)
+                || todo.agents.contains { ($0.startError ?? "").isEmpty && !$0.sessionID.isEmpty }
+            let hasEntryError = !hasStartedAgent && !(entry.error?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+            let hasAgentError = !hasStartedAgent && todo.agents.contains { !($0.startError ?? "").isEmpty }
+            guard todo.failedToStart || hasEntryError || hasAgentError else { return nil }
+            return store.startFailureCard(todo, canOpen: entry.detailTodoID != nil)
+                ?? failure(todo).map { StartFailureWords.cardLine($0, canOpen: entry.detailTodoID != nil) }
+        }()
+        if let terminal = DispatchedTasks.terminalSummary(
+            entry: entry,
+            todo: todo,
+            superseded: superseded,
+            startFailureLine: terminalFailureLine,
+            hasPendingInteraction: hasPendingInteraction
+        ) {
+            DispatchHandoffStaticCard(summary: terminal, disambiguate: disambiguate).equatable()
+        } else {
+            let session = agentSession(todo)
+            let shown = enriched(session: session, superseded: superseded)
+            let meta = meta(entry: shown, todo: todo, session: session, superseded: superseded)
+            let binding = Self.bindingLine(entry: shown, session: session, showsRoles: showsRoles,
+                                           roleName: resolvedRoleName(shown))
+            let missingTodoID = todo == nil ? entry.todoID : nil
+            DispatchHandoffCardBody(entry: shown, meta: meta, binding: binding, disambiguate: disambiguate).equatable()
+                .task(id: missingTodoID) {
+                    if let missingTodoID { todoStore.ensureTodo(missingTodoID, writeSeq: entry.todoWriteSeq) }
+                }
+                .task(id: showsRoles) {
+                    // The owning Assistant's catalog names a role the dispatch recorded only by its handle.
+                    if showsRoles, AppModel.shared.modelRoles.catalog == nil { await AppModel.shared.modelRoles.load() }
+                }
+        }
+    }
+
+    /// Checks per-session interaction cells (including folded child, side-session, and display-mirror interactions,
+    /// without observing `sessionLineCells` or global `AppModel.interactions`) so a genuinely terminal card stays
+    /// frozen while any unanswered question immediately keeps or restores live interactivity.
+    static func hasPendingInteraction(entry: DispatchedTasks.Entry, todo: TodoItem?, model: AppModel = .shared) -> Bool {
+        let group = model.hub?.group ?? ""
+        if let mid = entry.machineID, let sid = entry.sessionID, !mid.isEmpty, !sid.isEmpty {
+            if !model.interactions(for: SessionKey(group: group, machineID: mid, sessionID: sid)).isEmpty {
+                return true
             }
-            .task(id: showsRoles) {
-                // The owning Assistant's catalog names a role the dispatch recorded only by its handle.
-                if showsRoles, AppModel.shared.modelRoles.catalog == nil { await AppModel.shared.modelRoles.load() }
+        }
+        guard let todo else { return false }
+        for agent in todo.activeAgents {
+            if !model.interactions(for: SessionKey(group: group, machineID: agent.machineID, sessionID: agent.sessionID)).isEmpty {
+                return true
             }
+        }
+        return false
     }
 
     /// The role's label in the fallback order Web uses: the name recorded on the dispatch, then the Assistant's
@@ -176,15 +217,19 @@ struct DispatchHandoffCard: View {
             }
             return .agent(at: at, state: state, limit: limit)
         }
-        let missingID = todo == nil ? entry.todoID : nil
-        _ = todoStore.legacyRefetchVersion // a second legacy read can confirm without changing the set
-        let missingSync = MissingTodoSync(
-            loaded: todoStore.readAt != nil,
-            syncedWriteSeq: todoStore.syncedWriteSeq,
-            refreshing: todoStore.loading,
-            legacyRefetchDone: missingID.map { todoStore.legacyRefetchDone.contains($0) } ?? false,
-            legacyElapsed: missingID.map { todoStore.missingElapsed($0) } ?? 0
-        )
+        let missingSync: MissingTodoSync
+        if todo == nil, let missingID = entry.todoID {
+            _ = todoStore.legacyRefetchVersion // a second legacy read can confirm without changing the set
+            missingSync = MissingTodoSync(
+                loaded: todoStore.readAt != nil,
+                syncedWriteSeq: todoStore.syncedWriteSeq,
+                refreshing: todoStore.loading,
+                legacyRefetchDone: todoStore.legacyRefetchDone.contains(missingID),
+                legacyElapsed: todoStore.missingElapsed(missingID)
+            )
+        } else {
+            missingSync = MissingTodoSync(loaded: false)
+        }
         return Self.resolveUnstartedMeta(
             entry: entry,
             todo: todo,
@@ -193,7 +238,7 @@ struct DispatchHandoffCard: View {
             fallbackFailure: failure(todo),
             sync: missingSync,
             waitingFor: DispatchedTasks.waitingPrerequisites(todo: todo, planned: entry.prerequisites,
-                                                             plannedAfter: entry.after, lookup: { store.todos[$0] })
+                                                             plannedAfter: entry.after, lookup: { store.todo($0) })
         )
     }
 
@@ -465,12 +510,155 @@ struct DispatchHandoffCardBody: View, Equatable {
             if let mid = entry.machineID, let sid = entry.sessionID, !mid.isEmpty, !sid.isEmpty {
                 return SessionKey(group: AppModel.shared.hub?.group ?? "", machineID: mid, sessionID: sid)
             }
-            return store.todos[id].flatMap { store.leadSession($0)?.key }
+            return store.todoNow(id).flatMap { store.leadSession($0)?.key }
         }()
         #if os(iOS)
         store.openDispatchedTask(id, agent: agent, pushAgent: true)
         #else
         store.openDispatchedTask(id, agent: agent, pushAgent: false)
+        #endif
+    }
+}
+
+/// Static historical result summary for a terminal dispatched task (completed, cancelled, covered/superseded, or
+/// settled non-actionable start failure): preserves title, result summary, static timestamp, and tap-to-open detail
+/// with zero `TasksStore.todos`, live session, or `VisibleTimelineView` timer subscriptions (P5).
+struct DispatchHandoffStaticCard: View, Equatable {
+    var summary: DispatchedTasks.TerminalSummary
+    var disambiguate = false
+
+    private static let timeOnly: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .none
+        f.timeStyle = .short
+        return f
+    }()
+
+    private static let dateAndTime: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .short
+        f.timeStyle = .short
+        return f
+    }()
+
+    static func timestampText(_ date: Date, now: Date = .now, calendar: Calendar = .current) -> String {
+        calendar.isDate(date, inSameDayAs: now) ? timeOnly.string(from: date) : dateAndTime.string(from: date)
+    }
+
+    var body: some View {
+        let isCovered = summary.outcome == .covered
+        let canOpen = summary.detailTodoID != nil || (isCovered && summary.coveredTodoURL != nil)
+        let card = HStack(spacing: Theme.Space.m) {
+            outcomeIcon
+                .scaledFrame(width: Theme.Size.well, height: Theme.Size.well)
+                .background(Theme.Fill.well, in: .circle)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                    Text(summary.title).font(Theme.Font.bodyStrong).lineLimit(1)
+                    Spacer(minLength: Theme.Space.xs)
+                    if let timestamp = summary.timestamp {
+                        Text(Self.timestampText(timestamp))
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.tertiary)
+                            .lineLimit(1)
+                            .fixedSize()
+                    }
+                }
+                summaryLine
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if canOpen {
+                ThemedIcon(Theme.Icon.open).font(Theme.Font.labelStrong).foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card(padding: Theme.Space.m)
+
+        if canOpen {
+            let ident: String = {
+                if let id = summary.detailTodoID {
+                    return (disambiguate && summary.sessionID != nil) ? "dispatch.task.\(id).\(summary.sessionID!)" : "dispatch.task.\(id)"
+                }
+                return "dispatch.covered.open"
+            }()
+            Button { open() } label: { card.contentShape(.rect) }
+                .buttonStyle(.plain)
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isButton)
+                .accessibilityIdentifier(ident)
+        } else {
+            card
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(isCovered ? "dispatch.covered" : "dispatch.unstarted")
+        }
+    }
+
+    @ViewBuilder private var outcomeIcon: some View {
+        switch summary.outcome {
+        case .completed:
+            ThemedIcon(Theme.Icon.done).font(Theme.Font.bodyStrong).foregroundStyle(Theme.positive)
+        case .cancelled:
+            ThemedIcon(Theme.Icon.close).font(Theme.Font.bodyStrong).foregroundStyle(.secondary)
+        case .covered:
+            ThemedIcon(Theme.Icon.done).font(Theme.Font.bodyStrong).foregroundStyle(.tertiary)
+        case .failed:
+            ThemedIcon(Theme.Icon.infoFilled).font(Theme.Font.bodyStrong).foregroundStyle(Theme.danger)
+        }
+    }
+
+    @ViewBuilder private var summaryLine: some View {
+        switch summary.outcome {
+        case .completed, .cancelled:
+            Text(summary.summary)
+                .font(Theme.Font.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+        case .covered:
+            Text(summary.summary)
+                .font(Theme.Font.caption)
+                .foregroundStyle(.secondary)
+                .lineLimit(2)
+                .accessibilityIdentifier("dispatch.covered")
+        case .failed:
+            Text(summary.summary)
+                .font(Theme.Font.caption)
+                .foregroundStyle(Theme.danger)
+                .lineLimit(2)
+                .accessibilityIdentifier("dispatch.failure")
+        }
+    }
+
+    /// Resolves the tap destination unobserved on demand, preserving multi-agent targeting and iOS push parity
+    /// with `DispatchHandoffCardBody.open(isCovered:)` while avoiding any `body` subscription.
+    static func resolveOpenTarget(
+        summary: DispatchedTasks.TerminalSummary,
+        store: TasksStore = .shared,
+        model: AppModel = .shared
+    ) -> (todoID: String, agent: SessionKey?)? {
+        guard let id = summary.detailTodoID else { return nil }
+        let agent: SessionKey? = {
+            if let mid = summary.machineID, let sid = summary.sessionID, !mid.isEmpty, !sid.isEmpty {
+                return SessionKey(group: model.hub?.group ?? "", machineID: mid, sessionID: sid)
+            }
+            return store.todoNow(id).flatMap { store.leadSession($0)?.key }
+        }()
+        return (id, agent)
+    }
+
+    private func open() {
+        Haptics.tap()
+        let store = TasksStore.shared
+        if summary.outcome == .covered {
+            store.openCoveringTodo(id: summary.detailTodoID, url: summary.coveredTodoURL)
+            return
+        }
+        guard let target = Self.resolveOpenTarget(summary: summary, store: store) else { return }
+        #if os(iOS)
+        store.openDispatchedTask(target.todoID, agent: target.agent, pushAgent: true)
+        #else
+        store.openDispatchedTask(target.todoID, agent: target.agent, pushAgent: false)
         #endif
     }
 }

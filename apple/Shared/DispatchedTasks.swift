@@ -163,11 +163,209 @@ nonisolated enum DispatchedTasks {
         return nil
     }
 
+    /// Lightweight static snapshot for a genuinely terminal historical hand-off card (completed, cancelled,
+    /// covered/skipped/superseded, or settled terminal failed-to-start): renders title, result summary, static
+    /// timestamp, and tap-to-open detail without subscribing to `TasksStore.todos`, live session ticks, or timers.
+    struct TerminalSummary: Equatable, Sendable {
+        enum Outcome: Equatable, Sendable {
+            case completed
+            case cancelled
+            case covered
+            case failed
+        }
+
+        var id: String
+        var outcome: Outcome
+        var title: String
+        var summary: String
+        var timestamp: Date?
+        var detailTodoID: String?
+        var coveredTodoURL: URL?
+        var machineID: String?
+        var sessionID: String?
+    }
+
+    private static func firstNonEmpty(_ values: String?...) -> String? {
+        for raw in values {
+            guard let trimmed = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else { continue }
+            return trimmed
+        }
+        return nil
+    }
+
+    /// Returns a static summary only when the hand-off card is genuinely terminal and requires no live session updates.
+    /// Any open, running, starting, waiting-for-owner, pending-verification, reopened, undone, fresh unseen concern,
+    /// recent actionable failed-to-start (< 48h), or pending-interaction card returns `nil` and stays live.
+    static func terminalSummary(
+        entry: Entry,
+        todo: TodoItem?,
+        superseded: TodoSupersededInfo? = nil,
+        startFailureLine: String? = nil,
+        hasPendingInteraction: Bool = false,
+        now: Date = .now
+    ) -> TerminalSummary? {
+        guard !hasPendingInteraction else { return nil }
+
+        // Covered, skipped, or superseded failed start: settled calmly, never actionable.
+        if (entry.sessionID == nil && (entry.covered || superseded != nil))
+            || (superseded != nil && todo?.doneAt != nil) {
+            let coveredTodoID = entry.coveredTodoID ?? superseded?.todoID
+            let coveredTitle = entry.coveredTodoTitle ?? superseded?.todoTitle
+            let summary: String
+            if let superseded {
+                summary = superseded.text
+            } else if let title = coveredTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty {
+                summary = String(localized: "Covered by “\(title)” [To-dos Line]")
+            } else if coveredTodoID != nil || entry.coveredTodoURL != nil {
+                summary = String(localized: "Covered by another task [To-dos Line]")
+            } else if entry.skipped {
+                summary = String(localized: "Skipped")
+            } else {
+                summary = String(localized: "Covered by another task [To-dos Line]")
+            }
+            let title = cardTitle(
+                sessionTitle: nil,
+                agentTitle: entry.agentTitle,
+                taskTitle: firstNonEmpty(todo?.title, entry.title) ?? entry.title
+            )
+            let timestamp = (todo?.doneAt ?? todo?.updatedAt).flatMap { $0.isMeaningful ? $0 : nil }
+            return TerminalSummary(
+                id: entry.id,
+                outcome: .covered,
+                title: title,
+                summary: summary,
+                timestamp: timestamp,
+                detailTodoID: coveredTodoID ?? entry.detailTodoID,
+                coveredTodoURL: entry.coveredTodoURL,
+                machineID: entry.machineID,
+                sessionID: entry.sessionID
+            )
+        }
+
+        // Without a loaded to-do (still fetching or missing-sync grace window), stay live.
+        guard let todo else { return nil }
+
+        // Never freeze an owner-actionable card (pending decision, user verification, delivery acceptance, open ask).
+        if todo.waitsForOwner || todo.reviewState == .userCheck || todo.delivery?.waitsForOwner == true || todo.openAsk != nil {
+            return nil
+        }
+
+        let title = cardTitle(
+            sessionTitle: nil,
+            agentTitle: entry.agentTitle,
+            taskTitle: firstNonEmpty(todo.title, entry.title) ?? entry.title
+        )
+
+        // Cancelled task.
+        if todo.isCancelled {
+            let summary = firstNonEmpty(todo.cancellationReason, todo.supervision?.latestReview?.note)
+                ?? String(localized: "Canceled")
+            let timestamp = (todo.cancelledAt ?? todo.doneAt ?? todo.updatedAt).flatMap { $0.isMeaningful ? $0 : nil }
+            return TerminalSummary(
+                id: entry.id,
+                outcome: .cancelled,
+                title: title,
+                summary: summary,
+                timestamp: timestamp,
+                detailTodoID: entry.detailTodoID ?? todo.id,
+                coveredTodoURL: nil,
+                machineID: entry.machineID,
+                sessionID: entry.sessionID
+            )
+        }
+
+        // Failed-to-start (on the to-do, or on its plan entry / agent binding when no agent ever started cleanly):
+        // keep live while still actionable (< 48h shelveAfter, open, or concern); freeze only once settled as terminal
+        // non-actionable history. A retried task that subsequently started an agent cleanly must stay completed, not failed.
+        let hasStartedAgent = !(entry.sessionID?.isEmpty ?? true)
+            || todo.agents.contains { ($0.startError ?? "").isEmpty && !$0.sessionID.isEmpty }
+        let agentStartError = hasStartedAgent ? nil : todo.agents.first(where: { !($0.startError ?? "").isEmpty })?.startError
+        let entryStartError = hasStartedAgent ? nil : entry.error
+        let hasStartFailure = todo.failedToStart
+            || (!hasStartedAgent && firstNonEmpty(startFailureLine, agentStartError, entryStartError) != nil)
+        if hasStartFailure {
+            guard todo.doneAt != nil, !todo.isConcern else { return nil }
+            let last = TodoTriageLogic.lastActivity(todo, lookup: nil)
+            guard now.timeIntervalSince(last) >= TodoTriageLogic.shelveAfter else { return nil }
+            let summary = firstNonEmpty(startFailureLine)
+                ?? String(localized: "Didn't start [To-dos Line]")
+            let timestamp = (todo.doneAt ?? todo.updatedAt ?? todo.createdAt).flatMap { $0.isMeaningful ? $0 : nil }
+            return TerminalSummary(
+                id: entry.id,
+                outcome: .failed,
+                title: title,
+                summary: summary,
+                timestamp: timestamp,
+                detailTodoID: entry.detailTodoID ?? todo.id,
+                coveredTodoURL: nil,
+                machineID: entry.machineID,
+                sessionID: entry.sessionID
+            )
+        }
+
+        // Completed task: reopening/undo clears `doneAt`, immediately restoring live rendering.
+        guard let doneAt = todo.doneAt else { return nil }
+        if todo.isConcern {
+            let seen = todo.seenAt.map { $0 >= doneAt } ?? false
+            if !seen && now.timeIntervalSince(doneAt) < TodoTriageLogic.justDoneAfter {
+                return nil
+            }
+        }
+        let detail = firstNonEmpty(todo.supervision?.latestReview?.note, todo.doneReason, todo.check?.reason)
+        let timestamp = doneAt.isMeaningful ? doneAt : (todo.updatedAt?.isMeaningful == true ? todo.updatedAt : nil)
+        // Closed before any agent started (previously `.closedEarly`): keep calm neutral presentation.
+        if entry.sessionID == nil && todo.agents.isEmpty && detail == nil {
+            return TerminalSummary(
+                id: entry.id,
+                outcome: .cancelled,
+                title: title,
+                summary: String(localized: "Closed before an Agent started"),
+                timestamp: timestamp,
+                detailTodoID: entry.detailTodoID ?? todo.id,
+                coveredTodoURL: nil,
+                machineID: entry.machineID,
+                sessionID: entry.sessionID
+            )
+        }
+        let status = todo.statusLabel(.done)
+        let summary = detail.map { "\(status) · \($0)" } ?? status
+        return TerminalSummary(
+            id: entry.id,
+            outcome: .completed,
+            title: title,
+            summary: summary,
+            timestamp: timestamp,
+            detailTodoID: entry.detailTodoID ?? todo.id,
+            coveredTodoURL: nil,
+            machineID: entry.machineID,
+            sessionID: entry.sessionID
+        )
+    }
+
     /// nil means this is not a dispatch (keep its normal card); [] means a task already named by its plan.
     static func entries(for item: FeedItem, plans: [String: TaskPlan], titleOf: (String) -> String?, fallback: String) -> [Entry]? {
         switch item.kind {
         case .plan:
-            guard let ref = item.ref, let plan = plans[ref] ?? item.plan,
+            let resolved = item.ref.flatMap { plans[$0] } ?? item.plan
+            return entries(for: item, plan: resolved, isPlannedTask: false, titleOf: titleOf, fallback: fallback)
+        case .task:
+            guard let id = item.ref else { return [] }
+            let covered = plans.values.contains { plan in
+                plan.conversation == item.conversation && plan.tasks.contains { $0.todoID == id }
+            }
+            return entries(for: item, plan: nil, isPlannedTask: covered, titleOf: titleOf, fallback: fallback)
+        default:
+            return nil
+        }
+    }
+
+    /// Narrow-observation overload used by `FeedLine`: accepts only the single referenced plan or pre-indexed plan
+    /// coverage flag so historical feed items never subscribe to `TasksStore.plans` (P5).
+    static func entries(for item: FeedItem, plan: TaskPlan?, isPlannedTask: Bool,
+                        titleOf: (String) -> String?, fallback: String) -> [Entry]? {
+        switch item.kind {
+        case .plan:
+            guard item.ref != nil, let plan = plan ?? item.plan,
                   plan.conversation == item.conversation, plan.state == .started else { return nil }
             return plan.tasks.enumerated().map { index, task in
                 if task.isCoveredOrSkipped {
@@ -198,9 +396,7 @@ nonisolated enum DispatchedTasks {
             }
         case .task:
             guard let id = item.ref else { return [] }
-            guard !plans.values.contains(where: { plan in
-                plan.conversation == item.conversation && plan.tasks.contains(where: { $0.todoID == id })
-            }) else { return [] }
+            guard !isPlannedTask else { return [] }
             return [Entry(id: "todo:" + id, todoID: id, title: titleOf(id) ?? fallback, wake: item.wake, conversation: item.conversation,
                           role: roleName(preset: item.dispatchPreset, displayName: item.dispatchPresetDisplayName),
                           agent: reportedAgent(item.dispatchAgent) ?? reportedAgent(item.dispatchRuntime),

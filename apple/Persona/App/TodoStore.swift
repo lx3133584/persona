@@ -14,7 +14,8 @@ final class TodoStore {
 
     private(set) var todos: [TodoItem] = [] {
         didSet {
-            byID = Self.index(todos)
+            rebuildIndex(todos)
+            byID = todoIndex.byID
             let q = QuietTasks(todos)
             if q != quiet { quiet = q } // read by the badges and the Mac's menu bar: told only when it changes
             let f = Self.taskFollowers(todos)
@@ -40,7 +41,32 @@ final class TodoStore {
     /// Each row's view by to-do id, as the last read of the list had them; none from an older manager. Kept apart from
     /// `todos`: a change to a view alone (a run's latest line) redraws nothing that reads the facts, and tells the watch
     /// and the widgets nothing (`hubListChanged`).
-    private(set) var views: [String: TodoSummary] = [:]
+    private(set) var views: [String: TodoSummary] = [:] {
+        didSet {
+            viewsSnapshot = views
+            syncViewCells()
+        }
+    }
+
+    // MARK: Fine-grained shared indexes and observable cells (P5)
+
+    @ObservationIgnored private var todoIndex = TodoIndex()
+    @ObservationIgnored private var viewsSnapshot: [String: TodoSummary] = [:]
+    @ObservationIgnored private var supersededTargets: [String: TodoSupersededTarget] = [:]
+    @ObservationIgnored private var itemCells: [String: TodoItemCell] = [:]
+    @ObservationIgnored private var openOrFailedItemCells: [String: TodoItemCell] = [:]
+    @ObservationIgnored private var viewCells: [String: TodoSummaryCell] = [:]
+    @ObservationIgnored private var supersededCells: [String: TodoSupersededCell] = [:]
+    @ObservationIgnored private var originCells: [String: TodoItemsCell] = [:]
+    @ObservationIgnored private var conversationCells: [String: TodoItemsCell] = [:]
+    @ObservationIgnored private var conversationOpenOrFailedCells: [String: TodoItemsCell] = [:]
+    @ObservationIgnored private var childrenCells: [String: TodoItemsCell] = [:]
+    @ObservationIgnored private var descendantsCells: [String: TodoItemsCell] = [:]
+    @ObservationIgnored private var originActiveAgentCells: [String: TodoOriginAgentRefsCell] = [:]
+    @ObservationIgnored private let sortedTodosCell = TodoItemsCell([])
+    @ObservationIgnored private let openOrFailedAllCell = TodoItemsCell([])
+    @ObservationIgnored private let activeOriginAgentsCell = TodoIDSetCell([])
+    @ObservationIgnored private let manualTodoIDsCell = TodoIDSetCell([])
     /// The list's counts as the hub sent them; nil from a hub without them. Pages read `countsSource`.
     private(set) var counts: TodoCounts?
     /// The board's due buckets as the last read had them (#19376, the list's By Due Date): nil from a hub that sends
@@ -295,20 +321,26 @@ final class TodoStore {
         countsSource = TodoCountsSource(scope: managers.scope, lookup: v1.lookup, now: v1.now, pending: v1.pending,
                                         answering: v1.answering)
         let initial = cachedTodos ?? StateCache.load(Self.stateName, as: [TodoItem].self) ?? []
-        let initialIndex = Self.index(initial)
+        let initialIndex = TodoIndex(initial)
         todos = initial
-        byID = initialIndex
+        todoIndex = initialIndex
+        byID = initialIndex.byID
+        sortedTodosCell.value = initialIndex.sortedNewestFirst
+        openOrFailedAllCell.value = initialIndex.openOrFailedAll
+        activeOriginAgentsCell.value = initialIndex.activeOriginAgentKeys
+        manualTodoIDsCell.value = initialIndex.manualTodoIDs
         quiet = QuietTasks(initial)
         taskFollowers = Self.taskFollowers(initial) // as `todos`' didSet would, which a stored initial value skips
-        lastPushed = initialIndex
+        lastPushed = initialIndex.byID
         self.cacheWriter = cacheWriter
         self.hubListChanged = hubListChanged
         // The views kept with the rows they were read with. When none of them is for these rows (another hub's, or the
         // rows were forgotten and the views not yet), nothing of the entry is used.
         if v1.isOn(), let kept = v1.loadCache() {
-            let mine = kept.views.filter { initialIndex[$0.key] != nil }
+            let mine = kept.views.filter { initialIndex.byID[$0.key] != nil }
             if !mine.isEmpty || (kept.views.isEmpty && initial.isEmpty) {
                 views = mine
+                viewsSnapshot = mine
                 counts = kept.counts
                 places = kept.places
                 readAt = kept.readAt
@@ -319,6 +351,7 @@ final class TodoStore {
                 countsSource.seed(kept.shownCounts, places: kept.shownPlaces)
             }
         }
+        recomputeSupersededTargets()
         if followsScene {
             Self.sceneStore = self
             active = UIApplication.shared.applicationState == .active
@@ -337,10 +370,192 @@ final class TodoStore {
         Task { @MainActor [weak self] in self?.recount() }
     }
 
+    private func rebuildIndex(_ list: [TodoItem]) {
+        let next = TodoIndex(list)
+        todoIndex = next
+        recomputeSupersededTargets()
+        for (id, cell) in itemCells {
+            let item = next.byID[id]
+            if cell.value != item { cell.value = item }
+        }
+        for (id, cell) in openOrFailedItemCells {
+            let item = next.byID[id].flatMap { ($0.doneAt == nil || $0.failedToStart) ? $0 : nil }
+            if cell.value != item { cell.value = item }
+        }
+        for (conversation, cell) in originCells {
+            let items = next.byOrigin[conversation] ?? []
+            if cell.value != items { cell.value = items }
+        }
+        for (conversation, cell) in conversationCells {
+            let items = next.byConversation[conversation] ?? []
+            if cell.value != items { cell.value = items }
+        }
+        for (conversation, cell) in conversationOpenOrFailedCells {
+            let items = next.openOrFailedByConversation[conversation] ?? []
+            if cell.value != items { cell.value = items }
+        }
+        for (parentID, cell) in childrenCells {
+            let items = next.childrenByParent[parentID] ?? []
+            if cell.value != items { cell.value = items }
+        }
+        for (rootID, cell) in descendantsCells {
+            let items = next.descendants(of: rootID)
+            if cell.value != items { cell.value = items }
+        }
+        for (conversation, cell) in originActiveAgentCells {
+            let items = next.originActiveAgents[conversation] ?? []
+            if cell.value != items { cell.value = items }
+        }
+        if sortedTodosCell.value != next.sortedNewestFirst { sortedTodosCell.value = next.sortedNewestFirst }
+        if openOrFailedAllCell.value != next.openOrFailedAll { openOrFailedAllCell.value = next.openOrFailedAll }
+        if activeOriginAgentsCell.value != next.activeOriginAgentKeys { activeOriginAgentsCell.value = next.activeOriginAgentKeys }
+        if manualTodoIDsCell.value != next.manualTodoIDs { manualTodoIDsCell.value = next.manualTodoIDs }
+        syncSupersededCells()
+    }
+
+    private func syncViewCells() {
+        recomputeSupersededTargets()
+        for (id, cell) in viewCells {
+            let summary = viewsSnapshot[id]
+            if cell.value != summary { cell.value = summary }
+        }
+        syncSupersededCells()
+    }
+
+    private func recomputeSupersededTargets() {
+        if todoIndex.hasSupersededCandidate || viewsSnapshot.values.contains(where: \.isSuperseded) {
+            supersededTargets = TodoTriageLogic.supersededFailedStartTargets(todoIndex.todos, now: .now, views: viewsSnapshot)
+        } else {
+            supersededTargets = [:]
+        }
+    }
+
+    private func syncSupersededCells() {
+        for (id, cell) in supersededCells {
+            let next = computedSupersededSummary(for: id)
+            if cell.value != next { cell.value = next }
+        }
+    }
+
+    private func computedSupersededSummary(for id: String) -> TodoSupersededInfo? {
+        let view = viewsSnapshot[id]
+        let todo = todoIndex.byID[id]
+        guard todo?.failedToStart == true || view?.isSuperseded == true else { return nil }
+        let target = supersededTargets[id]
+        return TodoTriageLogic.supersededSummary(
+            view: view,
+            superseded: target != nil,
+            target: target,
+            titleOf: { self.todoIndex.byID[$0]?.title }
+        )
+    }
+
+    // MARK: Fine-grained observable queries (P5)
+
+    /// Unobserved snapshots for actions and one-shot reads that should not subscribe to the whole list.
+    var todosNow: [TodoItem] { todoIndex.todos }
+    var byIDNow: [String: TodoItem] { todoIndex.byID }
+    var viewsNow: [String: TodoSummary] { viewsSnapshot }
+    var sortedTodosNow: [TodoItem] { todoIndex.sortedNewestFirst }
+
+    /// One to-do by id: redraws only when that to-do changes, not when any other to-do updates.
+    func item(_ id: String) -> TodoItem? {
+        if let cell = itemCells[id] { return cell.value }
+        let cell = TodoItemCell(todoIndex.byID[id])
+        itemCells[id] = cell
+        return cell.value
+    }
+
+    /// One to-do by id only while open or failed-to-start: completed tasks keep `nil`, so edits to completed
+    /// historical tasks never invalidate observers while reopening immediately transitions `nil -> item` (P5).
+    func openOrFailedItem(_ id: String) -> TodoItem? {
+        if let cell = openOrFailedItemCells[id] { return cell.value }
+        let initial = todoIndex.byID[id].flatMap { ($0.doneAt == nil || $0.failedToStart) ? $0 : nil }
+        let cell = TodoItemCell(initial)
+        openOrFailedItemCells[id] = cell
+        return cell.value
+    }
+
+    /// One to-do's server view summary by id: redraws only when that to-do's view changes.
+    func view(_ id: String) -> TodoSummary? {
+        if let cell = viewCells[id] { return cell.value }
+        let cell = TodoSummaryCell(viewsSnapshot[id])
+        viewCells[id] = cell
+        return cell.value
+    }
+
+    /// Superseded failed-start summary for one to-do id, backed by the shared index without per-card full scans.
+    func supersededSummary(for id: String) -> TodoSupersededInfo? {
+        if let cell = supersededCells[id] { return cell.value }
+        let cell = TodoSupersededCell(computedSupersededSummary(for: id))
+        supersededCells[id] = cell
+        return cell.value
+    }
+
+    /// To-dos originated by one conversation, newest first: redraws only when that conversation's originated tasks change.
+    func originatedTasks(of conversation: String) -> [TodoItem] {
+        if let cell = originCells[conversation] { return cell.value }
+        let cell = TodoItemsCell(todoIndex.byOrigin[conversation] ?? [])
+        originCells[conversation] = cell
+        return cell.value
+    }
+
+    /// To-dos originated or supervised by one conversation, newest first.
+    func conversationTodos(of conversation: String) -> [TodoItem] {
+        if let cell = conversationCells[conversation] { return cell.value }
+        let cell = TodoItemsCell(todoIndex.byConversation[conversation] ?? [])
+        conversationCells[conversation] = cell
+        return cell.value
+    }
+
+    /// Open or failed-to-start to-dos originated or supervised by one conversation, newest first.
+    /// Completed tasks in this conversation and any task in other conversations leave this cell untouched.
+    func openOrFailedTodos(of conversation: String) -> [TodoItem] {
+        if let cell = conversationOpenOrFailedCells[conversation] { return cell.value }
+        let cell = TodoItemsCell(todoIndex.openOrFailedByConversation[conversation] ?? [])
+        conversationOpenOrFailedCells[conversation] = cell
+        return cell.value
+    }
+
+    /// All open or failed-to-start to-dos across conversations, newest first (for the main conversation's collapsed bar).
+    var openOrFailedTodosAll: [TodoItem] { openOrFailedAllCell.value }
+
+    /// All to-dos pre-sorted newest first (`(createdAt, id)` descending), built once per list update.
+    var sortedTodosNewestFirst: [TodoItem] { sortedTodosCell.value }
+
+    /// Direct `part_of` children of one parent to-do: redraws only when that parent's children change.
+    func directChildren(of parentID: String) -> [TodoItem] {
+        if let cell = childrenCells[parentID] { return cell.value }
+        let cell = TodoItemsCell(todoIndex.childrenByParent[parentID] ?? [])
+        childrenCells[parentID] = cell
+        return cell.value
+    }
+
+    /// All `part_of` descendants of one root to-do (cycle-safe): avoids scanning all `todos` per tray row (`RowSteps`).
+    func descendants(of rootID: String) -> [TodoItem] {
+        if let cell = descendantsCells[rootID] { return cell.value }
+        let cell = TodoItemsCell(todoIndex.descendants(of: rootID))
+        descendantsCells[rootID] = cell
+        return cell.value
+    }
+
+    /// To-dos originated by one conversation that currently have unreleased agents, projected to `(id, title, activeAgents)`.
+    /// Used by `QuestionDock` and `AssistantActionBar` so unrelated todo fields or other conversations never invalidate them.
+    func originatedActiveAgents(of conversation: String) -> [TodoOriginAgentRef] {
+        if let cell = originActiveAgentCells[conversation] { return cell.value }
+        let cell = TodoOriginAgentRefsCell(todoIndex.originActiveAgents[conversation] ?? [])
+        originActiveAgentCells[conversation] = cell
+        return cell.value
+    }
+
+    /// Active `"machineID/sessionID"` keys owned by open originated tasks, updated only when that set changes.
+    var activeOriginAgentKeys: Set<String> { activeOriginAgentsCell.value }
+
+    /// Manual (no `origin`) to-do IDs, updated only when that set changes.
+    var manualTodoIDs: Set<String> { manualTodoIDsCell.value }
+
     private static func index(_ list: [TodoItem]) -> [String: TodoItem] {
-        var result: [String: TodoItem] = [:]
-        for todo in list { result[todo.id] = todo }
-        return result
+        TodoIndex(list).byID
     }
 
     /// `taskFollowers` of `list`: the hub's `openSupervisedTask` (not done, a supervisor named) and its active Agents.
@@ -424,6 +639,9 @@ final class TodoStore {
         persist([])
         flushCache() // the previous hub's rows must not survive a switch or sign-out
         views = [:]
+        // Keep active cell instances alive (as `AppModel.sessionCells` does): resetting `todos = []` and `views = [:]`
+        // already clears their values in-place, and mounted views holding empty cells must keep receiving updates
+        // after switching hubs or toggling Demo Mode.
         counts = nil
         due = nil
         places = nil
@@ -1375,4 +1593,120 @@ nonisolated struct TodoViewCache: Codable, Equatable, Sendable {
     var shownPlaces: [TodoPlace]?
     /// When the hub last answered a read of the list (`TodoStore.readAt`).
     var readAt: Date?
+}
+
+/// Shared per-update index of `TodoStore.todos`, built once on list change so action bars, question docks, handoff
+/// cards, and subtask rollups never repeat O(N) scans or full sorts per view render.
+nonisolated struct TodoIndex: Sendable {
+    var todos: [TodoItem] = []
+    var byID: [String: TodoItem] = [:]
+    var sortedNewestFirst: [TodoItem] = []
+    var byOrigin: [String: [TodoItem]] = [:]
+    var byConversation: [String: [TodoItem]] = [:]
+    var openOrFailedByConversation: [String: [TodoItem]] = [:]
+    var openOrFailedAll: [TodoItem] = []
+    var originActiveAgents: [String: [TodoOriginAgentRef]] = [:]
+    var childrenByParent: [String: [TodoItem]] = [:]
+    var activeOriginAgentKeys: Set<String> = []
+    var manualTodoIDs: Set<String> = []
+    var hasSupersededCandidate = false
+
+    init(_ list: [TodoItem] = []) {
+        todos = list
+        var map: [String: TodoItem] = [:]
+        map.reserveCapacity(list.count)
+        for todo in list {
+            map[todo.id] = todo
+            if todo.failedToStart { hasSupersededCandidate = true }
+            let parent = todo.partOf?.trimmingCharacters(in: .whitespaces) ?? ""
+            if !parent.isEmpty, parent != todo.id {
+                childrenByParent[parent, default: []].append(todo)
+            }
+            if (todo.origin ?? "").isEmpty {
+                manualTodoIDs.insert(todo.id)
+            } else if todo.doneAt == nil {
+                for agent in todo.activeAgents {
+                    activeOriginAgentKeys.insert("\(agent.machineID)/\(agent.sessionID)")
+                }
+            }
+        }
+        byID = map
+        sortedNewestFirst = list.sorted { ($0.createdAt ?? .distantPast, $0.id) > ($1.createdAt ?? .distantPast, $1.id) }
+        for todo in sortedNewestFirst {
+            let isOpenOrFailed = todo.doneAt == nil || todo.failedToStart
+            if isOpenOrFailed { openOrFailedAll.append(todo) }
+            let origin = todo.origin ?? ""
+            if !origin.isEmpty {
+                byOrigin[origin, default: []].append(todo)
+                byConversation[origin, default: []].append(todo)
+                if isOpenOrFailed { openOrFailedByConversation[origin, default: []].append(todo) }
+                let active = todo.activeAgents
+                if !active.isEmpty {
+                    originActiveAgents[origin, default: []].append(
+                        TodoOriginAgentRef(todoID: todo.id, title: todo.title, agents: active)
+                    )
+                }
+            }
+            let supervisor = todo.supervision?.supervisor ?? ""
+            if !supervisor.isEmpty, supervisor != origin {
+                byConversation[supervisor, default: []].append(todo)
+                if isOpenOrFailed { openOrFailedByConversation[supervisor, default: []].append(todo) }
+            }
+        }
+    }
+
+    /// Cycle-safe breadth-first walk of all `part_of` descendants of `rootID`.
+    func descendants(of rootID: String) -> [TodoItem] {
+        guard let direct = childrenByParent[rootID], !direct.isEmpty else { return [] }
+        var result: [TodoItem] = []
+        var seen: Set<String> = [rootID]
+        var queue = direct
+        var head = 0
+        while head < queue.count {
+            let child = queue[head]
+            head += 1
+            guard seen.insert(child.id).inserted else { continue }
+            result.append(child)
+            if let more = childrenByParent[child.id], !more.isEmpty {
+                queue.append(contentsOf: more)
+            }
+        }
+        return result
+    }
+}
+
+@Observable final class TodoItemCell {
+    var value: TodoItem?
+    init(_ value: TodoItem?) { self.value = value }
+}
+
+@Observable final class TodoSummaryCell {
+    var value: TodoSummary?
+    init(_ value: TodoSummary?) { self.value = value }
+}
+
+@Observable final class TodoSupersededCell {
+    var value: TodoSupersededInfo?
+    init(_ value: TodoSupersededInfo?) { self.value = value }
+}
+
+@Observable final class TodoItemsCell {
+    var value: [TodoItem]
+    init(_ value: [TodoItem]) { self.value = value }
+}
+
+@Observable final class TodoIDSetCell {
+    var value: Set<String>
+    init(_ value: Set<String>) { self.value = value }
+}
+
+nonisolated struct TodoOriginAgentRef: Equatable, Sendable {
+    var todoID: String
+    var title: String
+    var agents: [TodoItem.Agent]
+}
+
+@Observable final class TodoOriginAgentRefsCell {
+    var value: [TodoOriginAgentRef]
+    init(_ value: [TodoOriginAgentRef]) { self.value = value }
 }

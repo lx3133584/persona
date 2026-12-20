@@ -561,8 +561,11 @@ nonisolated extension WorkflowRun {
     /// fetch so the call's card comes out: a chat opened while a run goes on has the turn that launched it folded, the
     /// call inside. A fold names no calls; its span `[ts, until]` holds the run's start, which the node takes from the
     /// call's own line. A call already among `items` needs none.
-    static func foldsHoldingCalls(_ items: [Item], runs: [WorkflowRun]) -> [Item] {
-        let wanted = runs.compactMap { r in r.toolUseID.flatMap { id in r.startedAt.map { (id, $0) } } }
+    /// When `activeOnly` is true, completed/failed/stopped/stalled historical runs are skipped so they stay folded
+    /// until the user explicitly opens them on demand.
+    static func foldsHoldingCalls(_ items: [Item], runs: [WorkflowRun], activeOnly: Bool = false) -> [Item] {
+        let eligible = activeOnly ? runs.filter(\.isRunning) : runs
+        let wanted = eligible.compactMap { r in r.toolUseID.flatMap { id in r.startedAt.map { (id, $0) } } }
         guard !wanted.isEmpty else { return [] }
         var present = Set<String>()
         var folds: [Item] = []

@@ -446,11 +446,16 @@ final class ComposerTextView: UITextView {
     private var pendingMetrics: BoundedComposerMetrics?
     private var pendingInvalidateSize = false
     private var publishScheduled = false
+    /// Deferred responder transition scheduled outside SwiftUI's AttributeGraph update stack.
+    private var scheduledFocusSync: (target: Bool, generation: UInt64)?
+    private var focusSyncGeneration: UInt64 = 0
 
     /// Number of O(1) parent `sizeThatFits` calls served (for diagnostics/tests).
     private(set) var parentProposalCount = 0
     /// Number of `updateUIView` calls applied (for diagnostics/tests).
     var updateCount = 0
+    /// Number of deferred responder transitions scheduled (for diagnostics/tests).
+    private(set) var deferredFocusSyncCount = 0
 
     init(typography: BoundedComposerTypography) {
         self.currentTypography = typography
@@ -499,8 +504,12 @@ final class ComposerTextView: UITextView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window != nil {
-            fulfillPendingFocusIfNeeded()
+            if pendingFocusRequest {
+                scheduleFocusSync(wantsFocus: true, retriesRemaining: 12)
+            }
             reconcileMeasurementIfNeeded()
+        } else {
+            cancelPendingFocusSync()
         }
     }
 
@@ -565,6 +574,41 @@ final class ComposerTextView: UITextView {
         singleLineHeight = lineHeight
         if currentText.isEmpty && committedHeight != lineHeight {
             committedHeight = lineHeight
+        }
+    }
+
+    /// Cancels any pending deferred first-responder transition (e.g. when UIKit editing delegates take over or view detaches).
+    func cancelPendingFocusSync() {
+        focusSyncGeneration &+= 1
+        scheduledFocusSync = nil
+    }
+
+    /// Defers `becomeFirstResponder()` / `resignFirstResponder()` to the next main run-loop turn, outside SwiftUI's
+    /// active `AG::Graph::UpdateStack`. Synchronous `resignFirstResponder()` inside `updateUIView` causes UIKit's
+    /// `nextFirstResponder` walk to query `_UIHostingView.canBecomeFirstResponder` -> `responderNode`, re-entering
+    /// AttributeGraph mid-update and hanging the main thread in an evaluation cycle on iOS 26.
+    ///
+    /// Deduplicates repeated updates asking for the same target so continuous redraws cannot starve a queued
+    /// transition, while flipping the target cancels any stale transition immediately.
+    func scheduleFocusSync(wantsFocus: Bool, retriesRemaining: Int = 12) {
+        if let pending = scheduledFocusSync, pending.target == wantsFocus {
+            return
+        }
+        focusSyncGeneration &+= 1
+        let generation = focusSyncGeneration
+        scheduledFocusSync = (wantsFocus, generation)
+        deferredFocusSyncCount += 1
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            guard let self, self.focusSyncGeneration == generation else { return }
+            self.scheduledFocusSync = nil
+            if wantsFocus {
+                self.fulfillPendingFocusIfNeeded(retriesRemaining: retriesRemaining)
+            } else {
+                self.pendingFocusRequest = false
+                if self.textView.isFirstResponder {
+                    self.textView.resignFirstResponder()
+                }
+            }
         }
     }
 
@@ -745,6 +789,11 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
         apply(to: container, coordinator: coordinator, environment: context.environment, initial: false)
     }
 
+    static func dismantleUIView(_ container: BoundedComposerContainer, coordinator: Coordinator) {
+        container.pendingFocusRequest = false
+        container.cancelPendingFocusSync()
+    }
+
     /// O(1) parent sizing contract: returns finite committed dimensions with zero TextKit work.
     func sizeThatFits(_ proposal: ProposedViewSize, uiView container: BoundedComposerContainer, context: Context) -> CGSize? {
         container.parentSizeThatFits(proposal)
@@ -885,7 +934,8 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
             }
         }
 
-        // Synchronize programmatic focus transitions without racing user taps, `Keyboard.dismiss()`, or mutating SwiftUI state synchronously.
+        // Synchronize programmatic focus transitions outside SwiftUI's `updateUIView` AttributeGraph pass without
+        // racing user taps, `Keyboard.dismiss()`, or mutating SwiftUI state synchronously.
         if isFocused {
             coordinator.pendingBeginEditingSync = false
         } else {
@@ -898,14 +948,11 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
                 || (!wantsFocus && textView.isFirstResponder)
             if shouldSyncFocus {
                 coordinator.lastRequestedFocus = wantsFocus
-                if wantsFocus {
-                    container.pendingFocusRequest = true
-                    container.fulfillPendingFocusIfNeeded(retriesRemaining: 12)
+                container.pendingFocusRequest = wantsFocus
+                if wantsFocus || textView.isFirstResponder {
+                    container.scheduleFocusSync(wantsFocus: wantsFocus, retriesRemaining: 12)
                 } else {
-                    container.pendingFocusRequest = false
-                    if textView.isFirstResponder {
-                        textView.resignFirstResponder()
-                    }
+                    container.cancelPendingFocusSync()
                 }
             }
         }
@@ -1028,6 +1075,7 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
             pendingEndEditingSync = false
             pendingBeginEditingSync = true
             container?.pendingFocusRequest = false
+            container?.cancelPendingFocusSync()
             container?.isFocusedState = true
             if let container, !container.isRestoringFocusSelection {
                 container.pendingExternalSelection = nil
@@ -1055,6 +1103,7 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
             lastRequestedFocus = false
             pendingBeginEditingSync = false
             container?.pendingFocusRequest = false
+            container?.cancelPendingFocusSync()
             container?.isFocusedState = false
             guard parent.isFocused else {
                 pendingEndEditingSync = false

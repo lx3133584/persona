@@ -65,6 +65,37 @@ final class NewChatTopBarTests: XCTestCase {
         app.terminate()
     }
 
+    /// Regression for iOS 26 New Chat send freeze: typing in New Chat and tapping Send under Tab Bar layout must
+    /// dispatch POST /api/v1/assistant/conversations without deadlocking the main thread and leave the app interactive.
+    @MainActor func testNewChatSendStaysResponsiveAndDispatchesStartRequest() throws {
+        let app = launch(["-app.navigation", "tabs", "-openAssistant", "server/\(conversations[0].1)"])
+        defer { app.terminate() }
+
+        try newChat(app, from: "tab bar main")
+        let beforeSessions = assistantSessionCount()
+
+        let marker = "新对话发送验证 \(UUID().uuidString.prefix(8))"
+        send(app, marker)
+
+        XCTAssertTrue(waitUntil(15) { !self.welcome(app).exists }, "New Chat stayed frozen on welcome after tapping Send")
+        XCTAssertTrue(waitUntil(10) { self.assistantSessionCount() > beforeSessions },
+                      "hub did not receive POST /api/v1/assistant/conversations (before=\(beforeSessions))")
+
+        // Verify the rest of the app remains responsive and hittable after sending from New Chat.
+        let sidebar = app.buttons["assistant-sidebar-button"].firstMatch
+        XCTAssertTrue(sidebar.waitForExistence(timeout: 10), "sidebar button missing after New Chat send")
+        tapCenter(sidebar)
+        let drawerNew = app.drawerNewChatButton
+        XCTAssertTrue(drawerNew.waitForExistence(timeout: 10), "sidebar did not open after New Chat send")
+        drawerNew.tap()
+        XCTAssertTrue(welcome(app).waitForExistence(timeout: 10), "could not return to New Chat after send")
+
+        let field = composer(app)
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "composer missing after returning to New Chat")
+        field.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "composer could not refocus after send")
+    }
+
     /// Typing in a conversation: the first tap on New Chat is not spent on putting the keyboard away.
     @MainActor func testNewChatWithTheKeyboardUp() throws {
         let app = launch(["-openAssistant", "server/\(conversations[1].1)"])
@@ -164,5 +195,21 @@ final class NewChatTopBarTests: XCTestCase {
             RunLoop.current.run(until: Date().addingTimeInterval(0.3))
         }
         return false
+    }
+
+    private func assistantSessionCount() -> Int {
+        guard let url = URL(string: hub + "/api/v1/sessions?limit=200&summary=1") else { return -1 }
+        var count = -1
+        let done = expectation(description: "sessions count")
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            if let data,
+               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let sessions = obj["sessions"] as? [[String: Any]] {
+                count = sessions.filter { ($0["assistant"] as? Bool) == true }.count
+            }
+            done.fulfill()
+        }.resume()
+        wait(for: [done], timeout: 10)
+        return count
     }
 }

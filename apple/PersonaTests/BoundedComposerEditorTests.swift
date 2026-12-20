@@ -375,6 +375,142 @@ import UIKit
         #expect(state.sendCount == 1)
     }
 
+    private struct StarterSendHost: View {
+        @Bindable var state: HostState
+
+        var body: some View {
+            NavigationStack {
+                ScrollView {
+                    Text(state.sendCount > 0 ? "Pending \(state.sendCount)" : "Welcome")
+                }
+                .safeAreaInset(edge: .bottom, spacing: 0) {
+                    HStack {
+                        BoundedComposerEditor(
+                            text: $state.text,
+                            selection: $state.selection,
+                            focused: $state.focused,
+                            placeholder: "Ask Persona",
+                            accessibilityIdentifier: "shell-composer-field",
+                            maximumLines: state.focused ? 6 : 1,
+                            reservedTrailingWidth: 0,
+                            isActive: true,
+                            canSend: state.canSend,
+                            gate: nil,
+                            returnSendsPaused: false,
+                            listKeys: state.listKeys,
+                            onReturnSend: { state.sendCount += 1 },
+                            onMetricsChange: { state.lastMetrics = $0 }
+                        )
+                        if state.focused && state.canSend {
+                            Button("Send") {
+                                state.focused = false
+                                state.sendCount += 1
+                                state.selection = nil
+                                state.text = ""
+                                state.canSend = false
+                            }
+                            .keyboardShortcut(.return, modifiers: .command)
+                        }
+                    }
+                    .padding()
+                }
+            }
+        }
+    }
+
+    @Test func programmaticBlurDefersResignOutsideUpdateUIViewAndSurvivesNavigationShortcutHost() throws {
+        let state = HostState()
+        let host = UIHostingController(rootView: StarterSendHost(state: state))
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = try #require(scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)
+        let previousKey = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            let wasKey = window.isKeyWindow
+            window.isHidden = true
+            window.rootViewController = nil
+            if wasKey { previousKey?.makeKey() }
+        }
+
+        try #require(settle(window) { self.findComposerTextView(in: host.view) != nil })
+        let textView = try #require(findComposerTextView(in: host.view))
+        let container = try #require(textView.superview as? BoundedComposerContainer)
+        defer { textView.resignFirstResponder() }
+
+        state.focused = true
+        try #require(settle(window) { textView.isFirstResponder && state.focused })
+        textView.insertText("New chat message")
+        state.canSend = true
+        try #require(settle(window) { state.text == "New chat message" })
+
+        let deferredBefore = container.deferredFocusSyncCount
+        let updatesBefore = container.updateCount
+
+        // Mirror StarterComposer.submit(): programmatic focused = false + draft clear inside one SwiftUI transaction.
+        state.focused = false
+        state.sendCount += 1
+        state.selection = nil
+        state.text = ""
+        state.canSend = false
+
+        // Trigger the SwiftUI update pass synchronously and confirm resignFirstResponder is deferred outside updateUIView.
+        window.layoutIfNeeded()
+        #expect(container.updateCount > updatesBefore)
+        #expect(container.deferredFocusSyncCount > deferredBefore)
+        #expect(textView.isFirstResponder, "resignFirstResponder must be deferred outside updateUIView")
+
+        // Draining the main run loop completes resignation cleanly without AttributeGraph re-entrancy or focus bounce.
+        #expect(settle(window) { !textView.isFirstResponder && !state.focused && textView.text.isEmpty })
+        #expect(state.sendCount == 1)
+    }
+
+    @Test func rapidFocusFlipCancelsStaleDeferredBlurAndRefocus() throws {
+        let state = HostState()
+        let host = UIHostingController(rootView: HostedEditor(state: state))
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = try #require(scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)
+        let previousKey = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            let wasKey = window.isKeyWindow
+            window.isHidden = true
+            window.rootViewController = nil
+            if wasKey { previousKey?.makeKey() }
+        }
+
+        try #require(settle(window) { self.findComposerTextView(in: host.view) != nil })
+        let textView = try #require(findComposerTextView(in: host.view))
+        defer { textView.resignFirstResponder() }
+
+        state.focused = true
+        try #require(settle(window) { textView.isFirstResponder && state.focused })
+
+        // Schedule a deferred blur, then immediately re-focus before the run loop drains: focus must stay active.
+        state.focused = false
+        window.layoutIfNeeded()
+        state.focused = true
+        window.layoutIfNeeded()
+        #expect(settle(window) { textView.isFirstResponder && state.focused })
+        RunLoop.main.run(mode: .default, before: Date.now.addingTimeInterval(0.05))
+        #expect(textView.isFirstResponder && state.focused, "stale deferred blur must not resign a re-focused editor")
+
+        // Settle unfocused, then schedule a deferred focus and immediately cancel it: editor must stay blurred.
+        state.focused = false
+        try #require(settle(window) { !textView.isFirstResponder && !state.focused })
+        state.focused = true
+        window.layoutIfNeeded()
+        state.focused = false
+        window.layoutIfNeeded()
+        RunLoop.main.run(mode: .default, before: Date.now.addingTimeInterval(0.05))
+        #expect(!textView.isFirstResponder && !state.focused, "stale deferred focus must not focus a blurred editor")
+    }
+
     private func findComposerTextView(in view: UIView) -> ComposerTextView? {
         if let tv = view as? ComposerTextView { return tv }
         for subview in view.subviews {

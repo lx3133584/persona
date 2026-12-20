@@ -616,7 +616,13 @@ struct AgentsSearchField: UIViewRepresentable {
             #if os(iOS)
             context.coordinator.updateClearAction(for: holder)
             #endif
-            if field.isFirstResponder { field.resignFirstResponder() }
+            if field.isFirstResponder {
+                let coordinator = context.coordinator
+                RunLoop.main.perform(inModes: [.common]) { [weak coordinator, weak field] in
+                    guard let coordinator, let field, !coordinator.parent.active, field.isFirstResponder else { return }
+                    field.resignFirstResponder()
+                }
+            }
         }
     }
 

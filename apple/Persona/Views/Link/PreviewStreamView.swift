@@ -478,10 +478,17 @@ private struct StreamKeyboardInput: UIViewRepresentable {
                 Task { @MainActor in isActive = active }
             }
         }
-        if isActive && !field.isFirstResponder {
-            field.becomeFirstResponder()
-        } else if !isActive && field.isFirstResponder {
-            field.resignFirstResponder()
+        let coordinator = context.coordinator
+        coordinator.desiredActive = isActive
+        if isActive != field.isFirstResponder {
+            RunLoop.main.perform(inModes: [.common]) { [weak coordinator, weak field] in
+                guard let coordinator, let field else { return }
+                if coordinator.desiredActive && !field.isFirstResponder && field.window != nil {
+                    field.becomeFirstResponder()
+                } else if !coordinator.desiredActive && field.isFirstResponder {
+                    field.resignFirstResponder()
+                }
+            }
         }
     }
 
@@ -493,6 +500,7 @@ private struct StreamKeyboardInput: UIViewRepresentable {
         var onText: (String) -> Void
         var onKey: (String, String, Int, String?) -> Void
         var onActiveChange: ((Bool) -> Void)?
+        var desiredActive = false
 
         init(onText: @escaping (String) -> Void, onKey: @escaping (String, String, Int, String?) -> Void) {
             self.onText = onText

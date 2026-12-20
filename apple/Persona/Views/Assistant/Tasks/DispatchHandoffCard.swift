@@ -370,22 +370,15 @@ struct DispatchHandoffCardBody: View, Equatable {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(padding: Theme.Space.m)
-        if canOpen {
-            let ident: String = {
-                if let id = entry.detailTodoID {
-                    return (disambiguate && entry.sessionID != nil) ? "dispatch.task.\(id).\(entry.sessionID!)" : "dispatch.task.\(id)"
-                }
-                return "dispatch.covered.open"
-            }()
-            Button { open(isCovered: isCovered) } label: { card.contentShape(.rect) }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier(ident)
-        } else {
-            card
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier(isCovered ? "dispatch.covered" : "dispatch.unstarted")
+        dispatchHandoffCardContainer(
+            card: card,
+            canOpen: canOpen,
+            isCovered: isCovered,
+            detailTodoID: entry.detailTodoID,
+            sessionID: entry.sessionID,
+            disambiguate: disambiguate
+        ) {
+            open(isCovered: isCovered)
         }
     }
 
@@ -576,22 +569,15 @@ struct DispatchHandoffStaticCard: View, Equatable {
         .frame(maxWidth: .infinity, alignment: .leading)
         .card(padding: Theme.Space.m)
 
-        if canOpen {
-            let ident: String = {
-                if let id = summary.detailTodoID {
-                    return (disambiguate && summary.sessionID != nil) ? "dispatch.task.\(id).\(summary.sessionID!)" : "dispatch.task.\(id)"
-                }
-                return "dispatch.covered.open"
-            }()
-            Button { open() } label: { card.contentShape(.rect) }
-                .buttonStyle(.plain)
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier(ident)
-        } else {
-            card
-                .accessibilityElement(children: .combine)
-                .accessibilityIdentifier(isCovered ? "dispatch.covered" : "dispatch.unstarted")
+        dispatchHandoffCardContainer(
+            card: card,
+            canOpen: canOpen,
+            isCovered: isCovered,
+            detailTodoID: summary.detailTodoID,
+            sessionID: summary.sessionID,
+            disambiguate: disambiguate
+        ) {
+            open()
         }
     }
 
@@ -660,5 +646,35 @@ struct DispatchHandoffStaticCard: View, Equatable {
         #else
         store.openDispatchedTask(target.todoID, agent: target.agent, pushAgent: false)
         #endif
+    }
+}
+
+@MainActor
+@ViewBuilder
+private func dispatchHandoffCardContainer<Content: View>(
+    card: Content,
+    canOpen: Bool,
+    isCovered: Bool,
+    detailTodoID: String?,
+    sessionID: String?,
+    disambiguate: Bool,
+    open: @escaping @MainActor () -> Void
+) -> some View {
+    if canOpen {
+        let ident: String = {
+            if let id = detailTodoID {
+                return (disambiguate && sessionID != nil) ? "dispatch.task.\(id).\(sessionID!)" : "dispatch.task.\(id)"
+            }
+            return "dispatch.covered.open"
+        }()
+        Button { open() } label: { card.contentShape(.rect) }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.isButton)
+            .accessibilityIdentifier(ident)
+    } else {
+        card
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier(isCovered ? "dispatch.covered" : "dispatch.unstarted")
     }
 }

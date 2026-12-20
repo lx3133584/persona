@@ -507,11 +507,16 @@ func (s *Service) ownerResultNotice(ctx context.Context, t Todo, result string) 
 // work asks to be verified this round gets no second card for a done one: that "Please verify" card says the verdict on
 // top (a decision still asks, as its own card).
 func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput) bool {
+	carded, _ := s.askConclusionDelivery(ctx, t, in)
+	return carded
+}
+
+func (s *Service) askConclusionDelivery(ctx context.Context, t Todo, in conclusionInput) (carded bool, needsYouDelivered bool) {
 	b := &s.accept
 	b.mu.Lock()
 	if !s.loadAcceptLocked(ctx) {
 		b.mu.Unlock()
-		return false
+		return false, false
 	}
 	var earlier []string
 	if old := b.asks[t.ID]; old != nil {
@@ -519,7 +524,7 @@ func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput)
 			// A "Please verify" card is going out, or is up for this round: it is this conclusion. A decision is not: it
 			// stands in for a "Please verify" still being written, which then gives way (postAsk, #3804).
 			b.mu.Unlock()
-			return false
+			return false, false
 		}
 		earlier = lastOf(slices.Concat(old.Earlier, old.Messages), acceptEarlierMost)
 	}
@@ -612,7 +617,7 @@ func (s *Service) askConclusion(ctx context.Context, t Todo, in conclusionInput)
 	if ag := lastAgent(t); ag.SessionID != "" {
 		a.MachineID, a.SessionID = ag.MachineID, ag.SessionID
 	}
-	return s.postAsk(ctx, t, a)
+	return s.postAskDelivery(ctx, t, a)
 }
 
 // lastAgent is the primary agent that worked on t last, falling back to the

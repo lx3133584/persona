@@ -130,6 +130,14 @@ func (s *Service) assistantAccepts(ctx context.Context, t Todo, a acceptAsk) {
 // that cannot be read (the manager away) is not that: the card is for later, and the ask waits for it without one (not
 // NoCard), for retryAcceptance.
 func (s *Service) postAsk(ctx context.Context, t Todo, a acceptAsk) bool {
+	carded, _ := s.postAskDelivery(ctx, t, a)
+	return carded
+}
+
+// postAskDelivery posts any configured Lark card and persists the ask into Needs you.
+// It reports both whether a Lark card was posted and whether the ask was durably saved
+// for the owner's Needs you list.
+func (s *Service) postAskDelivery(ctx context.Context, t Todo, a acceptAsk) (carded bool, needsYouDelivered bool) {
 	b := &s.accept
 	if !a.ForBriefing && (a.Conclusion || t.Supervision.state(t) == reviewUserCheck) {
 		// Keep the complete ask and its key before a provider call so a restart can retry the same card (#10393).
@@ -146,7 +154,7 @@ func (s *Service) postAsk(ctx context.Context, t Todo, a acceptAsk) bool {
 		b.mu.Unlock()
 		if err != nil {
 			s.logf("task %s: acceptance: save before send: %v (tried again on the next tick)", t.ID, err)
-			return false
+			return false, false
 		}
 	}
 	var st FeishuStatus
@@ -193,18 +201,19 @@ func (s *Service) postAsk(ctx context.Context, t Todo, a acceptAsk) bool {
 			s.saveAcceptLocked(sctx)
 		}
 		b.mu.Unlock()
-		return false
+		return false, false
 	}
 	b.asks[t.ID] = &a
-	if err := s.saveAcceptErrLocked(sctx); err != nil {
-		s.logf("acceptance: save: %v", err)
+	saveErr := s.saveAcceptErrLocked(sctx)
+	if saveErr != nil {
+		s.logf("acceptance: save: %v", saveErr)
 		if a.ForBriefing { // not written: it is pushed now, not held in memory only (decision_wait.go)
 			a.ForBriefing, a.NoCard = false, false
 		}
 	}
 	b.mu.Unlock()
 	s.askChanged(ctx) // it waits for the owner now: the apps and the board
-	return posted
+	return posted, saveErr == nil
 }
 
 // acceptLines are the card's three lines: the small model reads the task and the reply; without it (or when it

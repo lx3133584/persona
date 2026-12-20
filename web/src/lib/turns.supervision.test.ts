@@ -286,4 +286,21 @@ describe("supervision rounds", () => {
     expect(chatLines(mergeItems([], [user(1), fold()]))[0].kind).toBe("supervision");
     expect(chatLines(page).map((l) => l.id)).toEqual(["seg:u1#0"]);
   });
+
+  it("keeps hub-folded silent closing text out of assistant bubbles in main and leader full log while preserving it in trace", () => {
+    const finish = call(2, "mcp__persona__supervision_finish", { visibility: "silent" });
+    const foldedTail: Item = { id: "a4#0", seq: 4, role: "assistant", kind: "thinking", text: "Recorded silently; existing card stands." };
+    const items = [user(1), finish, result(3, finish, receipt("silent")), foldedTail];
+
+    const [mainLine] = chatLines(items, { main: true, latestReplyNeedsAttention: true });
+    expect(mainLine).toMatchObject({ kind: "supervision", activity: true });
+    expect(mainLine.kind === "supervision" && lineOfItem(mainLine.lines, [], foldedTail.id)).toBeDefined();
+
+    const [leaderFull] = chatLines(items, { leaderTimelineMode: "full" });
+    expect(leaderFull.kind).toBe("segment");
+    if (leaderFull.kind === "segment") {
+      expect(leaderFull.seg.answer).toBeUndefined();
+      expect(leaderFull.seg.steps.some((step) => step.kind === "thinking" && step.item.id === foldedTail.id)).toBe(true);
+    }
+  });
 });

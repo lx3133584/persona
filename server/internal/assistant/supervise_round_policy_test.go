@@ -146,17 +146,19 @@ func TestBackgroundRoundAsksTheOwnerWithNeedsUser(t *testing.T) {
 					}
 				}
 			}
-			// Without a card the answer tells the background supervisor that the main conversation was told, and to
-			// push the decision with notify_user unless the hub's push went out: each answer's whole text is in
-			// testdata/prompts/tool_results/task_review.golden.
-			waitFor(t, "the main conversation's escalated entry", func() bool {
-				for _, n := range f.noticesTo("conv1") {
-					if strings.Contains(n, "signal="+sigEscalated) {
-						return true
-					}
+			// Direct card/push delivery goes straight to the owner without waking main via duplicate signal=escalated.
+			if a := askOf(s, todo.ID); a == nil || a.AskedAt.IsZero() {
+				t.Fatalf("background needs_user did not persist ask to Needs you: %+v", a)
+			}
+			if n := deadlinePushes(f, todo.ID); n != 1 {
+				t.Fatalf("background needs_user pushes = %d, want 1", n)
+			}
+			flushSuperviseDigest(t, context.Background(), s)
+			for _, n := range f.noticesTo("conv1") {
+				if strings.Contains(n, "signal="+sigEscalated) {
+					t.Fatalf("main was woken with duplicate signal=escalated after direct delivery:\n%s", n)
 				}
-				return false
-			})
+			}
 		})
 	}
 }

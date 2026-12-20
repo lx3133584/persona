@@ -875,6 +875,10 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 				m.conversationDeleted(p.SessionID) || listed && row.IsDeleted(), row.Rev),
 			sessioncache.NewSpan(p.History, p.FromSeq, p.ToSeq, p.ClearFloorSeq), p.MoreAfter, p.BatchMore, p.CommittedToSeq, p.Items)
 		p.Items = m.hub.withInjected(p.Items)
+		p.Items = m.hub.silentTail.ObservePush(m.cfg.ID, p.SessionID, p.History, reset, p.Items)
+		if m.hub.silentTail.SuppressDelta(m.cfg.ID, p.SessionID) {
+			m.hub.rememberLiveText(m.cfg.ID, p.SessionID, "")
+		}
 		m.hub.ttft.Annotate(m.cfg.ID, p.SessionID, p.Items, true)
 		m.hub.itemsToSubscribers(m.cfg.ID, p.SessionID, p.Items, p.itemSpan, p.MoreAfter)
 	case "session.screen":
@@ -935,6 +939,10 @@ func (m *Machine) onEvent(event string, params json.RawMessage) {
 			Text      string `json:"text"`
 		}
 		if json.Unmarshal(params, &p) == nil {
+			if m.hub.silentTail.SuppressDelta(m.cfg.ID, p.SessionID) {
+				m.hub.rememberLiveText(m.cfg.ID, p.SessionID, "")
+				return
+			}
 			if p.Text != "" {
 				m.hub.ttft.FirstToken(m.cfg.ID, p.SessionID, time.Now())
 			}

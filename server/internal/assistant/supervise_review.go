@@ -1338,7 +1338,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if held && escalates {
 			conclusion.RaisedBy = self // told when it is pushed, whoever the task's ledger names by then
 		}
-		carded := s.askConclusion(ctx, t, conclusion)
+		carded, needsYouDelivered := s.askConclusionDelivery(ctx, t, conclusion)
 		// #28548: name dropped screenshots in the tool result; empty when nothing was rejected.
 		visualNotice := s.taskReviewVisualRejectionNotice(ctx, t, decision.VisualEvidence) +
 			s.visualHandoffHint(ctx, t, decision.VisualEvidence, false)
@@ -1361,8 +1361,27 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				s.escalateToMain(ctx, self, t, v.Round, cmp.Or(conclusion.Headline, conclusion.Reason, note), decision.Recommend, true, false)
 			}
 		}
-		if !held && escalates {
-			s.escalateToMain(ctx, self, t, v.Round, cmp.Or(conclusion.Headline, conclusion.Reason, note), decision.Recommend, false, false)
+		var phone bool
+		var pushErr error
+		if !held {
+			phone, pushErr = s.pushDecisionErr(ctx, t.ID)
+		}
+		// Direct-delivery suppression policy:
+		// When a direction/side/background supervisor sends a needs_user decision and it reaches the
+		// owner directly (persisted into Needs you AND either a Lark card went out or phone push did
+		// not fail), do NOT wake main with signal=escalated — waking main caused duplicate nagging.
+		//
+		// Preserved fallback exceptions that still escalate to main:
+		// 1. Direct delivery failed (!needsYouDelivered || (!carded && pushErr != nil)): wake main
+		//    with DeliveryFailed=true so main can intervene or deliver the decision.
+		// 2. Held (can_wait) blocking the direction's only active work (#33596 A) — above.
+		// 3. Held (can_wait) with daily briefing off after 2h (#33596 B) — decision_wait.go.
+		// 4. Coding task leader without a card / unreachable supervisor (sigDecide), direction stuck
+		//    (sigLeaderStuck), launcher down (sigLeaderDown), >30m stuck (sigStuckEscalated).
+		escalatedToMain := false
+		if !held && escalates && (!needsYouDelivered || (!carded && pushErr != nil)) {
+			escalatedToMain = true
+			s.escalateToMainDeliveryFailed(ctx, self, t, v.Round, cmp.Or(conclusion.Headline, conclusion.Reason, note), decision.Recommend)
 		}
 		// A recommendation is also pushed to their phone, whose OK takes it (todo_ask.go), with the bot on or off. The hub
 		// taking the push does not say a device got it, nor that the app shows its OK: without a card the supervisor still
@@ -1414,7 +1433,6 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if notHeld != "" {
 			pushed += " can_wait was ignored (" + notHeld + "): it is pushed as usual."
 		}
-		phone := s.pushDecision(ctx, t.ID)
 		if phone {
 			pushed += " A push with your recommendation also went to their phone; its \"OK\" takes the recommendation and sends it " +
 				"to the task's agent, which ends the decision too (drop a question of yours about it then)."
@@ -1432,9 +1450,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			return fmt.Sprintf("Task %s waits for the user: %s. Don't ask them again; review it once the agent stops.%s", t.ID, said, pushed) + waitBacklogHint + visualNotice, nil
 		}
 		if background {
-			// No card went out, and the main conversation was told (escalateToMain above). A round lists no ask_user
-			// (supervise_round.go roundToolNames), and the owner does not read the background supervisor's folded
-			// turns: what is to decide reaches them by the hub's push, or by its notify_user when there was none.
+			// A round lists no ask_user (supervise_round.go roundToolNames), and the owner does not read the
+			// background supervisor's folded turns: what is to decide reaches them via Needs you and the hub's
+			// push (or notify_user when no push went out); main is only woken when direct delivery failed.
 			was := ""
 			if over {
 				was = overLabel()
@@ -1443,8 +1461,12 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			if phone {
 				tell = "Don't push it again"
 			}
-			return fmt.Sprintf("Task %s%s waits for the user (needs_user), and the main conversation was told. %s; review it again once "+
-				"they decide (that also ends the decision the briefing lists for it).%s", t.ID, was, tell, pushed) + visualNotice, nil
+			where := " in their Needs you"
+			if escalatedToMain {
+				where = ", and the main conversation was told"
+			}
+			return fmt.Sprintf("Task %s%s waits for the user (needs_user)%s. %s; review it again once "+
+				"they decide (that also ends the decision the briefing lists for it).%s", t.ID, was, where, tell, pushed) + visualNotice, nil
 		}
 		if over {
 			return fmt.Sprintf("Task %s%s waits for the user (needs_user). Tell the user what is "+

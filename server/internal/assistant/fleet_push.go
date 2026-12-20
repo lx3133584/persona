@@ -225,6 +225,9 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 	if assistantwire.SupervisedFinish(sess, !end.hold.At.IsZero()) {
 		return
 	}
+	if end.hold.silentUnpromoted() && assistantwire.NormalFinish(sess) {
+		return
+	}
 	if s.quietBackgroundReply(machine, sess) {
 		return
 	}
@@ -341,9 +344,11 @@ func (s *Service) quietBackgroundReply(machine string, sess proto.Session) bool 
 	cfg := s.settings(ctx)
 	foldRelay := sess.SessionID != "" && sess.SessionID == cfg.Main && cfg.foldRoutineRelayReplies() && quietOn(cfg.MainBackgroundFolded)
 	// Only the native agents reliably distinguish an empty turn from a service failure. A different runtime
-	// can skip an alert only for an opted-in relay with an actual successful answer in its transcript.
+	// can skip an alert only for an opted-in relay with an actual successful answer in its transcript,
+	// or an explicit paired supervision_finish(visibility="silent") receipt.
 	knownFinish := assistantwire.SupervisedFinish(sess, true)
-	if !knownFinish && !foldRelay {
+	recentSilent := s.hadRecentSilentSupervisionFinish(sess.SessionID, time.Now())
+	if !knownFinish && !foldRelay && !recentSilent {
 		return false
 	}
 	var page struct {
@@ -353,6 +358,9 @@ func (s *Service) quietBackgroundReply(machine string, sess proto.Session) bool 
 		"session_id": sess.SessionID, "turns": 2, "lazy_images": true,
 	}, &page); err != nil {
 		return false
+	}
+	if transcript.LatestRoundCompletedSilent(page.Items) {
+		return true
 	}
 	return knownFinish && transcript.BackgroundReplyMissing(page.Items) || foldRelay && transcript.RoutineConversationReply(page.Items)
 }

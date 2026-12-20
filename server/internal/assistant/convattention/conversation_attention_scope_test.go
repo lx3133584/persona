@@ -254,3 +254,108 @@ func TestMainCardAfterSilentRound(t *testing.T) {
 		t.Fatal("a silent round hid a previous unread reply behind its pending card")
 	}
 }
+
+func TestConversationAttentionSilentSupervisionAntigravityNoTurnDuration(t *testing.T) {
+	c, h := newAttention(t)
+	at := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	items := []proto.Item{
+		{Seq: 1, TS: at, Role: "user", Kind: proto.KindText, Source: &proto.MessageSource{Kind: proto.SourceSupervision}},
+		attentionTestTool(2, at.Add(time.Second), "finish", "mcp_persona_supervision_finish", `{"visibility":"silent","summary":"Handled silently."}`),
+		attentionTestResult(3, at.Add(2*time.Second), "finish", "Created At: 2026-12-20T12:00:01+08:00\nCompleted At: 2026-12-20T12:00:02+08:00\n"+`{"visibility":"silent","summary":"Handled silently."}`, false),
+		attentionTestItem(4, at.Add(3*time.Second), "assistant", proto.KindText, "Recorded silently; keeping existing card."),
+	}
+	h.setItems(items...)
+	row := proto.Session{
+		MachineID: "server", SessionID: "conv1", Agent: "agy", Assistant: true,
+		Status: proto.StatusDone, State: proto.StateUnread, Rev: 15,
+		AwaitsReply: true, Asks: "Recorded silently?", LastText: "Recorded silently; keeping existing card.",
+	}
+	h.setNodeSession(&row)
+	if _, ok := c.mainConversationAttentionForAgent(context.Background(), "server", "conv1", 15, "agy"); !ok {
+		t.Fatal("agy silent supervision round without turn_duration was not classified")
+	}
+	if !Candidate(true, proto.StatusIdle, proto.StateUnread, false, 0) {
+		t.Fatal("Candidate rejected StatusIdle assistant session (needed for agy)")
+	}
+	c.Apply(&row, "conv1", "server")
+	if row.State != proto.StateIdle || row.AwaitsReply || row.Asks != "" || row.LastText != "" {
+		t.Fatalf("agy silent round left attention artifacts: state=%q awaits=%v asks=%q last=%q", row.State, row.AwaitsReply, row.Asks, row.LastText)
+	}
+	// StatusIdle agy row also clears its silent closing LastText preview.
+	idleRow := proto.Session{
+		MachineID: "server", SessionID: "conv1", Agent: "agy", Assistant: true,
+		Status: proto.StatusIdle, State: proto.StateIdle, Rev: 15,
+		AwaitsReply: true, Asks: "Recorded silently?", LastText: "Recorded silently; keeping existing card.",
+	}
+	c.Apply(&idleRow, "conv1", "server")
+	if idleRow.AwaitsReply || idleRow.Asks != "" || idleRow.LastText != "" {
+		t.Fatalf("StatusIdle agy silent round leaked preview: awaits=%v asks=%q last=%q", idleRow.AwaitsReply, idleRow.Asks, idleRow.LastText)
+	}
+
+	// A promoted agy round must stay unread.
+	promoted := append(append([]proto.Item(nil), items[:3]...),
+		attentionTestTool(4, at.Add(3*time.Second), "notify", "mcp_persona_notify_user", `{}`),
+		attentionTestResult(5, at.Add(4*time.Second), "notify", "Notification sent.", false),
+		attentionTestItem(6, at.Add(5*time.Second), "assistant", proto.KindText, "Important update for owner."),
+	)
+	h.setItems(promoted...)
+	row2 := proto.Session{
+		MachineID: "server", SessionID: "conv1", Agent: "agy", Assistant: true,
+		Status: proto.StatusDone, State: proto.StateUnread, Rev: 16,
+		LastText: "Important update for owner.",
+	}
+	h.setNodeSession(&row2)
+	if _, ok := c.mainConversationAttentionForAgent(context.Background(), "server", "conv1", 16, "agy"); !ok {
+		t.Fatal("promoted agy round was not classified")
+	}
+	c.Apply(&row2, "conv1", "server")
+	if row2.State != proto.StateUnread || row2.LastText != "Important update for owner." {
+		t.Fatalf("promoted agy round was hidden: state=%q last=%q", row2.State, row2.LastText)
+	}
+}
+
+func TestConversationAttentionSilentSupervisionNonMainAssistantSession(t *testing.T) {
+	c, h := newAttention(t)
+	visibleAt := time.Date(2026, 12, 20, 10, 0, 0, 0, time.UTC)
+	silentAt := visibleAt.Add(15 * time.Minute)
+	base := attentionTestItems(visibleAt, silentAt)
+	items := []proto.Item{
+		base[0], base[1], base[2], base[3], base[4], base[5],
+		attentionTestItem(7, silentAt, "assistant", proto.KindText, "Done silently."),
+		attentionTestItem(8, silentAt.Add(time.Second), "", "turn_duration", ""),
+	}
+	h.setItems(items...)
+
+	leadRow := proto.Session{
+		MachineID: "server", SessionID: "lead1", Assistant: true,
+		Status: proto.StatusDone, State: proto.StateUnread, Rev: 21,
+		SeenAt: visibleAt.Add(time.Minute), AwaitsReply: true, Asks: "Anything else?", LastText: "Done silently.",
+	}
+	if _, ok := c.mainConversationAttentionForAgent(context.Background(), "server", "lead1", 21, "claude"); !ok {
+		t.Fatal("direction lead silent supervision round was not classified")
+	}
+	c.Apply(&leadRow, "conv1", "server")
+	if leadRow.State != proto.StateIdle || leadRow.AwaitsReply || leadRow.Asks != "" || leadRow.LastText != "" {
+		t.Fatalf("non-main assistant silent round was not cleared: state=%q awaits=%v asks=%q last=%q", leadRow.State, leadRow.AwaitsReply, leadRow.Asks, leadRow.LastText)
+	}
+
+	// Earlier visible round before SeenAt must remain unread on the direction lead too,
+	// without leaking the newer silent supervision round's closing text as LastText.
+	unreadEarlier := leadRow
+	unreadEarlier.State = proto.StateUnread
+	unreadEarlier.SeenAt = visibleAt.Add(-time.Minute)
+	unreadEarlier.LastText = "Done silently."
+	c.Apply(&unreadEarlier, "conv1", "server")
+	if unreadEarlier.State != proto.StateUnread || unreadEarlier.LastText != "" {
+		t.Fatalf("earlier visible unread on non-main assistant = state=%q last=%q, want unread and empty LastText", unreadEarlier.State, unreadEarlier.LastText)
+	}
+	// UnseenResult with a silent latest round also strips the silent closing LastText preview.
+	unseenCard := leadRow
+	unseenCard.UnseenResult = true
+	unseenCard.SeenAt = visibleAt.Add(-time.Minute)
+	unseenCard.LastText = "Done silently."
+	c.Apply(&unseenCard, "conv1", "server")
+	if !unseenCard.UnseenResult || unseenCard.LastText != "" {
+		t.Fatalf("UnseenResult after silent round = unseen=%v last=%q, want true and empty LastText", unseenCard.UnseenResult, unseenCard.LastText)
+	}
+}

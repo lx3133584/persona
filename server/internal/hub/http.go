@@ -672,9 +672,23 @@ func (h *Hub) proxy(method string, params func(*http.Request) any) http.HandlerF
 }
 
 func (h *Hub) formatHTTPItems(r *http.Request, rows []proto.Item) []proto.Item {
+	return h.formatHTTPItemsForSession(r, "", "", "", false, false, rows)
+}
+
+func (h *Hub) formatHTTPItemsForSession(r *http.Request, machine, sid, history string, seedLatest, incremental bool, rows []proto.Item) []proto.Item {
 	lang := h.requestLang(r)
+	injected := h.withInjected(rows)
+	if seedLatest {
+		h.silentTail.SeedLatest(machine, sid, history, injected)
+	}
+	var folded []proto.Item
+	if incremental {
+		folded = h.silentTail.FoldIncremental(machine, sid, history, injected)
+	} else {
+		folded = transcript.FoldSilentSupervisionClosing(injected)
+	}
 	return clientItemsCompat(lang, h.requestWants(r, featureCardRing), h.requestWants(r, featureMarkdownCloseout),
-		h.requestWants(r, proto.FeatureToolViews), transcripttext.Items(lang, h.withInjected(rows)))
+		h.requestWants(r, proto.FeatureToolViews), transcripttext.Items(lang, folded))
 }
 
 // sessionItems serves lazy images only when requested.
@@ -794,7 +808,9 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 		hasNewer := res.MoreAfter() || res.More() || atoi(q.Get("before_seq")) > 0 || atoi(q.Get("through_seq")) > 0
 		h.noteInlineViewPage(m.cfg.ID, sid, res.Items(), res.History(), hasNewer)
 	}
-	res.SetItems(h.formatHTTPItems(r, res.Items()))
+	isLatestPage := atoi(q.Get("before_seq")) == 0 && atoi(q.Get("through_seq")) == 0 && !res.MoreAfter() && !res.Stale() && !userInputs
+	isIncremental := atoi(q.Get("after_seq")) > 0 && atoi(q.Get("before_seq")) == 0 && atoi(q.Get("through_seq")) == 0 && !userInputs
+	res.SetItems(h.formatHTTPItemsForSession(r, m.cfg.ID, sid, res.History(), isLatestPage && !isIncremental, isIncremental, res.Items()))
 	// Allow binding a pending live Hub TTFT on latest-page / incremental reads while keeping historical pages read-only.
 	allowBind := atoi(q.Get("before_seq")) == 0 && atoi(q.Get("through_seq")) == 0 && principalOf(r.Context()).Role != roleReadOnly && !res.Stale()
 	h.ttft.Annotate(m.cfg.ID, sid, res.Items(), allowBind)
@@ -2823,6 +2839,7 @@ func (h *Hub) sendBacklog(ctx context.Context, c *client, m *Machine, sid string
 	lazy, fold := c.lazy, c.fold
 	c.mu.Unlock()
 	after := since
+	var catchup *transcript.SilentTailTracker
 	for page := 0; ; page++ {
 		params := map[string]any{"session_id": sid, "lazy_images": lazy}
 		if since > 0 {
@@ -2850,7 +2867,28 @@ func (h *Hub) sendBacklog(ctx context.Context, c *client, m *Machine, sid string
 			return
 		}
 		h.noteInlineViewPage(m.cfg.ID, sid, res.Items, res.History, res.MoreAfter)
-		res.Items = clientItemsCompat(c.lang(), c.has(featureCardRing), c.has(featureMarkdownCloseout), c.has(proto.FeatureToolViews), transcripttext.Items(c.lang(), h.withInjected(res.Items)))
+		injected := h.withInjected(res.Items)
+		if since == 0 && !res.MoreAfter {
+			h.silentTail.SeedLatest(m.cfg.ID, sid, res.History, injected)
+			if h.silentTail.SuppressDelta(m.cfg.ID, sid) {
+				h.rememberLiveText(m.cfg.ID, sid, "")
+			}
+		}
+		var folded []proto.Item
+		if since > 0 {
+			if catchup != nil {
+				folded = catchup.ObservePush(m.cfg.ID, sid, res.History, false, injected)
+			} else {
+				folded = h.silentTail.FoldIncremental(m.cfg.ID, sid, res.History, injected)
+				if res.MoreAfter && len(injected) > 0 {
+					catchup = &transcript.SilentTailTracker{}
+					catchup.SeedLatest(m.cfg.ID, sid, res.History, injected)
+				}
+			}
+		} else {
+			folded = transcript.FoldSilentSupervisionClosing(injected)
+		}
+		res.Items = clientItemsCompat(c.lang(), c.has(featureCardRing), c.has(featureMarkdownCloseout), c.has(proto.FeatureToolViews), transcripttext.Items(c.lang(), folded))
 		if lazy {
 			res.Items = proto.WithoutImageData(res.Items)
 		}

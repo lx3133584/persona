@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // The channels plugins contribute (the channel extension point, docs/extensions/channels.md "Contributing a channel"): the program
@@ -1089,6 +1090,9 @@ func (s *Service) channelLastTurnOf(ctx context.Context, machine, session string
 		Items []proto.Item `json:"items"`
 	}
 	if err := s.call(ctx, machine, DeviceSessionItems, map[string]any{"session_id": session, "turns": 1, "lazy_images": true}, &res); err != nil {
+		return "", "", "", false
+	}
+	if transcript.LatestRoundCompletedSilent(res.Items) {
 		return "", "", "", false
 	}
 	if channel.WatchedMirror(ctx, busTranscript{s: s, machine: machine, session: session}, res.Items, s.channelRuns(""), machine, session) {

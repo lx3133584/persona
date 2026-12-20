@@ -122,11 +122,10 @@ func TestLeaderEscalatesAnApproval(t *testing.T) {
 	if shown.Delegating || shown.Delegate == nil || shown.Delegate.Reason != "要以你的名义在 PR 上评论" || shown.Delegate.Recommend != "允许" {
 		t.Fatalf("the user's card: %+v %+v", shown, shown.Delegate)
 	}
-	m := e.noticeWith("conv1", "负责它的 leader 对话判断要用户决定")
-	for _, want := range []string{"它的 Agent 在等的卡片已经发给用户", "以你的名义在 PR 上评论", "leader 推荐：允许", "interaction_id=ix1", "signal=escalated"} {
-		if !strings.Contains(m, want) {
-			t.Errorf("the main conversation's message lacks %q:\n%s", want, m)
-		}
+	// Direct escalation already delivered the card to the owner's Needs you + push; main is NOT woken with signal=escalated.
+	flushSuperviseDigest(t, context.Background(), e.s)
+	if got := e.f.noticesTo("conv1"); len(got) != 0 {
+		t.Fatalf("main conversation was woken after direct ask_escalate delivery: %q", got)
 	}
 	if _, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context", "recommend": "proceed", "todo_id": e.todo.ID, "reason": "again"}); err == nil {
 		t.Fatal("escalated again what the user was told of")
@@ -148,6 +147,36 @@ func TestLeaderEscalatesAnApproval(t *testing.T) {
 	if n := e.pushesOf("ix1"); n != 1 {
 		t.Fatalf("pushed %d times", n)
 	}
+}
+
+func TestLeaderAskEscalateDirectlyDeliversWithoutWakingMain(t *testing.T) {
+	e := newRouteEnv(t, nil, true)
+	ix := askPermission("ix1", "worker-1")
+	ix.ToolInput = []byte(`{"command":"gh pr comment 12 --body done"}`)
+	got := e.raise(ix)
+	e.noticeWith("lead1", "interaction_id=ix1")
+	res, err := runJSON(t, e.s, "lead1", "ask_escalate", map[string]any{
+		"prior_decision": "none in fixture", "new_context": "new fixture context",
+		"todo_id": e.todo.ID, "reason": "Owner sign-off required", "recommend": "Allow",
+	})
+	if err != nil || !strings.Contains(res, "1 card(s)") {
+		t.Fatalf("ask_escalate: %s %v", res, err)
+	}
+	waitFor(t, "direct owner push", func() bool { return e.pushesOf("ix1") == 1 })
+	shown := e.lastShown("ix1")
+	if shown.Delegating || shown.Delegate == nil || shown.Delegate.Reason != "Owner sign-off required" || shown.Delegate.Recommend != "Allow" {
+		t.Fatalf("owner card = %+v %+v", shown, shown.Delegate)
+	}
+	flushSuperviseDigest(t, context.Background(), e.s)
+	if notices := e.f.noticesTo("conv1"); len(notices) != 0 {
+		t.Fatalf("main was woken after direct leader ask_escalate delivery: %q", notices)
+	}
+	yes := true
+	mustDo(t, e.s.resolve("ix1", proto.Resolution{Allow: &yes}))
+	if r := answerOf(t, got); r.Allow == nil || !*r.Allow {
+		t.Fatalf("agent resolution = %+v", r)
+	}
+	e.settle()
 }
 
 // Two cards of one task, from two of its agents, are one entry for the leader and one push for the user.
@@ -1242,7 +1271,7 @@ func TestAskRoutesNonScreenCardsToLiveSideConversation(t *testing.T) {
 			t.Fatalf("main conversation received side1 question notice: %q", e.f.noticesTo("conv1"))
 		}
 
-		// side1 can escalate a routed card to the owner, notifying main via sigEscalated.
+		// side1 can escalate a routed card directly to the owner without waking main via duplicate sigEscalated.
 		escPerm := remoteAskPermission("ix_side_esc", "remote-worker-1")
 		escDone := e.raise(escPerm)
 		e.noticeWith("side1", "interaction_id="+escPerm.ID)
@@ -1252,7 +1281,10 @@ func TestAskRoutesNonScreenCardsToLiveSideConversation(t *testing.T) {
 			t.Fatalf("side1 could not escalate card: %v", err)
 		}
 		waitFor(t, "escalated card pushed to owner", func() bool { return e.pushesOf(escPerm.ID) == 1 })
-		e.noticeWith("conv1", "signal=escalated")
+		flushSuperviseDigest(t, context.Background(), e.s)
+		if got := e.f.noticesTo("conv1"); len(got) != 0 {
+			t.Fatalf("main conversation was woken after side1 direct ask_escalate delivery: %q", got)
+		}
 		allow := true
 		mustDo(t, e.s.resolve(escPerm.ID, proto.Resolution{Allow: &allow}))
 		answerOf(t, escDone)

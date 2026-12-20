@@ -23,6 +23,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/telemetry"
+	"github.com/nwverse/persona/server/internal/transcript"
 	"github.com/nwverse/persona/server/internal/update"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -166,6 +167,7 @@ type Hub struct {
 	// client subscribing in the middle of it gets it after the backlog instead of waiting for the next token.
 	deltas              map[[2]string]string
 	ttft                hubttft.Tracker
+	silentTail          transcript.SilentTailTracker
 	sessionCache        sessioncache.Cache
 	phoneTools          map[string]db.PhoneToolRegistration
 	clientOS            map[string]string // credential -> latest client_hello.os.name ("iOS", "iPadOS", …); guarded by mu

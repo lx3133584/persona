@@ -58,8 +58,8 @@ func waitOver(a *acceptAsk, briefed bool, now time.Time) string {
 // sweepWaitingDecisions pushes each decision held for a briefing that none brought to the owner in time (waitOver).
 // The hold ends once the hub took the push (or none is due: a muted or health conversation's); a push the hub did not
 // take leaves it held, and the next sweep tries again. Its card is then due as when a decision is raised
-// (retryAcceptance, counted from the push), and a leader's is told to the main conversation now, not when it was
-// raised. One the owner hid has been seen: its wait ends without a push.
+// (retryAcceptance, counted from the push); direct delivery already reaches the owner, so main is not woken again.
+// One the owner hid has been seen: its wait ends without a push.
 func (s *Service) sweepWaitingDecisions(now time.Time) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -119,10 +119,9 @@ func (s *Service) sweepWaitingDecisions(now time.Time) {
 		if !s.endWait(ctx, id, a.AskedAt, now) {
 			continue
 		}
+		// The decision is now pushed directly to the owner and active in Needs you; do not wake main
+		// redundantly with signal=escalated (heldMainFallbackNotify keeps the no-briefing 2h fallback).
 		s.logf("task %s: its decision could wait, but %s: pushed", id, why)
-		if s.heldEscalates(ctx, t, &a) && a.MainToldAt.IsZero() { // held back when it was raised (supervise_review.go); told once already skips
-			s.escalateToMain(ctx, cmp.Or(a.RaisedBy, t.Supervision.Supervisor), t, t.Supervision.Round, a.Reason, a.Recommend, false, false)
-		}
 	}
 }
 

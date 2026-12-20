@@ -27,12 +27,17 @@ type handledStall struct {
 }
 
 type supervisionHold struct {
-	At           time.Time             `json:"at"`
-	Machine      string                `json:"machine,omitempty"`
-	RelayID      string                `json:"relay_id,omitempty"`
-	PushReleased bool                  `json:"push_released,omitempty"` // the next input may already have started
-	Visible      bool                  `json:"visible,omitempty"`
-	Stalled      []supervisionStallRef `json:"stalled,omitempty"`
+	At             time.Time             `json:"at"`
+	Machine        string                `json:"machine,omitempty"`
+	RelayID        string                `json:"relay_id,omitempty"`
+	PushReleased   bool                  `json:"push_released,omitempty"` // the next input may already have started
+	Visible        bool                  `json:"visible,omitempty"`
+	SilentFinished bool                  `json:"silent_finished,omitempty"` // explicit supervision_finish(visibility="silent") succeeded while !Visible
+	Stalled        []supervisionStallRef `json:"stalled,omitempty"`
+}
+
+func (h supervisionHold) silentUnpromoted() bool {
+	return !h.At.IsZero() && h.SilentFinished && !h.Visible
 }
 
 type pendingSupervisionHold struct {
@@ -344,6 +349,7 @@ func (s *Service) syncActiveHoldLocked(id string, now time.Time) bool {
 	}
 	var agg supervisionHold
 	allPushReleased := true
+	anySilent := false
 	seenStalled := map[string]bool{}
 	for _, h := range leases {
 		if !h.PushReleased {
@@ -368,6 +374,9 @@ func (s *Service) syncActiveHoldLocked(id string, now time.Time) bool {
 		if h.Visible {
 			agg.Visible = true
 		}
+		if h.SilentFinished && !h.Visible {
+			anySilent = true
+		}
 		for _, ref := range h.Stalled {
 			k := ref.Todo + "|" + ref.Kind + "|" + ref.Session + "|" + ref.Key
 			if !seenStalled[k] {
@@ -377,6 +386,7 @@ func (s *Service) syncActiveHoldLocked(id string, now time.Time) bool {
 		}
 	}
 	agg.PushReleased = allPushReleased
+	agg.SilentFinished = anySilent && !agg.Visible
 	b.holds[id] = agg
 	b.holdsDirty = true
 	return true
@@ -414,6 +424,7 @@ func (s *Service) holdPushesForLease(ctx context.Context, id string, hold superv
 			if prior.RelayID == hold.RelayID && prior.active(hold.At) {
 				hold.PushReleased = hold.PushReleased || prior.PushReleased
 				hold.Visible = hold.Visible || prior.Visible
+				hold.SilentFinished = (hold.SilentFinished || prior.SilentFinished) && !hold.Visible
 				if replaced == nil {
 					replaced = make(map[time.Time]supervisionHold)
 				}
@@ -424,6 +435,7 @@ func (s *Service) holdPushesForLease(ctx context.Context, id string, hold superv
 		if pending, ok := b.pendingHolds[id][hold.RelayID]; ok && pending.hold.active(hold.At) {
 			hold.PushReleased = hold.PushReleased || pending.hold.PushReleased
 			hold.Visible = hold.Visible || pending.hold.Visible
+			hold.SilentFinished = (hold.SilentFinished || pending.hold.SilentFinished) && !hold.Visible
 		}
 	}
 	if b.activeHolds == nil {

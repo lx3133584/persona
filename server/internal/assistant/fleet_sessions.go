@@ -178,7 +178,11 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 	cfg := s.settings(context.Background())
 	mainSession, mainMachine := cfg.Main, cfg.mainRouteMachine()
 	for _, sess := range list {
-		s.conversationAttention().Refresh(sess, mainSession, mainMachine)
+		if sess.SessionID == mainSession && sess.MachineID == mainMachine {
+			s.conversationAttention().Refresh(sess, mainSession, mainMachine)
+		} else if sess.Assistant && s.hadRecentSilentSupervisionFinish(sess.SessionID, now) {
+			s.conversationAttention().RefreshAssistant(sess)
+		}
 	}
 	if len(list) > 0 && (len(before) == 0 || reconnected) {
 		go s.missingReply().Recheck(context.Background(), machine, list, ownerTurnMax)
@@ -871,7 +875,7 @@ func (s *Service) decorateInventory(machine string, list []proto.Session, comple
 			fleetstate.ApplyStaleTurnSuppression(cutoff, &list[i], settledAt)
 		}
 		archiveread.Settle(&list[i])
-		if list[i].SessionID == mainSession && list[i].MachineID == mainMachine &&
+		if (list[i].SessionID == mainSession && list[i].MachineID == mainMachine || list[i].Assistant) &&
 			(list[i].UnseenResult || convattention.Candidate(list[i].Assistant, list[i].Status, list[i].State, list[i].Starting, list[i].PendingInteractions)) {
 			s.conversationAttention().Apply(&list[i], mainSession, mainMachine)
 		}

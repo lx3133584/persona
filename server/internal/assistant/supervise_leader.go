@@ -420,17 +420,29 @@ func askedIn(list []prompts.SuperviseEntry) bool {
 }
 
 // escalateToMain tells the main conversation that leader task t needs the user (task_review needs_user from its leader):
-// why, and the option the leader recommends. The user's decision card goes out as for any needs_user. held marks a
-// decision that is still held for the briefing with no phone push or card (#33596), so the digest renders the
-// can-wait variant instead of saying a card was sent.
+// why, and the option the leader recommends. When a direction/side/background supervisor delivers the decision card
+// directly to the owner, main is NOT woken by default; escalateToMain is reserved for fallback exceptions:
+//   - held=true: decision held for briefing (can_wait, no phone push or card yet) blocking the direction's only active
+//     work (#33596 A) or maturing after 2h with no daily briefing (#33596 B, heldTimeout=true).
+//   - deliveryFailed=true: direct Needs you persistence or card/push delivery to the owner failed.
 func (s *Service) escalateToMain(ctx context.Context, by string, t Todo, round int, why, recommend string, held, heldTimeout bool) {
+	s.escalateToMainSignal(ctx, by, t, round, why, recommend, held, heldTimeout, false)
+}
+
+func (s *Service) escalateToMainDeliveryFailed(ctx context.Context, by string, t Todo, round int, why, recommend string) {
+	s.escalateToMainSignal(ctx, by, t, round, why, recommend, false, false, true)
+}
+
+func (s *Service) escalateToMainSignal(ctx context.Context, by string, t Todo, round int, why, recommend string, held, heldTimeout, deliveryFailed bool) {
 	seat, _ := s.activeSupervisor(ctx, by)
 	if s.privateSupervisor(ctx, seat.Space) {
 		why, recommend = sigEscalated, ""
 	} else if seat.IsSpace() {
 		why = "[space:" + seat.Space + "] " + why
 	}
-	s.signal(superviseSignal{Todo: t.ID, Kind: sigEscalated, RaisedBy: by, SpaceSlug: seat.Space, To: s.settings(ctx).Main, Held: held, HeldTimeout: heldTimeout, Key: fmt.Sprintf("needs_user@%d@%s", round, time.Now().UTC().Format(time.RFC3339Nano)),
+	s.signal(superviseSignal{Todo: t.ID, Kind: sigEscalated, RaisedBy: by, SpaceSlug: seat.Space, To: s.settings(ctx).Main,
+		Held: held, HeldTimeout: heldTimeout, DeliveryFailed: deliveryFailed,
+		Key:    fmt.Sprintf("needs_user@%d@%s", round, time.Now().UTC().Format(time.RFC3339Nano)),
 		Detail: clip(oneLine(why), 200), Ask: clip(oneLine(recommend), 200)})
 }
 

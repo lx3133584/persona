@@ -954,6 +954,7 @@ type SuperviseEntry struct {
 	Background      bool                // escalated: by the background supervisor, not a leader conversation (#4927)
 	Held            bool                // escalated: the decision is still held for the briefing (can_wait, no push or card yet) (#33596)
 	HeldTimeout     bool                // escalated with Held: told by the 2h no-briefing fallback, not because it blocked the only work
+	DeliveryFailed  bool                // escalated: direct Needs you / card / push delivery to the owner failed; main fallback
 	DoneWhen        []string            // what done means
 	Round           int                 // reworks so far
 	Machine         string              // where its agent runs (a name)

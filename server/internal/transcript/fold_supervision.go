@@ -76,7 +76,7 @@ func CompletedSilentSupervisionRound(items []proto.Item) bool {
 	if source == nil {
 		source = prompts.ItemSource(items[0])
 	}
-	if source == nil || source.Kind != proto.SourceSupervision {
+	if source == nil || source.Kind != proto.SourceSupervision || source.OwnerSubscribed || source.OwnerQuoted {
 		return false
 	}
 	uses := pairedToolUses(items)
@@ -97,6 +97,23 @@ func CompletedSilentSupervisionRound(items []proto.Item) bool {
 		}
 	}
 	return silent
+}
+
+// LatestRoundCompletedSilent reports whether the latest input round in items is an
+// unpromoted supervision round with a paired successful supervision_finish(visibility="silent")
+// that was NOT absorbed into an unanswered owner turn.
+// Used by push, channel-mirror, and reply-recovery paths to hard-suppress silent closing text
+// even when the model wrote a short closing sentence to avoid empty-turn runtime errors.
+func LatestRoundCompletedSilent(items []proto.Item) bool {
+	starts := supervisionRoundStarts(items)
+	if len(starts) == 0 {
+		return false
+	}
+	lastIdx := len(starts) - 1
+	if isAbsorbedByUnansweredOwner(items, starts, lastIdx) {
+		return false
+	}
+	return CompletedSilentSupervisionRound(items[starts[lastIdx]:])
 }
 
 func promotedSupervisionRound(items []proto.Item, uses map[string]proto.Item) bool {

@@ -46,6 +46,7 @@ func (p rewindPort) CallNode(w http.ResponseWriter, r *http.Request, method stri
 	out, ok := p.h.callNode(w, r, p.m, method, params, timeout, outdated, nil, handle...)
 	if ok && method == assistantwire.DeviceSessionRewind {
 		p.h.sessionCache.Invalidate(p.m.cfg.ID, r.PathValue("sid"))
+		p.h.silentTail.Clear(p.m.cfg.ID, r.PathValue("sid"))
 	}
 	return out, ok
 }

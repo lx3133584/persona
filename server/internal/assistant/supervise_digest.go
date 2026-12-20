@@ -1633,7 +1633,10 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	if g.Kind == sigEscalated || g.Kind == sigLeaderStuck || g.Unreachable || g.Kind == sigStuckEscalated {
 		seat, _ := s.activeSupervisor(ctx, v.Supervisor)
 		if s.privateSupervisor(ctx, cmp.Or(g.SpaceSlug, seat.Space)) {
-			return prompts.SuperviseEntry{ID: t.ID, Kind: g.Kind, Title: s.privateSpaceName(ctx), Detail: g.Kind, SupervisorGone: g.Unreachable}, true, false
+			return prompts.SuperviseEntry{
+				ID: t.ID, Kind: g.Kind, Title: s.privateSpaceName(ctx), Detail: g.Kind,
+				SupervisorGone: g.Unreachable, Held: g.Held, HeldTimeout: g.HeldTimeout, DeliveryFailed: g.DeliveryFailed,
+			}, true, false
 		}
 	}
 	e := prompts.SuperviseEntry{ID: t.ID, Title: t.Title, Kind: g.Kind, Detail: g.Detail, Minutes: g.Minutes, DoneWhen: v.DoneWhen,
@@ -1687,7 +1690,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	if g.Kind == sigEscalated {
 		e.Recommend = g.Ask // the leader's recommendation (escalate)
 		e.Asks = g.Cards
-		e.Held, e.HeldTimeout = g.Held, g.HeldTimeout
+		e.Held, e.HeldTimeout, e.DeliveryFailed = g.Held, g.HeldTimeout, g.DeliveryFailed
 		e.Background = !s.supervisionRoleOf(ctx, v.Supervisor).IsLeader() && !s.sideSupervisor(ctx, v.Supervisor) // only the background supervisor escalates a task neither a leader nor a side conversation supervises
 	}
 	if g.Kind == sigDecide {

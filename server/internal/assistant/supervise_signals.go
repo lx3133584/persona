@@ -153,9 +153,11 @@ type superviseSignal struct {
 	// Held marks a sigEscalated whose decision is still held for the briefing (can_wait, no phone
 	// push and no card yet): the main digest renders the not-pushed variant (#33596). HeldTimeout
 	// marks the 2h no-briefing fallback rather than a decision blocking the direction's only work.
-	Held         bool   `json:"held,omitempty"`
-	HeldTimeout  bool   `json:"held_timeout,omitempty"`
-	TaskResultID string `json:"task_result_id,omitempty"`
+	// DeliveryFailed marks a sigEscalated fallback when direct card/push delivery to the owner failed.
+	Held           bool   `json:"held,omitempty"`
+	HeldTimeout    bool   `json:"held_timeout,omitempty"`
+	DeliveryFailed bool   `json:"delivery_failed,omitempty"`
+	TaskResultID   string `json:"task_result_id,omitempty"`
 	// Handoff is an idle-shaped report that an owner's decision or review rework did not reach the agent.
 	// It is not a turn-end stop, so a native wakeup must not defer it.
 	Handoff bool
@@ -528,6 +530,7 @@ type superviseBook struct {
 	// Unlike the persisted holds it cannot survive a restart; it prevents the finish tool from treating that exact
 	// just-ended turn as an ordinary conversation before a newer turn starts.
 	endedUncertainHolds                     map[string]supervisionHold
+	silentFinishedSessions                  map[string]time.Time // session ID -> last silent supervision_finish timestamp (triggers convattention for non-main assistant chats)
 	stallsHandled                           map[string]handledStall
 	stallsHandledLoaded, stallsHandledDirty bool
 	sideLinks                               map[string][]string // side conversation → task/conversation links to attach to its user-level supervision push

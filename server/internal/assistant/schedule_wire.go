@@ -446,7 +446,7 @@ func (s *Service) quietTaskTurn(ctx context.Context, machine, session string) bo
 	}
 	if end, ok := ctx.Value(supervisionEndKey{}).(supervisionEnd); ok && !end.hold.At.IsZero() {
 		sess, ok := s.session(ctx, machine, session)
-		return ok && assistantwire.SupervisedFinish(sess, true) && s.endedSupervisionMatches(ctx, session, end)
+		return ok && (assistantwire.SupervisedFinish(sess, true) || end.hold.silentUnpromoted() && assistantwire.NormalFinish(sess)) && s.endedSupervisionMatches(ctx, session, end)
 	}
 	sess, ok := s.session(ctx, machine, session)
 	if !ok {

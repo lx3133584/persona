@@ -62,6 +62,7 @@ func deletedConversationEvent(machine, id string) proto.ConversationDeletedEvent
 
 func (h *Hub) conversationDeletedPush(m *Machine, id string) {
 	h.sessionCache.Invalidate(m.cfg.ID, id)
+	h.silentTail.Clear(m.cfg.ID, id)
 	key := [2]string{m.cfg.ID, id}
 	owner := h.machineOwner(m.cfg.ID)
 	h.mu.Lock()

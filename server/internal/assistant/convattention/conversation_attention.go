@@ -183,11 +183,33 @@ func (c *Component) finishConversationAttention(machine, session string, rev int
 	return entry, true
 }
 
+// runtimeEmitsTurnDuration reports whether agent writes explicit turn_duration items
+// when a turn ends. Claude Code and Codex emit turn_duration; Antigravity (agy) and
+// external runtimes signal turn completion through StatusDone/StatusIdle without one.
+func runtimeEmitsTurnDuration(agent string) bool {
+	switch strings.ToLower(strings.TrimSpace(agent)) {
+	case "", "claude", "codex":
+		return true
+	default:
+		return false
+	}
+}
+
 // mainConversationAttention classifies one revision. Older pages are read only
 // while the newest round is silent and an earlier visible round has not been
 // found. A failed or incomplete scan fails open as unread and is negatively
 // cached only until the revision changes, never hidden as a silent success.
 func (c *Component) mainConversationAttention(ctx context.Context, machine, session string, rev int64) (conversationAttentionEntry, bool) {
+	agent := ""
+	if c.host.NodeLayer() {
+		if current, ok := c.host.NodeSession(machine, session); ok {
+			agent = current.Agent
+		}
+	}
+	return c.mainConversationAttentionForAgent(ctx, machine, session, rev, agent)
+}
+
+func (c *Component) mainConversationAttentionForAgent(ctx context.Context, machine, session string, rev int64, agent string) (conversationAttentionEntry, bool) {
 	if rev == 0 { // without a revision, a cached silent verdict could outlive a later genuine input
 		return conversationAttentionEntry{}, false
 	}
@@ -230,7 +252,7 @@ func (c *Component) mainConversationAttention(ctx context.Context, machine, sess
 			}
 		} else {
 			latest := rounds[len(rounds)-1]
-			if latest.Silent && !latest.Closed {
+			if latest.Silent && !latest.Closed && runtimeEmitsTurnDuration(agent) {
 				// Open is a state, not a failed RPC: it can become closed on
 				// the next list with the same revision and must remain re-read.
 				return conversationAttentionEntry{}, false
@@ -277,14 +299,27 @@ func (c *Component) mainConversationAttention(ctx context.Context, machine, sess
 // reply and event of the node meanwhile (#16214). So the scan runs on a goroutine of its own, and the machine's list is
 // published again once its verdict is in.
 func (c *Component) Refresh(sess proto.Session, mainSession, mainMachine string) {
-	if sess.Rev == 0 || sess.Starting || sess.Compaction.Running() || (sess.Status != proto.StatusDone && sess.Status != proto.StatusIdle) {
-		return
-	}
 	if sess.SessionID != mainSession || sess.MachineID != mainMachine {
 		return
 	}
+	c.refresh(sess)
+}
+
+// RefreshAssistant queues asynchronous silent-supervision unread classification for any
+// assistant conversation (main, direction leader, background or side supervisor).
+func (c *Component) RefreshAssistant(sess proto.Session) {
+	if !sess.Assistant {
+		return
+	}
+	c.refresh(sess)
+}
+
+func (c *Component) refresh(sess proto.Session) {
+	if sess.Rev == 0 || sess.Starting || sess.Compaction.Running() || (sess.Status != proto.StatusDone && sess.Status != proto.StatusIdle) {
+		return
+	}
 	key := conversationAttentionCacheKey(sess.MachineID, sess.SessionID)
-	scan := histguard.NewAttentionScan(sess.MachineID, sess.SessionID, sess.Rev, sess.Status, sess.LastText, sess.UpdatedAt)
+	scan := histguard.NewAttentionScan(sess.MachineID, sess.SessionID, sess.Rev, sess.Status, sess.LastText, sess.UpdatedAt).WithAgent(sess.Agent)
 	if c.convAttention.scans.Want(key, scan) {
 		go c.runConversationAttention(key)
 	}
@@ -301,7 +336,7 @@ func (c *Component) runConversationAttention(key string) {
 			return
 		}
 		if _, cached := c.conversationAttentionCached(scan.Machine(), scan.Session(), scan.Rev()); !cached {
-			if _, ok := c.mainConversationAttention(context.Background(), scan.Machine(), scan.Session(), scan.Rev()); ok {
+			if _, ok := c.mainConversationAttentionForAgent(context.Background(), scan.Machine(), scan.Session(), scan.Rev(), scan.Agent()); ok {
 				c.host.PublishSessions(scan.Machine()) // the row reads the verdict (Apply)
 			}
 		}
@@ -314,16 +349,17 @@ func (c *Component) runConversationAttention(key string) {
 }
 
 // Candidate is whether a row's fields leave it to the cached verdict: the assistant's finished turn, unread or idle,
-// not starting and with no card waiting. The inventory applies the verdict (Apply) to such a main conversation's row.
+// not starting and with no card waiting. The inventory applies the verdict (Apply) to such an assistant conversation's row.
 func Candidate(assistant bool, status, state string, starting bool, pending int) bool {
-	return assistant && status == proto.StatusDone && !starting &&
+	return assistant && (status == proto.StatusDone || status == proto.StatusIdle) && !starting &&
 		(state == proto.StateUnread || state == proto.StateIdle) && pending == 0
 }
 
-// Apply reads only the classification already computed by the scans Refresh starts. It never invokes the transcript
-// scanner on the inventory's hot path; a cache miss stays unread rather than guessing.
+// Apply reads only the classification already computed by the scans Refresh/RefreshAssistant start. It never invokes the
+// transcript scanner on the inventory's hot path; a cache miss stays unread rather than guessing.
 func (c *Component) Apply(row *proto.Session, mainSession, mainMachine string) {
-	if row.SessionID != mainSession || row.MachineID != mainMachine {
+	isMain := row.SessionID == mainSession && row.MachineID == mainMachine
+	if !isMain && !row.Assistant {
 		return
 	}
 	entry, ok := c.conversationAttentionCached(row.MachineID, row.SessionID, row.Rev)
@@ -331,12 +367,26 @@ func (c *Component) Apply(row *proto.Session, mainSession, mainMachine string) {
 	if row.UnseenResult {
 		// A nonblocking card can outlive a silent supervision round. Wait for
 		// the existing revision scan before adding a second mark to its row.
-		row.UnseenResult = ok && !entry.Failed && unseen
+		if isMain {
+			row.UnseenResult = ok && !entry.Failed && unseen
+		} else if ok && !entry.Failed && entry.Silent {
+			row.UnseenResult = unseen
+		}
+		if ok && !entry.Failed && entry.Silent {
+			row.AwaitsReply = false
+			row.Asks = ""
+			row.LastText = ""
+		}
 		return
 	}
 	if !ok || !entry.Silent {
 		return
 	}
+	// Hard shield: an unpromoted silent supervision closing line never marks a conversation
+	// as awaiting a reply, asking a question, or leaking its closing text as the preview.
+	row.AwaitsReply = false
+	row.Asks = ""
+	row.LastText = ""
 	if unseen {
 		row.State = proto.StateUnread
 		return

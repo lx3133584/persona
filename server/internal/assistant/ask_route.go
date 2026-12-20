@@ -1079,10 +1079,6 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 	if esc.held {
 		s.logf("ask_escalate of task %s by %s: low-distraction mode, why_owner %q: %d card(s) to the Needs you list, not pushed", t.ID, self, p.WhyOwner, len(rung))
 	}
-	cards := make([]prompts.SuperviseAsk, 0, len(rung))
-	for _, ix := range rung {
-		cards = append(cards, prompts.SuperviseAsk{ID: ix.ID, Kind: ix.Kind, Machine: s.machineName(ix.MachineID), Session: short(ix.SessionID), Text: noticeAsk(ix)})
-	}
 	for _, ix := range rung {
 		s.recordAskEscalation(ix, self, t.ID, recommend, esc)
 	}
@@ -1092,11 +1088,9 @@ func (s *Service) toolAskEscalate(ctx context.Context, self string, args json.Ra
 			s.logf("ask_escalate: fail-open release hold for %s also failed: %v", short(self), relErr)
 		}
 	}
-	if !main {
-		// The main conversation knows the user was asked, and what this leader recommends: it does not ask again.
-		cfg := s.settings(ctx)
-		s.signal(superviseSignal{Todo: t.ID, Kind: sigEscalated, To: cfg.Main, Key: "ask@" + rung[0].ID, Detail: reason, Ask: recommend, Cards: cards})
-	}
+	// ringAsks / tellRungAsks has already delivered the escalated card(s) directly to the owner's
+	// Needs you list (and push/briefing according to esc.held). Do not wake the main conversation
+	// with a duplicate signal=escalated; custody-chain climbs above remain intact.
 	if esc.held {
 		return fmt.Sprintf("Low-distraction mode is on and this is not the user's alone (why_owner %q, no p0): %d card(s) of task %s "+"went to their Needs you list and briefing without a push, with your reason and recommendation. Their answers go to the "+
 			"agents and are kept as the task's decisions; don't ask them the same again. These cards cannot be escalated again: "+"next time, when the user must act on it themselves now, escalate with p0 or the right why_owner from the start.", p.WhyOwner, len(rung), t.ID), nil

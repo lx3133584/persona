@@ -333,7 +333,7 @@ struct ChatLines {
             if case .turn(let turn) = block, turn.ordered.contains(where: \.isUserInput) {
                 flush()
                 if items.contains(where: {
-                    Injected.of($0)?.isSupervision == true || (collaborationRoles && MessageSource.of($0)?.isCollaborationRole == true)
+                    Injected.of($0)?.isSupervision == true || MessageSource.of($0)?.kind == "supervision" || (collaborationRoles && MessageSource.of($0)?.isCollaborationRole == true)
                 }) {
                     round = []
                 } else if foldBackground {

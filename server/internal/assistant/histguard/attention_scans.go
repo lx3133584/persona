@@ -9,6 +9,7 @@ import (
 type AttentionScan struct {
 	machine   string
 	session   string
+	agent     string
 	rev       int64
 	status    string
 	lastText  string
@@ -26,6 +27,15 @@ func NewAttentionScan(machine, session string, rev int64, status, lastText strin
 		updatedAt: updatedAt,
 	}
 }
+
+// WithAgent records the runtime agent name (e.g. "claude", "codex", "agy") on the scan.
+func (s AttentionScan) WithAgent(agent string) AttentionScan {
+	s.agent = agent
+	return s
+}
+
+// Agent returns the runtime agent name recorded on the scan.
+func (s AttentionScan) Agent() string { return s.agent }
 
 // Machine returns the target machine ID.
 func (s AttentionScan) Machine() string { return s.machine }

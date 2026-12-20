@@ -106,11 +106,13 @@ func (s *Service) promoteSupervisionLockedForRelay(ctx context.Context, key, mat
 		if byRelay := b.pendingHolds[key]; len(byRelay) > 0 {
 			if pending, ok := byRelay[matchedRelayID]; ok && pending.hold.active(now) {
 				pending.hold.Visible = true
+				pending.hold.SilentFinished = false
 				byRelay[matchedRelayID] = pending
 				synced := false
 				for at, entry := range b.activeHolds[key] {
-					if entry.active(now) && entry.RelayID == matchedRelayID && !entry.Visible {
+					if entry.active(now) && entry.RelayID == matchedRelayID && (!entry.Visible || entry.SilentFinished) {
 						entry.Visible = true
+						entry.SilentFinished = false
 						b.activeHolds[key][at] = entry
 						synced = true
 					}
@@ -131,8 +133,9 @@ func (s *Service) promoteSupervisionLockedForRelay(ctx context.Context, key, mat
 			for at, entry := range b.activeHolds[key] {
 				if entry.active(now) && entry.RelayID == matchedRelayID {
 					matchedActive = true
-					if !entry.Visible {
+					if !entry.Visible || entry.SilentFinished {
 						entry.Visible = true
+						entry.SilentFinished = false
 						b.activeHolds[key][at] = entry
 					}
 				}
@@ -142,8 +145,9 @@ func (s *Service) promoteSupervisionLockedForRelay(ctx context.Context, key, mat
 			s.syncActiveHoldLocked(key, now)
 		} else {
 			for at, entry := range b.activeHolds[key] {
-				if entry.active(now) && !entry.Visible {
+				if entry.active(now) && (!entry.Visible || entry.SilentFinished) {
 					entry.Visible = true
+					entry.SilentFinished = false
 					b.activeHolds[key][at] = entry
 				}
 			}
@@ -155,6 +159,7 @@ func (s *Service) promoteSupervisionLockedForRelay(ctx context.Context, key, mat
 				for relayID, pending := range b.pendingHolds[key] {
 					if pending.hold.active(now) {
 						pending.hold.Visible = true
+						pending.hold.SilentFinished = false
 						b.pendingHolds[key][relayID] = pending
 					}
 				}
@@ -174,6 +179,7 @@ func (s *Service) promoteSupervisionLockedForRelay(ctx context.Context, key, mat
 			// (fail-visible) all unexpired pending holds when relay lookup failed/empty.
 			if !pending.queued || matchedRelayID == "" || relayID == matchedRelayID {
 				pending.hold.Visible = true
+				pending.hold.SilentFinished = false
 				byRelay[relayID] = pending
 			}
 		}
@@ -225,6 +231,7 @@ func (s *Service) deferSupervisionHoldLease(id string, lease supervisionHoldLeas
 			if existing, ok := b.pendingHolds[key][entry.RelayID]; ok {
 				entry.Visible = entry.Visible || existing.hold.Visible
 				entry.PushReleased = entry.PushReleased || existing.hold.PushReleased
+				entry.SilentFinished = (entry.SilentFinished || existing.hold.SilentFinished) && !entry.Visible
 			}
 			b.pendingHolds[key][entry.RelayID] = pendingSupervisionHold{hold: entry, queued: queued}
 		}
@@ -472,10 +479,78 @@ func (s *Service) toolSupervisionFinish(ctx context.Context, self string, args j
 			b.mu.Unlock()
 			return "", err
 		}
-	} else if err := s.markStalledHandledLocked(ctx, hold.Stalled, time.Now()); err != nil {
-		b.mu.Unlock()
-		return "", err
+	} else {
+		finishNow := time.Now()
+		prevHold, hadPrevHold := b.holds[key]
+		prevDirty := b.holdsDirty
+		var prevActive map[time.Time]supervisionHold
+		for at, entry := range b.activeHolds[key] {
+			if !entry.active(finishNow) || entry.Visible {
+				continue
+			}
+			if matchedRelayID == "" || entry.RelayID == matchedRelayID {
+				if prevActive == nil {
+					prevActive = make(map[time.Time]supervisionHold)
+				}
+				prevActive[at] = entry
+				entry.SilentFinished = true
+				b.activeHolds[key][at] = entry
+			}
+		}
+		if len(prevActive) > 0 {
+			s.syncActiveHoldLocked(key, finishNow)
+			if err := s.saveSupervisionHoldsLocked(ctx); err != nil {
+				for at, old := range prevActive {
+					b.activeHolds[key][at] = old
+				}
+				if hadPrevHold {
+					b.holds[key] = prevHold
+				} else {
+					delete(b.holds, key)
+				}
+				b.holdsDirty = prevDirty
+				b.mu.Unlock()
+				return "", err
+			}
+		} else if matchedRelayID != "" {
+			if p, ok := b.pendingHolds[key][matchedRelayID]; ok && p.hold.active(finishNow) && !p.hold.Visible {
+				p.hold.SilentFinished = true
+				b.pendingHolds[key][matchedRelayID] = p
+			}
+		}
+		if b.silentFinishedSessions == nil {
+			b.silentFinishedSessions = make(map[string]time.Time)
+		}
+		b.silentFinishedSessions[self] = finishNow
+		if err := s.markStalledHandledLocked(ctx, hold.Stalled, finishNow); err != nil {
+			b.mu.Unlock()
+			return "", err
+		}
 	}
 	b.mu.Unlock()
 	return supervisepure.FinishReceipt(a.Visibility, a.Summary, level)
+}
+
+// hadRecentSilentSupervisionFinish reports whether conversation id recently completed a
+// supervision_finish(visibility="silent") call, so convattention scans non-main assistant
+// conversations (direction leaders, side/background supervisors) without scanning every
+// ordinary idle conversation on the node.
+func (s *Service) hadRecentSilentSupervisionFinish(id string, now time.Time) bool {
+	if id == "" {
+		return false
+	}
+	key := s.supervisionHoldKey(context.Background(), id)
+	b := &s.supervise
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if at, ok := b.silentFinishedSessions[id]; ok {
+		if now.Sub(at) <= superviseHoldMax {
+			return true
+		}
+		delete(b.silentFinishedSessions, id)
+	}
+	if h, ok := b.holds[key]; ok && h.active(now) && h.silentUnpromoted() {
+		return true
+	}
+	return false
 }

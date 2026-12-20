@@ -82,6 +82,9 @@ func (h *Hub) sendLiveText(c *client, machineID, sessionID string) {
 	if h.conversationDeleted(machineID, sessionID) {
 		return
 	}
+	if h.silentTail.SuppressDelta(machineID, sessionID) {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if text := h.deltas[[2]string{machineID, sessionID}]; text != "" {

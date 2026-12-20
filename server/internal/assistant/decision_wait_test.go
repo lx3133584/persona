@@ -501,12 +501,10 @@ func TestBackgroundSupervisorsHeldDecisionEscalatesWhenItIsPushed(t *testing.T) 
 	if n := deadlinePushes(f, todo.ID); n != 1 {
 		t.Fatalf("%d pushes, want 1", n)
 	}
-	waitFor(t, "main's escalation", func() bool { return len(f.noticesTo("conv1")) == 2 })
-	n := f.noticesTo("conv1")[1]
-	for _, want := range []string{"跟进它的后台督办对话判断要用户决定", "后台督办对话推荐：先灰度 10%"} {
-		if !strings.Contains(n, want) {
-			t.Errorf("the main conversation's message lacks %q:\n%s", want, n)
-		}
+	// Once pushed directly to the owner, main is NOT woken with a duplicate signal=escalated.
+	flushSuperviseDigest(t, context.Background(), s)
+	if n := f.noticesTo("conv1"); len(n) != 1 {
+		t.Fatalf("directly pushed decision woke main redundantly: %q", n)
 	}
 	if a := askOf(s, todo.ID); a.ForBriefing || a.RaisedBy != "" {
 		t.Errorf("the pushed decision is still kept as held: %+v", a)
@@ -539,12 +537,16 @@ func TestUSM03Immediate(t *testing.T) {
 	setSettings(t, s, func(v *Settings) { v.Leaders = nil })
 	spaceSupervised(s, "space-alpha", "lead1")
 	waitsForReview(t, s, f, todo.ID, "Choose a release.")
+	// Simulate push failure so the fallback escalation to main exercises space tagging.
+	f.mu.Lock()
+	f.failNotify = 1
+	f.mu.Unlock()
 	args := rolloutDecision()
 	args["todo_id"] = todo.ID
 	if _, err := runJSON(t, s, "lead1", "task_review", args); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "escalation to main", func() bool { return strings.Contains(strings.Join(f.noticesTo("conv1"), " "), "space-alpha") })
+	waitFor(t, "fallback escalation to main", func() bool { return strings.Contains(strings.Join(f.noticesTo("conv1"), " "), "space-alpha") })
 	if len(f.noticesTo("lead1")) != 0 {
 		t.Fatal("unexpected side delivery")
 	}

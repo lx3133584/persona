@@ -144,12 +144,46 @@ func TestPlanningLeadOnlyEscalatesOwnerDecisionToMain(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "owner-decision escalation", func() bool { return len(f.noticesTo("conv1")) == 1 })
-	if n := f.noticesTo("conv1")[0]; !strings.Contains(n, "signal=escalated") || strings.Contains(n, "signal=review") {
-		t.Fatalf("main received worker instructions: %s", n)
+	// Direct delivery to owner (Needs you + decision push) must NOT wake main with duplicate signal=escalated.
+	if a := askOf(s, task.ID); a == nil || a.AskedAt.IsZero() {
+		t.Fatalf("decision card was not persisted to Needs you: %+v", a)
+	}
+	if n := deadlinePushes(f, task.ID); n != 1 {
+		t.Fatalf("owner decision pushes = %d, want 1", n)
+	}
+	flushSuperviseDigest(t, context.Background(), s)
+	settleService(t, s)
+	if got := f.noticesTo("conv1"); len(got) != 0 {
+		t.Fatalf("main was woken despite direct owner card delivery: %q", got)
 	}
 	if got := todoNow(s, task.ID).Supervision; got.State != reviewNeedsUser || got.Supervisor != "lead1" {
-		t.Fatalf("escalation took ownership: %+v", got)
+		t.Fatalf("needs_user changed supervision ownership: %+v", got)
+	}
+}
+
+func TestDirectionNeedsUserDeliveryFailureFallsBackToMain(t *testing.T) {
+	s, f, task := newLeaderService(t)
+	waitsForReview(t, s, f, task.ID, "Ready for review")
+	settleService(t, s)
+	// Simulate push failure with no Lark card posted: direct delivery fails, so main MUST wake as fallback.
+	f.mu.Lock()
+	f.failNotify = 1
+	f.mu.Unlock()
+	if _, err := runJSON(t, s, "lead1", "task_review", map[string]any{"prior_decision": "none in fixture", "new_context": "new fixture context",
+		"todo_id": task.ID, "verdict": "needs_user", "reason": "Choose the release priority", "recommend": "Ship the verified fix",
+		"why_owner": "priority", "cost_of_waiting": "The release waits", "options": []map[string]string{
+			{"label": "Ship the verified fix", "leads_to": "The fix ships"}, {"label": "Wait", "leads_to": "Keep the release pending"},
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "delivery-failure fallback escalation", func() bool { return len(f.noticesTo("conv1")) == 1 })
+	n := f.noticesTo("conv1")[0]
+	if !strings.Contains(n, "signal=escalated") || !strings.Contains(n, "direct card/push delivery to the owner failed") || strings.Contains(n, "结论卡已经发给用户") {
+		t.Fatalf("delivery-failure fallback wording = %s", n)
+	}
+	if got := todoNow(s, task.ID).Supervision; got.State != reviewNeedsUser || got.Supervisor != "lead1" {
+		t.Fatalf("fallback escalation took ownership: %+v", got)
 	}
 	settleService(t, s)
 }

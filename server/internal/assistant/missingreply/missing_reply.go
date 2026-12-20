@@ -47,6 +47,9 @@ func (c *Component) Recover(ctx context.Context, machine string, sess proto.Sess
 	}, &page); err != nil {
 		return
 	}
+	if transcript.LatestRoundCompletedSilent(page.Items) {
+		return
+	}
 	owner, reply, retried, ok := missingReplyExchange(page.Items)
 	if !ok || (owner.ClientMsgID == "" && (page.HasMore == nil || *page.HasMore)) || !missingFinalReply(reply) {
 		return

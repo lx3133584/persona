@@ -106,7 +106,15 @@ func (h *Hub) sendOnce(ctx context.Context, m *Machine, method string, p map[str
 		p["once_id"] = id
 		delete(p, "client_msg_id") // the persisted follow-up is Persona's message
 	}
-	err := m.call(ctx, method, p, nil)
+	var silentTurnToken uint64
+	if sid != "" {
+		silentTurnToken = h.silentTail.OnTurnStart(m.cfg.ID, sid)
+	}
+	var out json.RawMessage
+	err := m.call(ctx, method, p, &out)
+	if sid != "" && (err != nil || sendReturnedQueued(out)) {
+		h.silentTail.CancelTurnStart(m.cfg.ID, sid, silentTurnToken)
+	}
 	if h.store != nil {
 		if serr := h.store.SettleSend(context.WithoutCancel(ctx), id, sendOutcome(err)); serr != nil {
 			h.logf("channels: settle send: %v", serr)

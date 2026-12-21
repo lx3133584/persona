@@ -157,17 +157,13 @@ func TestUntilOnScheduleTools(t *testing.T) {
 	if got, _ := taskByID(h, "own"); !got.Until.Equal(kept) {
 		t.Fatalf("omit did not keep it: %+v", got)
 	}
-	if out, err = withConsentApproved(t, h, func() (string, error) {
-		return own(`{"prompt":"看看","title":"巡检","at":"2h","until":null}`)
-	}); err != nil || strings.Contains(out, "Stops at") {
+	if out, err = own(`{"prompt":"看看","title":"巡检","at":"2h","until":null}`); err != nil || strings.Contains(out, "Stops at") {
 		t.Fatalf("null on its own task: %q %v", out, err)
 	}
 	if got, _ := taskByID(h, "own"); !got.Until.IsZero() {
 		t.Fatalf("null did not clear its own task: %+v", got)
 	}
-	if out, err = withConsentApproved(t, h, func() (string, error) {
-		return own(`{"prompt":"看看","title":"巡检","at":"2h","until":"` + endText + `"}`)
-	}); err != nil || !strings.HasSuffix(out, suffix) {
+	if out, err = own(`{"prompt":"看看","title":"巡检","at":"2h","until":"` + endText + `"}`); err != nil || !strings.HasSuffix(out, suffix) {
 		t.Fatalf("set on its own task: %q %v", out, err)
 	}
 	if got, _ := taskByID(h, "own"); !got.Until.Equal(want) {
@@ -184,9 +180,7 @@ func TestUntilOnScheduleTools(t *testing.T) {
 	setTasks(h, schedule.Task{ID: "fu", Title: "巡检", Prompt: "看看", Repeat: schedule.RepeatOnce, At: time.Now().Add(-time.Minute),
 		Enabled: false, LastRun: time.Now(), Until: kept})
 	h.schedule().RecordRun(schedule.ScheduleRun{RefID: "fu", SessionID: "run-2", Status: schedule.RunOK})
-	out, err = withConsentApproved(t, h, func() (string, error) {
-		return h.schedule().ToolScheduleFollowup(ctx, "server", "run-2", json.RawMessage(`{"at":"30m","prompt":"看看","title":"巡检","until":"`+endText+`"}`))
-	})
+	out, err = h.schedule().ToolScheduleFollowup(ctx, "server", "run-2", json.RawMessage(`{"at":"30m","prompt":"看看","title":"巡检","until":"`+endText+`"}`))
 	if err != nil || !strings.HasSuffix(out, suffix) {
 		t.Fatalf("converted: %q %v", out, err)
 	}

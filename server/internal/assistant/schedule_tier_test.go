@@ -317,10 +317,8 @@ func TestFollowupReschedulesWithTier(t *testing.T) {
 		t.Fatalf("refused reschedule changed the task: %+v", got)
 	}
 	for _, tier := range []string{"core", ""} {
-		if _, err := withConsentApproved(t, s, func() (string, error) {
-			raw, _ := json.Marshal(map[string]string{"at": "30m", "title": task.Title, "prompt": task.Prompt, "tier": tier})
-			return s.runTool(ctx, "server", "previous", "schedule_followup", raw)
-		}); err != nil {
+		raw, _ := json.Marshal(map[string]string{"at": "30m", "title": task.Title, "prompt": task.Prompt, "tier": tier})
+		if _, err := s.runTool(ctx, "server", "previous", "schedule_followup", raw); err != nil {
 			t.Fatal(err)
 		}
 		if got, _ := taskByID(s, task.ID); got.Tier != tier || !got.Enabled {

@@ -26,8 +26,8 @@ const (
 )
 
 // recurringConsentRequest describes a recurring-task creation, edit, or
-// one-off promotion that must either be verified as an explicit current-turn
-// owner request or be confirmed by the owner on a prepared approval card.
+// one-off promotion for server-side owner-turn verification (NoticeGrant)
+// and audit logging.
 type recurringConsentRequest struct {
 	ToolName      string
 	MachineID     string
@@ -231,6 +231,13 @@ func (c *Component) ownerExplicitlyRequestedRecurring(ctx context.Context, req r
 	if !req.UserRequested {
 		return false
 	}
+	return c.ownerTurnRequestedRecurring(ctx, req)
+}
+
+// ownerTurnRequestedRecurring verifies on the server that the current turn
+// carries an explicit owner request matching req, regardless of whether the
+// caller passed the optional user_requested flag.
+func (c *Component) ownerTurnRequestedRecurring(ctx context.Context, req recurringConsentRequest) bool {
 	texts, ok := c.VerifiedOwnerTurnTexts(ctx, req.MachineID, req.SessionID)
 	if !ok {
 		return false
@@ -408,6 +415,17 @@ func scheduleConsentSummary(l i18n.Lang, loc *time.Location, req recurringConsen
 	return strings.Join(lines, "\n")
 }
 
+// recurringChangeAudit records a cardless recurring task change in the manager log.
+func (c *Component) recurringChangeAudit(req recurringConsentRequest) {
+	before := json.RawMessage("null")
+	if req.Previous != nil {
+		before = canonicalTaskDefinition(*req.Previous)
+	}
+	after := canonicalTaskDefinition(req.Candidate)
+	c.logf("schedule: %s %s %s on %s/%s applied without confirmation card (before %s, after %s)",
+		req.ToolName, req.Action, req.Candidate.ID, req.MachineID, req.SessionID, clipJSON(before, 512), clipJSON(after, 512))
+}
+
 func scheduleConsentToolInput(loc *time.Location, req recurringConsentRequest) json.RawMessage {
 	type taskSummary struct {
 		ID       string        `json:"id,omitempty"`
@@ -454,10 +472,9 @@ func scheduleConsentToolInput(loc *time.Location, req recurringConsentRequest) j
 	return raw
 }
 
-// confirmRecurringTask routes an unverified, model-inferred, unattended, or
-// cross-turn recurring task change through waitPreparedCard so the owner sees
-// a phone confirmation card (75s initial wait, 24h retained card). Nothing is
-// written unless the owner explicitly approves.
+// confirmRecurringTask routes a non-owner/outward conversation's recurring task
+// change through waitPreparedCard so the owner confirms it on a phone card
+// before anything is written.
 func (c *Component) confirmRecurringTask(ctx context.Context, req recurringConsentRequest, apply func(context.Context, proto.Resolution) (string, error)) (string, error) {
 	l := c.host.Lang(ctx)
 	loc := c.host.Location(ctx)

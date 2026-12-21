@@ -2054,9 +2054,12 @@ Push says whether a run reaches the phone; `inbox` says whether it leaves a row 
 
 `schedule_routine` with `push: "every"` also lets the routine's own briefing through low-distraction mode (its notice grant,
 `ScheduledBriefingAllowed` in `assistant/schedule/schedule_grant.go`; an edit that changes what the grant was given under drops it).
-When the owner asked for that change in this turn (`user_requested: true`, verified on the server by the same check that skips the
-consent card), the grant is recorded with no card. Otherwise (the model's own idea, a scheduled run, an unverified turn) a phone card
-asks first, before any consent card, and a denial changes nothing.
+Creating or editing recurring schedules (`schedule_followup` with `every`/`cron` and `schedule_routine`) from owner conversations and
+creating or resuming read-only external watch rules (`watch_source` without `ack_text`) apply directly without a phone confirmation
+card; when the owner's current verified turn explicitly requested creating or updating that routine, `push: "every"` records the notice
+grant automatically, whereas unrequested or unattended writes save without minting that low-distraction exemption. High-risk `run_if`
+shell commands, cross-space edits, non-owner/outward conversations (`requestrole.NotOwner`), and `watch_source` rules with `ack_text`
+auto-replies still require owner approval.
 
 Each task can separately set **launcher (model), permission mode, effort** (empty = assistant default, unchanged), editable only in the App, not assistant tools
 (no self-escalation). `bypassPermissions` requires startup `--permission-mode` (control requests can't switch): node doesn't use a spare on new startup,
@@ -2158,7 +2161,7 @@ supervisor's `no_progress` signal nor the owner's question is raised while the l
 `external` and the task has been quiet for less than 72 hours (`StallKeepWaitingMax`). Nothing is marked signaled or
 escalated during the hold, so the first assessment after the wait turns into `owner_decision` or `owner_action`, ends,
 or passes 72 hours raises both as usual. Failed runs, a paused, cancelled or unlinked schedule and every other
-waiting kind keep the default. The policy is part of the task definition a consent card confirms.
+waiting kind keep the default. The policy is part of the saved task definition.
 The first escalation attempt's run identity is saved with the assessment before creating its review. If the
 review succeeded but the final escalation-marker write failed, later assessments or restart replays recognize
 that exact pending review and repair the marker without replacing the decision or claiming another owner question.

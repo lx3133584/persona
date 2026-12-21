@@ -870,11 +870,9 @@ func TestScheduledTodoFailedAttemptsDoNotCountAsNoProgress(t *testing.T) {
 	s, f, todo := scheduledTodoFixture(t)
 	s.runRetry = time.Millisecond
 	replyAfterEachSend(f, "API Error: 503 upstream attempt budget is exhausted")
-	if _, err := withConsentApproved(t, s, func() (string, error) {
-		return runJSON(t, s, "conv1", "schedule_followup", map[string]any{
-			"title": "Backfill check", "prompt": "Advance the backfill", "todo_id": todo.ID,
-			"every": "30m", "new_conversation": true, "push": "asked",
-		})
+	if _, err := runJSON(t, s, "conv1", "schedule_followup", map[string]any{
+		"title": "Backfill check", "prompt": "Advance the backfill", "todo_id": todo.ID,
+		"every": "30m", "new_conversation": true, "push": "asked",
 	}); err != nil {
 		t.Fatal(err)
 	}

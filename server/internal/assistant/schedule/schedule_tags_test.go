@@ -203,14 +203,13 @@ func (h *tagsPauseHost) WaitPreparedCard(context.Context, proto.Interaction, app
 	return approval.Outcome{Text: "needs approval"}, nil
 }
 
-func TestRoutinePauseWithTagsRequiresConsent(t *testing.T) {
+func TestRoutinePauseWithTagsAppliesWithoutConsentCard(t *testing.T) {
 	for _, tc := range []struct {
 		name, extra string
-		cards       int
 	}{
-		{"pure pause", "", 0},
-		{"replace tags", `,"tags":["new"]`, 1},
-		{"clear tags", `,"tags":[]`, 1},
+		{"pure pause", ""},
+		{"replace tags", `,"tags":["new"]`},
+		{"clear tags", `,"tags":[]`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			st := &scheduleWriteStore{Store: &platformtest.MemStore{}}
@@ -222,24 +221,21 @@ func TestRoutinePauseWithTagsRequiresConsent(t *testing.T) {
 			c.host.(*hostL4).models = models.New(&tagsModelHost{&modelsTestHost{base: c.host.(*hostL4).FakeBase}})
 			h := &tagsPauseHost{tagsTestHost: &tagsTestHost{c.host.(*hostL4)}}
 			c.host = h
-			// Stop the pure-pause commit at storage, before unrelated model and broadcast work.
+			// Stop the commit at storage, before unrelated model and broadcast work.
 			st.failWrites(TasksKey)
 			out, err := c.ToolScheduleRoutine(t.Context(), "server", "chat", json.RawMessage(`{"id":"daily","enabled":false`+tc.extra+`}`))
-			if h.cards != tc.cards {
-				t.Fatalf("cards=%d, want %d; result=%q err=%v", h.cards, tc.cards, out, err)
+			if h.cards != 0 {
+				t.Fatalf("cards=%d, want 0; result=%q err=%v", h.cards, out, err)
 			}
-			if tc.cards > 0 && (err != nil || out != "needs approval") {
-				t.Fatalf("consent: %q, %v", out, err)
-			}
-			if tc.cards == 0 && err == nil {
-				t.Fatal("pure pause never attempted its storage write")
+			if err == nil {
+				t.Fatal("routine edit never attempted its storage write")
 			}
 			var stored []Task
 			if _, err := st.Setting(t.Context(), TasksKey, &stored); err != nil {
 				t.Fatal(err)
 			}
 			if len(stored) != 1 || !stored[0].Enabled || !reflect.DeepEqual(stored[0].Tags, old.Tags) {
-				t.Fatalf("changed without consent: %+v", stored)
+				t.Fatalf("changed despite injected storage write failure: %+v", stored)
 			}
 		})
 	}

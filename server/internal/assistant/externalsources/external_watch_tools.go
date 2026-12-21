@@ -194,21 +194,23 @@ func (c *Component) createExternalWatchTool(ctx context.Context, call w.ToolCall
 		return string(raw), err
 	}
 	autoReply := normalized.AckText != ""
-	if !autoReply && c.watchOwnerConsentVerified(ctx, call.MachineID, call.SessionID, in.UserRequested, false, "", normalized.Title) {
-		return apply(ctx)
-	}
 	summary := schedule.ExternalWatchApprovalSummary(l, false, inboxview.WatchSourceLabel(l, normalized.ExternalRef), normalized)
-	if !autoReply && cardpolicy.InternalWatchEligible(c.host.InternalFleetAutonomyCallerOK(ctx, call.MachineID, call.SessionID), space, normalized.Space, string(normalized.OnMatch)) {
-		var out string
-		err := c.host.AuditFleetAutonomy(ctx, call.MachineID, call.SessionID, WatchTool, "watch_source.create", string(id), summary,
-			json.RawMessage("null"), reversibleSettingJSON(normalized), WatchTool,
-			reversibleSettingJSON(map[string]any{"action": "delete", "watch_id": id}),
-			proto.DecisionDirection, func(saveCtx context.Context) error {
-				var saveErr error
-				out, saveErr = apply(saveCtx)
-				return saveErr
-			})
-		return out, err
+	if !autoReply {
+		if cardpolicy.InternalWatchEligible(c.host.InternalFleetAutonomyCallerOK(ctx, call.MachineID, call.SessionID), space, normalized.Space, string(normalized.OnMatch)) {
+			var out string
+			err := c.host.AuditFleetAutonomy(ctx, call.MachineID, call.SessionID, WatchTool, "watch_source.create", string(id), summary,
+				json.RawMessage("null"), reversibleSettingJSON(normalized), WatchTool,
+				reversibleSettingJSON(map[string]any{"action": "delete", "watch_id": id}),
+				proto.DecisionDirection, func(saveCtx context.Context) error {
+					var saveErr error
+					out, saveErr = apply(saveCtx)
+					return saveErr
+				})
+			return out, err
+		}
+		c.host.Logf("external watch: watch_source create %s on %s/%s (%s, on_match=%s) applied without confirmation card",
+			id, call.MachineID, call.SessionID, normalized.Title, normalized.OnMatch)
+		return apply(ctx)
 	}
 	shown, err := json.Marshal(map[string]any{"action": "create", "watch": normalized})
 	if err != nil {
@@ -224,8 +226,8 @@ func (c *Component) createExternalWatchTool(ctx context.Context, call w.ToolCall
 		Summary:       summary,
 		ToolInput:     shown,
 		SessionTitle:  "Persona",
-		DecisionClass: watchCardClass(normalized.AckText),
-		OutwardWrite:  autoReply,
+		DecisionClass: proto.DecisionOutward,
+		OutwardWrite:  true,
 		CreatedAt:     now,
 		ExpiresAt:     now.Add(c.host.CardWait()),
 	}, approvalops.Operation{
@@ -270,22 +272,24 @@ func (c *Component) resumeExternalWatchTool(ctx context.Context, call w.ToolCall
 		return string(raw), err
 	}
 	autoReply := existing.AckText != ""
-	if !autoReply && c.watchOwnerConsentVerified(ctx, call.MachineID, call.SessionID, in.UserRequested, true, string(existing.ID), existing.Title) {
-		return apply(ctx)
-	}
 	l := c.host.Lang(ctx)
 	summary := schedule.ExternalWatchApprovalSummary(l, true, inboxview.WatchSourceLabel(l, existing.ExternalRef), existing.ExternalWatchInput)
-	if !autoReply && cardpolicy.InternalWatchEligible(c.host.InternalFleetAutonomyCallerOK(ctx, call.MachineID, call.SessionID), space, existing.Space, string(existing.OnMatch)) {
-		var out string
-		err := c.host.AuditFleetAutonomy(ctx, call.MachineID, call.SessionID, WatchTool, "watch_source.resume", string(existing.ID), summary,
-			reversibleSettingJSON(existing.Status), reversibleSettingJSON(w.ExternalWatchActive), WatchTool,
-			reversibleSettingJSON(map[string]any{"action": "pause", "watch_id": existing.ID}),
-			proto.DecisionDirection, func(saveCtx context.Context) error {
-				var saveErr error
-				out, saveErr = apply(saveCtx)
-				return saveErr
-			})
-		return out, err
+	if !autoReply {
+		if cardpolicy.InternalWatchEligible(c.host.InternalFleetAutonomyCallerOK(ctx, call.MachineID, call.SessionID), space, existing.Space, string(existing.OnMatch)) {
+			var out string
+			err := c.host.AuditFleetAutonomy(ctx, call.MachineID, call.SessionID, WatchTool, "watch_source.resume", string(existing.ID), summary,
+				reversibleSettingJSON(existing.Status), reversibleSettingJSON(w.ExternalWatchActive), WatchTool,
+				reversibleSettingJSON(map[string]any{"action": "pause", "watch_id": existing.ID}),
+				proto.DecisionDirection, func(saveCtx context.Context) error {
+					var saveErr error
+					out, saveErr = apply(saveCtx)
+					return saveErr
+				})
+			return out, err
+		}
+		c.host.Logf("external watch: watch_source resume %s on %s/%s (%s, on_match=%s) applied without confirmation card",
+			existing.ID, call.MachineID, call.SessionID, existing.Title, existing.OnMatch)
+		return apply(ctx)
 	}
 	shown, err := json.Marshal(map[string]any{"action": "resume", "watch": existing})
 	if err != nil {
@@ -301,8 +305,8 @@ func (c *Component) resumeExternalWatchTool(ctx context.Context, call w.ToolCall
 		Summary:       summary,
 		ToolInput:     shown,
 		SessionTitle:  "Persona",
-		DecisionClass: watchCardClass(existing.AckText),
-		OutwardWrite:  autoReply,
+		DecisionClass: proto.DecisionOutward,
+		OutwardWrite:  true,
 		CreatedAt:     now,
 		ExpiresAt:     now.Add(c.host.CardWait()),
 	}, approvalops.Operation{
@@ -314,36 +318,6 @@ func (c *Component) resumeExternalWatchTool(ctx context.Context, call w.ToolCall
 		},
 	})
 	return outcome.Text, err
-}
-
-// watchOwnerConsentVerified reuses #21455's shared server-side owner-turn verifier
-// (verifiedOwnerTurnTexts in schedule_consent.go) so creating or resuming a watch rule
-// bypasses confirmation only when explicitly requested by the owner in the current turn.
-// The model's user_requested flag is necessary (to distinguish model-inferred proposals)
-// but never sufficient on its own.
-func (c *Component) watchOwnerConsentVerified(ctx context.Context, machine, session string, userRequested, resume bool, watchID, watchTitle string) bool {
-	if !userRequested {
-		return false
-	}
-	texts, ok := c.host.OwnerTurnTexts(ctx, machine, session)
-	if !ok {
-		return false
-	}
-	combined := strings.TrimSpace(strings.Join(texts, "\n"))
-	if combined == "" {
-		return false
-	}
-	if resume {
-		return schedule.OwnerTextRequestsWatchResume(combined, watchID, watchTitle)
-	}
-	return schedule.OwnerTextRequestsWatchCreate(combined)
-}
-
-func watchCardClass(ackText string) proto.DecisionClass {
-	if ackText != "" {
-		return proto.DecisionOutward
-	}
-	return proto.DecisionDirection
 }
 
 func watchToolJSONResult(v any) proto.ToolResult {

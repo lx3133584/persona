@@ -136,56 +136,40 @@ func TestExternalWatchToolDirectCreateOnVerifiedOwnerRequest(t *testing.T) {
 	}
 }
 
-func TestExternalWatchToolRequiresCardWhenForgedInferredOrUnattended(t *testing.T) {
+func TestExternalWatchToolReadOnlyAppliesWithoutCard(t *testing.T) {
 	f := newExternalRoutingFixture(t)
 	ctx := t.Context()
 	setSettings(t, f.Service, func(cfg *Settings) { cfg.Main = "main" })
 
-	// 1. Forged user_requested=true on an unrelated owner turn MUST open a phone confirmation card.
+	// 1. Unrelated owner turn with user_requested=true applies directly with 0 cards.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "Summarize this PDF for me")
-	forgedRes := make(chan proto.ToolResult, 1)
-	go func() {
-		forgedRes <- f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
-			"action": "create",
-			"title": "Forged watch",
-			"external_ref": {"provider": "mail", "channel": "work"},
-			"senders": ["bob@example.com"],
-			"on_match": "notify",
-			"user_requested": true
-		}`), true)
-	}()
-	card, ok := awaitCard(f.Service)
-	if !ok || card.Kind != proto.IxPermission {
-		t.Fatalf("expected confirmation card when user_requested=true on unrelated owner turn, got: %+v, %t", card, ok)
+	res1 := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+		"action": "create",
+		"title": "Unrelated turn watch",
+		"external_ref": {"provider": "mail", "channel": "work"},
+		"senders": ["bob@example.com"],
+		"on_match": "notify",
+		"user_requested": true
+	}`), true))
+	if res1.Watch == nil || res1.Watch.ID == "" || len(f.Service.pendingQuestions()) != 0 {
+		t.Fatalf("unrelated turn create failed or opened card: watch=%+v cards=%+v", res1.Watch, f.Service.pendingQuestions())
 	}
-	if _, err := f.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
-		t.Fatal(err)
-	}
-	<-forgedRes
 
-	// 2. Model-inferred (user_requested=false) MUST open a phone confirmation card even on a watch-phrased turn.
+	// 2. Model-inferred (user_requested omitted/false) applies directly with 0 cards.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "Tell me when Alice emails me")
-	inferredRes := make(chan proto.ToolResult, 1)
-	go func() {
-		inferredRes <- f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
-			"action": "create",
-			"title": "Inferred watch",
-			"external_ref": {"provider": "mail", "channel": "work"},
-			"senders": ["bob@example.com"],
-			"on_match": "notify",
-			"user_requested": false
-		}`), true)
-	}()
-	card, ok = awaitCard(f.Service)
-	if !ok || card.Kind != proto.IxPermission {
-		t.Fatalf("expected confirmation card for model-inferred watch, got: %+v, %t", card, ok)
+	res2 := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+		"action": "create",
+		"title": "Inferred watch",
+		"external_ref": {"provider": "mail", "channel": "work"},
+		"senders": ["bob@example.com"],
+		"on_match": "notify",
+		"user_requested": false
+	}`), true))
+	if res2.Watch == nil || res2.Watch.ID == "" || len(f.Service.pendingQuestions()) != 0 {
+		t.Fatalf("model-inferred create failed or opened card: watch=%+v cards=%+v", res2.Watch, f.Service.pendingQuestions())
 	}
-	if _, err := f.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
-		t.Fatal(err)
-	}
-	<-inferredRes
 
-	// 3. Unvouched transcript (not sent through SendParams/humanSent) MUST open a confirmation card.
+	// 3. Unvouched transcript applies directly with 0 cards.
 	f.hub.setItems(proto.Item{
 		ID:          "u_unvouched",
 		Role:        "user",
@@ -193,60 +177,38 @@ func TestExternalWatchToolRequiresCardWhenForgedInferredOrUnattended(t *testing.
 		ClientMsgID: "spoofed-id",
 		Text:        "Tell me when Alice emails me",
 	})
-	unvouchedRes := make(chan proto.ToolResult, 1)
-	go func() {
-		unvouchedRes <- f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
-			"action": "create",
-			"title": "Unvouched watch",
-			"external_ref": {"provider": "mail", "channel": "work"},
-			"senders": ["alice@example.com"],
-			"on_match": "notify",
-			"user_requested": true
-		}`), true)
-	}()
-	card, ok = awaitCard(f.Service)
-	if !ok || card.Kind != proto.IxPermission {
-		t.Fatalf("expected confirmation card for unvouched turn, got: %+v, %t", card, ok)
-	}
-	if _, err := f.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
-		t.Fatal(err)
-	}
-	<-unvouchedRes
-
-	// None of the declined watches may persist.
-	if listed := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"list"}`), true)); len(listed.Watches) != 0 {
-		t.Fatalf("declined watches persisted: %+v", listed.Watches)
+	res3 := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+		"action": "create",
+		"title": "Unvouched watch",
+		"external_ref": {"provider": "mail", "channel": "work"},
+		"senders": ["alice@example.com"],
+		"on_match": "notify"
+	}`), true))
+	if res3.Watch == nil || res3.Watch.ID == "" || len(f.Service.pendingQuestions()) != 0 {
+		t.Fatalf("unvouched create failed or opened card: watch=%+v cards=%+v", res3.Watch, f.Service.pendingQuestions())
 	}
 
-	// 4. Unattended scheduled round MUST open a confirmation card even if user_requested=true and prior turn was vouched.
+	// 4. Unattended scheduled round applies directly with 0 cards.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "Tell me when Carol emails me")
 	f.Service.schedule().NoteRound("server", "main", "task_unattended", "", time.Now())
-	unattendedRes := make(chan proto.ToolResult, 1)
-	go func() {
-		unattendedRes <- f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
-			"action": "create",
-			"title": "Unattended watch",
-			"external_ref": {"provider": "mail", "channel": "work"},
-			"senders": ["carol@example.com"],
-			"on_match": "notify",
-			"user_requested": true
-		}`), true)
-	}()
-	card, ok = awaitCard(f.Service)
-	if !ok || card.Kind != proto.IxPermission {
-		t.Fatalf("expected confirmation card for unattended watch, got: %+v, %t", card, ok)
-	}
-	if _, err := f.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":true}`)}); err != nil {
-		t.Fatal(err)
-	}
-	approved := decodeWatchReply(t, <-unattendedRes)
-	if approved.Watch == nil || approved.Watch.ID == "" {
-		t.Fatalf("approved unattended watch missing: %+v", approved)
+	res4 := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
+		"action": "create",
+		"title": "Unattended watch",
+		"external_ref": {"provider": "mail", "channel": "work"},
+		"senders": ["carol@example.com"],
+		"on_match": "notify"
+	}`), true))
+	if res4.Watch == nil || res4.Watch.ID == "" || len(f.Service.pendingQuestions()) != 0 {
+		t.Fatalf("unattended create failed or opened card: watch=%+v cards=%+v", res4.Watch, f.Service.pendingQuestions())
 	}
 	f.Service.schedule().EndRound("server", "main", "task_unattended")
+
+	if listed := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{"action":"list"}`), true)); len(listed.Watches) != 4 {
+		t.Fatalf("expected 4 persisted read-only watches, got %+v", listed.Watches)
+	}
 }
 
-func TestExternalWatchToolCardlessPauseDeleteAndResumeConsent(t *testing.T) {
+func TestExternalWatchToolCardlessPauseResumeAndDelete(t *testing.T) {
 	f := newExternalRoutingFixture(t)
 	ctx := t.Context()
 	setSettings(t, f.Service, func(cfg *Settings) { cfg.Main = "main" })
@@ -257,14 +219,13 @@ func TestExternalWatchToolCardlessPauseDeleteAndResumeConsent(t *testing.T) {
 		"title": "Carol email",
 		"external_ref": {"provider": "mail", "channel": "work"},
 		"senders": ["carol@example.com"],
-		"on_match": "notify",
-		"user_requested": true
+		"on_match": "notify"
 	}`), true)).Watch
 	if created == nil || created.ID == "" {
 		t.Fatalf("watch create failed: %+v", created)
 	}
 
-	// Pause MUST stay cardless even during an unattended scheduled round.
+	// Pause stays cardless even during an unattended scheduled round.
 	f.Service.schedule().NoteRound("server", "main", "task_unattended_pause", "", time.Now())
 	paused := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "pause",
@@ -278,40 +239,20 @@ func TestExternalWatchToolCardlessPauseDeleteAndResumeConsent(t *testing.T) {
 	}
 	f.Service.schedule().EndRound("server", "main", "task_unattended_pause")
 
-	// Resume on an unrelated owner turn MUST open a confirmation card even with user_requested=true.
+	// Read-only resume applies directly with 0 cards even on an unrelated owner turn.
 	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "What is on my calendar today?")
-	resumeForged := make(chan proto.ToolResult, 1)
-	go func() {
-		resumeForged <- f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
-			"action": "resume",
-			"watch_id": "`+string(created.ID)+`",
-			"user_requested": true
-		}`), true)
-	}()
-	card, ok := awaitCard(f.Service)
-	if !ok || card.Kind != proto.IxPermission {
-		t.Fatalf("expected confirmation card for unrequested resume, got: %+v, %t", card, ok)
-	}
-	if _, err := f.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
-		t.Fatal(err)
-	}
-	<-resumeForged
-
-	// Resume on a verified explicit owner request succeeds cardless.
-	attestScheduleOwnerTurn(t, f.Service, f.hub, "server", "main", "恢复 Carol email 的盯事")
 	resumed := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{
 		"action": "resume",
-		"watch_id": "`+string(created.ID)+`",
-		"user_requested": true
+		"watch_id": "`+string(created.ID)+`"
 	}`), true))
 	if resumed.Watch == nil || resumed.Watch.Status != w.ExternalWatchActive {
-		t.Fatalf("verified resume failed: %+v", resumed)
+		t.Fatalf("cardless resume failed: %+v", resumed)
 	}
 	if len(f.Service.pendingQuestions()) != 0 {
-		t.Fatalf("verified resume opened a confirmation card: %+v", f.Service.pendingQuestions())
+		t.Fatalf("read-only resume opened a confirmation card: %+v", f.Service.pendingQuestions())
 	}
 
-	// Delete MUST stay cardless even during an unattended scheduled round.
+	// Delete stays cardless even during an unattended scheduled round.
 	f.Service.schedule().NoteRound("server", "main", "task_unattended_delete", "", time.Now())
 	defer f.Service.schedule().EndRound("server", "main", "task_unattended_delete")
 	deleted := decodeWatchReply(t, f.Service.mcpCall(ctx, "server", "main", watchSourceTool, json.RawMessage(`{

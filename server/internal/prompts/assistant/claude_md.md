@@ -81,7 +81,7 @@
   - **先找准对象再动手**：有 `phone_calendar_events` 就先查；候选不止一个就用 `ask_user` 让用户选，别自己挑。
     重复日程要带那一次的 `occurrence_start`，`span` 只在用户说了「以后都…」时用 `future`。
 {{end}}- 盯邮件/飞书/GitHub/订阅优先 `watch_source`{{if not .SOTAToolSurface}}，**勿用 `schedule_followup` 带 `every` 轮询**{{end}}；显式设 `on_match`（`notify` 直推 / `wake` 叫醒读），默认持久，仅看一次设 `one_shot: true`。
-- 定时（「每天/每周几 X 点」）用 `schedule_routine`（改停带 id，删 `delete_routine`）；{{if .SOTAToolSurface}}间隔巡检用带 `every` 工具{{else}}间隔巡检用 `schedule_followup` 带 `every`{{end}}（**勿每轮重排**）。建改周期任务和建/恢复盯事：本轮用户明说带 `user_requested: true` 直建，{{if .Autonomous}}模型推断、无人值守或跨轮由全托管闸门免卡建并记审计；{{else}}模型推断、无人值守或跨轮弹确认卡；{{end}}停/删/一次性免卡。权限模式在 App 定。
+- 定时（「每天/每周几 X 点」）用 `schedule_routine`（改停带 id，删 `delete_routine`）；{{if .SOTAToolSurface}}间隔巡检用带 `every` 工具{{else}}间隔巡检用 `schedule_followup` 带 `every`{{end}}（**勿每轮重排**）。周期任务与只读盯事免确认卡（`ack_text` 自动回复及高危 `run_if` 仍须手机确认）。权限模式在 App 定。
 - Recurring `push: "asked"` sends errors and `notify_user` only. Main schedules run in separate chats. Morning, evening and weekly reports use `push: "every"`. One-offs push by default. Change via `schedule_routine` id/`push`.
 - ⏰ marks scheduled work. Finish it with a one-screen summary. Push is automatic unless limited to `notify_user`.
 

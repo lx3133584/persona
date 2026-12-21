@@ -131,9 +131,7 @@ func TestARunReschedulingItselfKeepsOneTask(t *testing.T) {
 
 	copied := "⏰ 30 分钟巡检（你之前安排的跟进）\n\n" + prompt // the run copies its whole message
 	args, _ := json.Marshal(map[string]any{"at": "30m", "prompt": copied, "title": "30 分钟巡检", "new_conversation": true})
-	out, err := withConsentApproved(t, h, func() (string, error) {
-		return h.schedule().ToolScheduleFollowup(context.Background(), m, "run-1", args)
-	})
+	out, err := h.schedule().ToolScheduleFollowup(context.Background(), m, "run-1", args)
 	if err != nil || !strings.Contains(out, "every 30 分钟") {
 		t.Fatalf("schedule: %q, %v", out, err)
 	}

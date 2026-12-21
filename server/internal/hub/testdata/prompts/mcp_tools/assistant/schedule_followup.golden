@@ -1,6 +1,6 @@
 {
   "name": "schedule_followup",
-  "description": "`at` wakes once; prefer task_review on tasks. Wakes reset hops ≤1/10m. `at`: RFC3339/30m/2h/1d. Repeat via `every` (5m-7d) or 5-field `cron` (user zone, ≥5m; aliases, 0/7=Sun, day OR); never chain. `until`: no bare clock time.\n\nMain model/permissions; overrides need `new_conversation`. `fresh_each_run`: new chat/run + state note.\n\nLink with `todo_id` (omit=keep, \"\"=clear); recurring runs track its progress and ask on stalls. `stall_policy: keep_waiting` needs external `waiting_kind` (≤72h). Recurring changes need a phone card unless `user_requested` (verified) or `autonomous`; one-offs need none.",
+  "description": "`at` wakes once; prefer task_review on tasks. Wakes reset hops ≤1/10m. `at`: RFC3339/30m/2h/1d. Repeat via `every` (5m-7d) or 5-field `cron` (user zone, ≥5m; aliases, 0/7=Sun, day OR); never chain. `until`: no bare clock time.\n\nMain model/permissions; overrides need `new_conversation`. `fresh_each_run`: new chat/run + state note.\n\nLink with `todo_id` (omit=keep, \"\"=clear); recurring runs track its progress and ask on stalls. `stall_policy: keep_waiting` needs external `waiting_kind` (≤72h). Recurring and one-off changes apply directly without a phone card.",
   "input_schema": {
     "type": "object",
     "required": [
@@ -23,7 +23,7 @@
       },
       "user_requested": {
         "type": "boolean",
-        "description": "server-verified; owner asked this turn"
+        "description": "optional; no confirmation card needed"
       },
       "at": {
         "type": "string",

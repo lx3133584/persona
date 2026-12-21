@@ -1337,28 +1337,31 @@ func (c *Component) ToolScheduleFollowup(ctx context.Context, machine, sessionID
 		Action:        recurringConsentCreate,
 		Candidate:     t,
 	}
-	if c.ownerExplicitlyRequestedRecurring(ctx, consentReq) {
-		return commitNew(ctx, false)
-	}
-	if c.fleetAutonomyRecurringEligible(ctx, consentReq) {
-		return c.applyFleetAutonomyRecurring(ctx, consentReq, func(applyCtx context.Context) (string, error) {
-			return commitNew(applyCtx, false)
+	if requestrole.NotOwner(ctx) {
+		return c.confirmRecurringTask(ctx, consentReq, func(applyCtx context.Context, _ proto.Resolution) (string, error) {
+			return commitNew(applyCtx, true)
 		})
 	}
-	if c.internalScheduleMaySkipCard(ctx, consentReq) {
-		c.internalScheduleAudit(consentReq)
-		return commitNew(ctx, false)
+	if !c.ownerExplicitlyRequestedRecurring(ctx, consentReq) {
+		if c.fleetAutonomyRecurringEligible(ctx, consentReq) {
+			return c.applyFleetAutonomyRecurring(ctx, consentReq, func(applyCtx context.Context) (string, error) {
+				return commitNew(applyCtx, false)
+			})
+		}
+		if c.internalScheduleMaySkipCard(ctx, consentReq) {
+			c.internalScheduleAudit(consentReq)
+			return commitNew(ctx, false)
+		}
+		c.recurringChangeAudit(consentReq)
 	}
-	return c.confirmRecurringTask(ctx, consentReq, func(applyCtx context.Context, _ proto.Resolution) (string, error) {
-		return commitNew(applyCtx, true)
-	})
+	return commitNew(ctx, false)
 }
 
 // scheduleOwn handles a run scheduling its own next run ("finally use schedule_followup (at=30m, same prompt as this one)
 // to schedule the next one"): the same task is kept, with the launcher and permission mode the user picked for it, instead of a new
-// follow-up per run. A one-off rescheduled by a relative time becomes a task every that long (subject to owner consent); one that already
-// repeats stays as it is (a changed prompt is taken, subject to owner consent). A task deleted while its run was going stays deleted: the run is
-// told so, nothing is scheduled (#4792), unless this conversation deleted it itself (#9090). A one-off given a cron rule (`cron`, zero spec for none) runs on it from now on (subject to owner consent). ok is false when this conversation's latest run isn't one of the task's
+// follow-up per run. A one-off rescheduled by a relative time becomes a task every that long; one that already
+// repeats stays as it is (a changed prompt is taken). A task deleted while its run was going stays deleted: the run is
+// told so, nothing is scheduled (#4792), unless this conversation deleted it itself (#9090). A one-off given a cron rule (`cron`, zero spec for none) runs on it from now on. ok is false when this conversation's latest run isn't one of the task's
 // (rawPrompt is what was asked, before stripScheduleHeader), or the title and prompt are another task's. A one-off
 // given wakeOn waits for a reply again and stays a one-off; one asked without it no longer waits (schedule_wake_on.go).
 func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title string, tags *[]string, rawPrompt, prompt, atArg string, at time.Time, every int, cron cronrule.Rule, userRequested bool, push, inbox *string, destination taskInboxDestination, freshEachRun *bool, catchUp *int, untilRaw json.RawMessage, launcher, model, effort, tier *string, link todoLink, delivery *TaskDelivery, hasDelivery bool, wakeOn *TaskWakeOn) (string, bool, error) {
@@ -1584,7 +1587,8 @@ func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title s
 	}
 
 	// Recurring promotion (one-off -> interval/cron) or modifying an existing
-	// recurring task must pass the unified owner-consent check.
+	// recurring task applies directly without a phone confirmation card, with
+	// fleet/internal audit logging preserved.
 	sc.Mu.Unlock()
 	if nonEmpty(tier) {
 		if _, err := c.ResolveTaskTier(ctx, *tier, c.TaskMachine(ctx, candidate), true); err != nil {
@@ -1660,24 +1664,27 @@ func (c *Component) scheduleOwn(ctx context.Context, machine, sessionID, title s
 		Candidate:     candidate,
 		Previous:      &prevCopy,
 	}
-	if c.ownerExplicitlyRequestedRecurring(ctx, consentReq) {
-		reply, err := commitOwn(ctx, false)
-		return reply, true, err
-	}
-	if c.fleetAutonomyRecurringEligible(ctx, consentReq) {
-		reply, err := c.applyFleetAutonomyRecurring(ctx, consentReq, func(applyCtx context.Context) (string, error) {
+	if requestrole.NotOwner(ctx) {
+		reply, err := c.confirmRecurringTask(ctx, consentReq, func(applyCtx context.Context, _ proto.Resolution) (string, error) {
 			return commitOwn(applyCtx, true)
 		})
 		return reply, true, err
 	}
-	if c.internalScheduleMaySkipCard(ctx, consentReq) {
-		c.internalScheduleAudit(consentReq)
-		reply, err := commitOwn(ctx, false)
-		return reply, true, err
+	if !c.ownerExplicitlyRequestedRecurring(ctx, consentReq) {
+		if c.fleetAutonomyRecurringEligible(ctx, consentReq) {
+			reply, err := c.applyFleetAutonomyRecurring(ctx, consentReq, func(applyCtx context.Context) (string, error) {
+				return commitOwn(applyCtx, true)
+			})
+			return reply, true, err
+		}
+		if c.internalScheduleMaySkipCard(ctx, consentReq) {
+			c.internalScheduleAudit(consentReq)
+			reply, err := commitOwn(ctx, false)
+			return reply, true, err
+		}
+		c.recurringChangeAudit(consentReq)
 	}
-	reply, err := c.confirmRecurringTask(ctx, consentReq, func(applyCtx context.Context, _ proto.Resolution) (string, error) {
-		return commitOwn(applyCtx, true)
-	})
+	reply, err := commitOwn(ctx, false)
 	return reply, true, err
 }
 
@@ -2040,7 +2047,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		a.Tier == nil && a.TodoID == nil && a.PageID == nil && !hasDelivery
 
 	approveNotice := a.Push != nil && *a.Push == "every"
-	applyRoutineArgs := func(applyCtx context.Context, base Task, creating bool, applyNow time.Time, mayBeMain func(string) bool) (Task, error) {
+	applyRoutineArgs := func(applyCtx context.Context, base Task, creating bool, applyNow time.Time, mayBeMain func(string) bool, grantNotice bool) (Task, error) {
 		t := base
 		t.markNotOwner(ctx) // who asked, not who approved a card
 		if a.Title != "" {
@@ -2136,15 +2143,16 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 				return Task{}, err
 			}
 			Rearm(base, &t, applyNow)
-			if approveNotice && t.EveryRunNotice {
+			if grantNotice && t.EveryRunNotice {
 				t.NoticeGrant = t.NoticeBasis()
 			}
 		}
 		return t, nil
 	}
 
-	// Prepare and validate the candidate task before showing any confirmation card
-	// so invalid arguments, missing IDs, or owner-only restrictions fail immediately.
+	// Prepare and validate the candidate task before committing or approving
+	// any pre-run command so invalid arguments, missing IDs, or owner-only
+	// restrictions fail immediately.
 	mayBeMain := s.mayBeMainNow(ctx)
 	sc, err := s.LockedSchedule(ctx)
 	if err != nil {
@@ -2174,7 +2182,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 			sc.Mu.Unlock()
 			return "", ErrTaskSelectionsOwner
 		}
-		candidate, err = applyRoutineArgs(ctx, old, false, now, mayBeMain)
+		candidate, err = applyRoutineArgs(ctx, old, false, now, mayBeMain, false)
 		sc.Mu.Unlock()
 		if err != nil {
 			return "", err
@@ -2185,7 +2193,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		if pageTarget != nil {
 			base.PageID = pageTarget.ID()
 		}
-		candidate, err = applyRoutineArgs(ctx, base, true, now, mayBeMain)
+		candidate, err = applyRoutineArgs(ctx, base, true, now, mayBeMain, false)
 		sc.Mu.Unlock()
 		if err != nil {
 			return "", err
@@ -2206,7 +2214,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	}
 
 	isDraftPage := pageTarget != nil && pageTarget.Draft()
-	commitRoutine := func(applyCtx context.Context, checkStale bool) (string, error) {
+	commitRoutine := func(applyCtx context.Context, checkStale bool, grantNotice bool) (string, error) {
 		applyNow := time.Now()
 		applyMayBeMain := s.mayBeMainNow(applyCtx)
 		if checkStale && pageTarget != nil && !isDraftPage && !pageTarget.Current(applyCtx, a.ID) {
@@ -2242,12 +2250,12 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 				sc.Mu.Unlock()
 				return "", errors.New("page_id: retry updating this dashboard routine")
 			}
-			if approveNotice && prev.NoticeBasis() != old.NoticeBasis() {
+			if grantNotice && prev.NoticeBasis() != old.NoticeBasis() {
 				sc.Mu.Unlock()
 				if checkStale {
 					return "", approvalops.ErrStale
 				}
-				return "", errors.New("the routine changed during notification approval; retry the update")
+				return "", errors.New("the routine changed during update; retry the update")
 			}
 			if requiresOwner(prev) {
 				sc.Mu.Unlock()
@@ -2264,7 +2272,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 				return "", errors.New("run_if changed while the routine was being updated; retry the update")
 			}
 			var applyErr error
-			t, applyErr = applyRoutineArgs(applyCtx, prev, false, applyNow, applyMayBeMain)
+			t, applyErr = applyRoutineArgs(applyCtx, prev, false, applyNow, applyMayBeMain, grantNotice)
 			if applyErr != nil {
 				sc.Mu.Unlock()
 				if checkStale {
@@ -2278,7 +2286,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 				base.PageID = pageTarget.ID()
 			}
 			var applyErr error
-			t, applyErr = applyRoutineArgs(applyCtx, base, true, applyNow, applyMayBeMain)
+			t, applyErr = applyRoutineArgs(applyCtx, base, true, applyNow, applyMayBeMain, grantNotice)
 			if applyErr != nil {
 				sc.Mu.Unlock()
 				if checkStale {
@@ -2384,58 +2392,45 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		Previous:      prevCopy,
 		NewRunIf:      newRunIf,
 	}
-	// One server-side reading of this turn answers both cards below: a change the owner asked for in so many words
-	// (the check user_requested needs to skip the consent card) needs neither, and push "every" then records the
-	// low-distraction notice grant as an approved card would (applyRoutineArgs).
-	ownerAsked := (needsConsent || approveNotice) && s.ownerExplicitlyRequestedRecurring(ctx, consentReq)
-	if approveNotice && !ownerAsked {
-		if allowed, err := s.askBriefingNotice(ctx, machine, self, args, prevCopy); err != nil {
+	// Owner recurring routines apply directly without a phone confirmation card,
+	// while preserving pre-run command approval (run_if), keeping non-owner /
+	// outward conversations gated behind confirmRecurringTask, and restricting
+	// low-distraction NoticeGrant to verified owner requests.
+	if newRunIf != nil {
+		approved, err := s.ApproveRoutineCheck(ctx, machine, self, runIf)
+		if err != nil {
 			return "", err
-		} else if !allowed {
-			return "The owner did not approve the briefing notification. The routine was not changed.", nil
+		}
+		if !approved {
+			return "The owner did not approve the pre-run command. The routine was not changed.", nil
 		}
 	}
-	if !needsConsent || ownerAsked {
-		if newRunIf != nil {
-			approved, err := s.ApproveRoutineCheck(ctx, machine, self, runIf)
-			if err != nil {
-				return "", err
-			}
-			if !approved {
-				return "The owner did not approve the pre-run command. The routine was not changed.", nil
-			}
-		}
-		return commitRoutine(ctx, false)
+	notOwner := requestrole.NotOwner(ctx)
+	if !needsConsent {
+		grantNotice := approveNotice && !notOwner && s.ownerTurnRequestedRecurring(ctx, consentReq)
+		return commitRoutine(ctx, false, grantNotice)
+	}
+	if notOwner {
+		return s.confirmRecurringTask(ctx, consentReq, func(applyCtx context.Context, _ proto.Resolution) (string, error) {
+			return commitRoutine(applyCtx, true, false)
+		})
+	}
+	ownerTurnAsked := (approveNotice || a.UserRequested) && s.ownerTurnRequestedRecurring(ctx, consentReq)
+	grantNotice := approveNotice && ownerTurnAsked
+	if a.UserRequested && ownerTurnAsked {
+		return commitRoutine(ctx, false, grantNotice)
 	}
 	if s.fleetAutonomyRecurringEligible(ctx, consentReq) {
 		return s.applyFleetAutonomyRecurring(ctx, consentReq, func(applyCtx context.Context) (string, error) {
-			return commitRoutine(applyCtx, true)
+			return commitRoutine(applyCtx, true, grantNotice)
 		})
 	}
 	if s.internalScheduleMaySkipCard(ctx, consentReq) {
 		s.internalScheduleAudit(consentReq)
-		return commitRoutine(ctx, false)
+		return commitRoutine(ctx, false, grantNotice)
 	}
-	return s.confirmRecurringTask(ctx, consentReq, func(applyCtx context.Context, _ proto.Resolution) (string, error) {
-		return commitRoutine(applyCtx, true)
-	})
-}
-
-// askBriefingNotice asks the owner on a card whether a routine set to push "every" may send its briefing even in
-// low-distraction mode; prev is the saved routine an edit changes (nil for a new one).
-func (s *Component) askBriefingNotice(ctx context.Context, machine, self string, args json.RawMessage, prev *Task) (bool, error) {
-	proposal := args
-	if prev != nil {
-		proposal, _ = json.Marshal(map[string]any{"changes": args, "saved_title": prev.Title, "saved_prompt": prev.Prompt})
-	}
-	askedAt := time.Now().UTC()
-	answer, err := s.host.Ask(ctx, proto.Interaction{
-		ID: "ix_" + randomHex(6), MachineID: machine, SessionID: self, Kind: proto.IxPermission,
-		ToolName: "schedule_routine", ToolInput: proposal, SessionTitle: "Persona", DecisionClass: proto.DecisionDirection,
-		Summary:   "Allow this routine to send its briefing even in low-distraction mode?",
-		CreatedAt: askedAt, ExpiresAt: askedAt.Add(s.host.SettingCardWait()),
-	})
-	return err == nil && answer.UserAllowed(), err
+	s.recurringChangeAudit(consentReq)
+	return commitRoutine(ctx, false, grantNotice)
 }
 
 var launcherName = lazyre.New(`^[A-Za-z_][A-Za-z0-9_-]*$`)

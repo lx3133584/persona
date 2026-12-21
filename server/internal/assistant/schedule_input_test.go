@@ -447,16 +447,12 @@ func TestTaskInputToolPromptEditsAreLiteral(t *testing.T) {
 
 			if tool == "followup" {
 				args, _ := json.Marshal(map[string]any{"at": "30m", "prompt": rendered})
-				if _, err := withConsentApproved(t, s, func() (string, error) {
-					return s.schedule().ToolScheduleFollowup(t.Context(), "server", "run", args)
-				}); err != nil {
+				if _, err := s.schedule().ToolScheduleFollowup(t.Context(), "server", "run", args); err != nil {
 					t.Fatal(err)
 				}
 			} else {
 				args, _ := json.Marshal(map[string]any{"id": task.ID, "prompt": task.Prompt})
-				if _, err := withConsentApproved(t, s, func() (string, error) {
-					return s.schedule().ToolScheduleRoutine(t.Context(), "server", "run", args)
-				}); err != nil {
+				if _, err := s.schedule().ToolScheduleRoutine(t.Context(), "server", "run", args); err != nil {
 					t.Fatal(err)
 				}
 			}

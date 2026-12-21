@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -119,25 +118,31 @@ func scheduleRoutine(t *testing.T, c *Component, args map[string]any) (string, e
 var morningBriefing = Task{ID: "rt_brief", Title: "Morning briefing", Prompt: "Summarize my day", Repeat: RepeatDaily,
 	Time: "09:00", Enabled: true, Push: PushAsked}
 
-// A routine the owner asked for in this turn, in words the hub vouches for (the check user_requested needs to skip
-// the consent card), records its low-distraction notice grant for what is saved without asking on another card: a new
-// routine, and an edit whose new prompt changes the basis the grant is given under.
+// A routine the owner asked for in this turn, in words the hub vouches for,
+// records its low-distraction notice grant for what is saved without asking on
+// any card — whether user_requested is passed or omitted.
 func TestScheduleRoutineNoticeOwnerTurnGrantsWithoutCard(t *testing.T) {
 	for _, tc := range []struct {
-		name, words string
-		args        map[string]any
-		saved       []Task
-		prompt      string
+		name, words   string
+		userRequested bool
+		args          map[string]any
+		saved         []Task
+		prompt        string
 	}{
-		{"create", "Every morning at 9 send me the briefing",
+		{"create", "Every morning at 9 send me the briefing", true,
 			map[string]any{"title": "Briefing", "prompt": "Summarize my day", "time": "09:00"}, nil, "Summarize my day"},
-		{"edit with a new prompt", "Change the morning briefing so it covers the weather too",
+		{"create without user_requested", "Every morning at 9 send me the briefing", false,
+			map[string]any{"title": "Briefing", "prompt": "Summarize my day", "time": "09:00"}, nil, "Summarize my day"},
+		{"edit with a new prompt", "Change the morning briefing so it covers the weather too", true,
 			map[string]any{"id": morningBriefing.ID, "prompt": "Summarize my day and the weather"},
 			[]Task{morningBriefing}, "Summarize my day and the weather"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, h := newNoticeTurn(t, tc.words, true, tc.saved...)
-			tc.args["push"], tc.args["user_requested"] = "every", true
+			tc.args["push"] = "every"
+			if tc.userRequested {
+				tc.args["user_requested"] = true
+			}
 			out, err := scheduleRoutine(t, c, tc.args)
 			if err != nil || !strings.Contains(out, "Saved ") || len(h.notice) != 0 || h.pause.cards != 0 {
 				t.Fatalf("out=%q err=%v, %d notice cards, %d consent cards", out, err, len(h.notice), h.pause.cards)
@@ -154,46 +159,46 @@ func TestScheduleRoutineNoticeOwnerTurnGrantsWithoutCard(t *testing.T) {
 	}
 }
 
-// Without that check (words the hub does not vouch for, or user_requested left out: a model's own idea) the notice
-// card is asked as before; a denial changes nothing, and an approval goes on to the consent card.
-func TestScheduleRoutineNoticeCardWithoutOwnerTurn(t *testing.T) {
+// Without a verified owner turn (unvouched text, unrelated turn, or an
+// unattended/scheduled round), schedule_routine applies directly without any
+// phone confirmation card while keeping NoticeGrant empty so low-distraction
+// quiet mode is not bypassed without the owner having asked for it.
+func TestScheduleRoutineNoticeWithoutOwnerTurnSavesWithoutCardOrGrant(t *testing.T) {
 	for _, tc := range []struct {
-		name                       string
-		vouched, allow, unattended bool
-		userRequested              bool
-		saved                      []Task
-		args                       map[string]any
-		consent                    int
-		want                       string
+		name          string
+		words         string
+		vouched       bool
+		unattended    bool
+		userRequested bool
+		saved         []Task
+		args          map[string]any
+		wantPrompt    string
 	}{
-		{"unvouched create denied", false, false, false, true, nil,
-			map[string]any{"title": "Briefing", "prompt": "Summarize my day", "time": "09:00"}, 0, "did not approve"},
-		{"unvouched edit denied", false, false, false, true, []Task{morningBriefing},
-			map[string]any{"id": morningBriefing.ID, "prompt": "Summarize my day and the weather"}, 0, "did not approve"},
-		{"model's own edit denied", true, false, false, false, []Task{morningBriefing},
-			map[string]any{"id": morningBriefing.ID, "prompt": "Summarize my day and the weather"}, 0, "did not approve"},
-		{"edit in a scheduled round denied", true, false, true, true, []Task{morningBriefing},
-			map[string]any{"id": morningBriefing.ID, "prompt": "Summarize my day and the weather"}, 0, "did not approve"},
-		{"unvouched create approved", false, true, false, true, nil,
-			map[string]any{"title": "Briefing", "prompt": "Summarize my day", "time": "09:00"}, 1, "needs approval"},
+		{"unvouched create", "Every morning at 9 send me the briefing", false, false, true, nil,
+			map[string]any{"title": "Briefing", "prompt": "Summarize my day", "time": "09:00"}, "Summarize my day"},
+		{"unvouched edit", "Change the morning briefing: every morning at 9 send it", false, false, true, []Task{morningBriefing},
+			map[string]any{"id": morningBriefing.ID, "prompt": "Summarize my day and the weather"}, "Summarize my day and the weather"},
+		{"unrelated owner turn", "How is the weather today?", true, false, false, []Task{morningBriefing},
+			map[string]any{"id": morningBriefing.ID, "prompt": "Summarize my day and the weather"}, "Summarize my day and the weather"},
+		{"edit in a scheduled round", "Change the morning briefing: every morning at 9 send it", true, true, true, []Task{morningBriefing},
+			map[string]any{"id": morningBriefing.ID, "prompt": "Summarize my day and the weather"}, "Summarize my day and the weather"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			c, h := newNoticeTurn(t, "Change the morning briefing: every morning at 9 send it", tc.vouched, tc.saved...)
-			h.allow = tc.allow
+			c, h := newNoticeTurn(t, tc.words, tc.vouched, tc.saved...)
 			if tc.unattended {
 				c.NoteRound("server", "chat", "patrol", "", time.Now())
 			}
 			tc.args["push"], tc.args["user_requested"] = "every", tc.userRequested
 			out, err := scheduleRoutine(t, c, tc.args)
-			if err != nil || !strings.Contains(out, tc.want) || len(h.notice) != 1 || h.pause.cards != tc.consent {
+			if err != nil || !strings.Contains(out, "Saved ") || len(h.notice) != 0 || h.pause.cards != 0 {
 				t.Fatalf("out=%q err=%v, %d notice cards, %d consent cards", out, err, len(h.notice), h.pause.cards)
 			}
-			if card := h.notice[0]; card.ToolName != "schedule_routine" || card.Kind != proto.IxPermission ||
-				card.Summary != "Allow this routine to send its briefing even in low-distraction mode?" {
-				t.Fatalf("notice card %+v", card)
+			tasks, _ := scheduleState(c)
+			if len(tasks) != 1 || tasks[0].Prompt != tc.wantPrompt || !tasks[0].EveryRunNotice {
+				t.Fatalf("saved %+v", tasks)
 			}
-			if tasks, _ := scheduleState(c); len(tasks) != len(tc.saved) || len(tasks) == 1 && !reflect.DeepEqual(tasks[0], tc.saved[0]) {
-				t.Fatalf("changed without the owner's approval: %+v", tasks)
+			if tasks[0].NoticeGrant != "" || tasks[0].ScheduledBriefingAllowed() {
+				t.Fatalf("unverified routine unexpectedly gained low-distraction NoticeGrant: %+v", tasks[0])
 			}
 		})
 	}

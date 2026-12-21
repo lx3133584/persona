@@ -19,7 +19,7 @@
       }
     },
     "push": {"type": "string", "enum": ["every", "asked"], "description": "Defaults to every."},
-    "user_requested": {"type": "boolean", "description": "User asked this turn (verified)."}
+    "user_requested": {"type": "boolean", "description": "Optional; no card needed."}
   },
   "additionalProperties": false
 }
@@ -27,7 +27,7 @@
 
 Main model/permissions; overrides need `new_conversation`. `fresh_each_run`: new chat/run + state note.
 
-Link with `todo_id` (omit=keep, ""=clear); recurring runs track its progress and ask on stalls. `stall_policy: keep_waiting` needs external `waiting_kind` (≤72h). Recurring changes need a phone card unless `user_requested` (verified) or `autonomous`; one-offs need none.{{template "shared/mcp_language" .}}
+Link with `todo_id` (omit=keep, ""=clear); recurring runs track its progress and ask on stalls. `stall_policy: keep_waiting` needs external `waiting_kind` (≤72h). Recurring and one-off changes apply directly without a phone card.{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -43,7 +43,7 @@ Link with `todo_id` (omit=keep, ""=clear); recurring runs track its progress and
     "fresh_each_run": { "type": "boolean" },
     "user_requested": {
       "type": "boolean",
-      "description": "server-verified; owner asked this turn"
+      "description": "optional; no confirmation card needed"
     },
     "at": {
       "type": "string",

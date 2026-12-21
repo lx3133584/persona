@@ -326,9 +326,7 @@ func TestExistingTasksWithoutPushFieldPreserveEveryRunBehavior(t *testing.T) {
 	sc.Runs = append(sc.Runs, schedule.ScheduleRun{RefID: "legacy_interval", SessionID: "own-legacy-interval", Status: schedule.RunOK})
 	sc.Mu.Unlock()
 	raw, _ = json.Marshal(map[string]any{"title": "旧巡检", "prompt": "查一下 v2", "every": "30m"})
-	if _, err := withConsentApproved(t, h, func() (string, error) {
-		return h.runTool(ctx, "server", "own-legacy-interval", "schedule_followup", raw)
-	}); err != nil {
+	if _, err := h.runTool(ctx, "server", "own-legacy-interval", "schedule_followup", raw); err != nil {
 		t.Fatalf("scheduleOwn legacy_interval: %v", err)
 	}
 	if got, _ := taskByID(h, "legacy_interval"); got.Push != schedule.PushEvery {
@@ -357,9 +355,7 @@ func TestScheduleOwnKeepsPush(t *testing.T) {
 	tool := func(args map[string]any) {
 		t.Helper()
 		raw, _ := json.Marshal(args)
-		if _, err := withConsentApproved(t, h, func() (string, error) {
-			return h.runTool(ctx, "server", "run-1", "schedule_followup", raw)
-		}); err != nil {
+		if _, err := h.runTool(ctx, "server", "run-1", "schedule_followup", raw); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -535,15 +531,7 @@ func TestRenewingAQuietTaskKeepsIt(t *testing.T) {
 			t.Fatalf("the run's message says how it pushes: %s", sent)
 		}
 		raw, _ := json.Marshal(map[string]any{"prompt": sent, "at": "30m", "new_conversation": true})
-		var err error
-		if !continued {
-			_, err = withConsentApproved(t, h, func() (string, error) {
-				return h.runTool(ctx, "server", "run-1", "schedule_followup", raw)
-			})
-		} else {
-			_, err = h.runTool(ctx, "server", "run-1", "schedule_followup", raw)
-		}
-		if err != nil {
+		if _, err := h.runTool(ctx, "server", "run-1", "schedule_followup", raw); err != nil {
 			t.Fatal(err)
 		}
 		sc.Mu.Lock()

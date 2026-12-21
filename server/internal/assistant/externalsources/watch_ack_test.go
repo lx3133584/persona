@@ -258,13 +258,16 @@ func TestWatchSourceCreateWithoutAckTextKeepsItsPaths(t *testing.T) {
 		t.Fatalf("fleet create: %+v, created %d, cards %d, audits %v", res, len(fleet.created), len(h.cards), h.fleetAudits)
 	}
 
-	carded := newWatchFakeStore()
-	h = newWatchHost(t, carded)
-	if res := runWatchTool(t, h, args); res.IsError || len(carded.created) != 0 || len(h.cards) != 1 {
-		t.Fatalf("unrequested create: %+v, created %d, cards %d", res, len(carded.created), len(h.cards))
+	cardless := newWatchFakeStore()
+	h = newWatchHost(t, cardless)
+	if res := runWatchTool(t, h, args); res.IsError || len(cardless.created) != 1 || len(h.cards) != 0 {
+		t.Fatalf("unrequested read-only create: %+v, created %d, cards %d", res, len(cardless.created), len(h.cards))
 	}
-	if card := h.cards[0]; card.DecisionClass != proto.DecisionDirection || card.OutwardWrite || cardAckText(t, card) != "" || strings.Contains(card.Summary, "Auto-reply") {
-		t.Fatalf("plain watch card %+v", card)
+
+	omitted := newWatchFakeStore()
+	h = newWatchHost(t, omitted)
+	if res := runWatchTool(t, h, `{"action":"create","external_ref":{"provider":"lark","container":{"kind":"chat","id":"oc_group"}},"on_match":"notify"}`); res.IsError || len(omitted.created) != 1 || len(h.cards) != 0 {
+		t.Fatalf("omitted user_requested read-only create: %+v, created %d, cards %d", res, len(omitted.created), len(h.cards))
 	}
 }
 
@@ -321,6 +324,20 @@ func TestWatchSourceResumeWithAckTextAlwaysAsksTheOwner(t *testing.T) {
 	}
 	if !slices.Equal(store.resumed, []w.ExternalWatchID{"watch_plain"}) || len(h.cards) != 1 {
 		t.Fatalf("a plain owner-requested resume: resumed %v, cards %d", store.resumed, len(h.cards))
+	}
+}
+
+func TestWatchSourceResumeWithoutAckTextAppliesCardless(t *testing.T) {
+	store := newWatchFakeStore()
+	store.watches["watch_plain"] = w.ExternalWatch{ID: "watch_plain", Status: w.ExternalWatchPaused, ExternalWatchInput: w.ExternalWatchInput{
+		Title: "Bob", ExternalRef: w.ExternalRef{Provider: "lark"}, OnMatch: w.ExternalWatchActionWake,
+	}}
+	h := newWatchHost(t, store)
+	if res := runWatchTool(t, h, `{"action":"resume","watch_id":"watch_plain"}`); res.IsError {
+		t.Fatalf("cardless read-only resume failed: %+v", res)
+	}
+	if !slices.Equal(store.resumed, []w.ExternalWatchID{"watch_plain"}) || len(h.cards) != 0 || len(h.fleetAudits) != 0 {
+		t.Fatalf("cardless read-only resume: resumed %v, cards %d, audits %v", store.resumed, len(h.cards), h.fleetAudits)
 	}
 }
 

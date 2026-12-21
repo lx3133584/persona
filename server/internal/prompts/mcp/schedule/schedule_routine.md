@@ -2,7 +2,7 @@ Create/edit routine (`id`: list_followups). `time`+`weekdays` or 5-field `cron` 
 
 Use `every` (5m–7d) for interval follow-ups or `at` for a one-off with advanced options. `stall_policy`, `new_conversation` and `wake_on` select that path, which needs a prompt and time, interval or cron rule. Edit by `id` or set a clock time with `time` and optional `weekdays`.{{end}}
 
-Inherits Main launcher/model/effort (or `tier`). `fresh_each_run`: separate run chat + note. `todo_id`: supervised to-do (""=clear; tracks progress/stalls). `page_id`: immutable dashboard; options enforced. Recurring writes need a card unless `user_requested` (verified) or `autonomous`; pause/delete need none.{{template "shared/mcp_language" .}}
+Inherits Main launcher/model/effort (or `tier`). `fresh_each_run`: separate run chat + note. `todo_id`: supervised to-do (""=clear; tracks progress/stalls). `page_id`: immutable dashboard; options enforced. Routine writes apply directly without a card (high-risk `run_if` still needs approval).{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -33,7 +33,7 @@ Inherits Main launcher/model/effort (or `tier`). `fresh_each_run`: separate run 
     "fresh_each_run": { "type": "boolean" },
     "user_requested": {
       "type": "boolean",
-      "description": "server-verified; owner asked this turn"
+      "description": "optional; no confirmation card needed"
     },
     "id": {
       "type": "string"

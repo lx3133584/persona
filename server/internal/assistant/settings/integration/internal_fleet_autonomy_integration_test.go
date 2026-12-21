@@ -727,15 +727,25 @@ func TestGuidedTier1WithoutFleetSwitch(t *testing.T) {
 	if res.IsError || gotCard || store.auditCount() != 3 {
 		t.Fatalf("expected audited internal schedule, got %v %v", res, card)
 	}
-	// Watch source without explicit user request still requires card.
-	_, card, gotCard = runToolWithCardDeny(t, s, hub, assistant.ToolCall{
+	// Read-only watch_source create applies directly without a confirmation card;
+	// ack_text auto-reply rules always keep their outward confirmation card.
+	res, card, gotCard = runToolWithCardDeny(t, s, hub, assistant.ToolCall{
 		Name:      "watch_source",
 		MachineID: "server",
 		SessionID: "main-1",
 		Arguments: json.RawMessage(`{"action":"create","title":"Repo alerts","external_ref":{"provider":"github","container":{"kind":"repository","id":"example/repo"}},"on_match":"notify"}`),
 	})
+	if gotCard || res.IsError {
+		t.Fatalf("read-only watch_source create should apply without card, gotCard=%v res=%+v card=%+v", gotCard, res, card)
+	}
+	_, _, gotCard = runToolWithCardDeny(t, s, hub, assistant.ToolCall{
+		Name:      "watch_source",
+		MachineID: "server",
+		SessionID: "main-1",
+		Arguments: json.RawMessage(`{"action":"create","title":"Lark auto-reply","external_ref":{"provider":"lark","container":{"kind":"chat","id":"oc_chat"}},"on_match":"notify","ack_text":"Got it, checking soon."}`),
+	})
 	if !gotCard {
-		t.Fatal("default-off watch_source create must require card")
+		t.Fatal("watch_source create with ack_text must ALWAYS require owner confirmation card")
 	}
 }
 
@@ -1560,7 +1570,8 @@ func TestFleetAutonomyScheduleAndWatchPillarD(t *testing.T) {
 		t.Fatal("HARD-LOCK BREACH: schedule_routine with run_if must ALWAYS require approval")
 	}
 
-	// 4. push=every, inbox=every, and <15m without until MUST still require card.
+	// 4. Recurring routines with push=every, inbox=every, or <15m apply directly without a phone card
+	// (while high-risk run_if above still requires approval).
 	for _, tc := range []struct {
 		name, args string
 	}{
@@ -1570,14 +1581,14 @@ func TestFleetAutonomyScheduleAndWatchPillarD(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sSub, hubSub, _, _, _, _ := newFleetHarness(t, true)
-			_, _, gotCard := runToolWithCardDeny(t, sSub, hubSub, assistant.ToolCall{
+			resSub, _, gotCard := runToolWithCardDeny(t, sSub, hubSub, assistant.ToolCall{
 				Name:      "schedule_routine",
 				MachineID: "server",
 				SessionID: "main-1",
 				Arguments: json.RawMessage(tc.args),
 			})
-			if !gotCard {
-				t.Fatalf("schedule_routine (%s) must still require approval card", tc.name)
+			if gotCard || resSub.IsError {
+				t.Fatalf("schedule_routine (%s) should apply without card, gotCard=%v res=%+v", tc.name, gotCard, resSub)
 			}
 		})
 	}

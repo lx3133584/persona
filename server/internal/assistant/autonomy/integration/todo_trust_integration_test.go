@@ -181,10 +181,10 @@ func TestAutonomousOwnerConversationTrustForCoreTools(t *testing.T) {
 	svc, hub, st := seedTrustedService(t, settings.OrchestrationAutonomous)
 	seedOwnerConversations(t, hub, st)
 
-	res := svc.Tool(ctx, assistant.ToolCall{Name: "schedule_followup", MachineID: "server", SessionID: "owner-sess",
-		Arguments: json.RawMessage(`{"title":"Owner chat check","prompt":"Check status","every":"60m"}`)})
+	res := svc.Tool(ctx, assistant.ToolCall{Name: "repository_add", MachineID: "server", SessionID: "owner-sess",
+		Arguments: json.RawMessage(`{"url":"https://github.com/example/owner-chat-repo","name":"owner-chat-repo","save_mode":"reference"}`)})
 	if res.IsError || hub.cardCount() != 0 {
-		t.Fatalf("owner conversation schedule_followup: res=%+v cards=%d", res, hub.cardCount())
+		t.Fatalf("owner conversation repository_add: res=%+v cards=%d", res, hub.cardCount())
 	}
 	rec := doHTTP(t, svc, http.MethodGet, "/api/v1/assistant/autonomy/audit?caller_role=owner_conversation", "full", "")
 	var list assistantwire.AutonomousAuditList
@@ -194,7 +194,7 @@ func TestAutonomousOwnerConversationTrustForCoreTools(t *testing.T) {
 
 	// The same call from a backfilled or extension-opened conversation keeps its card.
 	for _, session := range []string{"backfill-sess", "ext-sess"} {
-		toolWantsCard(t, svc, hub, assistant.ToolCall{Name: "schedule_followup", MachineID: "server", SessionID: session,
-			Arguments: json.RawMessage(`{"title":"Untrusted check","prompt":"Check status","every":"60m"}`)})
+		toolWantsCard(t, svc, hub, assistant.ToolCall{Name: "repository_add", MachineID: "server", SessionID: session,
+			Arguments: json.RawMessage(`{"url":"https://github.com/example/` + session + `-repo","name":"` + session + `-repo","save_mode":"reference"}`)})
 	}
 }

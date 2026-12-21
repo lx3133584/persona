@@ -288,8 +288,9 @@ func savedProviderModels(l StoredLauncher) map[string]proto.ProviderModel {
 	}
 	saved := make(map[string]proto.ProviderModel, len(l.Models))
 	for _, m := range l.Models {
-		if _, exists := saved[m.ID]; m.ID != "" && !exists {
-			saved[m.ID] = m
+		id := strings.TrimSpace(m.ID)
+		if _, exists := saved[id]; id != "" && !exists {
+			saved[id] = m
 		}
 	}
 	return saved
@@ -313,7 +314,7 @@ func withProviderModels(res proto.LauncherModels, l StoredLauncher) proto.Launch
 		if m.Resolved != "" && (!claude || !m.Default) {
 			seen[m.Resolved] = true
 		}
-		if claude && !m.Default && !m.Custom {
+		if claude && !m.Custom && (!m.Default || len(m.Efforts) > 0) {
 			fillProviderModelEffort(&res.Models[i], savedModelForEffort(saved, m))
 		}
 	}
@@ -331,11 +332,62 @@ func withProviderModels(res proto.LauncherModels, l StoredLauncher) proto.Launch
 	return res
 }
 
-// Match exact declarations before looking up the base model's efforts. The suffix affects the context window, so
-// the base ID is used only for effort metadata; it still gets its own row when saved separately.
+func lookupSavedExact(saved map[string]proto.ProviderModel, id string) (proto.ProviderModel, bool) {
+	id = strings.TrimSpace(id)
+	if id == "" || len(saved) == 0 {
+		return proto.ProviderModel{}, false
+	}
+	if m, ok := saved[id]; ok {
+		return m, true
+	}
+	canonical := proto.CanonicalModelWindow(id)
+	if canonical != id {
+		if m, ok := saved[canonical]; ok {
+			return m, true
+		}
+	}
+	for k, m := range saved {
+		if proto.CanonicalModelWindow(k) == canonical {
+			return m, true
+		}
+	}
+	return proto.ProviderModel{}, false
+}
+
+func lookupSavedProviderModel(saved map[string]proto.ProviderModel, id string) (proto.ProviderModel, bool) {
+	if m, ok := lookupSavedExact(saved, id); ok {
+		return m, true
+	}
+	base := proto.TrimModelWindow(id)
+	if base == "" || base == strings.TrimSpace(id) {
+		return proto.ProviderModel{}, false
+	}
+	return lookupSavedExact(saved, base)
+}
+
+// Match exact declarations (case-insensitive on "[1m]") before looking up the base model's efforts. The suffix affects
+// the context window, so the base ID is used only for effort metadata; it still gets its own row when saved separately.
 func savedModelForEffort(saved map[string]proto.ProviderModel, row proto.AgentModel) proto.ProviderModel {
-	for _, id := range []string{row.ID, row.Resolved, strings.TrimSuffix(row.ID, "[1m]"), strings.TrimSuffix(row.Resolved, "[1m]")} {
-		if m, ok := saved[id]; ok {
+	if len(saved) == 0 {
+		return proto.ProviderModel{}
+	}
+	for _, id := range []string{row.ID, row.Resolved} {
+		if m, ok := lookupSavedExact(saved, id); ok {
+			return m
+		}
+	}
+	for _, id := range []string{proto.TrimModelWindow(row.ID), proto.TrimModelWindow(row.Resolved)} {
+		if m, ok := lookupSavedExact(saved, id); ok {
+			return m
+		}
+	}
+	for _, a := range row.Aliases {
+		if m, ok := lookupSavedExact(saved, a); ok {
+			return m
+		}
+	}
+	for _, a := range row.Aliases {
+		if m, ok := lookupSavedExact(saved, proto.TrimModelWindow(a)); ok {
 			return m
 		}
 	}
@@ -343,13 +395,24 @@ func savedModelForEffort(saved map[string]proto.ProviderModel, row proto.AgentMo
 }
 
 func fillProviderModelEffort(row *proto.AgentModel, saved proto.ProviderModel) {
-	if saved.NoEffort {
+	if saved.ID == "" {
 		return
 	}
-	if len(row.Efforts) == 0 {
-		row.Efforts = saved.Efforts
+	if saved.NoEffort {
+		row.Efforts, row.DefaultEffort = nil, ""
+		return
 	}
-	if row.DefaultEffort == "" && (len(row.Efforts) == 0 || slices.Contains(row.Efforts, saved.DefaultEffort)) {
+	declared := saved.Efforts
+	if len(declared) == 0 {
+		declared = catalogClaudeEfforts(saved.ID)
+	}
+	if len(declared) > 0 {
+		row.Efforts = slices.Clone(declared)
+		if row.DefaultEffort != "" && !slices.Contains(row.Efforts, row.DefaultEffort) {
+			row.DefaultEffort = ""
+		}
+	}
+	if row.DefaultEffort == "" && saved.DefaultEffort != "" && (len(row.Efforts) == 0 || slices.Contains(row.Efforts, saved.DefaultEffort)) {
 		row.DefaultEffort = saved.DefaultEffort
 	}
 }

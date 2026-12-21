@@ -358,7 +358,7 @@ func (a execDeclAdapter) CheckChannelModel(channel, model string) (string, bool,
 	if !listed {
 		return display, true, false, false, "", ""
 	}
-	return display, true, true, true, cmp.Or(m.Canonical, model), suffixEffort
+	return display, true, true, true, proto.PreserveModelWindow(model, cmp.Or(m.Canonical, model)), suffixEffort
 }
 
 func (a execDeclAdapter) Resolve(spec proto.ExecutionSpec, machine string) execpoolhost.ExecVerdict {

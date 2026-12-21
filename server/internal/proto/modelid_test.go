@@ -205,3 +205,48 @@ func TestCatalogVariantGroups(t *testing.T) {
 		t.Fatalf("window duplicated: %+v", got)
 	}
 }
+
+func TestResolveCatalogModelEffortSkipsDefaultRowHijack(t *testing.T) {
+	opts := CatalogResolveOptions{AllowDefaultEffort: true, AllowAliasMatch: true}
+	// When the Default row resolves to the requested 1M model with narrower efforts than the explicit non-default row,
+	// explicit model selection must match the non-default row instead of letting Default hijack alias matching.
+	aliasCatalog := []AgentModel{
+		{ID: "default", Default: true, Resolved: "claude-opus-5-5[1m]", Efforts: []string{"low", "medium", "high", "max"}},
+		{ID: "opus", Resolved: "claude-opus-5-5[1m]", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
+	}
+	got := ResolveCatalogModelEffort(aliasCatalog, "claude-opus-5-5[1m]", "xhigh", opts)
+	if !got.Matched || got.EffortUnsupported || got.ConcreteModel != "opus[1m]" || got.EffectiveEffort != "xhigh" {
+		t.Fatalf("expected non-default row to allow xhigh and keep [1m], got %+v", got)
+	}
+	// Genuine unsupported efforts on the non-default row are still rejected.
+	if bad := ResolveCatalogModelEffort(aliasCatalog, "claude-opus-5-5[1m]", "ultra", opts); !bad.EffortUnsupported || bad.Matched {
+		t.Fatalf("expected unsupported effort ultra to be rejected, got %+v", bad)
+	}
+	// Selecting "default" explicitly still matches the Default row directly.
+	if def := ResolveCatalogModelEffort(aliasCatalog, "default", "xhigh", opts); !def.EffortUnsupported {
+		t.Fatalf("expected explicit default selection to evaluate default row efforts, got %+v", def)
+	}
+	// When both base and explicit [1m] rows exist, exact [1m] row takes precedence over base-only row.
+	windowCatalog := []AgentModel{
+		{ID: "claude-opus-5-5", Efforts: []string{"low", "medium", "high"}},
+		{ID: "claude-opus-5-5[1m]", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
+	}
+	if exact := ResolveCatalogModelEffort(windowCatalog, "claude-opus-5-5[1m]", "xhigh", opts); !exact.Matched || exact.EffortUnsupported || exact.ConcreteModel != "claude-opus-5-5[1m]" {
+		t.Fatalf("expected exact [1m] row to win over base row, got %+v", exact)
+	}
+	if baseBad := ResolveCatalogModelEffort(windowCatalog, "claude-opus-5-5", "xhigh", opts); !baseBad.EffortUnsupported {
+		t.Fatalf("expected bare base row to still reject xhigh, got %+v", baseBad)
+	}
+	// Uppercase [1M] also matches the exact [1m] row rather than falling through to the base row.
+	if upper := ResolveCatalogModelEffort(windowCatalog, "claude-opus-5-5[1M]", "xhigh", opts); !upper.Matched || upper.EffortUnsupported {
+		t.Fatalf("expected uppercase [1M] to hit exact [1m] row, got %+v", upper)
+	}
+	// Concrete model rows marked Default (as in Codex/Cursor) are not treated as synthetic placeholders.
+	concreteDefault := []AgentModel{
+		{ID: "gpt-5.4", Default: true, Efforts: []string{"low", "medium", "high", "xhigh"}},
+		{ID: "alias-other", Aliases: []string{"gpt-5.4"}, Efforts: []string{"low"}},
+	}
+	if routed := ResolveCatalogModelEffort(concreteDefault, "vendor/gpt-5.4[1m]", "xhigh", opts); !routed.Matched || routed.EffortUnsupported || routed.ConcreteModel != "gpt-5.4[1m]" {
+		t.Fatalf("concrete Default row was demoted behind alias: %+v", routed)
+	}
+}

@@ -381,15 +381,46 @@ func withoutEffortName(name, effort string) string {
 }
 
 // FindModel is the model of ch that id names, and the effort id carries as a suffix ("" when none); listed is false
-// when ch lists no such model (or no models at all).
+// when ch lists no such model (or no models at all). Exact IDs match (treating "[1m]"/"[1M]" case-insensitively)
+// before falling back to the base ID without a trailing 1M context window marker.
 func FindModel(ch proto.ChannelSupply, id string) (m proto.ChannelModel, suffixEffort string, listed bool) {
+	id = strings.TrimSpace(id)
 	if id == "" {
 		return proto.ChannelModel{}, "", false
 	}
-	if m, ok := ch.Model(id); ok {
+	lookupExact := func(candidate string) (proto.ChannelModel, bool) {
+		if m, ok := ch.Model(candidate); ok {
+			return m, true
+		}
+		canonical := proto.CanonicalModelWindow(candidate)
+		if canonical != candidate {
+			if m, ok := ch.Model(canonical); ok {
+				return m, true
+			}
+		}
+		for _, cm := range ch.Models {
+			if proto.CanonicalModelWindow(cm.Canonical) == canonical {
+				return cm, true
+			}
+		}
+		return proto.ChannelModel{}, false
+	}
+	if m, ok := lookupExact(id); ok {
 		return m, "", true
 	}
 	if base, effort, ok := SplitEffortSuffix(id); ok {
+		if m, ok := lookupExact(base); ok {
+			return m, effort, true
+		}
+	}
+	trimmed := proto.TrimModelWindow(id)
+	if trimmed == "" || trimmed == id {
+		return proto.ChannelModel{}, "", false
+	}
+	if m, ok := ch.Model(trimmed); ok {
+		return m, "", true
+	}
+	if base, effort, ok := SplitEffortSuffix(trimmed); ok {
 		if m, ok := ch.Model(base); ok {
 			return m, effort, true
 		}
@@ -482,6 +513,7 @@ func (d ExecDecl) judgeOn(in proto.ExecutionSpec, machine, launcher string, read
 			s.Model, v.Spec.Model = "", ""
 		}
 	}
+	reqModel := s.Model
 	m, suffixEffort, listed := FindModel(ch, s.Model)
 	if base, ok := d.unhydratedChannels[s.Channel]; ok {
 		declared = base
@@ -495,10 +527,11 @@ func (d ExecDecl) judgeOn(in proto.ExecutionSpec, machine, launcher string, read
 		if target != "" {
 			m, suffixEffort, listed = FindModel(ch, target)
 			v.Spec.Model = target
+			reqModel = target
 		}
 	}
 	if listed {
-		v.Spec.Model = m.Canonical
+		v.Spec.Model = proto.PreserveModelWindow(reqModel, m.Canonical)
 		if v.Spec.Effort == "" {
 			v.Spec.Effort = suffixEffort
 		}
@@ -553,12 +586,12 @@ func (d ExecDecl) judgeOn(in proto.ExecutionSpec, machine, launcher string, read
 	}
 	// A shared channel can take separate effort on one runtime while another
 	// offers only concrete variants. Project only this machine's selected launcher.
+	wire, suffixed := suffixWire(m, edge)
+	v.WireModel = proto.PreserveModelWindow(v.Spec.Model, cmp.Or(edge.WireModel, v.Spec.Model))
 	var match proto.CatalogModelMatch
 	if rows := d.agyCatalogs[execModelScope{machine: machine, launcher: launcher}]; s.Runtime == "agy" && len(rows) > 0 {
-		match = proto.ResolveCatalogModelEffort(rows, cmp.Or(edge.WireModel, v.Spec.Model), v.Spec.Effort, proto.CatalogResolveOptions{AllowDefaultEffort: true})
+		match = proto.ResolveCatalogModelEffort(rows, v.WireModel, v.Spec.Effort, proto.CatalogResolveOptions{AllowDefaultEffort: true})
 	}
-	wire, suffixed := suffixWire(m, edge)
-	v.WireModel = cmp.Or(edge.WireModel, v.Spec.Model)
 	if match.Matched {
 		v.WireModel, v.WireEffort, v.Folded = match.ConcreteModel, match.WireEffort, match.Folded
 	} else if match.EffortUnsupported {
@@ -584,7 +617,8 @@ func (d ExecDecl) judgeOn(in proto.ExecutionSpec, machine, launcher string, read
 	}
 	if !match.Matched && !match.EffortUnsupported && suffixed && v.WireEffort != "" && v.Spec.Model != "" {
 		// the effort is the model id's suffix: the runtime gets the suffixed id and no effort of its own
-		v.WireModel, v.WireEffort, v.Folded = wire.WireModel(v.WireModel, v.WireEffort), "", true
+		baseWire := proto.TrimModelWindow(v.WireModel)
+		v.WireModel, v.WireEffort, v.Folded = proto.PreserveModelWindow(v.WireModel, wire.WireModel(baseWire, v.WireEffort)), "", true
 	}
 	v.Launcher = launcher
 	if readiness && machine != "" {

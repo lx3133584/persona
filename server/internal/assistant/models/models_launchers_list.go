@@ -865,8 +865,20 @@ func (s *Component) AskLauncherModels(ctx context.Context, machine, name string,
 			id = m.Resolved
 		}
 		res.Models[i].Price = s.modelPrice(id)
-		if claude && len(m.Efforts) == 0 && !m.Custom && !savedModelForEffort(saved, m).NoEffort {
-			res.Models[i].Efforts = catalogClaudeEfforts(id)
+		if claude && len(m.Efforts) == 0 && !m.Custom {
+			savedRow := savedModelForEffort(saved, m)
+			if !savedRow.NoEffort {
+				if cat := catalogClaudeEfforts(id); len(cat) > 0 {
+					if len(savedRow.Efforts) > 0 {
+						res.Models[i].Efforts = slices.Clone(savedRow.Efforts)
+						if res.Models[i].DefaultEffort == "" && savedRow.DefaultEffort != "" && slices.Contains(savedRow.Efforts, savedRow.DefaultEffort) {
+							res.Models[i].DefaultEffort = savedRow.DefaultEffort
+						}
+					} else {
+						res.Models[i].Efforts = cat
+					}
+				}
+			}
 		}
 	}
 	res.ModelPolicy = s.launcherModelPolicy(ctx, name, l, managed, res)
@@ -1106,15 +1118,8 @@ func findListedChannelModel(ch proto.ChannelSupply, m proto.AgentModel) (proto.C
 		if raw == "" {
 			return proto.ChannelModel{}, false
 		}
-		if cm, _, ok := FindModel(ch, raw); ok {
-			return cm, true
-		}
-		if base, cut := strings.CutSuffix(raw, "[1m]"); cut && base != "" {
-			if cm, _, ok := FindModel(ch, base); ok {
-				return cm, true
-			}
-		}
-		return proto.ChannelModel{}, false
+		cm, _, ok := FindModel(ch, raw)
+		return cm, ok
 	}
 	if cm, ok := check(m.Resolved); ok {
 		return cm, true

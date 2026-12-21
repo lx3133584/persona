@@ -330,3 +330,88 @@ func TestBuiltinRuntimeCapsExcludeStaticPi(t *testing.T) {
 		t.Fatalf("pi without a declaration should judge runtime_unknown, got codes %v", codes)
 	}
 }
+
+func TestFindModelAndJudgeNormalize1MSuffixWithoutStrippingWireModel(t *testing.T) {
+	ch := proto.ChannelSupply{
+		Name:        "relay",
+		Kind:        proto.ChannelManaged,
+		Endpoints:   []proto.WireProtocol{proto.ProtocolAnthropicMessages},
+		ModelPolicy: &proto.ModelPolicy{Mode: proto.ModelPolicyFixed},
+		Models: []proto.ChannelModel{
+			{Canonical: "claude-opus-5-5", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
+			{Canonical: "claude-opus-4-5", Efforts: []string{"low", "medium", "high"}},
+			{Canonical: "override-model", Efforts: []string{"low", "medium", "high", "xhigh"}},
+			{Canonical: "override-model[1m]", Efforts: []string{"low"}},
+			{Canonical: "gemini-4-neon", Efforts: []string{"high", "xhigh"}, EffortWire: &proto.EffortWire{Via: proto.EffortModelSuffix}},
+		},
+	}
+	if m, eff, ok := FindModel(ch, "claude-opus-5-5[1m]"); !ok || m.Canonical != "claude-opus-5-5" || eff != "" {
+		t.Fatalf("FindModel([1m]) = (%+v, %q, %v)", m, eff, ok)
+	}
+	if m, eff, ok := FindModel(ch, "override-model[1M]"); !ok || m.Canonical != "override-model[1m]" || eff != "" {
+		t.Fatalf("FindModel(uppercase [1M] exact override) = (%+v, %q, %v)", m, eff, ok)
+	}
+	if m, eff, ok := FindModel(ch, "gemini-4-neon-xhigh[1M]"); !ok || m.Canonical != "gemini-4-neon" || eff != "xhigh" {
+		t.Fatalf("FindModel(suffix+[1M]) = (%+v, %q, %v)", m, eff, ok)
+	}
+	if _, _, ok := FindModel(ch, "unlisted-model[1m]"); ok {
+		t.Fatal("FindModel unexpectedly matched unlisted [1m] model")
+	}
+
+	d := ExecDecl{
+		Runtimes: MergeRuntimeCaps(BuiltinRuntimeCaps(), nil),
+		Channels: map[string]proto.ChannelSupply{"relay": ch},
+		Machines: map[string]proto.MachineReadiness{},
+		Aliases:  []ExecAlias{{Name: "relay-claude", Spec: proto.ExecutionSpec{Runtime: "claude", Channel: "relay"}}},
+	}
+	d.Channels = RunnableRuntimes(d.Channels, d.Runtimes)
+
+	// Allowed: 1M model passes fixed policy and preserves [1m] on Spec.Model and WireModel.
+	v := d.Judge(proto.ExecutionSpec{Runtime: "claude", Channel: "relay", Model: "claude-opus-5-5[1m]", Effort: "xhigh"}, "")
+	if v.Blocked() || v.Spec.Model != "claude-opus-5-5[1m]" || v.WireModel != "claude-opus-5-5[1m]" || v.WireEffort != "xhigh" {
+		t.Fatalf("Judge([1m] + xhigh) = %+v", v)
+	}
+	proj, err := d.ProjectSpec("relay-claude", proto.ExecutionSpec{Model: "claude-opus-5-5[1m]", Effort: "xhigh"}, "")
+	if err != nil || proj.Spec.Model != "claude-opus-5-5[1m]" {
+		t.Fatalf("ProjectSpec([1m]) = %+v, %v", proj, err)
+	}
+	// Effort-suffix model with [1m] must fold effort before the window marker, not after it.
+	vSuffix := d.Judge(proto.ExecutionSpec{Runtime: "claude", Channel: "relay", Model: "gemini-4-neon[1m]", Effort: "xhigh"}, "")
+	if vSuffix.Blocked() || !vSuffix.Folded || vSuffix.WireModel != "gemini-4-neon-xhigh[1m]" || vSuffix.WireEffort != "" {
+		t.Fatalf("Judge(suffix model + [1m]) = %+v", vSuffix)
+	}
+	// Rejected / clamped: unlisted [1m] model blocked on fixed policy; unsupported effort on restricted [1m] model clamped.
+	vMissing := d.Judge(proto.ExecutionSpec{Runtime: "claude", Channel: "relay", Model: "unknown[1m]", Effort: "high"}, "")
+	if !vMissing.Blocked() || !slices.Contains(reasonCodes(vMissing), proto.ReasonModelNotOffered) {
+		t.Fatalf("Judge(unlisted [1m]) = %+v", vMissing)
+	}
+	vRestricted := d.Judge(proto.ExecutionSpec{Runtime: "claude", Channel: "relay", Model: "claude-opus-4-5[1m]", Effort: "xhigh"}, "")
+	if vRestricted.WireEffort != "high" || !slices.Contains(reasonCodes(vRestricted), proto.ReasonEffortClamped) {
+		t.Fatalf("Judge(restricted [1m] + xhigh) = %+v", vRestricted)
+	}
+	// Agy with an edge WireModel omitting [1m] must keep [1m] on WireModel after catalog effort matching.
+	agyCh := proto.ChannelSupply{
+		Name:      "agy-relay",
+		Kind:      proto.ChannelManaged,
+		Endpoints: []proto.WireProtocol{proto.ProtocolGeminiNative},
+		Models: []proto.ChannelModel{{
+			Canonical: "claude-opus-5-5",
+			Efforts:   []string{"low", "high", "xhigh"},
+			Edges:     []proto.ChannelEdge{{Protocol: proto.ProtocolGeminiNative, Tier: proto.EdgeNative, WireModel: "vendor/claude-opus-5-5"}},
+		}},
+	}
+	dAgy := ExecDecl{
+		Runtimes: MergeRuntimeCaps(BuiltinRuntimeCaps(), nil),
+		Channels: map[string]proto.ChannelSupply{"agy-relay": agyCh},
+		Machines: map[string]proto.MachineReadiness{"m1": {Machine: "m1", Online: true, Known: true, Runtimes: []string{"agy"}, Channels: []string{"agy-relay"}}},
+		Aliases:  []ExecAlias{{Name: "agy-relay", Spec: proto.ExecutionSpec{Runtime: "agy", Channel: "agy-relay"}}},
+		agyCatalogs: map[execModelScope][]proto.AgentModel{
+			{machine: "m1", launcher: "agy-relay"}: {{ID: "vendor/claude-opus-5-5", Efforts: []string{"low", "high", "xhigh"}}},
+		},
+	}
+	dAgy.Channels = RunnableRuntimes(dAgy.Channels, dAgy.Runtimes)
+	vAgy := dAgy.Judge(proto.ExecutionSpec{Runtime: "agy", Channel: "agy-relay", Model: "claude-opus-5-5[1m]", Effort: "xhigh"}, "m1")
+	if vAgy.Blocked() || vAgy.WireModel != "vendor/claude-opus-5-5[1m]" || vAgy.WireEffort != "xhigh" {
+		t.Fatalf("Judge(agy edge WireModel + [1m]) = %+v", vAgy)
+	}
+}

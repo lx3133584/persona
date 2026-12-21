@@ -86,10 +86,76 @@ func (c *Component) ResolveLauncherModelEffort(ctx context.Context, machine, lau
 		}
 		opts.AllowAliasMatch = opts.AllowAliasMatch && res.Agent != "agy"
 		match := proto.ResolveCatalogModelEffort(res.Models, model, effort, opts)
+		match = c.enforceManagedNoEffort(ctx, launcher, res.Models, model, effort, match, opts)
 		if res.Agent != "agy" || refresh || model == "" || match.Matched || match.EffortUnsupported {
 			return match, res, nil
 		}
 	}
+}
+
+func (c *Component) enforceManagedNoEffort(
+	ctx context.Context,
+	launcher string,
+	rows []proto.AgentModel,
+	model, effort string,
+	match proto.CatalogModelMatch,
+	opts proto.CatalogResolveOptions,
+) proto.CatalogModelMatch {
+	normEffort := strings.ToLower(strings.TrimSpace(effort))
+	if normEffort == "" || normEffort == "auto" || match.EffortUnsupported || match.Folded || len(match.SupportedEfforts) > 0 {
+		return match
+	}
+	if !c.managedModelNoEffort(ctx, launcher, rows, model, match.ConcreteModel) {
+		return match
+	}
+	if !opts.ClampUnsupported || !slices.Contains(proto.EffortWords, normEffort) {
+		return proto.CatalogModelMatch{EffortUnsupported: true}
+	}
+	match.EffectiveEffort, match.WireEffort = "", ""
+	return match
+}
+
+func (c *Component) managedModelNoEffort(ctx context.Context, launcher string, rows []proto.AgentModel, model, concreteModel string) bool {
+	if proto.IsExternalLauncher(launcher) {
+		return false
+	}
+	var matchedRow *proto.AgentModel
+	for _, target := range []string{concreteModel, model} {
+		target = strings.TrimSpace(target)
+		if target == "" {
+			continue
+		}
+		if row := matchCachedModelRow(rows, target, proto.TrimModelWindow(target)); row != nil {
+			matchedRow = row
+			break
+		}
+	}
+	if l, managed := c.ManagedNamed(ctx, launcher); managed && len(l.Models) > 0 {
+		saved := savedProviderModels(l)
+		for _, candidate := range []string{model, concreteModel} {
+			if m, ok := lookupSavedProviderModel(saved, candidate); ok {
+				return m.NoEffort
+			}
+		}
+		if matchedRow != nil {
+			if m := savedModelForEffort(saved, *matchedRow); m.ID != "" {
+				return m.NoEffort
+			}
+		}
+	}
+	if ch, ok := c.managedChannelSupply(ctx, launcher); ok && len(ch.Models) > 0 {
+		for _, candidate := range []string{model, concreteModel} {
+			if cm, _, listed := FindModel(ch, candidate); listed {
+				return cm.EffortWire != nil && cm.EffortWire.Via == proto.EffortNone
+			}
+		}
+		if matchedRow != nil {
+			if cm, listed := findListedChannelModel(ch, *matchedRow); listed {
+				return cm.EffortWire != nil && cm.EffortWire.Via == proto.EffortNone
+			}
+		}
+	}
+	return false
 }
 
 // agyVariantOn projects from the assistant catalog, warming it on a cold
@@ -107,6 +173,7 @@ func (c *Component) agyVariantCatalog(ctx context.Context, machine, launcher, mo
 	rows := c.cachedLauncherModelRows(ctx, machine, launcher)
 	if len(rows) > 0 {
 		match := proto.ResolveCatalogModelEffort(rows, model, effort, opts)
+		match = c.enforceManagedNoEffort(ctx, launcher, rows, model, effort, match, opts)
 		if match.Matched || match.EffortUnsupported || !clamp {
 			return match, rows
 		}

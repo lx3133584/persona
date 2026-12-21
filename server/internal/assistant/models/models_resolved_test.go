@@ -368,3 +368,77 @@ func TestModelsResolvedCodexLocalEffortRespectsModelSupportedEfforts(t *testing.
 		t.Fatalf("expected codex kb (no xhigh support) to fall back to medium, got %+v", kb.EffectiveResolved)
 	}
 }
+
+func TestResolveBindingFactsNormalizes1MSuffix(t *testing.T) {
+	s, _, st := modelService(t)
+	ctx := context.Background()
+	sealed, err := s.SealKey("sk-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	putLaunchers(t, s, StoredLauncher{
+		ManagedLauncher: proto.ManagedLauncher{
+			Name:    "relay-claude",
+			BaseURL: "https://gateway.example.com",
+			Model:   "claude-opus-5-5",
+			Models: []proto.ProviderModel{
+				{ID: "claude-opus-5-5", Name: "Opus 5.5 Relay", Efforts: []string{"low", "medium", "high", "xhigh", "max"}, DefaultEffort: "high"},
+				{ID: "flat-model", Name: "Flat Relay", NoEffort: true},
+			},
+		},
+		KeySealed: sealed,
+		Share:     ShareAll,
+	})
+	// Cache launcher rows with a Default row resolving to the 1M spelling plus the concrete non-default row.
+	s.CacheLauncherModelRows(ctx, "server", "relay-claude", []proto.AgentModel{
+		{ID: "default", Name: "Default", Default: true, Resolved: "claude-opus-5-5[1m]", Efforts: []string{"low", "medium", "high", "max"}},
+		{ID: "claude-opus-5-5", Name: "Opus 5.5 Cached", Efforts: []string{"low", "medium", "high", "xhigh", "max"}, DefaultEffort: "high"},
+	})
+	if err := st.PutSetting(ctx, ModelRecordKey("assistant"), ModelRecord{
+		Revision: 1,
+		Binding:  assistantwire.ModelBinding{Provider: "launcher.relay-claude", Model: "claude-opus-5-5[1m]", Effort: "xhigh"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.PutSetting(ctx, ModelRecordKey("agent.new"), ModelRecord{
+		Revision: 1,
+		Binding:  assistantwire.ModelBinding{Provider: "launcher.relay-claude", Model: "flat-model[1m]", Effort: "high"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	asst := purposeOf(t, s, "assistant")
+	er := asst.EffectiveResolved
+	if er == nil || er.Model != "claude-opus-5-5[1m]" || er.ModelName != "Opus 5.5 Cached" || er.Effort != "xhigh" ||
+		!slices.Equal(er.ModelEfforts, []string{"low", "medium", "high", "xhigh", "max"}) {
+		t.Fatalf("assistant EffectiveResolved with [1m] = %+v", er)
+	}
+
+	// NoEffort model declared without [1m] still suppresses effort when bound with [1m], while preserving [1m] on Model.
+	agentNew := purposeOf(t, s, "agent.new")
+	ar := agentNew.EffectiveResolved
+	if ar == nil || ar.Model != "flat-model[1m]" || ar.ModelName != "Flat Relay" || ar.Effort != "" || len(ar.ModelEfforts) != 0 {
+		t.Fatalf("agent.new EffectiveResolved for NoEffort [1m] = %+v", ar)
+	}
+
+	// Concrete Default: true cached row (Codex/Cursor style) matches when bound with [1m],
+	// and cached [1m] row matches when bound without [1m].
+	if row := matchCachedModelRow([]proto.AgentModel{
+		{ID: "gpt-5.4", Name: "GPT 5.4 Default", Default: true, Efforts: []string{"low", "high", "xhigh"}},
+	}, "gpt-5.4[1m]", "gpt-5.4"); row == nil || row.Name != "GPT 5.4 Default" {
+		t.Fatalf("matchCachedModelRow skipped concrete Default: true row: %+v", row)
+	}
+	if row := matchCachedModelRow([]proto.AgentModel{
+		{ID: "claude-opus-5-5[1m]", Name: "Opus 5.5 1M"},
+	}, "claude-opus-5-5", "claude-opus-5-5"); row == nil || row.Name != "Opus 5.5 1M" {
+		t.Fatalf("matchCachedModelRow missed cached [1m] row for bare lookup: %+v", row)
+	}
+
+	// Uppercase [1M] hits exact [1m] NoEffort override instead of falling back to the base model.
+	if pm, ok := findProviderModelForBinding([]proto.ProviderModel{
+		{ID: "override-model", Efforts: []string{"low", "high", "xhigh"}},
+		{ID: "override-model[1m]", NoEffort: true},
+	}, "override-model[1M]", "override-model"); !ok || !pm.NoEffort {
+		t.Fatalf("findProviderModelForBinding([1M]) = (%+v, %v), want exact [1m] NoEffort override", pm, ok)
+	}
+}

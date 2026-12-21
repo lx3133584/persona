@@ -218,3 +218,145 @@ func TestTaskModelPreflightAllowsConcurrentWriter(t *testing.T) {
 		t.Fatalf("concurrent save lost: %+v", got)
 	}
 }
+
+func TestScheduledTaskManagedChannel1MModelAndNarrowCLIEfforts(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeHubST().withMachine()
+	const launcherName = "relay-claude"
+	const restrictedLauncher = "relay-restricted"
+	f.launcherList = []proto.Launcher{
+		{Name: launcherName, Source: "persona", Agent: "claude", Assistant: true},
+		{Name: restrictedLauncher, Source: "persona", Agent: "claude", Assistant: true},
+	}
+	narrowCLI := []string{"low", "medium", "high", "max"}
+	f.answerNode(assistantwire.DeviceLaunchersModels, func(_ string, raw json.RawMessage) (any, error) {
+		var req struct{ Name, Purpose string }
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		switch req.Name {
+		case launcherName:
+			return proto.LauncherModels{
+				Agent: "claude",
+				Models: []proto.AgentModel{
+					{ID: "default", Name: "Default", Default: true, Resolved: "claude-opus-5-5[1m]", Efforts: narrowCLI},
+					{ID: "opus", Name: "Opus", Resolved: "claude-opus-5-5[1m]", Efforts: narrowCLI},
+					{ID: "sonnet", Name: "Sonnet", Resolved: "claude-opus-4-5[1m]", Efforts: []string{"low", "medium", "high"}},
+					{ID: "flat", Name: "Flat", Resolved: "flat-model[1m]", Efforts: narrowCLI},
+				},
+			}, nil
+		case restrictedLauncher:
+			return proto.LauncherModels{
+				Agent: "claude",
+				Models: []proto.AgentModel{
+					{ID: "default", Name: "Default", Default: true, Resolved: "claude-opus-4-5[1m]"},
+				},
+			}, nil
+		default:
+			return proto.LauncherModels{}, nil
+		}
+	})
+	c := newTestServiceSK(t, f)
+	ch := models.StoredChannel{
+		Name:      "relay",
+		BaseURL:   "https://gateway.example.com",
+		Share:     models.ShareAll,
+		Endpoints: []proto.ChannelEndpoint{{Protocol: proto.ProtocolAnthropicMessages}},
+		Models: []proto.ChannelModel{
+			{Canonical: "claude-opus-5-5", Name: "Opus 5.5", ContextWindow: 1000000, Efforts: []string{"low", "medium", "high", "xhigh", "max"}, DefaultEffort: "high"},
+			{Canonical: "claude-opus-4-5", Name: "Opus 4.5", ContextWindow: 200000, Efforts: []string{"low", "medium", "high"}, DefaultEffort: "medium"},
+			{Canonical: "flat-model", Name: "Flat Model", ContextWindow: 200000, EffortWire: &proto.EffortWire{Via: proto.EffortNone}},
+		},
+		AliasNames: []models.ChannelAliasName{
+			{Runtime: "claude", Name: launcherName, Model: "claude-opus-5-5"},
+		},
+	}
+	chRestricted := models.StoredChannel{
+		Name:      "relay-restricted-ch",
+		BaseURL:   "https://gateway.example.com",
+		Share:     models.ShareAll,
+		Endpoints: []proto.ChannelEndpoint{{Protocol: proto.ProtocolAnthropicMessages}},
+		Models: []proto.ChannelModel{
+			{Canonical: "claude-opus-4-5", Name: "Opus 4.5", ContextWindow: 200000, Efforts: []string{"low", "medium", "high"}, DefaultEffort: "medium"},
+		},
+		AliasNames: []models.ChannelAliasName{
+			{Runtime: "claude", Name: restrictedLauncher, Model: "claude-opus-4-5"},
+		},
+	}
+	if err := c.host.Models().PutSetting(ctx, models.ExecChannelsKey, []models.StoredChannel{ch, chRestricted}); err != nil {
+		t.Fatal(err)
+	}
+	setModel(t, c, "assistant", assistantwire.ModelBinding{
+		Provider: models.LauncherProvider(launcherName),
+		Model:    "claude-opus-5-5[1m]",
+		Effort:   "xhigh",
+	})
+
+	task := Task{ID: "morning", Title: "Morning", Prompt: "Give morning briefing", ExecutionMachineID: "server", Repeat: RepeatDaily, Time: "09:00", Enabled: true}
+	setTasks(c, task)
+
+	// Allowed: inherited 1M model + xhigh passes pre-dispatch check and preserves [1m] on dispatch and resume params.
+	ex, err := c.TaskExecution(ctx, task, true)
+	if err != nil {
+		t.Fatalf("TaskExecution refused valid 1M + xhigh binding: %v", err)
+	}
+	if ex.Launcher != launcherName || ex.Model != "claude-opus-5-5[1m]" || ex.Effort != "xhigh" {
+		t.Fatalf("TaskExecution altered binding: %+v", ex)
+	}
+	host := &variantDispatchHost{Host: c.host}
+	dispatch := New(host)
+	if _, _, err := dispatch.startScheduledConversation(ctx, task, task, task.Prompt, ex, false, false, &scheduledDispatchTracker{}); err != nil {
+		t.Fatalf("startScheduledConversation: %v", err)
+	}
+	if host.started.Model != "claude-opus-5-5[1m]" || host.started.Effort != "xhigh" {
+		t.Fatalf("dispatched execution stripped 1M or effort: %+v", host.started)
+	}
+	params := TaskResumeParams(task, task.Prompt, ex)
+	if err := c.host.Models().FinishModel(ctx, "task."+task.ID, params, assistantwire.ModelBinding{Provider: models.LauncherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort}); err != nil {
+		t.Fatalf("FinishModel: %v", err)
+	}
+	if params["model"] != "claude-opus-5-5[1m]" || params["effort"] != "xhigh" {
+		t.Fatalf("resume params stripped 1M or effort: %v", params)
+	}
+
+	// Allowed: effort-only binding (empty model) resolves through the Default row and accepts xhigh.
+	effortOnly := assistantwire.ModelBinding{Provider: models.LauncherProvider(launcherName), Effort: "xhigh"}
+	if _, err := c.TaskExecution(ctx, task, true, effortOnly); err != nil {
+		t.Fatalf("TaskExecution refused effort-only xhigh on Default row: %v", err)
+	}
+
+	// Allowed: NoEffort model with empty effort passes and preserves [1m].
+	flatNoEffort := assistantwire.ModelBinding{Provider: models.LauncherProvider(launcherName), Model: "flat-model[1m]"}
+	if got, err := c.TaskExecution(ctx, task, true, flatNoEffort); err != nil || got.Model != "flat-model[1m]" {
+		t.Fatalf("TaskExecution(flat-model[1m], empty effort) = (%+v, %v)", got, err)
+	}
+	// Allowed: empty-Efforts Default row resolving to restricted claude-opus-4-5[1m] accepts declared "medium".
+	restrictedOK := assistantwire.ModelBinding{Provider: models.LauncherProvider(restrictedLauncher), Effort: "medium"}
+	if _, err := c.TaskExecution(ctx, task, true, restrictedOK); err != nil {
+		t.Fatalf("TaskExecution(restricted default, medium) = %v", err)
+	}
+
+	// Rejected: genuinely unsupported effort on restricted, NoEffort, and empty-Efforts Default models is refused.
+	for _, tc := range []struct {
+		name     string
+		launcher string
+		model    string
+		effort   string
+	}{
+		{name: "restricted model xhigh", launcher: launcherName, model: "claude-opus-4-5[1m]", effort: "xhigh"},
+		{name: "unknown effort word", launcher: launcherName, model: "claude-opus-5-5[1m]", effort: "bogus"},
+		{name: "no-effort model xhigh", launcher: launcherName, model: "flat-model[1m]", effort: "xhigh"},
+		{name: "no-effort model high", launcher: launcherName, model: "flat-model[1m]", effort: "high"},
+		{name: "no-effort model ultra", launcher: launcherName, model: "flat-model[1m]", effort: "ultra"},
+		{name: "restricted empty-efforts default xhigh", launcher: restrictedLauncher, model: "", effort: "xhigh"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b := assistantwire.ModelBinding{Provider: models.LauncherProvider(tc.launcher), Model: tc.model, Effort: tc.effort}
+			_, err := c.TaskExecution(ctx, task, true, b)
+			var msg *i18n.Message
+			if !errors.As(err, &msg) || msg.Key != "assistant-models.err_effort_unsupported" {
+				t.Fatalf("TaskExecution(%s, %s, %s) err = %v, want assistant-models.err_effort_unsupported", tc.launcher, tc.model, tc.effort, err)
+			}
+		})
+	}
+}

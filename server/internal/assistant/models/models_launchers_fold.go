@@ -53,7 +53,7 @@ func foldModels(models []proto.AgentModel, concrete bool, declared []proto.Provi
 	gone := map[int]bool{}
 	for _, k := range order {
 		if at := members[k]; len(at) > 1 {
-			folded[at[0]] = foldedRow(models, at, concrete, twins)
+			folded[at[0]] = foldedRow(models, at, concrete, twins, declared)
 			for _, i := range at[1:] {
 				gone[i] = true
 			}
@@ -82,7 +82,7 @@ func datedTwins(models []proto.AgentModel) map[string]string {
 	undated := map[string]bool{}
 	snapshots := map[string][]string{}
 	for _, m := range models {
-		id, _ := strings.CutSuffix(cmp.Or(m.Resolved, m.ID), "[1m]")
+		id := proto.TrimModelWindow(cmp.Or(m.Resolved, m.ID))
 		date := modelDateSuffix.FindString(id)
 		if date == "" {
 			undated[id] = true
@@ -115,13 +115,11 @@ func modelFoldKey(m proto.AgentModel, declared []proto.ProviderModel, twins map[
 	if id == "" {
 		id = m.ID
 	}
-	base, marked := strings.CutSuffix(id, "[1m]")
+	base := proto.TrimModelWindow(id)
+	marked := base != strings.TrimSpace(id)
 	w := 0
-	for _, pm := range declared {
-		if pm.ID == id || pm.ID == base {
-			w = pm.ContextWindow
-			break
-		}
+	if pm, ok := findProviderModelForBinding(declared, id, base); ok {
+		w = pm.ContextWindow
 	}
 	// a provider's model over 200K runs as "<id>[1m]" with its own window (node sdkModel), so both spellings count it;
 	// a "[1m]" name counts 1M whatever is declared below that
@@ -139,31 +137,32 @@ func modelFoldKey(m proto.AgentModel, declared []proto.ProviderModel, twins map[
 
 // foldedRow is the one row for models[at...] (foldModels). A dated snapshot gives way to its undated id when that is a
 // member too (datedTwins): the undated id names the model, the snapshot stays one of the row's aliases.
-func foldedRow(models []proto.AgentModel, at []int, concrete bool, twins map[string]string) proto.AgentModel {
+func foldedRow(models []proto.AgentModel, at []int, concrete bool, twins map[string]string, declared []proto.ProviderModel) proto.AgentModel {
 	row := models[at[0]]
 	row.Aliases = nil
 	id := row.ID
+	concreteIdx := -1
 	if concrete {
 		// a member that runs as itself (a gateway's or the provider's own entry), else what the aliases resolve to
 		id = ""
 		for _, i := range at {
 			if m := models[i]; m.Resolved == "" {
 				if _, alias := apiTierAliasKey(m.ID); !alias {
-					id = m.ID
+					id, concreteIdx = m.ID, i
 					break
 				}
 			}
 		}
 		id = cmp.Or(id, row.Resolved, row.ID)
 	}
-	if snapshot, marked := strings.CutSuffix(id, "[1m]"); twins[snapshot] != "" {
-		undated := twins[snapshot]
-		if marked {
-			undated += "[1m]"
-		}
+	if snapshot := proto.TrimModelWindow(id); twins[snapshot] != "" {
+		undated := proto.PreserveModelWindow(id, twins[snapshot])
 		for _, i := range at {
-			if models[i].ID == undated {
-				id = undated
+			if proto.CanonicalModelWindow(models[i].ID) == proto.CanonicalModelWindow(undated) {
+				id = models[i].ID
+				if concrete {
+					concreteIdx = i
+				}
 				break
 			}
 		}
@@ -179,10 +178,29 @@ func foldedRow(models []proto.AgentModel, at []int, concrete bool, twins map[str
 			break
 		}
 	}
-	for _, i := range at {
-		if m := models[i]; len(row.Efforts) == 0 && len(m.Efforts) > 0 {
-			row.Efforts, row.DefaultEffort = m.Efforts, m.DefaultEffort
+	if pm, ok := findProviderModelForBinding(declared, id, proto.TrimModelWindow(id)); ok && pm.NoEffort {
+		row.Efforts, row.DefaultEffort = nil, ""
+	} else if concrete && concreteIdx >= 0 && len(models[concreteIdx].Efforts) > 0 {
+		row.Efforts = slices.Clone(models[concreteIdx].Efforts)
+		row.DefaultEffort = models[concreteIdx].DefaultEffort
+	} else {
+		var merged []string
+		defEffort := ""
+		for _, i := range at {
+			m := models[i]
+			if len(m.Efforts) > 0 {
+				merged = append(merged, m.Efforts...)
+				if defEffort == "" && m.DefaultEffort != "" {
+					defEffort = m.DefaultEffort
+				}
+			}
 		}
+		if len(merged) > 0 {
+			row.Efforts = proto.ProjectEfforts(merged, proto.EffortWords)
+			row.DefaultEffort = defEffort
+		}
+	}
+	for _, i := range at {
 		if m := models[i]; len(row.ServiceTiers) == 0 && len(m.ServiceTiers) > 0 {
 			row.ServiceTiers = m.ServiceTiers
 		}

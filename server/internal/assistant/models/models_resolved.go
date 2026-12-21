@@ -432,6 +432,97 @@ func (c *Component) pickOnlineMachineForProvider(ctx context.Context, eff *Model
 	return online[0]
 }
 
+// matchCachedModelRow resolves lookupID against cached launcher rows while normalizing trailing "[1m]" window markers
+// and keeping concrete rows ahead of synthetic "default" placeholder rows so explicit picks are never hijacked.
+func matchCachedModelRow(rows []proto.AgentModel, lookupID, baseLookup string) *proto.AgentModel {
+	lookupID = strings.TrimSpace(lookupID)
+	baseLookup = strings.TrimSpace(baseLookup)
+	if lookupID == "" {
+		return nil
+	}
+	for i := range rows {
+		if strings.TrimSpace(rows[i].ID) == lookupID {
+			return &rows[i]
+		}
+	}
+	canonical := proto.CanonicalModelWindow(lookupID)
+	for i := range rows {
+		if proto.CanonicalModelWindow(rows[i].ID) == canonical {
+			return &rows[i]
+		}
+	}
+	var defaultFallback *proto.AgentModel
+	if baseLookup != "" {
+		for i := range rows {
+			if proto.TrimModelWindow(rows[i].ID) == baseLookup {
+				if !proto.IsDefaultModelPlaceholder(rows[i]) {
+					return &rows[i]
+				}
+				if defaultFallback == nil {
+					defaultFallback = &rows[i]
+				}
+			}
+		}
+	}
+	matchAlias := func(raw string, exactOnly bool) bool {
+		raw = strings.TrimSpace(raw)
+		if raw == "" {
+			return false
+		}
+		if raw == lookupID || proto.CanonicalModelWindow(raw) == canonical {
+			return true
+		}
+		return !exactOnly && baseLookup != "" && proto.TrimModelWindow(raw) == baseLookup
+	}
+	for _, exactOnly := range []bool{true, false} {
+		for i := range rows {
+			r := rows[i]
+			hit := matchAlias(r.Resolved, exactOnly) ||
+				slices.ContainsFunc(r.Aliases, func(a string) bool { return matchAlias(a, exactOnly) })
+			if !hit {
+				continue
+			}
+			if !proto.IsDefaultModelPlaceholder(r) {
+				return &rows[i]
+			}
+			if defaultFallback == nil {
+				defaultFallback = &rows[i]
+			}
+		}
+	}
+	return defaultFallback
+}
+
+// findProviderModelForBinding prefers an exact provider model ID (treating "[1m]"/"[1M]" case-insensitively)
+// before falling back to the window-stripped base ID.
+func findProviderModelForBinding(models []proto.ProviderModel, lookupID, baseLookup string) (proto.ProviderModel, bool) {
+	lookupID = strings.TrimSpace(lookupID)
+	baseLookup = strings.TrimSpace(baseLookup)
+	if lookupID == "" {
+		return proto.ProviderModel{}, false
+	}
+	for _, pm := range models {
+		if strings.TrimSpace(pm.ID) == lookupID {
+			return pm, true
+		}
+	}
+	canonical := proto.CanonicalModelWindow(lookupID)
+	for _, pm := range models {
+		if proto.CanonicalModelWindow(pm.ID) == canonical {
+			return pm, true
+		}
+	}
+	if baseLookup == "" || baseLookup == lookupID {
+		return proto.ProviderModel{}, false
+	}
+	for _, pm := range models {
+		if strings.TrimSpace(pm.ID) == baseLookup {
+			return pm, true
+		}
+	}
+	return proto.ProviderModel{}, false
+}
+
 func (c *Component) resolveBindingFacts(
 	ctx context.Context,
 	l i18n.Lang,
@@ -520,21 +611,9 @@ func (c *Component) resolveBindingFacts(
 	var modelEfforts []string
 	var rowDefaultEffort string
 	var noEffort bool
+	baseLookup := proto.TrimModelWindow(lookupID)
 	if lookupID != "" && len(rows) > 0 {
-		for i := range rows {
-			if rows[i].ID == lookupID {
-				matched = &rows[i]
-				break
-			}
-		}
-		if matched == nil {
-			for i := range rows {
-				if rows[i].Resolved == lookupID {
-					matched = &rows[i]
-					break
-				}
-			}
-		}
+		matched = matchCachedModelRow(rows, lookupID, baseLookup)
 		if matched != nil {
 			if matched.ID != "default" && matched.Name != "" && matched.Name != model {
 				modelName = matched.Name
@@ -546,10 +625,7 @@ func (c *Component) resolveBindingFacts(
 		}
 	}
 	if lookupID != "" && effProvider != nil {
-		for _, pm := range effProvider.Models {
-			if pm.ID != lookupID {
-				continue
-			}
+		if pm, ok := findProviderModelForBinding(effProvider.Models, lookupID, baseLookup); ok {
 			if modelName == "" && pm.Name != "" && pm.Name != model {
 				modelName = pm.Name
 			}
@@ -566,7 +642,6 @@ func (c *Component) resolveBindingFacts(
 			if rowDefaultEffort == "" && !noEffort {
 				rowDefaultEffort = pm.DefaultEffort
 			}
-			break
 		}
 	}
 	var catalogDefaultEffort string

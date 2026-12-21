@@ -229,3 +229,57 @@ func TestTierDescriptionsSayWhatTheAliasRuns(t *testing.T) {
 		}
 	}
 }
+
+func TestFoldModelsPreservesConcreteAndBroaderEfforts(t *testing.T) {
+	declared := []proto.ProviderModel{{ID: "claude-opus-5-5", ContextWindow: 1000000}}
+	in := []proto.AgentModel{
+		{ID: "default", Default: true, Resolved: "claude-opus-5-5[1m]", Efforts: []string{"low", "medium", "high", "max"}},
+		{ID: "opus", Name: "Opus 5.5", Resolved: "claude-opus-5-5[1m]", Efforts: []string{"low", "medium", "high", "max"}},
+		{ID: "claude-opus-5-5", Name: "Opus 5.5", Efforts: []string{"low", "medium", "high", "xhigh", "max"}, DefaultEffort: "high"},
+	}
+	folded := foldModels(in, true, declared)
+	if len(folded) != 2 || folded[1].ID != "claude-opus-5-5" {
+		t.Fatalf("folded rows = %v", rowsText(folded))
+	}
+	wantAll := []string{"low", "medium", "high", "xhigh", "max"}
+	if !slices.Equal(folded[1].Efforts, wantAll) || folded[1].DefaultEffort != "high" {
+		t.Fatalf("concrete provider row efforts lost during fold: got %v (default %q), want %v", folded[1].Efforts, folded[1].DefaultEffort, wantAll)
+	}
+	// When the concrete row explicitly restricts efforts, folding must not leak extra levels from the tier alias.
+	restricted := []proto.AgentModel{
+		{ID: "opus", Name: "Opus 5.5", Resolved: "claude-opus-5-5[1m]", Efforts: []string{"low", "medium", "high", "max"}},
+		{ID: "claude-opus-5-5", Name: "Opus 5.5", Efforts: []string{"low", "medium"}, DefaultEffort: "medium"},
+	}
+	gotRestricted := foldModels(restricted, true, declared)
+	if len(gotRestricted) != 1 || !slices.Equal(gotRestricted[0].Efforts, []string{"low", "medium"}) || gotRestricted[0].DefaultEffort != "medium" {
+		t.Fatalf("restricted concrete efforts leaked alias levels: %+v", gotRestricted)
+	}
+	// Non-concrete alias fold merges efforts across members in canonical order.
+	aliasesOnly := []proto.AgentModel{
+		{ID: "opus", Resolved: "claude-opus-5-5[1m]", Efforts: []string{"low", "medium", "high"}},
+		{ID: "sonnet", Resolved: "claude-opus-5-5[1m]", Efforts: []string{"low", "high", "xhigh"}},
+	}
+	gotAliases := foldModels(aliasesOnly, false, nil)
+	if len(gotAliases) != 1 || !slices.Equal(gotAliases[0].Efforts, []string{"low", "medium", "high", "xhigh"}) {
+		t.Fatalf("alias fold efforts = %+v", gotAliases)
+	}
+	// When a dated snapshot precedes its undated concrete row, promotion to the undated ID must use the undated row's efforts.
+	datedBeforeUndated := []proto.AgentModel{
+		{ID: "claude-opus-4-5-20251001", Name: "Opus 4.5", Efforts: []string{"low", "medium", "high", "max"}},
+		{ID: "claude-opus-4-5", Name: "Opus 4.5", Efforts: []string{"low", "medium"}, DefaultEffort: "medium"},
+	}
+	gotTwin := foldModels(datedBeforeUndated, true, nil)
+	if len(gotTwin) != 1 || gotTwin[0].ID != "claude-opus-4-5" || !slices.Equal(gotTwin[0].Efforts, []string{"low", "medium"}) || gotTwin[0].DefaultEffort != "medium" {
+		t.Fatalf("dated twin promotion lost undated row efforts: %+v", gotTwin)
+	}
+	// A provider model declared NoEffort must not resurrect alias/snapshot CLI efforts when folded.
+	noEffortDeclared := []proto.ProviderModel{{ID: "claude-opus-4-5", NoEffort: true}}
+	noEffortRows := []proto.AgentModel{
+		{ID: "opus", Name: "Opus 4.5", Resolved: "claude-opus-4-5-20251001", Efforts: []string{"low", "medium", "high", "max"}, DefaultEffort: "high"},
+		{ID: "claude-opus-4-5", Name: "Opus 4.5"},
+	}
+	gotNoEffort := foldModels(noEffortRows, true, noEffortDeclared)
+	if len(gotNoEffort) != 1 || gotNoEffort[0].ID != "claude-opus-4-5" || len(gotNoEffort[0].Efforts) != 0 || gotNoEffort[0].DefaultEffort != "" {
+		t.Fatalf("NoEffort model resurrected alias efforts during fold: %+v", gotNoEffort)
+	}
+}

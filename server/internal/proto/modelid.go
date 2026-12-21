@@ -57,6 +57,39 @@ func TrimModelWindow(id string) string {
 	return s
 }
 
+// CanonicalModelWindow trims surrounding whitespace and lowercases a trailing 1M marker ("[1M]" -> "[1m]")
+// while preserving the base model ID's original casing.
+func CanonicalModelWindow(id string) string {
+	s := strings.TrimSpace(id)
+	core := TrimModelWindow(s)
+	if len(core) < len(s) {
+		return core + OneMillionSuffix
+	}
+	return s
+}
+
+// IsDefaultModelPlaceholder reports whether m is a synthetic "default" alias row (such as Claude CLI's default entry)
+// rather than a concrete model row that happens to be marked Default (as in Codex, Cursor, or Antigravity).
+func IsDefaultModelPlaceholder(m AgentModel) bool {
+	return strings.EqualFold(strings.TrimSpace(m.ID), "default") || (m.Default && strings.TrimSpace(m.Resolved) != "")
+}
+
+// PreserveModelWindow keeps a trailing 1M context window marker from requested on resolved when resolved does not
+// already carry one, so capability lookups normalized with TrimModelWindow never strip "[1m]" from outgoing models.
+func PreserveModelWindow(requested, resolved string) string {
+	res := strings.TrimSpace(resolved)
+	if res == "" {
+		return resolved
+	}
+	req := strings.TrimSpace(requested)
+	core := TrimModelWindow(req)
+	window := req[len(core):]
+	if window == "" || TrimModelWindow(res) != res {
+		return res
+	}
+	return res + window
+}
+
 // NormalizeSessionModel maps a model id a transcript reported to the launcher's own declared spelling, or hands it back
 // unchanged when nothing declared matches. A gateway may echo a routed name ("passthrough/vendor/model", "group/model")
 // for a model the launcher was asked for by its clean id; the apps compare the two by the declared id, so the reported
@@ -266,20 +299,40 @@ func ResolveCatalogModelEffort(catalog []AgentModel, model, effort string, opts 
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	explicit := effort != "" && effort != "auto"
 	orch := IsOrchestratorModelID(core)
-	var row *AgentModel
+	var row, baseRow, aliasRow, defaultAlias *AgentModel
 	for i := range catalog {
 		m := &catalog[i]
-		if m.Custom || strings.TrimSpace(m.ID) == "" {
+		id := strings.TrimSpace(m.ID)
+		if m.Custom || id == "" {
 			continue
 		}
-		if strings.EqualFold(TrimModelWindow(m.ID), core) {
+		if strings.EqualFold(id, model) {
 			row = m
 			break
 		}
-		if row == nil && !orch && opts.AllowAliasMatch && (SameLauncherModel(core, m.ID) ||
-			SameLauncherModel(core, m.Resolved) || slices.ContainsFunc(m.Aliases, func(a string) bool { return SameLauncherModel(core, a) })) {
-			row = m
+		if baseRow == nil && strings.EqualFold(TrimModelWindow(id), core) {
+			baseRow = m
+			continue
 		}
+		if !orch && opts.AllowAliasMatch && (SameLauncherModel(core, id) ||
+			SameLauncherModel(core, m.Resolved) || slices.ContainsFunc(m.Aliases, func(a string) bool { return SameLauncherModel(core, a) })) {
+			if IsDefaultModelPlaceholder(*m) {
+				if defaultAlias == nil {
+					defaultAlias = m
+				}
+			} else if aliasRow == nil {
+				aliasRow = m
+			}
+		}
+	}
+	if row == nil {
+		row = baseRow
+	}
+	if row == nil {
+		row = aliasRow
+	}
+	if row == nil {
+		row = defaultAlias
 	}
 	hasExact := row != nil && strings.EqualFold(TrimModelWindow(row.ID), core)
 	base, suffix, hasSuffix := SplitModelEffortSuffix(core)

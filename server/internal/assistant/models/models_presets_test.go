@@ -168,11 +168,13 @@ func TestProviderModelEffortBackfill(t *testing.T) {
 			models: []proto.ProviderModel{{ID: "model[1m]", NoEffort: true}}},
 		{name: "base no effort", row: proto.AgentModel{ID: "flat[1m]"},
 			models: []proto.ProviderModel{{ID: "flat", NoEffort: true}}},
-		{name: "existing capability wins", row: proto.AgentModel{ID: "model", Efforts: []string{"medium"}, DefaultEffort: "medium"},
-			wantLevels: []string{"medium"}, wantEffort: "medium"},
-		{name: "compatible missing default", row: proto.AgentModel{ID: "model", Efforts: []string{"medium", "high"}},
+		{name: "declared capability overrides narrower CLI levels", row: proto.AgentModel{ID: "model", Efforts: []string{"medium"}, DefaultEffort: "medium"},
+			wantLevels: []string{"low", "high"}, wantEffort: "high"},
+		{name: "compatible CLI capability stays when saved omits levels", row: proto.AgentModel{ID: "unleveled", Efforts: []string{"medium", "high"}},
+			models:     []proto.ProviderModel{{ID: "unleveled", DefaultEffort: "high"}},
 			wantLevels: []string{"medium", "high"}, wantEffort: "high"},
-		{name: "incompatible missing default", row: proto.AgentModel{ID: "model", Efforts: []string{"medium"}},
+		{name: "incompatible default stays empty when saved omits levels", row: proto.AgentModel{ID: "unleveled", Efforts: []string{"medium"}},
+			models:     []proto.ProviderModel{{ID: "unleveled", DefaultEffort: "high"}},
 			wantLevels: []string{"medium"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -187,5 +189,57 @@ func TestProviderModelEffortBackfill(t *testing.T) {
 				t.Errorf("base model disappeared from %v", res.Models)
 			}
 		})
+	}
+}
+
+func TestWithProviderModelsAuthoritativeChannelEffortsAndDefaultRow(t *testing.T) {
+	allEfforts := []string{"low", "medium", "high", "xhigh", "max"}
+	narrowCLI := []string{"low", "medium", "high", "max"}
+	l := StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
+		Name: "relay-claude",
+		Models: []proto.ProviderModel{
+			{ID: "claude-opus-5-5", ContextWindow: 1000000, Efforts: allEfforts, DefaultEffort: "high"},
+			{ID: "claude-sonnet-5", ContextWindow: 1000000}, // empty Efforts -> falls back to built-in Claude catalog
+			{ID: "claude-opus-4-5", Efforts: []string{"low", "medium"}},
+			{ID: "flat-model", NoEffort: true},
+			{ID: "override-model", Efforts: allEfforts},
+			{ID: "override-model[1m]", NoEffort: true},
+		},
+	}}
+	in := proto.LauncherModels{
+		Agent: "claude",
+		Models: []proto.AgentModel{
+			{ID: "default", Default: true, Resolved: "claude-opus-5-5[1m]", Efforts: narrowCLI},
+			{ID: "opus", Resolved: "claude-opus-5-5[1m]", Efforts: narrowCLI},
+			{ID: "sonnet", Resolved: "claude-sonnet-5[1M]", Efforts: narrowCLI},
+			{ID: "restricted", Resolved: "claude-opus-4-5[1m]", Efforts: narrowCLI, DefaultEffort: "max"},
+			{ID: "flat", Resolved: "flat-model[1m]", Efforts: narrowCLI, DefaultEffort: "high"},
+			{ID: "override-upper", Resolved: "override-model[1M]", Efforts: narrowCLI, DefaultEffort: "high"},
+		},
+	}
+	res := withProviderModels(in, l)
+	want := map[string]struct {
+		efforts []string
+		def     string
+	}{
+		"default":        {efforts: allEfforts, def: "high"},
+		"opus":           {efforts: allEfforts, def: "high"},
+		"sonnet":         {efforts: allEfforts, def: ""},
+		"restricted":     {efforts: []string{"low", "medium"}, def: ""},
+		"flat":           {efforts: nil, def: ""},
+		"override-upper": {efforts: nil, def: ""},
+	}
+	for _, row := range res.Models {
+		w, ok := want[row.ID]
+		if !ok {
+			continue
+		}
+		if !slices.Equal(row.Efforts, w.efforts) || row.DefaultEffort != w.def {
+			t.Errorf("row %s: efforts=%v default=%q, want efforts=%v default=%q", row.ID, row.Efforts, row.DefaultEffort, w.efforts, w.def)
+		}
+		delete(want, row.ID)
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing expected rows in result: %v", want)
 	}
 }

@@ -66,6 +66,13 @@ func (s *Service) todoPredecessor(ctx context.Context, todo Todo) (todoPredecess
 	}
 	if r, ok := s.resolvedLaunchFor(ctx, picked.MachineID, picked.SessionID); ok {
 		info.planLauncher, info.planModel, info.tier = r.LegacyLauncher, r.EffectiveModel(), r.Preset
+		if strings.TrimSpace(info.session.PermissionMode) == "" {
+			if r.Capability == "readonly" {
+				info.planPerm, info.planReadonly = "plan", true
+			} else if mode := strings.TrimSpace(r.EffectiveLegacyMode()); mode != "" {
+				info.planPerm = mode
+			}
+		}
 	}
 	if info.tier == "" || info.model() == "" || strings.TrimSpace(info.session.PermissionMode) == "" || strings.TrimSpace(info.session.Launcher) == "" {
 		if p, idx, err := s.currentPlanAssignment(ctx, todo); err == nil && p != nil && idx >= 0 && idx < len(p.Tasks) {
@@ -77,7 +84,7 @@ func (s *Service) todoPredecessor(ctx context.Context, todo Todo) (todoPredecess
 			}
 			info.planModel = cmp.Or(info.planModel, strings.TrimSpace(pt.Model))
 			info.tier = cmp.Or(info.tier, strings.TrimSpace(pt.Tier))
-			if strings.TrimSpace(info.session.PermissionMode) == "" {
+			if strings.TrimSpace(info.session.PermissionMode) == "" && info.planPerm == "" {
 				info.planPerm = strings.TrimSpace(cmp.Or(pt.StartPermission, pt.Permission))
 				info.planReadonly = pt.Readonly
 				if info.planPerm == "" && info.planReadonly {

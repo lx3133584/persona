@@ -1155,6 +1155,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		a.Pool = strings.TrimSpace(a.Pool)
 		var rolePipeline *assistantwire.RolePipelineStartRequest
 		var preview *assistantwire.RolePipeline
+		origRolePerm, origRoleCap := strings.TrimSpace(a.PermissionMode), strings.TrimSpace(a.Capability)
 		if a.RolePipeline != nil && a.RolePipeline.Enabled && s.rolePipelineOn(ctx) {
 			rolePipeline, preview, err = rolepipeline.PreviewDirect(&a.AgentStartInput, s.collaborationRoles(ctx), maxReworkRoundsOf(s.settings(ctx)), time.Now())
 			if err != nil {
@@ -1633,7 +1634,22 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			// The Agent already runs on the first stage's prompt (a.Prompt above), so write the document without
 			// sending it again and bind this session to Stage 0. Every later receipt advances the same production
 			// dispatch path.
-			if saved, perr := s.createRolePipelineDocument(ctx, task, *rolePipeline, time.Now()); perr != nil {
+			startPerm, _ := params["permission_mode"].(string)
+			stage0Readonly := (preview != nil && len(preview.Stages) > 0 && preview.Stages[0].ReadOnly) ||
+				resolved.Capability == "readonly" ||
+				params["enforce_readonly"] == true ||
+				(tierChoice != nil && tierChoice.Tier.Readonly)
+			policyPerm := origRolePerm
+			if policyPerm == "" && !stage0Readonly {
+				policyPerm = startPerm
+			}
+			rolePolicy := rolePipelinePolicy{
+				readonly:   dispatchcap.ReadonlyIntent(false, origRolePerm, origRoleCap),
+				permission: policyPerm,
+				capability: origRoleCap,
+				explicit:   origRolePerm != "" || origRoleCap != "",
+			}
+			if saved, perr := s.createRolePipelineDoc(ctx, task, *rolePipeline, rolePolicy, time.Now()); perr != nil {
 				warning += " The role pipeline was not recorded: " + clip(oneLine(perr.Error()), 160) + "."
 			} else if saved != nil && len(saved.Stages) > 0 {
 				st := saved.Stages[0]
@@ -1641,10 +1657,15 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				if tierChoice != nil {
 					launcher, model, effort = tierChoice.Tier.Launcher, cmp.Or(tierChoice.Tier.Model, model), tierChoice.Tier.Effort
 				}
+				launcher = cmp.Or(launcher, resolved.LegacyLauncher)
+				stagePerm := strings.TrimSpace(startPerm)
+				if st.ReadOnly {
+					stagePerm = proto.ModePlan
+				}
 				s.bindRoleStageSession(ctx, task.ID, assistantwire.RolePipelineStageSession{StageIndex: 0,
 					MachineID: assistantwire.RolePipelineMachineID(am.ID), SessionID: assistantwire.RolePipelineSessionID(res.Session.SessionID),
-					Agent: cmp.Or(res.Session.Agent, fit.Snapshot), Launcher: launcher, Model: model, Effort: effort,
-					Cwd: a.Cwd, ReadOnly: st.ReadOnly, Worktree: st.Worktree}, time.Now())
+					Agent: cmp.Or(res.Session.Agent, fit.Snapshot), Launcher: launcher, Model: model, Effort: effort, Channel: resolved.Channel,
+					PermissionMode: stagePerm, Cwd: a.Cwd, ReadOnly: st.ReadOnly, Worktree: st.Worktree}, time.Now())
 			}
 		}
 		return finish(fmt.Sprintf("Started on %s in %s: session %s, a task of this conversation (its card is in the conversation; "+

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
@@ -20,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"slices"
 )
 
 // The multi-role stage pipeline (docs/assistant/collaboration-roles.md, Labs: collaboration_roles): one ordered Postgres document per to-do; receipts satisfy the stage contract and never infer completion from silence.
@@ -284,9 +286,116 @@ func (s *Service) deleteRolePipeline(ctx context.Context, todoID string) {
 	s.rolePipelines.mu.Unlock()
 }
 
+type rolePipelinePolicy struct {
+	readonly   bool
+	permission string
+	capability string
+	explicit   bool
+}
+
+func rolePipelinePolicyFromPlanTask(t PlanTask, readonly bool) rolePipelinePolicy {
+	if readonly {
+		return rolePipelinePolicy{readonly: true, permission: proto.ModePlan, capability: "readonly", explicit: true}
+	}
+	capVal := strings.TrimSpace(t.Capability)
+	if dispatchcap.ExplicitCallerPermission(t.CallerPermission) || capVal != "" {
+		perm := ""
+		if t.CallerPermission != nil {
+			perm = strings.TrimSpace(*t.CallerPermission)
+		} else {
+			perm = strings.TrimSpace(cmp.Or(t.StartPermission, t.Permission))
+		}
+		if perm == "" && dispatchcap.IsPlanCapability(capVal) {
+			perm = proto.ModePlan
+		}
+		return rolePipelinePolicy{permission: perm, capability: capVal, explicit: true}
+	}
+	if t.CallerPermission == nil {
+		if perm := strings.TrimSpace(cmp.Or(t.StartPermission, t.Permission)); perm != "" {
+			return rolePipelinePolicy{permission: perm, explicit: true}
+		}
+	}
+	return rolePipelinePolicy{permission: strings.TrimSpace(cmp.Or(t.StartPermission, t.Permission))}
+}
+
+func (s *Service) rolePipelinePlanTask(ctx context.Context, t Todo) (PlanTask, bool) {
+	if t.ID == "" || t.Origin == "" {
+		return PlanTask{}, false
+	}
+	plan, idx, err := s.currentPlanAssignment(ctx, t)
+	if err != nil || plan == nil || idx < 0 || idx >= len(plan.Tasks) {
+		return PlanTask{}, false
+	}
+	return plan.Tasks[idx], true
+}
+
+func (s *Service) roleStageSessionPermission(ctx context.Context, machine, session string) string {
+	if machine == "" || session == "" {
+		return ""
+	}
+	if c, ok := s.decoratedSession(machine, session); ok && strings.TrimSpace(c.PermissionMode) != "" {
+		return strings.TrimSpace(c.PermissionMode)
+	}
+	if c, ok := s.session(ctx, machine, session); ok && strings.TrimSpace(c.PermissionMode) != "" {
+		return strings.TrimSpace(c.PermissionMode)
+	}
+	if r, ok := s.resolvedLaunchFor(ctx, machine, session); ok {
+		if r.Capability == "readonly" {
+			return proto.ModePlan
+		}
+		return strings.TrimSpace(r.EffectiveLegacyMode())
+	}
+	return ""
+}
+
+func (s *Service) todoRolePipelinePolicy(ctx context.Context, todo Todo) rolePipelinePolicy {
+	if pt, ok := s.rolePipelinePlanTask(ctx, todo); ok {
+		return rolePipelinePolicyFromPlanTask(pt, dispatchcap.ReadonlyIntent(pt.Readonly, pt.Permission, pt.Capability))
+	}
+	if s.todoStages(ctx)[todo.ID].Readonly {
+		return rolePipelinePolicy{readonly: true, permission: proto.ModePlan, capability: "readonly", explicit: true}
+	}
+	if agent, ok := rolePipelineAgent(todo); ok {
+		mode := s.roleStageSessionPermission(ctx, agent.MachineID, agent.SessionID)
+		var capVal string
+		var explicit bool
+		if r, ok := s.resolvedLaunchFor(ctx, agent.MachineID, agent.SessionID); ok {
+			if r.Capability == "readonly" {
+				return rolePipelinePolicy{readonly: true, permission: proto.ModePlan, capability: "readonly", explicit: true}
+			}
+			capVal = strings.TrimSpace(r.Capability)
+			explicit = r.Sources.Capability == "explicit"
+			if explicit {
+				if custodyMode := strings.TrimSpace(r.EffectiveLegacyMode()); custodyMode != "" {
+					mode = custodyMode
+				}
+			} else if mode == "" {
+				mode = strings.TrimSpace(r.EffectiveLegacyMode())
+			}
+		}
+		if dispatchcap.ReadonlyIntent(false, mode, capVal) {
+			return rolePipelinePolicy{readonly: true, permission: proto.ModePlan, capability: "readonly", explicit: true}
+		}
+		if explicit {
+			if mode == "" && dispatchcap.IsPlanCapability(capVal) {
+				mode = proto.ModePlan
+			}
+			return rolePipelinePolicy{permission: mode, capability: capVal, explicit: true}
+		}
+		if mode != "" {
+			return rolePipelinePolicy{permission: mode}
+		}
+	}
+	return rolePipelinePolicy{}
+}
+
 // createRolePipeline validates, stores and dispatches the first stage to the to-do's working agent.
 func (s *Service) createRolePipeline(ctx context.Context, todo Todo, in assistantwire.RolePipelineStartRequest, now time.Time) (*assistantwire.RolePipeline, error) {
-	p, err := s.createRolePipelineDocument(ctx, todo, in, now)
+	return s.createRolePipelineWithPolicy(ctx, todo, in, s.todoRolePipelinePolicy(ctx, todo), now)
+}
+
+func (s *Service) createRolePipelineWithPolicy(ctx context.Context, todo Todo, in assistantwire.RolePipelineStartRequest, policy rolePipelinePolicy, now time.Time) (*assistantwire.RolePipeline, error) {
+	p, err := s.createRolePipelineDoc(ctx, todo, in, policy, now)
 	if err != nil {
 		return nil, err
 	}
@@ -296,6 +405,10 @@ func (s *Service) createRolePipeline(ctx context.Context, todo Todo, in assistan
 
 // createRolePipelineDocument writes the durable pipeline without sending its first prompt.
 func (s *Service) createRolePipelineDocument(ctx context.Context, todo Todo, in assistantwire.RolePipelineStartRequest, now time.Time) (*assistantwire.RolePipeline, error) {
+	return s.createRolePipelineDoc(ctx, todo, in, s.todoRolePipelinePolicy(ctx, todo), now)
+}
+
+func (s *Service) createRolePipelineDoc(ctx context.Context, todo Todo, in assistantwire.RolePipelineStartRequest, policy rolePipelinePolicy, now time.Time) (*assistantwire.RolePipeline, error) {
 	prev, err := s.loadRolePipeline(ctx, todo.ID)
 	if err != nil {
 		return nil, err
@@ -303,10 +416,17 @@ func (s *Service) createRolePipelineDocument(ctx context.Context, todo Todo, in 
 	if prev != nil && prev.State != assistantwire.RolePipelineCancelled && (prev.Delivery != nil || len(prev.Attempts) > 0 || prev.PersonalTurn != nil) {
 		return nil, fmt.Errorf("%w: it already has receipts; cancel it first", errRolePipelineConflict)
 	}
+	if policy.readonly || dispatchcap.ReadonlyIntent(false, policy.permission, policy.capability) {
+		in.Stages = slices.Clone(in.Stages)
+		for i := range in.Stages {
+			in.Stages[i].ReadOnly = true
+		}
+	}
 	p, err := rolepipeline.Normalize(todo.ID, cmpOr(in.Title, todo.Title), in, maxReworkRoundsOf(s.settings(ctx)), now, s.collaborationRoles(ctx))
 	if err != nil {
 		return nil, err
 	}
+	rolepipeline.ApplyTaskPermission(p, policy.readonly, policy.permission, policy.capability, policy.explicit)
 	for i, stage := range p.Stages {
 		if stage.PersonalAgent != nil {
 			target, err := rolepipeline.Resolve(ctx, s.ext, stage.PersonalAgent)
@@ -438,10 +558,62 @@ func (s *Service) bindRoleStageSession(ctx context.Context, todoID string, sessi
 	}
 }
 
+func (s *Service) rolePipelineInheritedPermission(ctx context.Context, t Todo, p *assistantwire.RolePipeline, stageIndex int, targetRuntime string) string {
+	if mode := rolepipeline.InheritedWritablePermission(p, stageIndex, targetRuntime); mode != "" {
+		return mode
+	}
+	if p != nil && !dispatchcap.ReadonlyIntent(false, p.PermissionMode, p.Capability) {
+		for _, sameStage := range []bool{true, false} {
+			for i := len(p.StageSessions) - 1; i >= 0; i-- {
+				ss := p.StageSessions[i]
+				if ss.ReadOnly || (ss.StageIndex == stageIndex) != sameStage {
+					continue
+				}
+				mode := s.roleStageSessionPermission(ctx, string(ss.MachineID), string(ss.SessionID))
+				if mode == "" || mode == proto.ModePlan {
+					continue
+				}
+				if sameStage || ss.Agent == "" || targetRuntime == "" || targetRuntime == "unknown" || strings.EqualFold(ss.Agent, targetRuntime) || mode != proto.ModeDefault {
+					return mode
+				}
+			}
+		}
+	}
+	if pt, ok := s.rolePipelinePlanTask(ctx, t); ok && !pt.Readonly {
+		if mode := strings.TrimSpace(cmp.Or(pt.StartPermission, pt.Permission)); mode != "" && mode != proto.ModePlan {
+			return mode
+		}
+	}
+	return ""
+}
+
 // Resolve once, before deciding whether the existing session can take this stage.
-func (s *Service) resolveRoleWorker(ctx context.Context, t Todo, d assistantwire.LaunchDraftInput) (assistantwire.ResolvedLaunchWire, *models.TierPick, error) {
+func (s *Service) resolveRoleWorker(ctx context.Context, t Todo, p *assistantwire.RolePipeline, stageIndex int, stage assistantwire.RolePipelineStage, d assistantwire.LaunchDraftInput) (assistantwire.ResolvedLaunchWire, *models.TierPick, error) {
 	ceiling, source := s.callerCapabilityCeiling(ctx, s.conversationMachine(ctx, t.Origin, ""), t.Origin, true)
-	resolved, pick, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{Draft: d, DraftFn: launchadapt.DraftFromTaskPlan, TaskDispatch: true, FailClosedReadonly: true, Caller: assistantwire.LaunchCallerInput{Ceiling: ceiling, CeilingSource: source, Outbound: "allowed"}})
+	readonly := rolepipeline.StageIsReadOnly(stage) || d.ReadonlyWork || strings.EqualFold(strings.TrimSpace(ceiling), "readonly")
+	if !readonly && (p == nil || (!p.PermissionExplicit && p.PermissionMode == "" && p.Capability == "")) {
+		if pt, ok := s.rolePipelinePlanTask(ctx, t); ok && !pt.Readonly {
+			policy := rolePipelinePolicyFromPlanTask(pt, false)
+			if policy.explicit {
+				if dispatchcap.ReadonlyIntent(false, policy.permission, policy.capability) {
+					d.ReadonlyWork, d.Capability, d.LegacyPermissionMode = true, "readonly", proto.ModePlan
+					readonly = true
+				} else {
+					d.Capability, d.LegacyPermissionMode = policy.capability, policy.permission
+				}
+			}
+		}
+	}
+	var fit models.StartAgent
+	resolved, pick, err := s.models().ResolveLaunch(ctx, models.LaunchResolveReq{
+		Draft:              d,
+		DraftFn:            launchadapt.DraftFromTaskPlan,
+		Space:              s.taskDispatchSpace(ctx, cmp.Or(supervisorOf(t), t.Origin)),
+		TaskDispatch:       true,
+		FailClosedReadonly: true,
+		OutAgent:           &fit,
+		Caller:             assistantwire.LaunchCallerInput{Ceiling: ceiling, CeilingSource: source, Outbound: "allowed"},
+	})
 	if err != nil {
 		return resolved, nil, err
 	}
@@ -449,6 +621,30 @@ func (s *Service) resolveRoleWorker(ctx context.Context, t Todo, d assistantwire
 	if pick != nil && pick.QuotaBlocked {
 		return resolved, nil, errors.New(pick.QuotaNote)
 	}
+	var inherited, agentNew, taskDefault string
+	if !readonly && resolved.Capability != "readonly" && resolved.Sources.Capability == "launcher_default" {
+		inherited = s.rolePipelineInheritedPermission(ctx, t, p, stageIndex, cmp.Or(fit.Agent, resolved.Runtime))
+		if inherited == "" || !fit.SupportsPermissionMode(inherited) {
+			if b, merr := s.models().ResolveModel(ctx, "agent.new"); merr == nil {
+				if m := strings.TrimSpace(b.PermissionMode); m != "" && m != proto.ModePlan {
+					agentNew = m
+				}
+			}
+		}
+		if (inherited == "" || !fit.SupportsPermissionMode(inherited)) && (agentNew == "" || !fit.SupportsPermissionMode(agentNew)) && !fit.AllowAll() {
+			taskDefault = s.taskPermission(ctx, string(resolved.Machine), nil)
+		}
+	}
+	rolepipeline.SettleWorkerPermission(&resolved, rolepipeline.WorkerPermission{
+		Stage:         stage,
+		CallerCeiling: ceiling,
+		InheritedMode: inherited,
+		AgentNewMode:  agentNew,
+		TaskDefault:   taskDefault,
+		AllowAll:      fit.AllowAll(),
+		TakesModes:    models.StartTakesModes(fit.Agent),
+		SupportsMode:  fit.SupportsPermissionMode,
+	})
 	return resolved, pick, nil
 }
 
@@ -508,6 +704,9 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 	var prev assistantwire.RolePipelineStageSession
 	if active {
 		prev = rolepipeline.LiveStageSession(p, assistantwire.RolePipelineMachineID(agent.MachineID), assistantwire.RolePipelineSessionID(agent.SessionID), agent.Agent, agent.Cwd)
+		if prev.PermissionMode == "" {
+			prev.PermissionMode = s.roleStageSessionPermission(ctx, agent.MachineID, agent.SessionID)
+		}
 	} else {
 		var found bool
 		prev, found = rolepipeline.PriorStageSession(p, stageIndex)
@@ -523,7 +722,7 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 	}
 	cwd := cmp.Or(prev.Cwd, agent.Cwd)
 	d := rolepipeline.WorkerDraft(p, stage, string(prev.MachineID), cwd)
-	resolved, pick, err := s.resolveRoleWorker(ctx, t, d)
+	resolved, pick, err := s.resolveRoleWorker(ctx, t, p, stageIndex, stage, d)
 	if err != nil {
 		block(err)
 		return
@@ -535,7 +734,7 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 	}
 	go func() {
 		h := personalHost{s, t}
-		target := assistantwire.RolePipelineStageSession{StageIndex: stageIndex, MachineID: prev.MachineID, Cwd: cwd, Agent: launch.Runtime, Launcher: launch.Launcher, Model: launch.Model, Effort: launch.Effort, Channel: launch.Channel, ReadOnly: launch.ReadOnly, Worktree: launch.Worktree}
+		target := assistantwire.RolePipelineStageSession{StageIndex: stageIndex, MachineID: prev.MachineID, Cwd: cwd, Agent: launch.Runtime, Launcher: launch.Launcher, Model: launch.Model, Effort: launch.Effort, Channel: launch.Channel, PermissionMode: launch.PermissionMode, ReadOnly: launch.ReadOnly, Worktree: launch.Worktree}
 		previous := prev.SessionID
 		if !active {
 			previous = ""
@@ -676,9 +875,13 @@ func (s *Service) dispatchParallelVerify(ctx context.Context, todoID string, sta
 	if active, linked := rolePipelineAgent(t); linked && active.SessionID != "" {
 		prev := rolepipeline.PreviousProducingStage(p, stageIndex)
 		prevStage := p.Stages[prev]
+		perm := s.roleStageSessionPermission(ctx, active.MachineID, active.SessionID)
+		if prevStage.ReadOnly {
+			perm = proto.ModePlan
+		}
 		s.bindRoleStageSession(ctx, todoID, assistantwire.RolePipelineStageSession{StageIndex: prev,
 			MachineID: assistantwire.RolePipelineMachineID(active.MachineID), SessionID: assistantwire.RolePipelineSessionID(active.SessionID),
-			Agent: active.Agent, Cwd: active.Cwd, ReadOnly: prevStage.ReadOnly, Worktree: prevStage.Worktree}, now)
+			Agent: active.Agent, Cwd: active.Cwd, PermissionMode: perm, ReadOnly: prevStage.ReadOnly, Worktree: prevStage.Worktree}, now)
 	}
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -769,7 +972,7 @@ func (s *Service) startVerifySeat(ctx context.Context, t Todo, p *assistantwire.
 	out := verifySeatStart{role: role, machine: machine, cwd: cwd}
 	stage.Role, stage.ReadOnly, stage.Worktree = role, true, false
 	prompt := rolepipeline.VerifySeatMessage(p, p.Current, string(stage.Kind), role, head, string(s.lang(ctx)))
-	resolved, pick, err := s.resolveRoleWorker(ctx, t, rolepipeline.WorkerDraft(p, stage, string(machine), cwd))
+	resolved, pick, err := s.resolveRoleWorker(ctx, t, p, p.Current, stage, rolepipeline.WorkerDraft(p, stage, string(machine), cwd))
 	if err != nil {
 		out.err = err
 		return out
@@ -876,6 +1079,11 @@ func (s *Service) sendRoleStageMessage(ctx context.Context, t Todo, p *assistant
 	}
 	target := rolepipeline.LiveStageSession(p, assistantwire.RolePipelineMachineID(agent.MachineID), assistantwire.RolePipelineSessionID(agent.SessionID), agent.Agent, agent.Cwd)
 	target.StageIndex, target.ReadOnly = stageIndex, p.Stages[stageIndex].ReadOnly
+	if target.ReadOnly {
+		target.PermissionMode = proto.ModePlan
+	} else if target.PermissionMode == "" {
+		target.PermissionMode = s.roleStageSessionPermission(ctx, agent.MachineID, agent.SessionID)
+	}
 	if err := rolepipeline.SendStage(ctx, personalHost{s, t}, p, target, s.roleStageMessage(ctx, t, p, stageIndex), sendUnknown); err != nil {
 		s.logf("task %s: pipeline stage %d message: %v", t.ID, stageIndex+1, err)
 	}

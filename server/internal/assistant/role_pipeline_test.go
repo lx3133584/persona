@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -1565,4 +1566,230 @@ func roleStartReply(a map[string]any, sess *proto.Session) *proto.StartInstead {
 		sess.Agent = "codex"
 	}
 	return nil
+}
+
+func rolePermFixture(t *testing.T, tiers map[string]assistantwire.ModelTier) (*Service, *fakeHub) {
+	t.Helper()
+	ctx := t.Context()
+	st := &pipelinePlanStore{profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}, rp: newPipelineTestStore()}
+	s, f := newQuietServiceOn(t, st)
+	f.startReply = roleStartReply
+	f.answerNode(DeviceLaunchersList, func(_ string, _ json.RawMessage) (any, error) {
+		return map[string]any{"launchers": []proto.Launcher{
+			{Name: "custom-claude", Agent: "claude", Source: "zshrc"}, {Name: "claude", Agent: "claude", Source: "path"}, {Name: "codex", Agent: "codex", Source: "path"},
+		}}, nil
+	})
+	enablePipelineOffline(t, s)
+	profiles := models.ModelProfiles{Revision: 1, Profiles: []assistantwire.ModelProfile{{
+		ID: "performance", Name: "Performance",
+		Purposes: map[string]assistantwire.ModelBinding{"agent.new": {Provider: "launcher.custom-claude", PermissionMode: "bypassPermissions"}},
+		Tiers:    tiers,
+	}}}
+	require(t, st.PutSetting(ctx, models.ModelProfilesKey, profiles) == nil && st.PutSetting(ctx, models.ModelProfileStateKey, models.ModelProfileState{Active: "performance"}) == nil, "seed performance profile")
+	return s, f
+}
+
+// Reproduces the 2-stage implement(@plan) -> parallel review(@counter/@exec) -> rework 1 & 2 flow:
+// writable rework rounds must keep bypassPermissions while parallel review seats stay strictly read-only.
+func TestRolePipelineReworkPreservesBypassPermissions(t *testing.T) {
+	ctx := t.Context()
+	s, f := rolePermFixture(t, map[string]assistantwire.ModelTier{
+		"plan":    {Launcher: "custom-claude", DisplayName: "Plan", PipelineKind: assistantwire.RolePipelineStageKindImplement},
+		"counter": {Launcher: "codex", Runtime: "codex", DisplayName: "Counter", Readonly: true, PipelineKind: assistantwire.RolePipelineStageKindReview},
+		"exec":    {Launcher: "claude", DisplayName: "Exec", PermissionMode: "bypassPermissions", PipelineKind: assistantwire.RolePipelineStageKindReview},
+	})
+	emptyCaller := ""
+	plan := &TaskPlan{ID: "plan_rework_bypass", Conversation: "conv1", State: planOpen, Tasks: []PlanTask{{
+		Title: "Fix pipeline permission", Prompt: "Implement fix", Machine: "box", Cwd: "/code/app",
+		Permission: "bypassPermissions", CallerPermission: &emptyCaller,
+		RolePipeline: &assistantwire.RolePipelinePlanSpec{Enabled: true, Stages: []assistantwire.RolePipelineStage{
+			{Role: "@plan", Kind: assistantwire.RoleStageImplement, Prompt: "implement", Contract: assistantwire.RolePipelineStageContract{Commit: true}},
+			{Role: "@counter", Kind: assistantwire.RoleStageReview, ParallelRoles: []assistantwire.CollaborationRoleSlug{"@counter", "@exec"}, Prompt: "review"},
+		}},
+	}}}
+	require(t, s.savePlan(ctx, plan) == nil, "save plan")
+	_, err := s.startPlan(ctx, plan.ID, nil, false)
+	require(t, err == nil, "startPlan: %v", err)
+	waitFor(t, "stage 0 linked", func() bool {
+		todo := onlyTodo(s)
+		_, ok := rolepipeline.StageSessionFor(mustRolePipeline(t, s, todo.ID), 0)
+		return len(todo.Agents) == 1 && ok
+	})
+	todo := onlyTodo(s)
+	require(t, len(startsOf(f)) == 1 && startsOf(f)[0]["permission_mode"] == "bypassPermissions" && startsOf(f)[0]["enforce_readonly"] != true, "stage 0 start = %+v", startsOf(f))
+	for round := 1; round <= 2; round++ {
+		head := strings.Repeat(fmt.Sprintf("%x", round), 40)
+		active, ok := rolePipelineAgent(todoNow(s, todo.ID))
+		require(t, ok, "round %d active writer", round)
+		out := s.rolePipelineReport(ctx, todoNow(s, todo.ID), active.MachineID, active.SessionID, upReportDone, head, "", "", "implemented", nil, nil, time.Now())
+		require(t, out.Handled && !out.Refused, "round %d stage 0 report = %+v", round, out)
+		waitFor(t, fmt.Sprintf("round %d parallel review seats", round), func() bool { return seatsRunning(t, s, todo.ID) })
+		for _, st := range startsOf(f)[len(startsOf(f))-2:] {
+			require(t, st["readonly"] == true && st["enforce_readonly"] == true && st["permission_mode"] == "plan", "round %d review seat escalated = %+v", round, st)
+		}
+		beforeRework := len(startsOf(f))
+		for _, seat := range mustRolePipeline(t, s, todo.ID).Stages[1].VerifySeats {
+			verdict, findings := assistantwire.RoleVerdictPass, []string(nil)
+			if seat.Role == "@counter" {
+				verdict, findings = assistantwire.RoleVerdictChanges, []string{"missing test"}
+			}
+			out := s.rolePipelineReport(ctx, todoNow(s, todo.ID), string(seat.MachineID), string(seat.SessionID), upReportDone, head, "", verdict, "review", findings, nil, time.Now())
+			require(t, out.Handled && !out.Refused, "round %d seat %s report = %+v", round, seat.Role, out)
+		}
+		waitFor(t, fmt.Sprintf("round %d rework started", round), func() bool {
+			return len(startsOf(f)) == beforeRework+1 && mustRolePipeline(t, s, todo.ID).Delivery == nil
+		})
+		reworkStart := startsOf(f)[beforeRework]
+		require(t, reworkStart["permission_mode"] == "bypassPermissions" && reworkStart["enforce_readonly"] != true && reworkStart["readonly"] != true,
+			"round %d rework lost bypassPermissions: %+v", round, reworkStart)
+	}
+}
+
+// Verifies paired positive/negative boundaries across explicit narrow modes, caller ceilings,
+// multi-stage investigate->implement->review pipelines, readonly HTTP attachment, and pre-upgrade JSON.
+func TestRolePipelinePermissionBoundaries(t *testing.T) {
+	baseTiers := func() map[string]assistantwire.ModelTier {
+		return map[string]assistantwire.ModelTier{
+			"codeinsight": {Launcher: "claude", DisplayName: "Code Insight", Readonly: true, PipelineKind: assistantwire.RolePipelineStageKindInvestigate},
+			"plan":        {Launcher: "custom-claude", DisplayName: "Plan", PipelineKind: assistantwire.RolePipelineStageKindImplement},
+			"exec":        {Launcher: "claude", DisplayName: "Exec", PermissionMode: "bypassPermissions", PipelineKind: assistantwire.RolePipelineStageKindImplement},
+			"review":      {Launcher: "codex", Runtime: "codex", DisplayName: "Review", Readonly: true, PipelineKind: assistantwire.RolePipelineStageKindReview},
+		}
+	}
+	triggerRework := func(t *testing.T, s *Service, f *fakeHub, origin, role string, policy rolePipelinePolicy) map[string]any {
+		t.Helper()
+		ctx, head := t.Context(), strings.Repeat("b", 40)
+		todo, err := s.createTodo(ctx, "Rework", "", origin, "")
+		require(t, err == nil && s.linkTodoAgent(ctx, todo.ID, "box", "s_rev", todo.Title, "/code/app", "codex") == nil, "setup todo: %v", err)
+		_, err = s.createRolePipelineDoc(ctx, todo, assistantwire.RolePipelineStartRequest{Stages: []assistantwire.RolePipelineStage{
+			{Role: assistantwire.CollaborationRoleSlug(role), Kind: assistantwire.RoleStageImplement, Prompt: "fix", Contract: assistantwire.RolePipelineStageContract{Commit: true}},
+			{Role: "@review", Kind: assistantwire.RoleStageReview, Prompt: "review"},
+		}}, policy, time.Now())
+		require(t, err == nil, "create doc: %v", err)
+		s.bindTestRoleStage(ctx, todo.ID, 0, "box", "s0", "claude", "", "/code/app", false, false, time.Now())
+		s.bindTestRoleStage(ctx, todo.ID, 1, "box", "s_rev", "codex", "", "/code/app", true, false, time.Now())
+		_, _, err = s.applyRolePipelineReceipt(ctx, todo.ID, assistantwire.RolePipelineReceipt{StageIndex: 0, Kind: assistantwire.RoleReceiptDone, Head: head}, 0, time.Now())
+		require(t, err == nil, "s0 done: %v", err)
+		_, _, err = s.applyRolePipelineReceipt(ctx, todo.ID, assistantwire.RolePipelineReceipt{StageIndex: 1, Kind: assistantwire.RoleReceiptDone, Head: head, Verdict: assistantwire.RoleVerdictChanges, Findings: []string{"bug"}}, 0, time.Now())
+		require(t, err == nil, "s1 changes: %v", err)
+		s.dispatchRoleStage(ctx, todoNow(s, todo.ID), mustRolePipeline(t, s, todo.ID))
+		waitFor(t, "rework start", func() bool { return len(startsOf(f)) == 1 && mustRolePipeline(t, s, todo.ID).Delivery == nil })
+		return startsOf(f)[0]
+	}
+	t.Run("explicit narrow task modes and caller ceilings never escalate on rework", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, role, callerPerm, taskCap, originCap, wantMode string
+			wantRO                                               bool
+		}{
+			{"explicit default", "@exec", "default", "", "", "default", false},
+			{"explicit acceptEdits", "@exec", "acceptEdits", "", "", "acceptEdits", false},
+			{"explicit capability workspace", "@exec", "", "workspace", "", "acceptEdits", false},
+			{"explicit capability plan", "@exec", "", "plan", "", "plan", false},
+			{"workspace caller ceiling clamps preset bypass", "@exec", "", "", "workspace", "acceptEdits", false},
+			{"readonly caller ceiling locks rework readonly", "@plan", "", "", "readonly", "plan", true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ctx, s, f := t.Context(), (*Service)(nil), (*fakeHub)(nil)
+				s, f = rolePermFixture(t, baseTiers())
+				origin := "conv_" + strings.ReplaceAll(tc.name, " ", "_")
+				if tc.originCap != "" {
+					f.setSessions("box", proto.Session{SessionID: origin, MachineID: "box", Assistant: true})
+					s.recordCustodyResolvedLaunch(ctx, "box", origin, assistantwire.ResolvedLaunchWire{Runtime: "claude", Capability: tc.originCap}, launchCustodyMeta{Origin: "test"})
+				}
+				policy := rolePipelinePolicy{permission: tc.callerPerm, capability: tc.taskCap, explicit: tc.callerPerm != "" || tc.taskCap != ""}
+				if dispatchcap.IsPlanCapability(tc.taskCap) && policy.permission == "" {
+					policy.permission = proto.ModePlan
+				}
+				st := triggerRework(t, s, f, origin, tc.role, policy)
+				require(t, st["permission_mode"] == tc.wantMode && (st["enforce_readonly"] == true) == tc.wantRO && (st["readonly"] == true) == tc.wantRO,
+					"case %s start = %+v, want mode=%q ro=%v", tc.name, st, tc.wantMode, tc.wantRO)
+			})
+		}
+	})
+	t.Run("investigate readonly then implement bypass then review readonly then rework bypass", func(t *testing.T) {
+		ctx := t.Context()
+		s, f := rolePermFixture(t, baseTiers())
+		emptyCaller := ""
+		plan := &TaskPlan{ID: "plan_3stage", Conversation: "conv1", State: planOpen, Tasks: []PlanTask{{
+			Title: "Three stage", Prompt: "Fix bug", Machine: "box", Cwd: "/code/app", Permission: "bypassPermissions", CallerPermission: &emptyCaller,
+			RolePipeline: &assistantwire.RolePipelinePlanSpec{Enabled: true, Stages: []assistantwire.RolePipelineStage{
+				{Role: "@codeinsight", Prompt: "investigate"}, {Role: "@plan", Prompt: "implement"}, {Role: "@review", Prompt: "review"},
+			}},
+		}}}
+		require(t, s.savePlan(ctx, plan) == nil, "save plan")
+		_, err := s.startPlan(ctx, plan.ID, nil, false)
+		require(t, err == nil, "startPlan: %v", err)
+		waitFor(t, "stage 0", func() bool {
+			_, ok := rolepipeline.StageSessionFor(mustRolePipeline(t, s, onlyTodo(s).ID), 0)
+			return ok
+		})
+		todo := onlyTodo(s)
+		require(t, startsOf(f)[0]["enforce_readonly"] == true, "stage 0 must be readonly: %+v", startsOf(f)[0])
+		a0, _ := rolePipelineAgent(todoNow(s, todo.ID))
+		require(t, !s.rolePipelineReport(ctx, todoNow(s, todo.ID), a0.MachineID, a0.SessionID, upReportDone, "", "notes.md", "", "found", nil, nil, time.Now()).Refused, "stage 0 report")
+		waitFor(t, "stage 1 implement", func() bool { return len(startsOf(f)) == 2 && mustRolePipeline(t, s, todo.ID).Delivery == nil })
+		require(t, startsOf(f)[1]["permission_mode"] == "bypassPermissions" && startsOf(f)[1]["enforce_readonly"] != true, "stage 1 = %+v", startsOf(f)[1])
+		head := strings.Repeat("c", 40)
+		a1, _ := rolePipelineAgent(todoNow(s, todo.ID))
+		require(t, !s.rolePipelineReport(ctx, todoNow(s, todo.ID), a1.MachineID, a1.SessionID, upReportDone, head, "", "", "fixed", nil, nil, time.Now()).Refused, "stage 1 report")
+		waitFor(t, "stage 2 review", func() bool { return len(startsOf(f)) == 3 && mustRolePipeline(t, s, todo.ID).Delivery == nil })
+		require(t, startsOf(f)[2]["readonly"] == true && startsOf(f)[2]["enforce_readonly"] == true && startsOf(f)[2]["permission_mode"] == "plan", "stage 2 = %+v", startsOf(f)[2])
+		a2, _ := rolePipelineAgent(todoNow(s, todo.ID))
+		require(t, !s.rolePipelineReport(ctx, todoNow(s, todo.ID), a2.MachineID, a2.SessionID, upReportDone, head, "", assistantwire.RoleVerdictChanges, "rework", []string{"edge case"}, nil, time.Now()).Refused, "stage 2 changes")
+		waitFor(t, "stage 1 rework", func() bool { return len(startsOf(f)) == 4 && mustRolePipeline(t, s, todo.ID).Delivery == nil })
+		require(t, startsOf(f)[3]["permission_mode"] == "bypassPermissions" && startsOf(f)[3]["enforce_readonly"] != true, "stage 1 rework = %+v", startsOf(f)[3])
+	})
+	t.Run("readonly todo refuses writable pipeline attachment and pre-upgrade json recovers bypass", func(t *testing.T) {
+		ctx := t.Context()
+		s, f := rolePermFixture(t, baseTiers())
+		roTodo, err := s.createTodo(ctx, "RO task", "", "conv1", "")
+		require(t, err == nil, "create ro todo: %v", err)
+		s.restage(ctx, roTodo.ID, func(st *todoStage) { st.Readonly = true })
+		w := pipelinePost(t, s, "/api/v1/todos/"+roTodo.ID+"/pipeline", `{"stages":[{"role":"@plan","kind":"implement","prompt":"write"}]}`)
+		require(t, w.Code == http.StatusBadRequest, "readonly todo accepted writable pipeline: %d %s", w.Code, w.Body.String())
+		st := triggerRework(t, s, f, "conv1", "@plan", rolePipelinePolicy{})
+		require(t, st["permission_mode"] == "bypassPermissions" && st["enforce_readonly"] != true, "legacy rework = %+v", st)
+	})
+	t.Run("standalone custody explicit policy, handoff mismatch, unsupported inherited agent.new, and capability-only readonly start", func(t *testing.T) {
+		ctx := t.Context()
+		s, f := rolePermFixture(t, baseTiers())
+		t1, _ := s.createTodo(ctx, "Explicit default", "", "conv1", "")
+		require(t, s.linkTodoAgent(ctx, t1.ID, "box", "s_def", t1.Title, "/code/app", "claude") == nil, "link t1")
+		f.setSessions("box", proto.Session{SessionID: "s_def", MachineID: "box", Agent: "claude", PermissionMode: "acceptEdits"})
+		s.recordCustodyResolvedLaunch(ctx, "box", "s_def", assistantwire.ResolvedLaunchWire{Runtime: "claude", Capability: "workspace", LegacyMode: "default", Sources: assistantwire.LaunchSourcesWire{Capability: "explicit"}}, launchCustodyMeta{Origin: "test"})
+		w := pipelinePost(t, s, "/api/v1/todos/"+t1.ID+"/pipeline", `{"stages":[{"role":"@exec","kind":"implement","prompt":"edit"}]}`)
+		require(t, w.Code == http.StatusOK, "attach explicit default: %d %s", w.Code, w.Body.String())
+		waitFor(t, "c1 dispatch", func() bool { return mustRolePipeline(t, s, t1.ID).Delivery == nil })
+		p1 := mustRolePipeline(t, s, t1.ID)
+		res1, _, err := s.resolveRoleWorker(ctx, todoNow(s, t1.ID), p1, 0, p1.Stages[0], rolepipeline.WorkerDraft(p1, p1.Stages[0], "box", "/code/app"))
+		pol := rolePipelinePolicyFromPlanTask(PlanTask{Capability: "workspace", Permission: "plan"}, false)
+		require(t, err == nil && p1.PermissionExplicit && p1.Capability == "workspace" && p1.PermissionMode == "default" && res1.EffectiveLegacyMode() == "default" && pol.explicit && pol.capability == "workspace" && pol.permission == "plan", "c1/r2 policy=%+v resolved=%+v pol=%+v err=%v", p1, res1, pol, err)
+		t3, _ := s.createTodo(ctx, "Live bypass", "", "conv1", "")
+		require(t, s.linkTodoAgent(ctx, t3.ID, "box", "s_byp", t3.Title, "/code/app", "claude") == nil, "link t3")
+		f.setSessions("box", proto.Session{SessionID: "s_byp", MachineID: "box", Agent: "claude", PermissionMode: "bypassPermissions"})
+		_, err = s.createRolePipelineDoc(ctx, t3, assistantwire.RolePipelineStartRequest{Stages: []assistantwire.RolePipelineStage{{Role: "@plan", Kind: assistantwire.RoleStageImplement, Prompt: "edit"}}}, rolePipelinePolicy{permission: "acceptEdits", explicit: true}, time.Now())
+		require(t, err == nil, "doc t3: %v", err)
+		s.bindTestRoleStage(ctx, t3.ID, 0, "box", "s_byp", "claude", "", "/code/app", false, false, time.Now())
+		before := len(startsOf(f))
+		s.handoffRoleStage(ctx, todoNow(s, t3.ID), mustRolePipeline(t, s, t3.ID), 0)
+		waitFor(t, "c3 handoff", func() bool { return len(startsOf(f)) == before+1 && mustRolePipeline(t, s, t3.ID).Delivery == nil })
+		require(t, startsOf(f)[before]["permission_mode"] == "acceptEdits", "c3 reused bypass: %+v", startsOf(f)[before])
+		s2, f2 := rolePermFixture(t, map[string]assistantwire.ModelTier{"codexdev": {Launcher: "codex", Runtime: "codex", PipelineKind: assistantwire.RolePipelineStageKindImplement}})
+		f2.answerNode(DeviceLaunchersList, func(_ string, _ json.RawMessage) (any, error) {
+			return map[string]any{"launchers": []proto.Launcher{{Name: "codex", Agent: "codex", Source: "path", PermissionModes: proto.PermissionModeSetOf(proto.ModeDefault, proto.ModeBypass)}}}, nil
+		})
+		require(t, s2.store().PutSetting(ctx, models.ModelProfilesKey, models.ModelProfiles{Revision: 2, Profiles: []assistantwire.ModelProfile{{ID: "performance", Name: "Performance",
+			Purposes: map[string]assistantwire.ModelBinding{"agent.new": {Provider: "launcher.codex", PermissionMode: "default"}},
+			Tiers:    map[string]assistantwire.ModelTier{"codexdev": {Launcher: "codex", Runtime: "codex", PipelineKind: assistantwire.RolePipelineStageKindImplement}}}}}) == nil, "seed c2")
+		p2 := &assistantwire.RolePipeline{PermissionMode: "acceptEdits", Stages: []assistantwire.RolePipelineStage{{Role: "@codexdev", Kind: assistantwire.RoleStageImplement}}}
+		res2, _, err := s2.resolveRoleWorker(ctx, Todo{ID: "t_c2", Origin: "conv1"}, p2, 0, p2.Stages[0], rolepipeline.WorkerDraft(p2, p2.Stages[0], "box", "/code/app"))
+		require(t, err == nil && res2.EffectiveLegacyMode() == "default", "c2 resolved=%+v err=%v", res2, err)
+		s4, f4 := rolePermFixture(t, baseTiers())
+		args, _ := json.Marshal(map[string]any{"machine": "box", "cwd": "/code/app", "prompt": "Fix bug", "capability": "full",
+			"role_pipeline": map[string]any{"enabled": true, "stages": []map[string]any{{"role": "@codeinsight", "prompt": "inspect"}, {"role": "@plan", "prompt": "fix"}}}})
+		_, err = s4.runTool(ctx, "server", "conv1", "agent_start", args)
+		require(t, err == nil, "c4 agent_start: %v", err)
+		p4 := mustRolePipeline(t, s4, onlyTodo(s4).ID)
+		require(t, p4.PermissionExplicit && p4.Capability == "full" && p4.PermissionMode == "" && startsOf(f4)[0]["enforce_readonly"] == true, "c4 policy=%+v start=%+v", p4, startsOf(f4)[0])
+	})
 }

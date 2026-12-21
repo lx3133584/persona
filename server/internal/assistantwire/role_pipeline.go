@@ -250,9 +250,14 @@ type RolePipeline struct {
 	StageHeads []string `json:"stage_heads,omitempty"`
 	// StageSessions: the Agent each stage started on, for no-duplicate Stage 0 dispatch and compatible handoff.
 	StageSessions []RolePipelineStageSession `json:"stage_sessions,omitempty"`
-	CreatedAt     time.Time                  `json:"created_at"`
-	UpdatedAt     time.Time                  `json:"updated_at"`
-	Revision      int64                      `json:"revision,omitempty"`
+	// PermissionMode, Capability and PermissionExplicit record the task-level permission policy for writable stages.
+	// Read-only stages always stay locked to capability=readonly / permission_mode=plan.
+	PermissionMode     string    `json:"permission_mode,omitempty"`
+	Capability         string    `json:"capability,omitempty"`
+	PermissionExplicit bool      `json:"permission_explicit,omitempty"`
+	CreatedAt          time.Time `json:"created_at"`
+	UpdatedAt          time.Time `json:"updated_at"`
+	Revision           int64     `json:"revision,omitempty"`
 }
 
 // RolePipelineStageSession records the Agent a stage actually ran or started on. It lets a newly launched Stage 0
@@ -267,15 +272,16 @@ type RolePipelineStageSession struct {
 	SessionID  RolePipelineSessionID `json:"session_id"`
 	// Agent is the runtime that answered; Launcher is the configured launcher it was started on, which can be an
 	// alias that runs the same agent.
-	Agent    string    `json:"agent,omitempty"`
-	Launcher string    `json:"launcher,omitempty"`
-	Model    string    `json:"model,omitempty"`
-	Effort   string    `json:"effort,omitempty"`
-	Channel  string    `json:"channel,omitempty"`
-	Cwd      string    `json:"cwd,omitempty"`
-	ReadOnly bool      `json:"readonly,omitempty"`
-	Worktree bool      `json:"worktree,omitempty"`
-	At       time.Time `json:"at"`
+	Agent          string    `json:"agent,omitempty"`
+	Launcher       string    `json:"launcher,omitempty"`
+	Model          string    `json:"model,omitempty"`
+	Effort         string    `json:"effort,omitempty"`
+	Channel        string    `json:"channel,omitempty"`
+	PermissionMode string    `json:"permission_mode,omitempty"`
+	Cwd            string    `json:"cwd,omitempty"`
+	ReadOnly       bool      `json:"readonly,omitempty"`
+	Worktree       bool      `json:"worktree,omitempty"`
+	At             time.Time `json:"at"`
 }
 
 // RolePipelinePlanSpec is a planned task's request for a pipeline, from task_plan or the plan card's edit. Stages

@@ -870,6 +870,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 			}
 		}
 		params["permission_mode"] = mode
+		if !t.Readonly && t.Permission == "" && mode != "" {
+			t.Permission = mode
+		}
 	} // else none, plan included: a read-only task's first message carries the constraint (above)
 	if t.Ultracode != nil && *t.Ultracode {
 		params["ultracode"] = true

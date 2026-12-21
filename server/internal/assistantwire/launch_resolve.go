@@ -234,7 +234,7 @@ func (r ResolvedLaunchWire) EffectiveModel() string {
 // PreserveFinePermission restores fine-grained legacy permission_mode (e.g. acceptEdits, auto, default, dontAsk)
 // from the winning non-readonly layer when Capability mapped it to "workspace" or "full".
 func (r *ResolvedLaunchWire) PreserveFinePermission(readonly bool, explicit, preset, space, modelDefault string) {
-	if cfg := cmp.Or(preset, space, modelDefault); cfg != "" {
+	if cfg := cmp.Or(preset, space, modelDefault); cfg != "" && (cfg != "bypassPermissions" || r.Capability == "full") {
 		r.ConfiguredMode = cfg
 	}
 	if readonly || r.Capability == "readonly" || r.Sources.Capability == "launcher_default" {
@@ -250,6 +250,9 @@ func (r *ResolvedLaunchWire) PreserveFinePermission(readonly bool, explicit, pre
 		raw = space
 	case "model_config":
 		raw = modelDefault
+	}
+	if raw == "bypassPermissions" && r.Capability != "full" {
+		return
 	}
 	switch raw {
 	case "default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan":

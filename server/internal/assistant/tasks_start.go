@@ -521,12 +521,14 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		// A plan that asked for a collaboration-role pipeline creates its durable document as part of the same start.
 		// A newly launched Stage 0 uses that stage's prompt, runtime and model as the Agent's first message; a reused,
 		// already linked to-do gets the prompt through the production dispatch path.
-		if spec, enabled := rolepipeline.StartRequest(t.RolePipeline, s.collaborationRoles(ctx), dispatchcap.ReadonlyIntent(t.Readonly, t.Permission, t.Capability)); enabled && s.rolePipelineOn(ctx) {
+		taskReadonly := dispatchcap.ReadonlyIntent(t.Readonly, t.Permission, t.Capability)
+		if spec, enabled := rolepipeline.StartRequest(t.RolePipeline, s.collaborationRoles(ctx), taskReadonly); enabled && s.rolePipelineOn(ctx) {
+			policy := rolePipelinePolicyFromPlanTask(*t, taskReadonly)
 			var saved *assistantwire.RolePipeline
 			if t.ReuseTodo == "" || len(spec.Stages) > 0 && spec.Stages[0].PersonalAgent != nil {
-				saved, err = s.createRolePipelineDocument(ctx, todo, spec, time.Now())
+				saved, err = s.createRolePipelineDoc(ctx, todo, spec, policy, time.Now())
 			} else {
-				saved, err = s.createRolePipeline(ctx, todo, spec, time.Now())
+				saved, err = s.createRolePipelineWithPolicy(ctx, todo, spec, policy, time.Now())
 			}
 			if err != nil {
 				t.Error = err.Error()
@@ -1856,13 +1858,23 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		if t.roleInitial {
 			if p, perr := s.loadRolePipeline(linkCtx, t.TodoID); perr == nil && p != nil && len(p.Stages) > 0 {
 				stage := p.Stages[p.Current]
-				launcher, model, effort := "", stage.Model, ""
+				launcher, model, effort, channel := "", stage.Model, "", ""
 				if t.Dispatch != nil {
 					launcher, model, effort = t.Dispatch.Launcher, cmp.Or(t.Dispatch.Model, model), t.Dispatch.Effort
 				}
+				if t.Resolved != nil {
+					launcher = cmp.Or(launcher, t.Resolved.LegacyLauncher)
+					channel = t.Resolved.Channel
+					model = cmp.Or(model, t.Resolved.EffectiveModel())
+					effort = cmp.Or(effort, t.Resolved.Effort)
+				}
+				perm := strings.TrimSpace(t.Permission)
+				if stage.ReadOnly || t.Readonly {
+					perm = proto.ModePlan
+				}
 				s.bindRoleStageSession(linkCtx, t.TodoID, assistantwire.RolePipelineStageSession{StageIndex: p.Current,
 					MachineID: assistantwire.RolePipelineMachineID(mid), SessionID: assistantwire.RolePipelineSessionID(sid), Agent: t.startedAgent,
-					Launcher: launcher, Model: model, Effort: effort, Cwd: t.Cwd, ReadOnly: stage.ReadOnly,
+					Launcher: launcher, Model: model, Effort: effort, Channel: channel, PermissionMode: perm, Cwd: t.Cwd, ReadOnly: stage.ReadOnly,
 					Worktree: t.Workspace != nil && t.Workspace.Mode == workspaceNew}, time.Now())
 			}
 		}

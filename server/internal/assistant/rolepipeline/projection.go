@@ -142,10 +142,17 @@ func StageBoundToAgent(p *assistantwire.RolePipeline, machine assistantwire.Role
 	return true
 }
 
-// NeedsHandoff keeps verdicts independent of the session producing the work.
+// NeedsHandoff keeps verdicts independent of the session producing the work, and fails closed when an explicit
+// task permission policy cannot be verified against the live session's recorded mode.
 func NeedsHandoff(p *assistantwire.RolePipeline, prev assistantwire.RolePipelineStageSession, launch StageLaunch) bool {
 	stage := p.Stages[p.Current]
-	return StageNeedsNewAgent(prev, launch) || (p.Current > 0 && stage.Contract.Verdict && prev.StageIndex != p.Current)
+	if StageNeedsNewAgent(prev, launch) {
+		return true
+	}
+	if prev.SessionID != "" && p.PermissionExplicit && launch.PermissionMode != "" && prev.PermissionMode == "" {
+		return true
+	}
+	return p.Current > 0 && stage.Contract.Verdict && prev.StageIndex != p.Current
 }
 
 // StageSessionFor returns the Agent metadata a stage started on.
@@ -233,9 +240,9 @@ func HandoffEvidence(p *assistantwire.RolePipeline, idx int) (string, []string) 
 // StageLaunch is the concrete launch a stage's @role resolves to: the live model role's real launcher, runtime,
 // channel, model and effort, under the stage's read-only and worktree ceilings.
 type stageLaunch struct {
-	Launcher, Runtime, Channel, Model, Effort, Speed string
-	Orchestrator                                     proto.OrchestratorConfig
-	ReadOnly, Worktree                               bool
+	Launcher, Runtime, Channel, Model, Effort, Speed, PermissionMode string
+	Orchestrator                                                     proto.OrchestratorConfig
+	ReadOnly, Worktree                                               bool
 }
 
 // StageLaunch is the concrete launch shape (an alias keeps the package's exported-record count at zero).
@@ -243,7 +250,7 @@ type StageLaunch = stageLaunch
 
 // StageNeedsNewAgent compares the resolved launch with the session that ran the previous stage. A read-only review
 // keeps the writable worktree it must inspect; a writable stage needs an isolated worktree when the previous session
-// only read. Another launcher, runtime, model, effort or channel is always incompatible.
+// only read. Another launcher, runtime, model, effort, channel or permission mode is always incompatible.
 func StageNeedsNewAgent(prev assistantwire.RolePipelineStageSession, launch StageLaunch) bool {
 	if prev.SessionID == "" {
 		return false
@@ -254,7 +261,7 @@ func StageNeedsNewAgent(prev assistantwire.RolePipelineStageSession, launch Stag
 	if launch.Launcher != "" && prev.Launcher != "" && launch.Launcher != prev.Launcher {
 		return true
 	}
-	for _, pair := range [][2]string{{launch.Model, prev.Model}, {launch.Effort, prev.Effort}, {launch.Channel, prev.Channel}} {
+	for _, pair := range [][2]string{{launch.Model, prev.Model}, {launch.Effort, prev.Effort}, {launch.Channel, prev.Channel}, {launch.PermissionMode, prev.PermissionMode}} {
 		if pair[0] != "" && pair[1] != "" && pair[0] != pair[1] {
 			return true
 		}
@@ -301,7 +308,8 @@ func BlocksReview(p *assistantwire.RolePipeline) (bool, string) {
 	return true, "Collaboration pipeline: " + stage + " has not passed its contract yet; it is not ready for task_review."
 }
 
-// BindStageSession records the Agent a stage was started on. A second bind for the same stage/session is a no-op.
+// BindStageSession records the Agent a stage was started on. A second bind for the same stage/session is a no-op
+// unless it enriches missing metadata, and preserves existing launcher/model/permission metadata.
 // It reports whether the document changed.
 func BindStageSession(p *assistantwire.RolePipeline, session assistantwire.RolePipelineStageSession, now time.Time) bool {
 	if p == nil || session.SessionID == "" || session.StageIndex < 0 || session.StageIndex >= len(p.Stages) {
@@ -309,6 +317,18 @@ func BindStageSession(p *assistantwire.RolePipeline, session assistantwire.RoleP
 	}
 	if session.StageIndex == p.Current && StageBoundToAgent(p, session.MachineID, session.SessionID) {
 		return false
+	}
+	if prev, ok := StageSessionFor(p, session.StageIndex); ok && prev.MachineID == session.MachineID && prev.SessionID == session.SessionID {
+		session.Launcher = cmpOr(session.Launcher, prev.Launcher)
+		session.Model = cmpOr(session.Model, prev.Model)
+		session.Effort = cmpOr(session.Effort, prev.Effort)
+		session.Channel = cmpOr(session.Channel, prev.Channel)
+		session.PermissionMode = cmpOr(session.PermissionMode, prev.PermissionMode)
+		if session.StageIndex != p.Current && prev.Launcher == session.Launcher && prev.Model == session.Model &&
+			prev.Effort == session.Effort && prev.Channel == session.Channel && prev.PermissionMode == session.PermissionMode &&
+			prev.Cwd == session.Cwd && prev.Agent == session.Agent && prev.ReadOnly == session.ReadOnly && prev.Worktree == session.Worktree {
+			return false
+		}
 	}
 	session.Model, session.At = cmpOr(session.Model, p.Stages[session.StageIndex].Model), now
 	p.StageSessions = append(p.StageSessions, session)
@@ -493,13 +513,169 @@ func Reporter(p *assistantwire.RolePipeline, machine, session string) (assistant
 	return "", nil
 }
 
-// StagePermission limits normal writing stages to the workspace, even when
-// the originating assistant has full access.
+// StageIsReadOnly reports whether stage is locked read-only by flag or stage kind.
+func StageIsReadOnly(stage assistantwire.RolePipelineStage) bool {
+	return stage.ReadOnly || stage.Kind == assistantwire.RoleStageReview || stage.Kind == assistantwire.RoleStageVerify
+}
+
+// StagePermission locks read-only stages to readonly/plan and leaves writable
+// stages unset so task policy, presets, defaults and caller ceilings govern them.
 func StagePermission(stage assistantwire.RolePipelineStage) (string, string) {
-	if stage.ReadOnly {
-		return "readonly", "plan"
+	if StageIsReadOnly(stage) {
+		return "readonly", proto.ModePlan
 	}
-	return "workspace", ""
+	return "", ""
+}
+
+// ApplyTaskPermission records task-level permission policy on p without relaxing
+// any read-only stage or read-only task ceiling.
+func ApplyTaskPermission(p *assistantwire.RolePipeline, readonly bool, permission, capability string, explicit bool) {
+	if p == nil {
+		return
+	}
+	permission, capability = strings.TrimSpace(permission), strings.TrimSpace(capability)
+	if readonly || dispatchcap.ReadonlyIntent(false, permission, capability) {
+		p.Capability, p.PermissionMode, p.PermissionExplicit = "readonly", proto.ModePlan, true
+		for i := range p.Stages {
+			p.Stages[i].ReadOnly, p.Stages[i].Worktree = true, false
+		}
+		return
+	}
+	if explicit {
+		p.PermissionMode, p.Capability, p.PermissionExplicit = permission, capability, true
+		return
+	}
+	if permission != "" && permission != proto.ModePlan && permission != proto.ModeDefault {
+		p.PermissionMode = permission
+	}
+}
+
+// InheritedWritablePermission returns the effective permission_mode recorded for
+// writable work in p, ignoring read-only stages. It prefers the target stage's
+// own last writable session (for rework), then the latest compatible writable
+// session, then the pipeline's settled task-level permission.
+func InheritedWritablePermission(p *assistantwire.RolePipeline, stageIndex int, targetRuntime string) string {
+	if p == nil || dispatchcap.ReadonlyIntent(false, p.PermissionMode, p.Capability) {
+		return ""
+	}
+	if targetRuntime == "unknown" {
+		targetRuntime = ""
+	}
+	for i := len(p.StageSessions) - 1; i >= 0; i-- {
+		ss := p.StageSessions[i]
+		if ss.ReadOnly || ss.StageIndex != stageIndex {
+			continue
+		}
+		if mode := strings.TrimSpace(ss.PermissionMode); mode != "" && mode != proto.ModePlan {
+			return mode
+		}
+	}
+	for i := len(p.StageSessions) - 1; i >= 0; i-- {
+		ss := p.StageSessions[i]
+		if ss.ReadOnly {
+			continue
+		}
+		mode := strings.TrimSpace(ss.PermissionMode)
+		if mode == "" || mode == proto.ModePlan {
+			continue
+		}
+		if ss.Agent == "" || targetRuntime == "" || strings.EqualFold(ss.Agent, targetRuntime) || mode != proto.ModeDefault {
+			return mode
+		}
+	}
+	if mode := strings.TrimSpace(p.PermissionMode); mode != "" && mode != proto.ModePlan {
+		return mode
+	}
+	return ""
+}
+
+type workerPermission struct {
+	Stage         assistantwire.RolePipelineStage
+	CallerCeiling string
+	InheritedMode string
+	AgentNewMode  string
+	TaskDefault   string
+	AllowAll      bool
+	TakesModes    bool
+	SupportsMode  func(string) bool
+}
+
+// WorkerPermission is the fallback input shape for SettleWorkerPermission (an alias keeps exported-record count at zero).
+type WorkerPermission = workerPermission
+
+// SettleWorkerPermission applies the writable fallback chain (inherited -> agent.new -> AllowAll -> task default)
+// to a resolved role-stage launch without ever escalating read-only stages or exceeding caller ceilings.
+func SettleWorkerPermission(resolved *assistantwire.ResolvedLaunchWire, in WorkerPermission) {
+	if resolved == nil {
+		return
+	}
+	if StageIsReadOnly(in.Stage) || resolved.Capability == "readonly" || strings.EqualFold(strings.TrimSpace(in.CallerCeiling), "readonly") {
+		resolved.Capability = "readonly"
+		if resolved.LegacyMode == "" || resolved.LegacyMode == proto.ModeBypass {
+			resolved.LegacyMode = proto.ModePlan
+		}
+		if resolved.Sources.Capability == "" || resolved.Sources.Capability == "launcher_default" {
+			resolved.Sources.Capability = "explicit"
+		}
+		return
+	}
+	if !in.TakesModes {
+		return
+	}
+	supports := func(mode string) bool {
+		if mode == "" {
+			return false
+		}
+		if in.SupportsMode != nil {
+			return in.SupportsMode(mode)
+		}
+		return true
+	}
+	ceiling := cmpOr(strings.TrimSpace(in.CallerCeiling), "full")
+	if resolved.Sources.Capability != "" && resolved.Sources.Capability != "launcher_default" {
+		if resolved.LegacyMode == proto.ModeBypass && (!dispatchcap.Covers(ceiling, "full") || !dispatchcap.Covers(resolved.Capability, "full")) {
+			if resolved.Runtime == "claude" && supports("acceptEdits") {
+				resolved.LegacyMode = "acceptEdits"
+			} else {
+				resolved.LegacyMode = proto.ModeDefault
+			}
+		}
+		return
+	}
+	apply := func(mode, source string) bool {
+		mode = strings.TrimSpace(mode)
+		if mode == "" || mode == proto.ModePlan || !supports(mode) {
+			return false
+		}
+		reqCap := dispatchcap.ModeRequiredCeiling(mode)
+		if !dispatchcap.Covers(ceiling, reqCap) {
+			if reqCap == "full" && dispatchcap.Covers(ceiling, "workspace") {
+				if resolved.Runtime == "claude" && supports("acceptEdits") {
+					mode, reqCap = "acceptEdits", "workspace"
+				} else if supports(proto.ModeDefault) {
+					mode, reqCap = proto.ModeDefault, "workspace"
+				} else {
+					return false
+				}
+			} else {
+				return false
+			}
+		}
+		resolved.Capability = reqCap
+		resolved.LegacyMode = mode
+		resolved.Sources.Capability = source
+		return true
+	}
+	if apply(in.InheritedMode, "explicit") {
+		return
+	}
+	if apply(in.AgentNewMode, "model_config") {
+		return
+	}
+	if in.AllowAll && dispatchcap.Covers(ceiling, "full") && apply(proto.ModeBypass, "explicit") {
+		return
+	}
+	_ = apply(cmpOr(strings.TrimSpace(in.TaskDefault), proto.ModeDefault), "explicit")
 }
 
 // Independent seats may commit concurrently within one review round. A
@@ -511,10 +687,18 @@ func ReportRevision(p *assistantwire.RolePipeline, in assistantwire.RolePipeline
 	return p.Revision
 }
 
-// WorkerDraft carries only explicit swap dimensions. Ordinary starts use the live role.
+// WorkerDraft carries explicit task permission and swap dimensions. Ordinary writable starts use the live role.
 func WorkerDraft(p *assistantwire.RolePipeline, stage assistantwire.RolePipelineStage, machine, cwd string) assistantwire.LaunchDraftInput {
-	d := assistantwire.LaunchDraftInput{Machine: machine, Workdir: cwd, Preset: string(stage.Role), Todo: string(p.TodoID), ReadonlyWork: stage.ReadOnly}
+	readonly := StageIsReadOnly(stage)
+	d := assistantwire.LaunchDraftInput{Machine: machine, Workdir: cwd, Preset: string(stage.Role), Todo: string(p.TodoID), ReadonlyWork: readonly}
 	d.Capability, d.LegacyPermissionMode = StagePermission(stage)
+	if !readonly && p != nil {
+		if dispatchcap.ReadonlyIntent(false, p.PermissionMode, p.Capability) {
+			d.ReadonlyWork, d.Capability, d.LegacyPermissionMode = true, "readonly", proto.ModePlan
+		} else if p.PermissionExplicit {
+			d.Capability, d.LegacyPermissionMode = p.Capability, p.PermissionMode
+		}
+	}
 	for i := len(p.HotSwaps) - 1; i >= 0; i-- {
 		swap := p.HotSwaps[i]
 		if swap.StageIndex == p.Current && swap.ToRole == stage.Role {
@@ -533,7 +717,7 @@ func ResolvedStage(stage assistantwire.RolePipelineStage, r assistantwire.Resolv
 	if runtime == "unknown" {
 		runtime = ""
 	}
-	return StageLaunch{Launcher: r.LegacyLauncher, Runtime: runtime, Model: r.EffectiveModel(), Channel: r.Channel, Effort: r.Effort, Speed: r.Speed, ReadOnly: r.Capability == "readonly", Worktree: stage.Worktree}
+	return StageLaunch{Launcher: r.LegacyLauncher, Runtime: runtime, Model: r.EffectiveModel(), Channel: r.Channel, Effort: r.Effort, Speed: r.Speed, PermissionMode: r.EffectiveLegacyMode(), ReadOnly: r.Capability == "readonly", Worktree: stage.Worktree}
 }
 
 // PreviewDirect checks the entire plan before agent_start creates a terminal.

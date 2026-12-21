@@ -141,6 +141,7 @@ export interface QuotaBoardSnapshot {
   health: BoardHealth;
   shownCheckedAtMs: number | null;
   codexCheckedAtMs: number | null;
+  claudeCheckedAtMs: number | null;
   isDataStale: boolean;
   codex: {
     seats: CodexSeatView[];
@@ -437,6 +438,38 @@ export function formatResetMonthDayTime(resetsAt: string | null): string {
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
+function seatCheckedAtMs(
+  seat: { weekly: BoardWindowMetric },
+  raw: UsageAccount,
+): number | null {
+  if (seat.weekly.checkedAtMs !== null) return seat.weekly.checkedAtMs;
+  return raw.board ? null : parseIsoMs(raw.sampled_at);
+}
+
+function deriveChannelCheckedAtMs(
+  seats: readonly { seatState: UsageSeatState; weekly: BoardWindowMetric }[],
+  raw: readonly UsageAccount[],
+): number | null {
+  let hasActive = false;
+  let activeOldest: number | null = null;
+  let fallbackNewest: number | null = null;
+  for (let i = 0; i < seats.length; i++) {
+    const state = seats[i].seatState;
+    const ms = seatCheckedAtMs(seats[i], raw[i]);
+    if (state === "active") {
+      hasActive = true;
+      if (ms !== null && (activeOldest === null || ms < activeOldest)) {
+        activeOldest = ms;
+      }
+    } else if (state !== "down") {
+      if (ms !== null && (fallbackNewest === null || ms > fallbackNewest)) {
+        fallbackNewest = ms;
+      }
+    }
+  }
+  return hasActive ? activeOldest : fallbackNewest;
+}
+
 export function projectQuotaBoard(
   accounts: readonly UsageAccount[],
   meta: UsageBoardMeta | undefined,
@@ -616,20 +649,38 @@ export function projectQuotaBoard(
   };
 
   // --- Unified Data Age & Health ---
-  const codexCheckedAtMs = meta ? unixToMs(meta.codex_checked_at_unix)
-    : codexRaw.reduce<number | null>((oldest, a) => {
-      const ms = parseIsoMs(a.sampled_at);
-      return ms !== null && (oldest === null || ms < oldest) ? ms : oldest;
-    }, null);
+  const codexCheckedAtMs = meta
+    ? unixToMs(meta.codex_checked_at_unix)
+    : deriveChannelCheckedAtMs(codexSeats, codexRaw);
+  const claudeCheckedAtMs = unixToMs(meta?.claude_checked_at_unix)
+    ?? deriveChannelCheckedAtMs(claudeSeats, claudeRaw);
 
   let shownCheckedAtMs = unixToMs(meta?.shown_checked_at_unix);
   if (shownCheckedAtMs === null && !meta) {
-    const shownPool = [...codexRaw, ...claudeRaw];
-    const source = shownPool.length > 0 ? shownPool : agyRaw;
-    for (const a of source) {
-      const ms = parseIsoMs(a.sampled_at);
-      if (ms !== null && (shownCheckedAtMs === null || ms < shownCheckedAtMs)) {
-        shownCheckedAtMs = ms;
+    const hasBoardPool = codexSeats.length > 0 || claudeSeats.length > 0;
+    if (hasBoardPool) {
+      const recordActiveOldest = (
+        seats: readonly { seatState: UsageSeatState; weekly: BoardWindowMetric }[],
+        raw: readonly UsageAccount[],
+      ) => {
+        for (let i = 0; i < seats.length; i++) {
+          if (seats[i].seatState !== "active") continue;
+          const ms = seatCheckedAtMs(seats[i], raw[i]);
+          if (ms !== null && (shownCheckedAtMs === null || ms < shownCheckedAtMs)) {
+            shownCheckedAtMs = ms;
+          }
+        }
+      };
+      recordActiveOldest(codexSeats, codexRaw);
+      recordActiveOldest(claudeSeats, claudeRaw);
+    } else {
+      for (const a of agyRaw) {
+        const state = boardSeatState(a);
+        if (state ? state !== "active" : Boolean(a.problem) || a.use?.state === "cooling") continue;
+        const ms = parseIsoMs(a.sampled_at);
+        if (ms !== null && (shownCheckedAtMs === null || ms < shownCheckedAtMs)) {
+          shownCheckedAtMs = ms;
+        }
       }
     }
   }
@@ -640,15 +691,30 @@ export function projectQuotaBoard(
     && claudeSeats.every((s) => s.seatState === "down")
     && (agyAccounts.length === 0 || agyStatus === "error");
 
-  const boardPool = [...codexRaw, ...claudeRaw];
+  const activeBoardPool: UsageAccount[] = [];
+  const nonDownBoardPool: UsageAccount[] = [];
+  for (let i = 0; i < codexSeats.length; i++) {
+    if (codexSeats[i].seatState === "active") activeBoardPool.push(codexRaw[i]);
+    if (codexSeats[i].seatState !== "down") nonDownBoardPool.push(codexRaw[i]);
+  }
+  for (let i = 0; i < claudeSeats.length; i++) {
+    if (claudeSeats[i].seatState === "active") activeBoardPool.push(claudeRaw[i]);
+    if (claudeSeats[i].seatState !== "down") nonDownBoardPool.push(claudeRaw[i]);
+  }
+  const isGatewayProblem = (p: string | undefined) =>
+    p === "rejected" || p === "unreachable" || p === "failed";
+  const hasLinkIssue = activeBoardPool.some((a) => Boolean(a.stale) || Boolean(a.problem))
+    || nonDownBoardPool.some((a) => isGatewayProblem(a.problem));
+
   let health: BoardHealth = "active";
   if (totalAccounts === 0 || allDown) health = "offline";
-  else if (isDataStale || boardPool.some(a => a.stale || a.problem)) health = "stale";
+  else if (isDataStale || hasLinkIssue) health = "stale";
 
   return {
     health,
     shownCheckedAtMs,
     codexCheckedAtMs,
+    claudeCheckedAtMs,
     isDataStale,
     codex: {
       seats: codexSeats,

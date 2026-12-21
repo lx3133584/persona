@@ -135,7 +135,7 @@ export function useQuotaDashboard({
             {!codex.totalCount && <p className="codex-empty">{t("usage.board_codex_empty")}</p>}
           </div>
           <div className="card-sub-footer">
-            <Freshness checked={snapshot.codexCheckedAtMs} now={now} />
+            <Freshness checked={snapshot.codexCheckedAtMs} now={now} warn={codex.readyCount > 0} />
             {codex.totalResetCredits > 0 && <span>{t("usage.board_reset_credits_available", { count: codex.totalResetCredits })}</span>}
           </div>
         </article>
@@ -160,7 +160,7 @@ export function useQuotaDashboard({
           </div>
           <footer className="matrix-card-footer card-sub-footer">
             <div className="footer-freshness-info">
-              <Freshness checked={snapshot.shownCheckedAtMs} now={now} />
+              <Freshness checked={snapshot.claudeCheckedAtMs} now={now} warn={claude.summary.readyCount > 0} />
               <span className="bullet-dot">•</span>
               <span>{t("usage.board_synced_at", { time: last ? `${last.hm}:${last.sec}` : "--:--:--" })}</span>
               {failed && <span className="probe-error-badge">{t("usage.board_probe_warning")}</span>}
@@ -192,9 +192,9 @@ function useAccountPage<T>(accounts: T[], capacity: number) {
   };
 }
 
-function Freshness({ checked, now }: { checked: number | null; now: number }) {
+function Freshness({ checked, now, warn = true }: { checked: number | null; now: number; warn?: boolean }) {
   const before = t("usage.board_probe_freshness", { age: "" });
-  return <span>{before}<strong className={checked && now - checked > DATA_STALE_MS ? "is-aged" : undefined}>{freshness(checked, now)}</strong></span>;
+  return <span>{before}<strong className={warn && checked !== null && now - checked > DATA_STALE_MS ? "is-aged" : undefined}>{freshness(checked, now)}</strong></span>;
 }
 
 function CodexVessel({ seat }: { seat: CodexSeatView }) {

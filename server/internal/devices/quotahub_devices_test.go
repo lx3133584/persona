@@ -738,3 +738,59 @@ func TestQuotaHubPollSecondsAndConcurrentRefreshJoin(t *testing.T) {
 	}
 }
 
+func TestQuotaHubMultiSourceBoardMetaFreshnessAggregation(t *testing.T) {
+	now := time.Date(2026, 12, 21, 7, 0, 0, 0, time.UTC)
+	activeCodexTs := now.Add(-1 * time.Minute).Unix()
+	coolingCodexTs := now.Add(-65 * time.Minute).Unix()
+	coolingClaudeOldTs := now.Add(-50 * time.Minute).Unix()
+	coolingClaudeNewTs := now.Add(-20 * time.Minute).Unix()
+
+	d, _ := usageTestDevices(t, `{"token":"t"}`)
+	d.usageGW.now = func() time.Time { return now }
+	d.usageGW.setConfig(UsageConfig{
+		PollMinutes: 5,
+		Sources: []UsageSourceConfig{
+			{ID: "qh-1", Name: "Hub 1", Type: usagesource.TypeQuotaHub, URL: "http://127.0.0.1:9091"},
+			{ID: "qh-2", Name: "Hub 2", Type: usagesource.TypeQuotaHub, URL: "http://127.0.0.1:9092"},
+		},
+	})
+
+	d.usageGW.mu.Lock()
+	d.usageGW.state["qh-1"] = &gatewayState{
+		samples: []proto.UsageAccount{
+			{Provider: "codex", Board: &proto.UsageBoardAccount{SeatState: proto.UsageSeatActive}},
+			{Provider: "claude", Board: &proto.UsageBoardAccount{SeatState: proto.UsageSeatCooling}},
+		},
+		boardMeta: &proto.UsageBoardMeta{
+			ShownCheckedAtUnix:  activeCodexTs,
+			CodexCheckedAtUnix:  activeCodexTs,
+			ClaudeCheckedAtUnix: coolingClaudeOldTs,
+		},
+	}
+	d.usageGW.state["qh-2"] = &gatewayState{
+		samples: []proto.UsageAccount{
+			{Provider: "codex", Board: &proto.UsageBoardAccount{SeatState: proto.UsageSeatCooling}},
+			{Provider: "claude", Board: &proto.UsageBoardAccount{SeatState: proto.UsageSeatCooling}},
+		},
+		boardMeta: &proto.UsageBoardMeta{
+			ShownCheckedAtUnix:  0,
+			CodexCheckedAtUnix:  coolingCodexTs,
+			ClaudeCheckedAtUnix: coolingClaudeNewTs,
+		},
+	}
+	d.usageGW.mu.Unlock()
+
+	meta := d.usageGW.boardMeta(now)
+	if meta == nil {
+		t.Fatal("expected aggregated BoardMeta")
+	}
+	if meta.ShownCheckedAtUnix != activeCodexTs {
+		t.Fatalf("ShownCheckedAtUnix = %d, want %d", meta.ShownCheckedAtUnix, activeCodexTs)
+	}
+	if meta.CodexCheckedAtUnix != activeCodexTs {
+		t.Fatalf("CodexCheckedAtUnix = %d, want %d (active source must not be polluted by cooling-only source)", meta.CodexCheckedAtUnix, activeCodexTs)
+	}
+	if meta.ClaudeCheckedAtUnix != coolingClaudeNewTs {
+		t.Fatalf("ClaudeCheckedAtUnix = %d, want %d (all-cooling sources pick newest fallback)", meta.ClaudeCheckedAtUnix, coolingClaudeNewTs)
+	}
+}

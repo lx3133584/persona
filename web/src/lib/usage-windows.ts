@@ -69,6 +69,7 @@ export interface UsageTightestWindow {
 export interface UsageBoardMeta {
   shown_checked_at_unix?: number;
   codex_checked_at_unix?: number;
+  claude_checked_at_unix?: number;
   weekly_avg_remaining_pct?: number;
   weekly_reported?: number;
   weekly_total?: number;

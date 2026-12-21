@@ -529,6 +529,247 @@ describe("QuotaBoard pure model & geometry", () => {
     expect(projectQuotaBoard(claudeOnly.slice(0, 5), meta, NOW).claude.summary.density).toBe("dense");
     expect(projectQuotaBoard(claudeOnly.slice(0, 6), meta, NOW).claude.summary.density).toBe("packed");
   });
+
+  it("ignores stale/problem on cooling/exhausted/down seats for board health and decouples Claude vs Codex freshness", async () => {
+    const codexActiveTs = NOW - 30_000; // just now
+    const codexCoolingTs = NOW - 61 * 60_000; // 1h ago
+    const claudeActiveTs = NOW - 120_000; // 2m ago
+    const claudeActiveNewerTs = NOW - 60_000; // 1m ago
+    const claudeDownTs = NOW - 7 * 3600_000; // 7h ago (> 6h stale threshold)
+    const accounts: UsageAccount[] = [
+      {
+        id: "codex-active",
+        provider: "codex",
+        name: "Codex Pro",
+        plan: "pro",
+        sampled_at: new Date(codexActiveTs).toISOString(),
+        windows: [{ label: "7d", window_minutes: 10080, used_percent: 20, resets_at: IN_5D, board: { role: "weekly", pool_group: "account", remaining_pct: 80, checked_at_unix: Math.floor(codexActiveTs / 1000) } }],
+        board: { email_prefix: "pro-active", plan_family: "pro", seat_state: "active", five_hour_policy: "unlimited" },
+      },
+      {
+        id: "codex-cooling",
+        provider: "codex",
+        name: "Codex Plus",
+        plan: "plus",
+        sampled_at: new Date(codexCoolingTs).toISOString(),
+        stale: true,
+        windows: [{ label: "7d", window_minutes: 10080, used_percent: 60, resets_at: IN_5D, board: { role: "weekly", pool_group: "account", remaining_pct: 40, checked_at_unix: Math.floor(codexCoolingTs / 1000) } }],
+        board: { email_prefix: "plus-cool", plan_family: "plus", seat_state: "cooling", five_hour_policy: "metered" },
+      },
+      {
+        id: "claude-active-older",
+        provider: "claude",
+        name: "Claude Max",
+        sampled_at: new Date(claudeActiveTs).toISOString(),
+        windows: [{ label: "7d", window_minutes: 10080, used_percent: 30, resets_at: IN_5D, board: { role: "weekly", pool_group: "account", remaining_pct: 70, checked_at_unix: Math.floor(claudeActiveTs / 1000) } }],
+        board: { email_prefix: "cl-active-1", plan_family: "max", seat_state: "active", five_hour_policy: "metered" },
+      },
+      {
+        id: "claude-active-newer",
+        provider: "claude",
+        name: "Claude Max",
+        sampled_at: new Date(claudeActiveNewerTs).toISOString(),
+        windows: [{ label: "7d", window_minutes: 10080, used_percent: 25, resets_at: IN_5D, board: { role: "weekly", pool_group: "account", remaining_pct: 75, checked_at_unix: Math.floor(claudeActiveNewerTs / 1000) } }],
+        board: { email_prefix: "cl-active-2", plan_family: "max", seat_state: "active", five_hour_policy: "metered" },
+      },
+      {
+        id: "claude-down-stale",
+        provider: "claude",
+        name: "Claude Max",
+        sampled_at: new Date(claudeDownTs).toISOString(),
+        stale: true,
+        problem: "error",
+        windows: [{ label: "7d", window_minutes: 10080, used_percent: 50, resets_at: IN_5D, board: { role: "weekly", pool_group: "account", remaining_pct: 50, checked_at_unix: Math.floor(claudeDownTs / 1000) } }],
+        board: { email_prefix: "cl-down", plan_family: "max", seat_state: "down", five_hour_policy: "metered" },
+      },
+    ];
+
+    // 1. With new backend meta (including claude_checked_at_unix): decoupled freshness & active health.
+    const meta: UsageBoardMeta = {
+      shown_checked_at_unix: Math.floor(claudeActiveTs / 1000),
+      codex_checked_at_unix: Math.floor(codexActiveTs / 1000),
+      claude_checked_at_unix: Math.floor(claudeActiveTs / 1000),
+    };
+    const snapWithMeta = projectQuotaBoard(accounts, meta, NOW);
+    expect(snapWithMeta.health).toBe("active");
+    expect(snapWithMeta.isDataStale).toBe(false);
+    expect(snapWithMeta.codexCheckedAtMs).toBe(Math.floor(codexActiveTs / 1000) * 1000);
+    expect(snapWithMeta.claudeCheckedAtMs).toBe(Math.floor(claudeActiveTs / 1000) * 1000);
+
+    // 2. Without meta: local derivation excludes cooling/down seats for channel & global freshness.
+    const snapNoMeta = projectQuotaBoard(accounts, undefined, NOW);
+    expect(snapNoMeta.health).toBe("active");
+    expect(snapNoMeta.isDataStale).toBe(false);
+    expect(snapNoMeta.codexCheckedAtMs).toBe(Math.floor(codexActiveTs / 1000) * 1000);
+    expect(snapNoMeta.claudeCheckedAtMs).toBe(Math.floor(claudeActiveTs / 1000) * 1000);
+    expect(snapNoMeta.shownCheckedAtMs).toBe(Math.floor(claudeActiveTs / 1000) * 1000);
+
+    // 3. Old backend omitting claude_checked_at_unix: Claude card falls back to oldest active Claude seat, not Codex's older timestamp.
+    const olderCodexMeta: UsageBoardMeta = {
+      shown_checked_at_unix: Math.floor((NOW - 10 * 60_000) / 1000),
+      codex_checked_at_unix: Math.floor((NOW - 10 * 60_000) / 1000),
+    };
+    await act(async () => {
+      root.render(<QuotaBoardOverlay onClose={() => {}} accounts={accounts} boardMeta={olderCodexMeta} now={NOW} />);
+    });
+    const codexStrong = document.body.querySelector('[data-qb-card="codex"] .card-sub-footer strong')!;
+    const claudeStrong = document.body.querySelector('[data-qb-card="claude"] .footer-freshness-info strong')!;
+    expect(codexStrong.textContent).toContain("10");
+    expect(claudeStrong.textContent).toContain("2");
+    expect(codexStrong.classList.contains("is-aged")).toBe(false);
+    expect(claudeStrong.classList.contains("is-aged")).toBe(false);
+  });
+
+  it("handles all-cooling fallback without false stale/is-aged, all-down offline, and truly stale/problem active seats", async () => {
+    const stale20mTs = NOW - 20 * 60_000;
+    const cooling1hTs = NOW - 65 * 60_000;
+    const cooling30mTs = NOW - 30 * 60_000;
+    const down7hTs = NOW - 7 * 3600_000;
+
+    // 1. All seats cooling (>15m, even stale: true after 6h, healthy gateway): health stays "active", no is-aged warning.
+    const allCooling: UsageAccount[] = [
+      {
+        id: "cx-cool-1",
+        provider: "codex",
+        name: "Codex Plus",
+        sampled_at: new Date(cooling1hTs).toISOString(),
+        stale: true,
+        windows: [{ label: "7d", window_minutes: 10080, used_percent: 60, resets_at: IN_5D, board: { role: "weekly", pool_group: "account", remaining_pct: 40, checked_at_unix: Math.floor(cooling1hTs / 1000) } }],
+        board: { email_prefix: "cx-c1", plan_family: "plus", seat_state: "cooling", five_hour_policy: "metered" },
+      },
+      {
+        id: "cl-cool-1",
+        provider: "claude",
+        name: "Claude Max",
+        sampled_at: new Date(cooling30mTs).toISOString(),
+        stale: true,
+        windows: [{ label: "7d", window_minutes: 10080, used_percent: 100, resets_at: IN_5D, board: { role: "weekly", pool_group: "account", remaining_pct: 0, checked_at_unix: Math.floor(cooling30mTs / 1000) } }],
+        board: { email_prefix: "cl-c1", plan_family: "max", seat_state: "week_exhausted", five_hour_policy: "metered" },
+      },
+    ];
+    const allCoolingMeta: UsageBoardMeta = {
+      codex_checked_at_unix: Math.floor(cooling1hTs / 1000),
+      claude_checked_at_unix: Math.floor(cooling30mTs / 1000),
+    };
+    const coolingSnap = projectQuotaBoard(allCooling, allCoolingMeta, NOW);
+    expect(coolingSnap.health).toBe("active");
+    expect(coolingSnap.isDataStale).toBe(false);
+    expect(coolingSnap.shownCheckedAtMs).toBeNull();
+    expect(coolingSnap.codexCheckedAtMs).toBe(Math.floor(cooling1hTs / 1000) * 1000);
+    expect(coolingSnap.claudeCheckedAtMs).toBe(Math.floor(cooling30mTs / 1000) * 1000);
+
+    const coolingNoMeta = projectQuotaBoard(allCooling, undefined, NOW);
+    expect(coolingNoMeta.health).toBe("active");
+    expect(coolingNoMeta.shownCheckedAtMs).toBeNull();
+    expect(coolingNoMeta.codexCheckedAtMs).toBe(Math.floor(cooling1hTs / 1000) * 1000);
+    expect(coolingNoMeta.claudeCheckedAtMs).toBe(Math.floor(cooling30mTs / 1000) * 1000);
+
+    await act(async () => {
+      root.render(<QuotaBoardOverlay onClose={() => {}} accounts={allCooling} boardMeta={allCoolingMeta} now={NOW} />);
+    });
+    expect(document.body.querySelector('[data-qb-card="clock"] [data-health="active"]')).toBeTruthy();
+    expect(document.body.querySelector('[data-qb-card="codex"] .card-sub-footer strong')?.classList.contains("is-aged")).toBe(false);
+    expect(document.body.querySelector('[data-qb-card="claude"] .footer-freshness-info strong')?.classList.contains("is-aged")).toBe(false);
+
+    // 2. All seats cooling + gateway failure (problem: "unreachable") -> MUST still flag "stale".
+    const allCoolingGatewayDown = allCooling.map((a) => ({ ...a, problem: "unreachable" }));
+    expect(projectQuotaBoard(allCoolingGatewayDown, allCoolingMeta, NOW).health).toBe("stale");
+
+    // 2b. Multi-source / cross-channel: fresh active Codex + cooling Claude with gateway failure -> MUST still flag "stale" (while per-account "error" on cooling stays "active").
+    const freshActiveCodex: UsageAccount = {
+      id: "cx-fresh-active",
+      provider: "codex",
+      name: "Codex Pro",
+      sampled_at: new Date(NOW - 30_000).toISOString(),
+      windows: [{ label: "7d", window_minutes: 10080, used_percent: 20, resets_at: IN_5D, board: { role: "weekly", pool_group: "account", remaining_pct: 80, checked_at_unix: Math.floor((NOW - 30_000) / 1000) } }],
+      board: { email_prefix: "cx-fresh", plan_family: "pro", seat_state: "active", five_hour_policy: "unlimited" },
+    };
+    const coolingClaudeUnreachable: UsageAccount = { ...allCooling[1], problem: "unreachable" };
+    const freshCodexMeta: UsageBoardMeta = {
+      shown_checked_at_unix: Math.floor((NOW - 30_000) / 1000),
+      codex_checked_at_unix: Math.floor((NOW - 30_000) / 1000),
+      claude_checked_at_unix: Math.floor(cooling30mTs / 1000),
+    };
+    expect(projectQuotaBoard([freshActiveCodex, coolingClaudeUnreachable], freshCodexMeta, NOW).health).toBe("stale");
+    expect(projectQuotaBoard([freshActiveCodex, { ...allCooling[1], problem: "error" }], freshCodexMeta, NOW).health).toBe("active");
+
+    // 2c. Board seat with numeric weekly window but NO weekly checked_at_unix must NOT invent freshness from sampled_at (while plain non-board rows still use sampled_at).
+    const undatedBoardClaude: UsageAccount = {
+      id: "cl-undated-board",
+      provider: "claude",
+      name: "Claude Max",
+      sampled_at: new Date(NOW).toISOString(),
+      windows: [{ label: "7d", window_minutes: 10080, used_percent: 30, resets_at: IN_5D, board: { role: "weekly", pool_group: "account", remaining_pct: 70 } }],
+      board: { email_prefix: "cl-undated", plan_family: "max", seat_state: "active", five_hour_policy: "metered" },
+    };
+    const undatedSnap = projectQuotaBoard([undatedBoardClaude], {}, NOW);
+    expect(undatedSnap.claudeCheckedAtMs).toBeNull();
+    expect(projectQuotaBoard([undatedBoardClaude], undefined, NOW).shownCheckedAtMs).toBeNull();
+    const plainClaude: UsageAccount = {
+      id: "cl-plain",
+      provider: "claude",
+      name: "Claude Local",
+      sampled_at: new Date(NOW - 120_000).toISOString(),
+      windows: [{ label: "7d", window_minutes: 10080, used_percent: 30, resets_at: IN_5D }],
+    };
+    expect(projectQuotaBoard([plainClaude], undefined, NOW).claudeCheckedAtMs).toBe(NOW - 120_000);
+
+    // 3. All seats down -> health = "offline" and channel freshness = null.
+    const allDown: UsageAccount[] = [
+      {
+        id: "cx-down",
+        provider: "codex",
+        name: "Codex Plus",
+        sampled_at: new Date(down7hTs).toISOString(),
+        stale: true,
+        windows: [],
+        board: { email_prefix: "cx-d", plan_family: "plus", seat_state: "down" },
+      },
+      {
+        id: "cl-down",
+        provider: "claude",
+        name: "Claude Max",
+        sampled_at: new Date(down7hTs).toISOString(),
+        stale: true,
+        windows: [],
+        board: { email_prefix: "cl-d", plan_family: "max", seat_state: "down" },
+      },
+    ];
+    const downSnap = projectQuotaBoard(allDown, {}, NOW);
+    expect(downSnap.health).toBe("offline");
+    expect(downSnap.codexCheckedAtMs).toBeNull();
+    expect(downSnap.claudeCheckedAtMs).toBeNull();
+
+    // 4. Truly stale active seat (>15m) -> health = "stale", isDataStale = true, and active channel freshness gets is-aged.
+    const staleActive: UsageAccount[] = [
+      {
+        id: "cl-stale-active",
+        provider: "claude",
+        name: "Claude Max",
+        sampled_at: new Date(stale20mTs).toISOString(),
+        windows: [{ label: "7d", window_minutes: 10080, used_percent: 20, resets_at: IN_5D, board: { role: "weekly", pool_group: "account", remaining_pct: 80, checked_at_unix: Math.floor(stale20mTs / 1000) } }],
+        board: { email_prefix: "cl-stale", plan_family: "max", seat_state: "active", five_hour_policy: "metered" },
+      },
+    ];
+    const staleActiveMeta: UsageBoardMeta = {
+      shown_checked_at_unix: Math.floor(stale20mTs / 1000),
+      claude_checked_at_unix: Math.floor(stale20mTs / 1000),
+    };
+    const staleSnap = projectQuotaBoard(staleActive, staleActiveMeta, NOW);
+    expect(staleSnap.health).toBe("stale");
+    expect(staleSnap.isDataStale).toBe(true);
+    expect(projectQuotaBoard(staleActive, undefined, NOW).health).toBe("stale");
+
+    // Active seat flagged stale/problem by backend even within 15m -> health = "stale".
+    const problemActive = [{ ...staleActive[0], sampled_at: new Date(NOW - 60_000).toISOString(), problem: "unreachable" }];
+    expect(projectQuotaBoard(problemActive, { shown_checked_at_unix: Math.floor((NOW - 60_000) / 1000) }, NOW).health).toBe("stale");
+
+    await act(async () => {
+      root.render(<QuotaBoardOverlay onClose={() => {}} accounts={staleActive} boardMeta={staleActiveMeta} now={NOW} />);
+    });
+    expect(document.body.querySelector('[data-qb-card="clock"] [data-health="stale"]')).toBeTruthy();
+    expect(document.body.querySelector('[data-qb-card="claude"] .footer-freshness-info strong')?.classList.contains("is-aged")).toBe(true);
+  });
 });
 
 describe("QuotaBoardOverlay DOM, lifecycle, and interactions", () => {

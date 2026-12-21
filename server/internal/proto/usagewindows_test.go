@@ -140,6 +140,8 @@ func TestUsageWindowsReplyForwardCompatJSON(t *testing.T) {
 		CanRefresh: true,
 		BoardMeta: &UsageBoardMeta{
 			ShownCheckedAtUnix:    now.Unix(),
+			CodexCheckedAtUnix:    now.Add(-time.Minute).Unix(),
+			ClaudeCheckedAtUnix:   now.Add(-2 * time.Minute).Unix(),
 			WeeklyAvgRemainingPct: &avg,
 			AntigravityStatus:     UsageAntigravityOK,
 		},
@@ -148,11 +150,15 @@ func TestUsageWindowsReplyForwardCompatJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if !strings.Contains(string(raw), `"claude_checked_at_unix"`) {
+		t.Fatalf("expected claude_checked_at_unix in JSON: %s", raw)
+	}
 	var decoded UsageWindowsReply
 	if err := json.Unmarshal(raw, &decoded); err != nil {
 		t.Fatal(err)
 	}
-	if decoded.BoardMeta == nil || decoded.BoardMeta.AntigravityStatus != UsageAntigravityOK || *decoded.BoardMeta.WeeklyAvgRemainingPct != 75 {
+	if decoded.BoardMeta == nil || decoded.BoardMeta.AntigravityStatus != UsageAntigravityOK || *decoded.BoardMeta.WeeklyAvgRemainingPct != 75 ||
+		decoded.BoardMeta.CodexCheckedAtUnix != now.Add(-time.Minute).Unix() || decoded.BoardMeta.ClaudeCheckedAtUnix != now.Add(-2*time.Minute).Unix() {
 		t.Fatalf("decoded board_meta mismatch: %+v", decoded.BoardMeta)
 	}
 	if decoded.Accounts[0].Board == nil || decoded.Accounts[0].Board.EmailPrefix != "alice" {

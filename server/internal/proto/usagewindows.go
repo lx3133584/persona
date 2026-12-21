@@ -249,6 +249,7 @@ type UsageTightestWindow struct {
 type UsageBoardMeta struct {
 	ShownCheckedAtUnix             int64                  `json:"shown_checked_at_unix,omitempty"`
 	CodexCheckedAtUnix             int64                  `json:"codex_checked_at_unix,omitempty"`
+	ClaudeCheckedAtUnix            int64                  `json:"claude_checked_at_unix,omitempty"`
 	WeeklyAvgRemainingPct          *int                   `json:"weekly_avg_remaining_pct,omitempty"`
 	WeeklyReported                 int                    `json:"weekly_reported,omitempty"`
 	WeeklyTotal                    int                    `json:"weekly_total,omitempty"`

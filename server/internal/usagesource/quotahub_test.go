@@ -343,10 +343,13 @@ func TestQuotaHubDomainClaudeRulesAndFiveStates(t *testing.T) {
 	if res.BoardMeta.TightestFable == nil || res.BoardMeta.TightestFable.EmailPrefix != "delta" || res.BoardMeta.TightestFable.RemainingPct != 20 || string(res.BoardMeta.TightestFable.AccountID) != byPrefix["delta"].ID {
 		t.Fatalf("tightest_fable = %+v", res.BoardMeta.TightestFable)
 	}
-	// Unified ShownCheckedAtUnix: only active-state seats (alpha: activeOldCheck, beta: recentCheck) -> activeOldCheck!
+	// Unified ShownCheckedAtUnix & ClaudeCheckedAtUnix: only active-state seats (alpha: activeOldCheck, beta: recentCheck) -> activeOldCheck!
 	// Non-active seats (gamma/delta/zulu with inactiveOlderCheck) and alpha's 5h window are excluded.
 	if res.BoardMeta.ShownCheckedAtUnix != activeOldCheck.Unix() {
 		t.Fatalf("shown_checked_at_unix = %d, want %d (activeOldCheck)", res.BoardMeta.ShownCheckedAtUnix, activeOldCheck.Unix())
+	}
+	if res.BoardMeta.ClaudeCheckedAtUnix != activeOldCheck.Unix() {
+		t.Fatalf("claude_checked_at_unix = %d, want %d (activeOldCheck)", res.BoardMeta.ClaudeCheckedAtUnix, activeOldCheck.Unix())
 	}
 }
 
@@ -669,6 +672,275 @@ func TestQuotaHubBoardProjection(t *testing.T) {
 		got := buildAntigravityBoardAccounts("test", &resp, nil, nil, now)
 		if !got.accounts[0].Board.IsStale || !slices.Equal(got.accounts[0].Board.SelectedOn, []string{"desk", "laptop"}) {
 			t.Error("cache status or selected machines lost")
+		}
+	})
+}
+
+func TestQuotaHubDomainFreshnessActiveFilteringAndFallbacks(t *testing.T) {
+	now := time.Date(2026, 12, 21, 6, 46, 0, 0, time.UTC)
+	future5h := now.Add(2 * time.Hour).Format(time.RFC3339)
+	futureWeek := now.Add(72 * time.Hour).Format(time.RFC3339)
+	f := func(v float64) *float64 { return &v }
+
+	codexActiveCheck := now.Add(-20 * time.Second)
+	codexCooling1hCheck := now.Add(-61 * time.Minute)
+	codexCooling30mCheck := now.Add(-30 * time.Minute)
+	claudeActiveNewCheck := now.Add(-1 * time.Minute)
+	claudeActiveOldCheck := now.Add(-2 * time.Minute)
+	claudeDown7hCheck := now.Add(-7 * time.Hour)
+
+	t.Run("production scenario: cooling 1h Codex and down >6h Claude do not pollute active freshness", func(t *testing.T) {
+		resp := quotaHubQuotasResponse{
+			Accounts: []quotaHubUpstreamAccount{
+				{
+					ID: "cx-pro", Provider: "codex", Name: "pro@example.com", Status: "active",
+					Subscription: &quotaHubSubscription{Plan: "pro"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(85), ResetsAt: futureWeek, CheckedAt: codexActiveCheck.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cx-plus-cool", Provider: "codex", Name: "plus-cool@example.com", Status: "cooldown",
+					Subscription: &quotaHubSubscription{Plan: "plus"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "five_hour", RemainingPct: f(2), ResetsAt: future5h, CheckedAt: codexCooling1hCheck.Format(time.RFC3339)},
+						{Kind: "weekly", RemainingPct: f(40), ResetsAt: futureWeek, CheckedAt: codexCooling1hCheck.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cl-active-1", Provider: "claude", Name: "a1@example.com", Status: "active",
+					Subscription: &quotaHubSubscription{Plan: "max"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(70), ResetsAt: futureWeek, CheckedAt: claudeActiveNewCheck.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cl-active-2", Provider: "claude", Name: "a2@example.com", Status: "active",
+					Subscription: &quotaHubSubscription{Plan: "max"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(65), ResetsAt: futureWeek, CheckedAt: claudeActiveOldCheck.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cl-down-1", Provider: "claude", Name: "d1@example.com", Status: "quarantined",
+					Subscription: &quotaHubSubscription{Plan: "max"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(50), ResetsAt: futureWeek, CheckedAt: claudeDown7hCheck.Format(time.RFC3339)},
+					},
+				},
+			},
+		}
+		res := buildQuotaHubResult("src-1", nil, resp, false, nil, nil, nil, now)
+		if res.BoardMeta.CodexCheckedAtUnix != codexActiveCheck.Unix() {
+			t.Fatalf("codex_checked_at_unix = %d, want %d (active Codex)", res.BoardMeta.CodexCheckedAtUnix, codexActiveCheck.Unix())
+		}
+		if res.BoardMeta.ClaudeCheckedAtUnix != claudeActiveOldCheck.Unix() {
+			t.Fatalf("claude_checked_at_unix = %d, want %d (oldest active Claude)", res.BoardMeta.ClaudeCheckedAtUnix, claudeActiveOldCheck.Unix())
+		}
+		if res.BoardMeta.ShownCheckedAtUnix != claudeActiveOldCheck.Unix() {
+			t.Fatalf("shown_checked_at_unix = %d, want %d (oldest active across Codex+Claude)", res.BoardMeta.ShownCheckedAtUnix, claudeActiveOldCheck.Unix())
+		}
+	})
+
+	t.Run("all Codex cooling falls back to newest non-down reference without polluting shown_checked_at_unix", func(t *testing.T) {
+		resp := quotaHubQuotasResponse{
+			Accounts: []quotaHubUpstreamAccount{
+				{
+					ID: "cx-cool-old", Provider: "codex", Name: "c1@example.com", Status: "cooldown",
+					Subscription: &quotaHubSubscription{Plan: "plus"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(40), ResetsAt: futureWeek, CheckedAt: codexCooling1hCheck.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cx-cool-new", Provider: "codex", Name: "c2@example.com", Status: "cooldown",
+					Subscription: &quotaHubSubscription{Plan: "plus"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(50), ResetsAt: futureWeek, CheckedAt: codexCooling30mCheck.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cx-down", Provider: "codex", Name: "c3@example.com", Status: "expired",
+					Subscription: &quotaHubSubscription{Plan: "plus"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(50), ResetsAt: futureWeek, CheckedAt: codexActiveCheck.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cl-active", Provider: "claude", Name: "a1@example.com", Status: "active",
+					Subscription: &quotaHubSubscription{Plan: "max"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(70), ResetsAt: futureWeek, CheckedAt: claudeActiveOldCheck.Format(time.RFC3339)},
+					},
+				},
+			},
+		}
+		res := buildQuotaHubResult("src-1", nil, resp, false, nil, nil, nil, now)
+		if res.BoardMeta.CodexCheckedAtUnix != codexCooling30mCheck.Unix() {
+			t.Fatalf("codex_checked_at_unix = %d, want %d (newest non-down cooling Codex)", res.BoardMeta.CodexCheckedAtUnix, codexCooling30mCheck.Unix())
+		}
+		if res.BoardMeta.ClaudeCheckedAtUnix != claudeActiveOldCheck.Unix() {
+			t.Fatalf("claude_checked_at_unix = %d, want %d (active Claude)", res.BoardMeta.ClaudeCheckedAtUnix, claudeActiveOldCheck.Unix())
+		}
+		if res.BoardMeta.ShownCheckedAtUnix != claudeActiveOldCheck.Unix() {
+			t.Fatalf("shown_checked_at_unix = %d, want %d (active Claude only)", res.BoardMeta.ShownCheckedAtUnix, claudeActiveOldCheck.Unix())
+		}
+	})
+
+	t.Run("all Claude non-active falls back to newest non-down reference without polluting shown_checked_at_unix", func(t *testing.T) {
+		claudeCooling40m := now.Add(-40 * time.Minute)
+		claudeFiveExhausted20m := now.Add(-20 * time.Minute)
+		resp := quotaHubQuotasResponse{
+			Accounts: []quotaHubUpstreamAccount{
+				{
+					ID: "cx-active", Provider: "codex", Name: "cx@example.com", Status: "active",
+					Subscription: &quotaHubSubscription{Plan: "pro"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(80), ResetsAt: futureWeek, CheckedAt: codexActiveCheck.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cl-cooling", Provider: "claude", Name: "cl1@example.com", Status: "cooldown",
+					Subscription: &quotaHubSubscription{Plan: "max"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "five_hour", RemainingPct: f(60), ResetsAt: future5h, CheckedAt: claudeCooling40m.Format(time.RFC3339)},
+						{Kind: "weekly", RemainingPct: f(60), ResetsAt: futureWeek, CheckedAt: claudeCooling40m.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cl-five-ex", Provider: "claude", Name: "cl2@example.com", Status: "active",
+					Subscription: &quotaHubSubscription{Plan: "max"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "five_hour", RemainingPct: f(0), ResetsAt: future5h, CheckedAt: claudeFiveExhausted20m.Format(time.RFC3339)},
+						{Kind: "weekly", RemainingPct: f(40), ResetsAt: futureWeek, CheckedAt: claudeFiveExhausted20m.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cl-down-recent", Provider: "claude", Name: "cl3@example.com", Status: "quarantined",
+					Subscription: &quotaHubSubscription{Plan: "max"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(90), ResetsAt: futureWeek, CheckedAt: claudeActiveNewCheck.Format(time.RFC3339)},
+					},
+				},
+			},
+		}
+		res := buildQuotaHubResult("src-1", nil, resp, false, nil, nil, nil, now)
+		if res.BoardMeta.ClaudeCheckedAtUnix != claudeFiveExhausted20m.Unix() {
+			t.Fatalf("claude_checked_at_unix = %d, want %d (newest non-down Claude)", res.BoardMeta.ClaudeCheckedAtUnix, claudeFiveExhausted20m.Unix())
+		}
+		if res.BoardMeta.ShownCheckedAtUnix != codexActiveCheck.Unix() {
+			t.Fatalf("shown_checked_at_unix = %d, want %d (active Codex only)", res.BoardMeta.ShownCheckedAtUnix, codexActiveCheck.Unix())
+		}
+	})
+
+	t.Run("all seats cooling leaves shown_checked_at_unix zero while keeping channel reference timestamps", func(t *testing.T) {
+		resp := quotaHubQuotasResponse{
+			Accounts: []quotaHubUpstreamAccount{
+				{
+					ID: "cx-cool", Provider: "codex", Name: "cx@example.com", Status: "cooldown",
+					Subscription: &quotaHubSubscription{Plan: "plus"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(30), ResetsAt: futureWeek, CheckedAt: codexCooling1hCheck.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cl-cool", Provider: "claude", Name: "cl@example.com", Status: "cooldown",
+					Subscription: &quotaHubSubscription{Plan: "max"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(50), ResetsAt: futureWeek, CheckedAt: codexCooling30mCheck.Format(time.RFC3339)},
+					},
+				},
+			},
+		}
+		res := buildQuotaHubResult("src-1", nil, resp, false, nil, nil, nil, now)
+		if res.BoardMeta.CodexCheckedAtUnix != codexCooling1hCheck.Unix() {
+			t.Fatalf("codex_checked_at_unix = %d, want %d", res.BoardMeta.CodexCheckedAtUnix, codexCooling1hCheck.Unix())
+		}
+		if res.BoardMeta.ClaudeCheckedAtUnix != codexCooling30mCheck.Unix() {
+			t.Fatalf("claude_checked_at_unix = %d, want %d", res.BoardMeta.ClaudeCheckedAtUnix, codexCooling30mCheck.Unix())
+		}
+		if res.BoardMeta.ShownCheckedAtUnix != 0 {
+			t.Fatalf("shown_checked_at_unix = %d, want 0 when no active seats exist", res.BoardMeta.ShownCheckedAtUnix)
+		}
+	})
+
+	t.Run("all seats down leaves all checked_at timestamps zero", func(t *testing.T) {
+		resp := quotaHubQuotasResponse{
+			Accounts: []quotaHubUpstreamAccount{
+				{
+					ID: "cx-down", Provider: "codex", Name: "cx@example.com", Status: "expired",
+					Subscription: &quotaHubSubscription{Plan: "plus"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(30), ResetsAt: futureWeek, CheckedAt: claudeDown7hCheck.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cl-down", Provider: "claude", Name: "cl@example.com", Status: "quarantined",
+					Subscription: &quotaHubSubscription{Plan: "max"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(50), ResetsAt: futureWeek, CheckedAt: claudeDown7hCheck.Format(time.RFC3339)},
+					},
+				},
+			},
+		}
+		res := buildQuotaHubResult("src-1", nil, resp, false, nil, nil, nil, now)
+		if res.BoardMeta.CodexCheckedAtUnix != 0 || res.BoardMeta.ClaudeCheckedAtUnix != 0 || res.BoardMeta.ShownCheckedAtUnix != 0 {
+			t.Fatalf("expected all zero checked_at for all-down pool, got %+v", res.BoardMeta)
+		}
+	})
+
+	t.Run("truly stale active seat (>15m) is still reported in channel and global shown_checked_at_unix", func(t *testing.T) {
+		staleActiveCheck := now.Add(-20 * time.Minute)
+		resp := quotaHubQuotasResponse{
+			Accounts: []quotaHubUpstreamAccount{
+				{
+					ID: "cx-stale", Provider: "codex", Name: "cx@example.com", Status: "active",
+					Subscription: &quotaHubSubscription{Plan: "pro"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(80), ResetsAt: futureWeek, CheckedAt: staleActiveCheck.Format(time.RFC3339)},
+					},
+				},
+				{
+					ID: "cl-fresh", Provider: "claude", Name: "cl@example.com", Status: "active",
+					Subscription: &quotaHubSubscription{Plan: "max"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(80), ResetsAt: futureWeek, CheckedAt: claudeActiveNewCheck.Format(time.RFC3339)},
+					},
+				},
+			},
+		}
+		res := buildQuotaHubResult("src-1", nil, resp, false, nil, nil, nil, now)
+		if res.BoardMeta.CodexCheckedAtUnix != staleActiveCheck.Unix() {
+			t.Fatalf("codex_checked_at_unix = %d, want %d", res.BoardMeta.CodexCheckedAtUnix, staleActiveCheck.Unix())
+		}
+		if res.BoardMeta.ClaudeCheckedAtUnix != claudeActiveNewCheck.Unix() {
+			t.Fatalf("claude_checked_at_unix = %d, want %d", res.BoardMeta.ClaudeCheckedAtUnix, claudeActiveNewCheck.Unix())
+		}
+		if res.BoardMeta.ShownCheckedAtUnix != staleActiveCheck.Unix() {
+			t.Fatalf("shown_checked_at_unix = %d, want %d", res.BoardMeta.ShownCheckedAtUnix, staleActiveCheck.Unix())
+		}
+	})
+
+	t.Run("active seat without weekly checked_at does not fall back to cooling seat", func(t *testing.T) {
+		resp := quotaHubQuotasResponse{
+			Accounts: []quotaHubUpstreamAccount{
+				{
+					ID: "cx-active-nocheck", Provider: "codex", Name: "cx1@example.com", Status: "active",
+					Subscription: &quotaHubSubscription{Plan: "pro"},
+					Quotas:       []quotaHubQuotaItem{},
+				},
+				{
+					ID: "cx-cool", Provider: "codex", Name: "cx2@example.com", Status: "cooldown",
+					Subscription: &quotaHubSubscription{Plan: "plus"},
+					Quotas: []quotaHubQuotaItem{
+						{Kind: "weekly", RemainingPct: f(40), ResetsAt: futureWeek, CheckedAt: codexCooling1hCheck.Format(time.RFC3339)},
+					},
+				},
+			},
+		}
+		res := buildQuotaHubResult("src-1", nil, resp, false, nil, nil, nil, now)
+		if res.BoardMeta.CodexCheckedAtUnix != 0 || res.BoardMeta.ShownCheckedAtUnix != 0 {
+			t.Fatalf("cooling seat leaked when active seat lacked weekly checked_at: %+v", res.BoardMeta)
 		}
 	})
 }

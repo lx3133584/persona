@@ -106,9 +106,11 @@ func (s *UsageSourceConfig) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-func (c UsageConfig) on() bool                   { return c.Enabled == nil || *c.Enabled }
-func (s UsageSourceConfig) on() bool             { return s.Enabled == nil || *s.Enabled }
-func (c UsageConfig) directDisabled(id string) bool { return slices.Contains(c.DisabledDirectSources, id) }
+func (c UsageConfig) on() bool       { return c.Enabled == nil || *c.Enabled }
+func (s UsageSourceConfig) on() bool { return s.Enabled == nil || *s.Enabled }
+func (c UsageConfig) directDisabled(id string) bool {
+	return slices.Contains(c.DisabledDirectSources, id)
+}
 func (c UsageConfig) interval() time.Duration {
 	m := c.PollMinutes
 	if m <= 0 {
@@ -702,8 +704,12 @@ func (g *usageGateways) boardMeta(now time.Time) *proto.UsageBoardMeta {
 		return nil
 	}
 	type sourceMeta struct {
-		meta          *proto.UsageBoardMeta
-		cooldownUntil time.Time
+		meta            *proto.UsageBoardMeta
+		cooldownUntil   time.Time
+		hasCodexRows    bool
+		hasCodexActive  bool
+		hasClaudeRows   bool
+		hasClaudeActive bool
 	}
 	var metas []sourceMeta
 	for _, s := range g.cfg.Sources {
@@ -714,7 +720,22 @@ func (g *usageGateways) boardMeta(now time.Time) *proto.UsageBoardMeta {
 		if st == nil || st.boardMeta == nil {
 			continue
 		}
-		metas = append(metas, sourceMeta{meta: st.boardMeta, cooldownUntil: st.manualCooldownUntil})
+		item := sourceMeta{meta: st.boardMeta, cooldownUntil: st.manualCooldownUntil}
+		for _, a := range st.samples {
+			switch canonicalUsageProvider(a.Provider) {
+			case "codex":
+				item.hasCodexRows = true
+				if a.Board != nil && a.Board.SeatState == proto.UsageSeatActive {
+					item.hasCodexActive = true
+				}
+			case "claude":
+				item.hasClaudeRows = true
+				if a.Board != nil && a.Board.SeatState == proto.UsageSeatActive {
+					item.hasClaudeActive = true
+				}
+			}
+		}
+		metas = append(metas, item)
 	}
 	if len(metas) == 0 {
 		return nil
@@ -730,7 +751,15 @@ func (g *usageGateways) boardMeta(now time.Time) *proto.UsageBoardMeta {
 	}
 	// Aggregate across multiple quota_hub sources deterministically.
 	out := &proto.UsageBoardMeta{}
-	var weeklyWeightedSum, fableWeightedSum int
+	var (
+		weeklyWeightedSum, fableWeightedSum int
+		codexHasActive                      bool
+		codexActiveOldest                   int64
+		codexFallbackNewest                 int64
+		claudeHasActive                     bool
+		claudeActiveOldest                  int64
+		claudeFallbackNewest                int64
+	)
 	agyRank := func(s proto.UsageAntigravityStatus) int {
 		switch s {
 		case proto.UsageAntigravityError:
@@ -748,8 +777,21 @@ func (g *usageGateways) boardMeta(now time.Time) *proto.UsageBoardMeta {
 		if m.ShownCheckedAtUnix > 0 && (out.ShownCheckedAtUnix == 0 || m.ShownCheckedAtUnix < out.ShownCheckedAtUnix) {
 			out.ShownCheckedAtUnix = m.ShownCheckedAtUnix
 		}
-		if m.CodexCheckedAtUnix > 0 && (out.CodexCheckedAtUnix == 0 || m.CodexCheckedAtUnix < out.CodexCheckedAtUnix) {
-			out.CodexCheckedAtUnix = m.CodexCheckedAtUnix
+		if item.hasCodexActive || (!item.hasCodexRows && m.CodexCheckedAtUnix > 0) {
+			codexHasActive = true
+			if m.CodexCheckedAtUnix > 0 && (codexActiveOldest == 0 || m.CodexCheckedAtUnix < codexActiveOldest) {
+				codexActiveOldest = m.CodexCheckedAtUnix
+			}
+		} else if m.CodexCheckedAtUnix > codexFallbackNewest {
+			codexFallbackNewest = m.CodexCheckedAtUnix
+		}
+		if item.hasClaudeActive || (!item.hasClaudeRows && m.ClaudeCheckedAtUnix > 0) {
+			claudeHasActive = true
+			if m.ClaudeCheckedAtUnix > 0 && (claudeActiveOldest == 0 || m.ClaudeCheckedAtUnix < claudeActiveOldest) {
+				claudeActiveOldest = m.ClaudeCheckedAtUnix
+			}
+		} else if m.ClaudeCheckedAtUnix > claudeFallbackNewest {
+			claudeFallbackNewest = m.ClaudeCheckedAtUnix
 		}
 		out.WeeklyReported += m.WeeklyReported
 		out.WeeklyTotal += m.WeeklyTotal
@@ -782,6 +824,16 @@ func (g *usageGateways) boardMeta(now time.Time) *proto.UsageBoardMeta {
 				out.RefreshCooldownUntilUnix = u
 			}
 		}
+	}
+	if codexHasActive {
+		out.CodexCheckedAtUnix = codexActiveOldest
+	} else {
+		out.CodexCheckedAtUnix = codexFallbackNewest
+	}
+	if claudeHasActive {
+		out.ClaudeCheckedAtUnix = claudeActiveOldest
+	} else {
+		out.ClaudeCheckedAtUnix = claudeFallbackNewest
 	}
 	if out.WeeklyReported > 0 {
 		avg := (weeklyWeightedSum + out.WeeklyReported/2) / out.WeeklyReported

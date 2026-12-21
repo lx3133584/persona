@@ -177,13 +177,28 @@ func buildQuotaHubResult(
 		return upstreamAccountBefore(otherRaw[i], otherRaw[j])
 	})
 
-	var shownCheckedAtUnix int64
-	var codexCheckedAtUnix int64
+	var (
+		shownCheckedAtUnix          int64
+		codexHasActive              bool
+		codexActiveCheckedAtUnix    int64
+		codexFallbackCheckedAtUnix  int64
+		claudeHasActive             bool
+		claudeActiveCheckedAtUnix   int64
+		claudeFallbackCheckedAtUnix int64
+	)
 	recordOldest := func(target *int64, ts int64) {
 		if ts <= 0 {
 			return
 		}
 		if *target == 0 || ts < *target {
+			*target = ts
+		}
+	}
+	recordNewest := func(target *int64, ts int64) {
+		if ts <= 0 {
+			return
+		}
+		if ts > *target {
 			*target = ts
 		}
 	}
@@ -204,8 +219,17 @@ func buildQuotaHubResult(
 		if !appendAccount(acct) {
 			break
 		}
-		recordOldest(&codexCheckedAtUnix, weeklyCheckedAtUnix)
-		recordOldest(&shownCheckedAtUnix, weeklyCheckedAtUnix)
+		if acct.Board != nil {
+			switch acct.Board.SeatState {
+			case proto.UsageSeatActive:
+				codexHasActive = true
+				recordOldest(&codexActiveCheckedAtUnix, weeklyCheckedAtUnix)
+				recordOldest(&shownCheckedAtUnix, weeklyCheckedAtUnix)
+			case proto.UsageSeatDown:
+			default:
+				recordNewest(&codexFallbackCheckedAtUnix, weeklyCheckedAtUnix)
+			}
+		}
 	}
 
 	var (
@@ -246,8 +270,16 @@ func buildQuotaHubResult(
 				}
 			}
 		}
-		if out.account.Board != nil && out.account.Board.SeatState == proto.UsageSeatActive && out.weeklyCheckedAtUnix > 0 {
-			recordOldest(&shownCheckedAtUnix, out.weeklyCheckedAtUnix)
+		if out.account.Board != nil {
+			switch out.account.Board.SeatState {
+			case proto.UsageSeatActive:
+				claudeHasActive = true
+				recordOldest(&claudeActiveCheckedAtUnix, out.weeklyCheckedAtUnix)
+				recordOldest(&shownCheckedAtUnix, out.weeklyCheckedAtUnix)
+			case proto.UsageSeatDown:
+			default:
+				recordNewest(&claudeFallbackCheckedAtUnix, out.weeklyCheckedAtUnix)
+			}
 		}
 	}
 
@@ -271,7 +303,16 @@ func buildQuotaHubResult(
 		}
 	}
 
+	codexCheckedAtUnix := codexActiveCheckedAtUnix
+	if !codexHasActive {
+		codexCheckedAtUnix = codexFallbackCheckedAtUnix
+	}
+	claudeCheckedAtUnix := claudeActiveCheckedAtUnix
+	if !claudeHasActive {
+		claudeCheckedAtUnix = claudeFallbackCheckedAtUnix
+	}
 	res.BoardMeta.CodexCheckedAtUnix = codexCheckedAtUnix
+	res.BoardMeta.ClaudeCheckedAtUnix = claudeCheckedAtUnix
 	res.BoardMeta.ShownCheckedAtUnix = shownCheckedAtUnix
 	res.BoardMeta.WeeklyReported = weeklyReported
 	res.BoardMeta.WeeklyTotal = weeklyTotal

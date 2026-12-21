@@ -62,7 +62,7 @@ func (b *inboxBook) sortBatch(batch *inboxBatch, changed []*InboxItem, now time.
 		if m := b.mutedBy(it); m != nil {
 			b.roundWrite(it)
 			b.fileMuted(it, now, m.Name)
-		} else if it.TriagedAt != it.Last && it.Context != "" {
+		} else if it.open() && !it.layer1HardRouted() && it.TriagedAt != it.Last && it.Context != "" {
 			todo = append(todo, it)
 			continue
 		}

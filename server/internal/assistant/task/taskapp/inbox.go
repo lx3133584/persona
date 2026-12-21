@@ -176,6 +176,13 @@ func (c commands) create(ctx context.Context, store inboxStore, input wire.TaskF
 	var result wire.TaskFromInboxReply
 	result.Task, err = c.host.CommitInboxTask(ctx, row, func(ctx context.Context, row db.TodoRow) error {
 		return store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
+			// Acquire external ref advisory lock BEFORE any todos row lock (e.g. requireTask on PartOf)
+			// to maintain global lock order (advisory -> todos -> bindings -> policies).
+			if binding != nil {
+				if err := db.LockExternalSourceRefsTx(ctx, tx, binding.binding.ExternalRef); err != nil {
+					return err
+				}
+			}
 			if row.PartOf != "" {
 				if err := requireTask(ctx, tx, wire.TaskID(row.PartOf)); err != nil {
 					return err

@@ -192,3 +192,56 @@ func TestExternalFilterWithoutKindsKeepsPriorBehavior(t *testing.T) {
 		t.Fatal("a nil filter must match every event")
 	}
 }
+
+func TestExternalHardRuleFilterMatchesMetaLessIsolationWithoutBreakingClassic(t *testing.T) {
+	// M5 + H7: Classic ExternalFilterMatches preserves baseline preview/sender matching even when
+	// UnattributedMetadata is set, while ExternalHardRuleFilterMatches fails closed on unattributed
+	// sender/at_me/mentions/exclude and unattributed body, and isolates keywords to AttributedBody.
+	ev := w.ExternalInboxEvent{
+		Path:                 []w.ExternalRef{watchChat},
+		Title:                "Ops Chat",
+		Summary:              "batch preview deploy",
+		Body:                 "batch preview deploy",
+		Senders:              []string{"bob"},
+		AtMe:                 true,
+		Mentions:             []string{w.ExternalMentionMe},
+		UnattributedMetadata: true,
+		UnattributedBody:     false,
+		AttributedBody:       "alice: lunch plans",
+	}
+	// Classic watch filter retains 100% baseline behavior (M5).
+	if !taskapp.ExternalFilterMatches(&w.ExternalPreFilter{Senders: []string{"bob"}, Keywords: []string{"deploy"}}, ev) {
+		t.Fatal("M5 classic ExternalFilterMatches regressed on Meta-less batch with UnattributedMetadata")
+	}
+	// Layer-1 hard rule fails closed on sender, at_me, mentions, exclude.senders, exclude.at_me,
+	// and matches keywords strictly against AttributedBody (H7).
+	for name, f := range map[string]*w.ExternalPreFilter{
+		"sender":          {Senders: []string{"bob"}},
+		"at_me":           {AtMe: w.ExternalBool(true)},
+		"mentions":        {Mentions: []string{"me"}},
+		"exclude_senders": {Exclude: &w.ExternalPreFilterExclude{Senders: []string{"other"}}},
+		"exclude_at_me":   {Exclude: &w.ExternalPreFilterExclude{AtMe: w.ExternalBool(false)}},
+		"batch_keyword":   {Keywords: []string{"deploy"}},
+		"attributed_excl": {Keywords: []string{"lunch"}, Exclude: &w.ExternalPreFilterExclude{Keywords: []string{"plans"}}},
+	} {
+		if taskapp.ExternalHardRuleFilterMatches(f, ev) {
+			t.Fatalf("H7 ExternalHardRuleFilterMatches unexpectedly matched %s", name)
+		}
+	}
+	if !taskapp.ExternalHardRuleFilterMatches(&w.ExternalPreFilter{Keywords: []string{"lunch"}}, ev) {
+		t.Fatal("H7 ExternalHardRuleFilterMatches failed to match strictly attributed keyword")
+	}
+	// When UnattributedBody is true (multi-event batch without message IDs), both Keywords and
+	// Exclude.Keywords MUST fail closed for Layer-1 hard rules.
+	evNoID := ev
+	evNoID.UnattributedBody = true
+	evNoID.AttributedBody = ""
+	for name, f := range map[string]*w.ExternalPreFilter{
+		"unattributed_keyword":         {Keywords: []string{"Ops"}},
+		"unattributed_exclude_keyword": {Exclude: &w.ExternalPreFilterExclude{Keywords: []string{"nope"}}},
+	} {
+		if taskapp.ExternalHardRuleFilterMatches(f, evNoID) {
+			t.Fatalf("H7 ExternalHardRuleFilterMatches unexpectedly matched %s when UnattributedBody=true", name)
+		}
+	}
+}

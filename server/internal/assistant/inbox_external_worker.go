@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -103,13 +104,31 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 				return errors.Join(failures...)
 			}
 		}
+		// M2: Reconcile any already-attempted (Tried && !Delivered) owner delivery BEFORE
+		// gating/selection so a post-send mute, Visibility exclude, archive, Noise policy, or
+		// path change can never skip read-only transcript reconciliation or drop an uncertain result.
+		if ev.Plan != nil && ev.Plan.Owner != nil && ev.Plan.Owner.Tried && !ev.Plan.Owner.Delivered {
+			failures = append(failures, s.reconcileTriedExternalOwner(ctx, store, now, ev, cfg.Visibility))
+			continue
+		}
 		ready := externalInboxReady{work: ev}
 		tier, err := s.externalInboxGate(ctx, store, ev, cfg.Visibility)
 		if err != nil {
 			failures = append(failures, err)
 			continue
 		}
+		// Manual one-shot forwards (ManualTask != "") and watch-only events do not perform
+		// authoritative owner/hard-rule evaluation for the item's cursor and must never clear
+		// ExternalEvalPending or revoke the original message's Layer-1 pre-archival.
+		canResolveCursorEval := externalWorkResolvesCursorEval(ev)
 		if tier == TierNoise {
+			if canResolveCursorEval {
+				if err := s.revokeUnattemptedHardRulePreArchive(ctx, string(ev.InboxID), ev.EventID, ev.Cursor); err != nil {
+					retry, routeErr := s.inbox.pace.Route(ev.Key, "revoke", err, now)
+					failures = append(failures, cmp.Or(routeErr, err), store.SaveExternalInboxProgress(ctx, ev.Key, retry, ev.Plan, false))
+					continue
+				}
+			}
 			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.Key, now, nil, true))
 			continue
 		}
@@ -123,30 +142,105 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 			failures = append(failures, err, store.SaveExternalInboxProgress(ctx, ev.Key, retry, ev.Plan, false))
 			continue
 		}
+		// R5-H1 / R7-H2: Authoritative routing configuration read succeeded for this cursor;
+		// durably clear ExternalEvalPending if it still refers to this cursor and no hard rule owns it.
+		if ev.InboxID != "" && canResolveCursorEval && !selection.HardRuleOwner() {
+			if err := s.clearExternalEvalPending(ctx, string(ev.InboxID), ev.Cursor); err != nil {
+				retry, routeErr := s.inbox.pace.Route(ev.Key, "eval-clear", err, now)
+				failures = append(failures, cmp.Or(routeErr, err), store.SaveExternalInboxProgress(ctx, ev.Key, retry, ev.Plan, false))
+				continue
+			}
+		}
 		ready.selection = selection
+		watchesDelivered := false
 		if len(selection.Watches()) > 0 && (watchOnly || tier == TierAction || ev.EntityState.IsTerminal()) {
 			if retry, err := s.inbox.pace.Route(ev.Key, "watch", s.deliverExternalWatches(ctx, store, now, ev, selection.Watches()), now); err != nil {
 				failures = append(failures, err, store.SaveExternalInboxProgress(ctx, ev.Key, retry, ev.Plan, false))
 				continue
 			}
+			watchesDelivered = true
 		}
 		if watchOnly {
+			if canResolveCursorEval {
+				if err := s.revokeUnattemptedHardRulePreArchive(ctx, string(ev.InboxID), ev.EventID, ev.Cursor); err != nil {
+					retry, routeErr := s.inbox.pace.Route(ev.Key, "revoke", err, now)
+					failures = append(failures, cmp.Or(routeErr, err), store.SaveExternalInboxProgress(ctx, ev.Key, retry, ev.Plan, false))
+					continue
+				}
+			}
 			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.Key, now, nil, true))
 			continue
 		}
 		if taskapp.ResumeExternalPlan(ev.Plan) {
-			ready.plan = *ev.Plan
-			if tier == TierFYI {
-				ready.plan = taskapp.PassiveExternalPlan(ready.plan)
+			// For any un-tried owner delivery (hard-rule or classic), symmetrically verify
+			// that live selection still matches the persisted execution decision; already-tried
+			// plans are reconciled above before gating.
+			staleUntriedOwner := ev.Plan.Owner != nil && !ev.Plan.Owner.Tried && !ev.Plan.Owner.Delivered &&
+				!selection.MatchesUntriedOwnerPlan(*ev.Plan.Owner)
+			if !staleUntriedOwner {
+				ready.plan = *ev.Plan
+				if tier == TierFYI {
+					if canResolveCursorEval && ready.plan.Owner != nil && !ready.plan.Owner.Tried && !ready.plan.Owner.Delivered {
+						if err := s.revokeUnattemptedHardRulePreArchive(ctx, string(ev.InboxID), ev.EventID, ev.Cursor); err != nil {
+							retry, routeErr := s.inbox.pace.Route(ev.Key, "revoke", err, now)
+							failures = append(failures, cmp.Or(routeErr, err), store.SaveExternalInboxProgress(ctx, ev.Key, retry, ev.Plan, false))
+							continue
+						}
+					}
+					ready.plan = taskapp.PassiveExternalPlan(ready.plan)
+				}
+				failures = append(failures, s.deliverExternalPlan(ctx, store, now, ready))
+				continue
 			}
-			failures = append(failures, s.deliverExternalPlan(ctx, store, now, ready))
-			continue
 		}
 		if selection.ReadyAt().After(now) {
+			// M3 & R5-H8: Before delaying for a digest window, sync any prior Layer-1 pre-registration:
+			// revoke stale recipient authority if rule/recipient changed, reopen if non-silent, and
+			// fully revoke if classic digest or removed rule took over.
+			if selection.HardRuleOwner() {
+				dest := selection.Candidates()[0].Recipient()
+				s.resolveExternalRecipient(ctx, ev.Ref, &dest, selection.DeliveryRoute(dest))
+				if err := s.syncHardRulePreArchiveForDigest(ctx, string(ev.InboxID), ev.EventID, ev.Cursor, dest); err != nil {
+					retry, routeErr := s.inbox.pace.Route(ev.Key, "reopen", err, now)
+					failures = append(failures, cmp.Or(routeErr, err), store.SaveExternalInboxProgress(ctx, ev.Key, retry, ev.Plan, false))
+					continue
+				}
+			} else if canResolveCursorEval {
+				if err := s.revokeUnattemptedHardRulePreArchive(ctx, string(ev.InboxID), ev.EventID, ev.Cursor); err != nil {
+					retry, routeErr := s.inbox.pace.Route(ev.Key, "revoke", err, now)
+					failures = append(failures, cmp.Or(routeErr, err), store.SaveExternalInboxProgress(ctx, ev.Key, retry, ev.Plan, false))
+					continue
+				}
+			}
 			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.Key, selection.ReadyAt(), nil, false))
 			continue
 		}
 		if plan, ok := deterministicExternalPlan(ev, selection, tier); ok {
+			if plan.Owner == nil || plan.Owner.RuleID == "" {
+				if canResolveCursorEval {
+					if err := s.revokeUnattemptedHardRulePreArchive(ctx, string(ev.InboxID), ev.EventID, ev.Cursor); err != nil {
+						retry, routeErr := s.inbox.pace.Route(ev.Key, "revoke", err, now)
+						failures = append(failures, cmp.Or(routeErr, err), store.SaveExternalInboxProgress(ctx, ev.Key, retry, ev.Plan, false))
+						continue
+					}
+				}
+			} else {
+				if !plan.Owner.SilentRoute {
+					if err := s.reopenNonSilentHardRulePreArchive(ctx, string(ev.InboxID), ev.EventID, ev.Cursor); err != nil {
+						retry, routeErr := s.inbox.pace.Route(ev.Key, "reopen", err, now)
+						failures = append(failures, cmp.Or(routeErr, err), store.SaveExternalInboxProgress(ctx, ev.Key, retry, ev.Plan, false))
+						continue
+					}
+				}
+				if !watchesDelivered && len(selection.Watches()) > 0 && tier != TierFYI && tier != TierNoise {
+					// Non-silent deterministic hard-rule owner plans skip triageExternalInboxBatch, so
+					// deliver matching Watches here with the same Action-equivalent eligibility.
+					if retry, err := s.inbox.pace.Route(ev.Key, "action watch", s.deliverExternalWatches(ctx, store, now, ev, selection.Watches()), now); err != nil {
+						failures = append(failures, err, store.SaveExternalInboxProgress(ctx, ev.Key, retry, nil, false))
+						continue
+					}
+				}
+			}
 			ready.plan = plan
 			failures = append(failures, s.admitExternalPlan(ctx, store, now, ready))
 			continue
@@ -311,6 +405,16 @@ func (s *Service) externalInboxGate(ctx context.Context, store externalInboxStor
 		return TierNoise, nil
 	}
 	if !it.open() {
+		if it.silentlyRouted() {
+			// Respect explicit owner Noise/FYI policy ceilings before admitting silent Layer-1 work.
+			if p := b.policyOf(it); p != nil && (p.Tier == TierNoise || p.Tier == TierFYI) {
+				if p.Tier == TierNoise && work.EntityState.IsTerminal() {
+					return tierTerminalWatchOnly, nil
+				}
+				return p.Tier, nil
+			}
+			return TierAction, nil
+		}
 		if work.EntityState.IsTerminal() {
 			return tierTerminalWatchOnly, nil
 		}
@@ -396,6 +500,13 @@ func (s *Service) triageExternalInboxBatch(ctx context.Context, store externalIn
 			continue
 		}
 		if tier == TierNoise {
+			if externalWorkResolvesCursorEval(ev.work) {
+				if err := s.revokeUnattemptedHardRulePreArchive(ctx, string(ev.work.InboxID), ev.work.EventID, ev.work.Cursor); err != nil {
+					retry, routeErr := s.inbox.pace.Route(ev.work.Key, "revoke", err, now)
+					failures = append(failures, cmp.Or(routeErr, err), store.SaveExternalInboxProgress(ctx, ev.work.Key, retry, ev.work.Plan, false))
+					continue
+				}
+			}
 			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.work.Key, now, nil, true))
 			continue
 		}
@@ -410,6 +521,13 @@ func (s *Service) triageExternalInboxBatch(ctx context.Context, store externalIn
 			if len(sel.Watches()) > 0 {
 				if retry, err := s.inbox.pace.Route(ev.work.Key, "terminal watch", s.deliverExternalWatches(ctx, store, now, ev.work, sel.Watches()), now); err != nil {
 					failures = append(failures, err, store.SaveExternalInboxProgress(ctx, ev.work.Key, retry, ev.work.Plan, false))
+					continue
+				}
+			}
+			if externalWorkResolvesCursorEval(ev.work) {
+				if err := s.revokeUnattemptedHardRulePreArchive(ctx, string(ev.work.InboxID), ev.work.EventID, ev.work.Cursor); err != nil {
+					retry, routeErr := s.inbox.pace.Route(ev.work.Key, "revoke", err, now)
+					failures = append(failures, cmp.Or(routeErr, err), store.SaveExternalInboxProgress(ctx, ev.work.Key, retry, ev.work.Plan, false))
 					continue
 				}
 			}
@@ -444,6 +562,13 @@ func (s *Service) triageExternalInboxBatch(ctx context.Context, store externalIn
 		if (tier == TierAction || ev.work.EntityState.IsTerminal()) && len(ev.selection.Watches()) > 0 {
 			if retry, err := s.inbox.pace.Route(ev.work.Key, "action watch", s.deliverExternalWatches(ctx, store, now, ev.work, ev.selection.Watches()), now); err != nil {
 				failures = append(failures, err, store.SaveExternalInboxProgress(ctx, ev.work.Key, retry, nil, false))
+				continue
+			}
+		}
+		if (plan.Owner == nil || plan.Owner.RuleID == "") && externalWorkResolvesCursorEval(ev.work) {
+			if err := s.revokeUnattemptedHardRulePreArchive(ctx, string(ev.work.InboxID), ev.work.EventID, ev.work.Cursor); err != nil {
+				retry, routeErr := s.inbox.pace.Route(ev.work.Key, "revoke", err, now)
+				failures = append(failures, cmp.Or(routeErr, err), store.SaveExternalInboxProgress(ctx, ev.work.Key, retry, ev.work.Plan, false))
 				continue
 			}
 		}

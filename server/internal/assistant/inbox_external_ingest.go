@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -40,6 +39,13 @@ func (s *Service) externalInboxDB() externalInboxStore {
 // display and owner actions can still operate on it.
 func (it *InboxItem) externallyRouted() bool {
 	return it.Last != "" && (it.ExternalRouteOf == it.Last || it.externalChecking)
+}
+
+// layer1HardRouted reports whether the current cursor matched an active Layer-1
+// deterministic hard rule (distinct from classic scoped routing, preserving 100%
+// baseline plugin admission and triage behavior when no hard rules apply).
+func (it *InboxItem) layer1HardRouted() bool {
+	return it.Last != "" && it.ExternalRouteOf == it.Last && it.ExternalRoute != nil && it.ExternalRoute.Active
 }
 
 func (b *inboxBook) captureExternalInbox(it *InboxItem, sourceEvent []string) {
@@ -97,13 +103,55 @@ func inboxExternalUpdate(it *InboxItem) assistantwire.ExternalInboxEvent {
 	if it.Mail != nil {
 		event.Senders = append(event.Senders, cleanExternalText(it.Mail.From.Email, 256))
 	}
-	ownerMentioned := it.lastMentioned && it.lastTextOf == it.Last
+	// Preserve exact baseline source-evidence semantics for legacy Mentions (watches & classic bindings).
+	legacyMentioned := it.lastMentioned && it.lastTextOf == it.Last
 	if it.Lark != nil {
 		event.Senders = append(event.Senders, cleanExternalText(it.Lark.SenderID, 256))
-		ownerMentioned = ownerMentioned || it.Lark.AtMe
+		legacyMentioned = legacyMentioned || it.Lark.AtMe
 	}
-	event.Mentions = taskapp.ExternalEventMentions(ownerMentioned, it.Lark != nil && it.Lark.AtAll, it.Kind)
+	// M8: Compute Layer-1 AtMe strictly from explicit owner-directed mention evidence
+	// (never from generic kind=="mention", which can include @all group announcements).
+	atMe := legacyMentioned
+	if it.Lark != nil && it.Lark.MentionPosition != "" && !it.Lark.AtAll {
+		atMe = true
+	}
+	if it.Doc != nil && it.Doc.Notice == "mention" {
+		atMe = true
+	}
+	if it.Moment != nil && (it.Moment.Notice == "atInPost" || it.Moment.Notice == "atInComment") {
+		atMe = true
+	}
+	if it.Connector != nil && it.Connector.Oncall != nil && it.Connector.Oncall.Mentioned {
+		atMe = true
+	}
+	event.AtMe = atMe
+	event.ChatKind = inboxExternalChatKind(it, event.Path)
+	event.Mentions = taskapp.ExternalEventMentions(legacyMentioned, it.Lark != nil && it.Lark.AtAll, it.Kind)
 	return event
+}
+
+func inboxExternalChatKind(it *InboxItem, path []assistantwire.ExternalRef) assistantwire.ExternalChatKind {
+	if it.Kind == KindBot {
+		return assistantwire.ExternalChatBot
+	}
+	if it.Kind == KindDM || (it.Lark != nil && !it.Lark.IsGroup) {
+		return assistantwire.ExternalChatDirect
+	}
+	if len(path) > 0 && path[0].Item.Kind == "thread" {
+		return assistantwire.ExternalChatThread
+	}
+	if len(path) > 0 && path[0].Container.Kind == "channel" {
+		return assistantwire.ExternalChatChannel
+	}
+	if it.Kind == KindGroup || it.Kind == KindMention || (it.Lark != nil && it.Lark.IsGroup) {
+		return assistantwire.ExternalChatGroup
+	}
+	return ""
+}
+
+// externalRuleDeliveryOp returns the deterministic RFC 4122 UUIDv5 idempotency key for (rule_id, event_id).
+func externalRuleDeliveryOp(ruleID assistantwire.ExternalBindingID, eventID assistantwire.ExternalEventID) string {
+	return namedClientID("external-rule\n" + string(ruleID) + "\n" + string(eventID))
 }
 
 // Both forwarding paths claim the same provider event, even when it arrived in
@@ -150,6 +198,70 @@ func cleanExternalText(text string, limit int) string {
 	return clip(oneLine(strings.ReplaceAll(text, "\x00", "")), limit)
 }
 
+func externalPathKey(path []assistantwire.ExternalRef) string {
+	if len(path) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	for i, r := range path {
+		if i > 0 {
+			sb.WriteByte('\x00')
+		}
+		sb.WriteString(string(r.Provider))
+		sb.WriteByte('\x1f')
+		sb.WriteString(string(r.Channel))
+		sb.WriteByte('\x1f')
+		sb.WriteString(string(r.Container.Kind))
+		sb.WriteByte('\x1f')
+		sb.WriteString(string(r.Container.ID))
+		sb.WriteByte('\x1f')
+		sb.WriteString(string(r.Item.Kind))
+		sb.WriteByte('\x1f')
+		sb.WriteString(string(r.Item.ID))
+	}
+	return sb.String()
+}
+
+func (b *inboxBook) hardRulePathEpoch() uint64 {
+	b.hardRulePathMu.Lock()
+	gen := b.hardRulePathGen
+	b.hardRulePathMu.Unlock()
+	return gen
+}
+
+func (b *inboxBook) recordHardRulePathState(gen uint64, path []assistantwire.ExternalRef, hasHardRule bool) {
+	key := externalPathKey(path)
+	if key == "" {
+		return
+	}
+	b.hardRulePathMu.Lock()
+	if b.hardRulePathGen == gen {
+		if b.hardRulePathState == nil {
+			b.hardRulePathState = map[string]bool{}
+		}
+		b.hardRulePathState[key] = hasHardRule
+	}
+	b.hardRulePathMu.Unlock()
+}
+
+func (b *inboxBook) pathConfirmedNoHardRules(path []assistantwire.ExternalRef) bool {
+	key := externalPathKey(path)
+	if key == "" {
+		return false
+	}
+	b.hardRulePathMu.Lock()
+	hasHardRule, ok := b.hardRulePathState[key]
+	b.hardRulePathMu.Unlock()
+	return ok && !hasHardRule
+}
+
+func (b *inboxBook) invalidateHardRulePathState() {
+	b.hardRulePathMu.Lock()
+	b.hardRulePathGen++
+	b.hardRulePathState = nil
+	b.hardRulePathMu.Unlock()
+}
+
 // prepareExternalInbox checks opt-in in one read per Inbox batch. The source
 // snapshot is held out of the old automatic paths while that decision is pending.
 func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem) {
@@ -158,56 +270,288 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 		return
 	}
 	b := &s.inbox
-	refs := map[assistantwire.ExternalRef]bool{}
-	b.mu.Lock()
-	for _, it := range changed {
-		if it.externalChecking {
-			for _, event := range it.externalMoves {
-				for _, ref := range event.Path {
-					refs[ref] = true
-				}
-			}
-		}
-	}
-	b.mu.Unlock()
-	if len(refs) == 0 {
-		return
-	}
+	checkedRefs := map[assistantwire.ExternalRef]bool{}
 	scopedRefs := map[assistantwire.ExternalRef]bool{}
 	watchedRefs := map[assistantwire.ExternalRef]bool{}
-	scopedFound, watchedFound, err := store.ExternalInboxCaptureRefs(ctx, slices.Collect(maps.Keys(refs)))
-	if err != nil {
-		// Journal the events for revalidation when the store recovers.
-		s.logf("inbox: checking external source configuration: %v", err)
-		scopedRefs = refs
-	} else {
+
+	checkNewRefs := func(pending []assistantwire.ExternalRef) bool {
+		if len(pending) == 0 {
+			return true
+		}
+		for _, r := range pending {
+			checkedRefs[r] = true
+		}
+		scopedFound, watchedFound, err := store.ExternalInboxCaptureRefs(ctx, pending)
+		if err != nil {
+			// Journal the events for revalidation when the store recovers.
+			s.logf("inbox: checking external source configuration: %v", err)
+			for _, r := range pending {
+				scopedRefs[r] = true
+			}
+			return false
+		}
 		for _, ref := range scopedFound {
 			scopedRefs[ref] = true
 		}
 		for _, ref := range watchedFound {
 			watchedRefs[ref] = true
 		}
+		return true
 	}
-	if len(scopedRefs) == 0 && len(watchedRefs) == 0 {
+
+	var initialRefs []assistantwire.ExternalRef
+	b.mu.Lock()
+	seenInit := map[assistantwire.ExternalRef]bool{}
+	for _, it := range changed {
+		if it.externalChecking {
+			for _, event := range it.externalMoves {
+				for _, ref := range event.Path {
+					if !seenInit[ref] {
+						seenInit[ref] = true
+						initialRefs = append(initialRefs, ref)
+					}
+				}
+			}
+		}
+	}
+	b.mu.Unlock()
+	if len(initialRefs) == 0 {
+		return
+	}
+	initGen := b.hardRulePathEpoch()
+	initialOK := checkNewRefs(initialRefs)
+	if initialOK && len(scopedRefs) == 0 && len(watchedRefs) == 0 {
 		b.mu.Lock()
+		// Re-check whether new events with unseen refs arrived while ExternalInboxCaptureRefs ran.
+		hasUnchecked := false
+		var confirmedNoHardRulePaths [][]assistantwire.ExternalRef
 		for _, it := range changed {
-			it.externalMoves, it.externalChecking = nil, false
+			if !it.externalChecking {
+				continue
+			}
+			for _, ev := range it.externalMoves {
+				evAllChecked := true
+				for _, ref := range ev.Path {
+					if !checkedRefs[ref] {
+						hasUnchecked = true
+						evAllChecked = false
+						break
+					}
+				}
+				if evAllChecked && len(ev.Path) > 0 {
+					confirmedNoHardRulePaths = append(confirmedNoHardRulePaths, slices.Clone(ev.Path))
+				}
+			}
+		}
+		if !hasUnchecked {
+			for _, it := range changed {
+				if !it.externalChecking {
+					continue
+				}
+				if it.ExternalRoute != nil && it.ExternalRoute.Cursor != it.Last {
+					it.ExternalRoute.Active = false
+				}
+				it.externalMoves, it.externalChecking, it.ExternalEvalPending = nil, false, ""
+			}
+			b.mu.Unlock()
+			for _, path := range confirmedNoHardRulePaths {
+				b.recordHardRulePathState(initGen, path, false)
+			}
+			return
 		}
 		b.mu.Unlock()
-		return
+	}
+
+	type hardRuleEvalKey struct {
+		ref    assistantwire.ExternalRef
+		key    string
+		cursor string
+	}
+	type hardRuleEventDecision struct {
+		match        taskapp.HardRuleMatch
+		eventID      assistantwire.ExternalEventID
+		cursor       string
+		op           string
+		matched      bool
+		onlyHardRule bool
+	}
+	type hardRuleItemDecisions struct {
+		byEvent map[hardRuleEvalKey]hardRuleEventDecision
+	}
+	decisions := map[*InboxItem]hardRuleItemDecisions{}
+	cfgCache := map[string]assistantwire.ExternalRoutingConfiguration{}
+	todosLoaded := false
+	type itemProbe struct {
+		it     *InboxItem
+		events []assistantwire.ExternalInboxEvent
+	}
+
+	// Bounded re-evaluation loop: if new events or new paths arrive on an item after
+	// our initial snapshot, check their refs and evaluate each event against its own full ev.Path
+	// by exact (ref, key, cursor) before applying final pre-registration/ExternalRouteOf under b.mu.
+	const maxEvalPasses = 3
+	for pass := 0; pass < maxEvalPasses; pass++ {
+		var unseenRefs []assistantwire.ExternalRef
+		seenUnseen := map[assistantwire.ExternalRef]bool{}
+		b.mu.Lock()
+		for _, it := range changed {
+			if !it.externalChecking || !it.open() {
+				continue
+			}
+			for _, ev := range it.externalMoves {
+				for _, ref := range ev.Path {
+					if !checkedRefs[ref] && !seenUnseen[ref] {
+						seenUnseen[ref] = true
+						unseenRefs = append(unseenRefs, ref)
+					}
+				}
+			}
+		}
+		b.mu.Unlock()
+		if len(unseenRefs) > 0 {
+			checkNewRefs(unseenRefs)
+		}
+
+		var probes []itemProbe
+		b.mu.Lock()
+		for _, it := range changed {
+			if !it.externalChecking || !it.open() {
+				continue
+			}
+			dec := decisions[it]
+			var pending []assistantwire.ExternalInboxEvent
+			for _, ev := range it.externalMoves {
+				if ev.WatchOnly {
+					continue
+				}
+				if !slices.ContainsFunc(ev.Path, func(ref assistantwire.ExternalRef) bool { return scopedRefs[ref] }) {
+					continue
+				}
+				ek := hardRuleEvalKey{ref: ev.Ref, key: ev.Key, cursor: ev.Cursor}
+				if dec.byEvent != nil {
+					if _, done := dec.byEvent[ek]; done {
+						continue
+					}
+				}
+				pending = append(pending, cloneExternalInboxEvent(ev))
+			}
+			if len(pending) > 0 {
+				probes = append(probes, itemProbe{it: it, events: pending})
+			}
+		}
+		b.mu.Unlock()
+		if len(probes) == 0 {
+			break
+		}
+
+		now := time.Now().UTC()
+		for _, p := range probes {
+			dec := decisions[p.it]
+			if dec.byEvent == nil {
+				dec.byEvent = make(map[hardRuleEvalKey]hardRuleEventDecision, len(p.events))
+			}
+			for _, ev := range p.events {
+				if len(ev.Path) == 0 {
+					continue
+				}
+				pathKey := externalPathKey(ev.Path)
+				cfg, ok := cfgCache[pathKey]
+				if !ok {
+					pathGen := b.hardRulePathEpoch()
+					loaded, cfgErr := store.ExternalRoutingConfiguration(ctx, ev.Path)
+					if cfgErr != nil {
+						s.logf("inbox: loading external routing configuration for %s: %v", p.it.ID, cfgErr)
+						continue
+					}
+					cfg = loaded
+					cfgCache[pathKey] = cfg
+					b.recordHardRulePathState(pathGen, ev.Path, taskapp.HasAnyHardRuleConfig(cfg))
+				}
+				if !todosLoaded && slices.ContainsFunc(cfg.Lookup.Matches, func(m assistantwire.ExternalBindingMatch) bool {
+					return m.TargetKind == assistantwire.ExternalTargetTodo
+				}) {
+					if err := s.ensureTodosLoaded(ctx); err == nil {
+						todosLoaded = true
+					}
+				}
+				briefs, briefErr := s.externalTargetBriefs(ctx, cfg)
+				if briefErr != nil {
+					s.logf("inbox: reading external target briefs for %s: %v", p.it.ID, briefErr)
+					continue
+				}
+				briefFn := func(target assistantwire.ExternalInboxTarget) (string, string, string, bool) {
+					br, ok := briefs[target]
+					return br.Title, br.Scope, br.Status, ok
+				}
+				onlyHardRule := taskapp.HasOnlyHardRuleConfig(cfg)
+				work := assistantwire.ExternalInboxWork{ExternalInboxEvent: ev, ReceivedAt: now}
+				match, found, winErr := taskapp.SelectHardRuleWinner(work, cfg, briefFn)
+				if winErr != nil {
+					s.logf("inbox: selecting hard rule for %s: %v", p.it.ID, winErr)
+					continue
+				}
+				ek := hardRuleEvalKey{ref: ev.Ref, key: ev.Key, cursor: ev.Cursor}
+				if found {
+					if match.Owner {
+						s.resolveExternalRecipient(ctx, ev.Ref, &match.Delivery, match.DeliveryRoute)
+					}
+					dec.byEvent[ek] = hardRuleEventDecision{
+						match:        match,
+						eventID:      ev.EventID,
+						cursor:       ev.Cursor,
+						op:           externalRuleDeliveryOp(match.Delivery.RuleID, ev.EventID),
+						matched:      true,
+						onlyHardRule: onlyHardRule,
+					}
+				} else {
+					dec.byEvent[ek] = hardRuleEventDecision{
+						eventID:      ev.EventID,
+						cursor:       ev.Cursor,
+						onlyHardRule: onlyHardRule,
+					}
+				}
+			}
+			if len(dec.byEvent) > 0 {
+				decisions[p.it] = dec
+			}
+		}
 	}
 
 	owner := s.hello(ctx).Owner
+	now := time.Now().UTC()
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	for _, it := range changed {
 		if !it.externalChecking {
 			continue
 		}
+		dec := decisions[it]
+		var latestDec hardRuleEventDecision
+		hasLatest := false
+		hasUnevaluated := false
 		kept := it.externalMoves[:0]
 		for _, event := range it.externalMoves {
 			inScoped := slices.ContainsFunc(event.Path, func(ref assistantwire.ExternalRef) bool { return scopedRefs[ref] })
 			inWatched := slices.ContainsFunc(event.Path, func(ref assistantwire.ExternalRef) bool { return watchedRefs[ref] })
+			ek := hardRuleEvalKey{ref: event.Ref, key: event.Key, cursor: event.Cursor}
+			evDec, hasEvDec := dec.byEvent[ek]
+			if !event.WatchOnly && !hasEvDec {
+				hasUncheckedPath := slices.ContainsFunc(event.Path, func(ref assistantwire.ExternalRef) bool { return !checkedRefs[ref] })
+				if inScoped || hasUncheckedPath {
+					// A newer event arrived after our bounded evaluation passes; never drop it or
+					// stamp an older decision or ExternalRouteOf onto it.
+					hasUnevaluated = true
+					if hasUncheckedPath {
+						inScoped = true
+					}
+				}
+			}
+			if hasEvDec && event.Cursor == it.Last && evDec.cursor == it.Last {
+				latestDec, hasLatest = evDec, true
+			}
+			if hasEvDec && evDec.onlyHardRule && !evDec.matched {
+				inScoped = false
+			}
 			if !inScoped && !inWatched {
 				continue
 			}
@@ -216,6 +560,20 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 		}
 		it.externalMoves = kept
 		it.externalChecking = false
+		if hasUnevaluated {
+			// R5-H1: Keep classic auto-send and classic suggest closed for this cursor (including
+			// across Manager restarts) until authoritative routing configuration evaluation completes,
+			// without blocking journal persistence or normal Inbox display/manual actions.
+			it.ExternalEvalPending = it.Last
+		} else if it.ExternalEvalPending == it.Last {
+			it.ExternalEvalPending = ""
+		}
+		// Deactivate any prior cursor's Layer-1 execution authority when the new cursor
+		// did not match an active hard rule (or has unevaluated newer events), preventing
+		// stale archiving or stale write-back.
+		if it.ExternalRoute != nil && it.ExternalRoute.Cursor != it.Last && (!hasLatest || !latestDec.matched || hasUnevaluated) {
+			it.ExternalRoute.Active = false
+		}
 		if len(it.externalMoves) == 0 {
 			continue
 		}
@@ -232,12 +590,140 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 			}
 			continue
 		}
+		if hasUnevaluated {
+			// Do NOT reserve ExternalRouteOf for an unevaluated latest cursor so normal Inbox
+			// handling is never silently starved if the late event does not match a hard rule.
+			continue
+		}
+		if hasLatest && latestDec.onlyHardRule && !latestDec.matched {
+			continue
+		}
 		if slices.ContainsFunc(it.ExternalPath, func(ref assistantwire.ExternalRef) bool { return scopedRefs[ref] }) {
 			it.ExternalRouteOf = it.Last
+			if hasLatest && latestDec.matched && latestDec.cursor == it.Last {
+				allowOwner := latestDec.match.Owner && !b.policyPassiveForLayer1Locked(it)
+				applyHardRulePreRegistrationLocked(it, latestDec.match.Delivery, latestDec.eventID, latestDec.cursor, latestDec.op, allowOwner, now)
+				if latestDec.match.Delivery.SilentRoute && allowOwner && currentSuggestion(it) == nil {
+					b.file(it, now, DoneByRouted)
+					continue
+				}
+			}
 			if it.Tier == "" {
 				it.Tier = TierFYI
 			}
 		}
+	}
+}
+
+func (b *inboxBook) policyPassiveForLayer1Locked(it *InboxItem) bool {
+	p := b.policyOf(it)
+	return p != nil && (p.Tier == TierNoise || p.Tier == TierFYI)
+}
+
+func cloneExternalInboxEvent(ev assistantwire.ExternalInboxEvent) assistantwire.ExternalInboxEvent {
+	ev.Path = slices.Clone(ev.Path)
+	ev.Senders = slices.Clone(ev.Senders)
+	ev.Mentions = slices.Clone(ev.Mentions)
+	return ev
+}
+
+func hardRuleOpDelivered(r *assistantwire.InboxExternalRoute, op string) bool {
+	if r == nil || op == "" {
+		return false
+	}
+	return r.DeliveredOp == op || slices.Contains(r.DeliveredOps, op)
+}
+
+func upsertHardRuleHandoffLocked(it *InboxItem, machine, session, op string, now time.Time) {
+	if machine == "" || session == "" {
+		return
+	}
+	for i := range it.Handoffs {
+		if it.Handoffs[i].Op == op && op != "" {
+			it.Handoffs[i].MachineID = machine
+			it.Handoffs[i].SessionID = session
+			it.Handoffs[i].At = now
+			return
+		}
+	}
+	it.Handoffs = append(it.Handoffs, InboxHandoff{
+		MachineID: machine,
+		SessionID: session,
+		At:        now,
+		Op:        op,
+	})
+	// Strictly cap handoffs at handoffsMax, preferring to drop historical entries without
+	// pending suggestions first and never dropping the active op at the tail.
+	for len(it.Handoffs) > handoffsMax {
+		drop := -1
+		for i := 0; i < len(it.Handoffs)-1; i++ {
+			if !it.Handoffs[i].PendingSuggestion && (it.ExternalRoute == nil || it.Handoffs[i].Op != it.ExternalRoute.HandoffOp) {
+				drop = i
+				break
+			}
+		}
+		if drop < 0 {
+			for i := 0; i < len(it.Handoffs)-1; i++ {
+				if it.ExternalRoute == nil || it.Handoffs[i].Op != it.ExternalRoute.HandoffOp {
+					drop = i
+					break
+				}
+			}
+		}
+		if drop < 0 {
+			break
+		}
+		it.Handoffs = slices.Delete(it.Handoffs, drop, drop+1)
+	}
+}
+
+func applyHardRulePreRegistrationLocked(it *InboxItem, dest assistantwire.ExternalInboxDelivery, eventID assistantwire.ExternalEventID, cursor, op string, allowHandoff bool, now time.Time) {
+	var deliveredOp string
+	var deliveredOps []string
+	var handoffOps []string
+	if prev := it.ExternalRoute; prev != nil {
+		deliveredOps = slices.Clone(prev.DeliveredOps)
+		if prev.DeliveredOp != "" && !slices.Contains(deliveredOps, prev.DeliveredOp) {
+			deliveredOps = append(deliveredOps, prev.DeliveredOp)
+		}
+		handoffOps = slices.Clone(prev.HandoffOps)
+		if prev.HandoffOp != "" && !slices.Contains(handoffOps, prev.HandoffOp) {
+			handoffOps = append(handoffOps, prev.HandoffOp)
+		}
+		if prev.RuleID == dest.RuleID && prev.EventID == eventID {
+			deliveredOp = prev.DeliveredOp
+		}
+	}
+	handoffOpID := ""
+	if allowHandoff {
+		handoffOpID = op
+		if op != "" && !slices.Contains(handoffOps, op) {
+			handoffOps = append(handoffOps, op)
+			if len(handoffOps) > maxHardRuleDeliveredOps {
+				handoffOps = handoffOps[len(handoffOps)-maxHardRuleDeliveredOps:]
+			}
+		}
+	}
+	it.ExternalRoute = &assistantwire.InboxExternalRoute{
+		RuleID:       dest.RuleID,
+		SilentRoute:  dest.SilentRoute,
+		MachineID:    assistantwire.ExternalRouteMachineID(dest.Machine),
+		SessionID:    assistantwire.ExternalRouteSessionID(dest.Session),
+		EventID:      eventID,
+		Cursor:       cursor,
+		HandoffOp:    handoffOpID,
+		HandoffOps:   handoffOps,
+		Active:       allowHandoff,
+		DeliveredOp:  deliveredOp,
+		DeliveredOps: deliveredOps,
+	}
+	if allowHandoff {
+		// H2: Retire and rotate any legacy processing turn on ownership switch so a prior
+		// classic processing Agent cannot submit or auto-send under a classic inbox_reply grant.
+		if it.Agent != nil {
+			it.retireTurn(true)
+		}
+		upsertHardRuleHandoffLocked(it, dest.Machine, dest.Session, op, now)
 	}
 }
 

@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"hash/fnv"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -1218,34 +1220,174 @@ func CloseMergedTodoTx(ctx context.Context, tx pgx.Tx, source, target string, at
 	return row, syncTodoAppointmentTx(ctx, tx, row)
 }
 
-// DeleteTodo removes a todo and its owned rows. Incoming prerequisite edges keep
-// their target_ref, and prior settlements for waiting dependents become invalid.
-func (d *DB) DeleteTodo(ctx context.Context, id string) error {
-	return d.Transaction(ctx, func(tx pgx.Tx) error {
-		if expected, guarded := ctx.Value(appointmentGuardKey{}).(TodoAppointment); guarded {
-			if expected.TodoID != id {
-				return ErrAppointmentChanged
-			}
-			if err := LockAppointmentTx(ctx, tx, expected); err != nil {
-				return err
-			}
+var errRetryExternalRefLock = errors.New("retry external source ref lock")
+
+// LockExternalSourceRefsTx acquires transaction-scoped Postgres advisory locks in sorted order
+// for the given external_refs, serializing v2 todo binding mutations (including cascade todo
+// deletions) with scoped policy writes on the same ref without SQL migrations.
+// Global lock order: advisory -> appointments -> todos -> bindings -> policies.
+func LockExternalSourceRefsTx(ctx context.Context, tx pgx.Tx, refs ...assistantwire.ExternalRef) error {
+	lockIDs := make([]int64, 0, len(refs))
+	for _, ref := range refs {
+		if ref == (assistantwire.ExternalRef{}) {
+			continue
 		}
-		if err := cancelTodoAppointmentTx(ctx, tx, id); err != nil {
-			return err
-		}
-		var deleted bool
-		err := tx.QueryRow(ctx, `WITH removed AS (DELETE FROM todos WHERE id = $1 RETURNING id, require_accepted_after),
-			remembered AS (INSERT INTO deleted_request_gates (id) SELECT id FROM removed WHERE require_accepted_after ON CONFLICT DO NOTHING)
-			SELECT EXISTS (SELECT 1 FROM removed)`, id).Scan(&deleted)
+		raw, err := json.Marshal(ref)
 		if err != nil {
 			return err
 		}
-		if !deleted {
-			return ErrTodoNotFound
+		h := fnv.New64a()
+		_, _ = h.Write([]byte("persona_ext_ref_guard:"))
+		_, _ = h.Write(raw)
+		lockIDs = append(lockIDs, int64(h.Sum64()))
+	}
+	slices.Sort(lockIDs)
+	lockIDs = slices.Compact(lockIDs)
+	for _, id := range lockIDs {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, id); err != nil {
+			return err
 		}
-		_, err = reactivateSatisfiedTodoDoneDependentsTx(ctx, tx, id, nil, time.Now().UTC())
+	}
+	return nil
+}
+
+func todoBindingRefsTx(ctx context.Context, tx pgx.Tx, todoID string) ([]assistantwire.ExternalRef, error) {
+	// Include ALL todo bindings (not just those already carrying v2_policy) so DeleteTodo
+	// also serializes against a concurrent in-place v1 -> v2 policy upgrade on an existing
+	// binding whose FK column does not change (which skips FK re-check on todos).
+	rows, err := tx.Query(ctx, `
+		SELECT DISTINCT external_ref
+		FROM assistant_external_bindings
+		WHERE target_kind = 'todo' AND target_id = $1`, todoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var refs []assistantwire.ExternalRef
+	for rows.Next() {
+		var r assistantwire.ExternalRef
+		if err := rows.Scan(&r); err != nil {
+			return nil, err
+		}
+		refs = append(refs, r)
+	}
+	return refs, rows.Err()
+}
+
+func policyHasV2Fields(p assistantwire.ExternalPolicy) bool {
+	if p.SilentRoute != nil || p.Priority != nil || p.TargetConversation != nil {
+		return true
+	}
+	return p.PreFilter != nil && (len(p.PreFilter.ChatKinds) > 0 || p.PreFilter.AtMe != nil || p.PreFilter.Exclude != nil)
+}
+
+func cleanupTodoV2PolicyGuardAfterCascadeTx(ctx context.Context, tx pgx.Tx, ref assistantwire.ExternalRef) error {
+	var stillHasV2 bool
+	if err := tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM assistant_external_bindings
+			WHERE external_ref = $1 AND target_kind = 'todo' AND policy ? 'v2_policy'
+		)`, ref).Scan(&stillHasV2); err != nil {
 		return err
-	})
+	}
+	if stillHasV2 {
+		return nil
+	}
+	var rawPolicy []byte
+	err := tx.QueryRow(ctx, `SELECT policy FROM assistant_external_source_policies WHERE external_ref = $1 FOR UPDATE`, ref).Scan(&rawPolicy)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var env struct {
+		V2BindingGuard bool                          `json:"v2_binding_guard"`
+		V2Policy       *assistantwire.ExternalPolicy `json:"v2_policy"`
+	}
+	if json.Unmarshal(rawPolicy, &env) != nil || !env.V2BindingGuard {
+		return nil
+	}
+	if env.V2Policy == nil || *env.V2Policy == (assistantwire.ExternalPolicy{}) {
+		_, err = tx.Exec(ctx, `DELETE FROM assistant_external_source_policies WHERE external_ref = $1`, ref)
+		return err
+	}
+	if !policyHasV2Fields(*env.V2Policy) {
+		encoded, encErr := json.Marshal(*env.V2Policy)
+		if encErr != nil {
+			return encErr
+		}
+		_, err = tx.Exec(ctx, `UPDATE assistant_external_source_policies SET policy = $2::jsonb WHERE external_ref = $1`, ref, encoded)
+		return err
+	}
+	_, err = tx.Exec(ctx, `UPDATE assistant_external_source_policies SET policy = policy - 'v2_binding_guard' WHERE external_ref = $1`, ref)
+	return err
+}
+
+// DeleteTodo removes a todo and its owned rows. Incoming prerequisite edges keep
+// their target_ref, and prior settlements for waiting dependents become invalid.
+func (d *DB) DeleteTodo(ctx context.Context, id string) error {
+	for attempt := 0; attempt < 4; attempt++ {
+		err := d.Transaction(ctx, func(tx pgx.Tx) error {
+			hintRefs, err := todoBindingRefsTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			if len(hintRefs) > 0 {
+				if err := LockExternalSourceRefsTx(ctx, tx, hintRefs...); err != nil {
+					return err
+				}
+			}
+			if expected, guarded := ctx.Value(appointmentGuardKey{}).(TodoAppointment); guarded {
+				if expected.TodoID != id {
+					return ErrAppointmentChanged
+				}
+				if err := LockAppointmentTx(ctx, tx, expected); err != nil {
+					return err
+				}
+			}
+			if err := cancelTodoAppointmentTx(ctx, tx, id); err != nil {
+				return err
+			}
+			var lockedID string
+			if err := tx.QueryRow(ctx, `SELECT id FROM todos WHERE id = $1 FOR UPDATE`, id).Scan(&lockedID); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return ErrTodoNotFound
+				}
+				return err
+			}
+			actualRefs, err := todoBindingRefsTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
+			for _, ref := range actualRefs {
+				if !slices.Contains(hintRefs, ref) {
+					return errRetryExternalRefLock
+				}
+			}
+			var deleted bool
+			err = tx.QueryRow(ctx, `WITH removed AS (DELETE FROM todos WHERE id = $1 RETURNING id, require_accepted_after),
+				remembered AS (INSERT INTO deleted_request_gates (id) SELECT id FROM removed WHERE require_accepted_after ON CONFLICT DO NOTHING)
+				SELECT EXISTS (SELECT 1 FROM removed)`, id).Scan(&deleted)
+			if err != nil {
+				return err
+			}
+			if !deleted {
+				return ErrTodoNotFound
+			}
+			for _, ref := range actualRefs {
+				if err := cleanupTodoV2PolicyGuardAfterCascadeTx(ctx, tx, ref); err != nil {
+					return err
+				}
+			}
+			_, err = reactivateSatisfiedTodoDoneDependentsTx(ctx, tx, id, nil, time.Now().UTC())
+			return err
+		})
+		if !errors.Is(err, errRetryExternalRefLock) {
+			return err
+		}
+	}
+	return errors.New("external source bindings changed while deleting todo")
 }
 
 func (d *DB) DeletedRequestGates(ctx context.Context) (map[string]bool, error) {

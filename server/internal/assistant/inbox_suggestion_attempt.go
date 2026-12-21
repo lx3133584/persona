@@ -388,6 +388,9 @@ func (b *inboxBook) replyAttemptConflict(it *InboxItem, a *InboxSuggestionAttemp
 		(it.Agent == nil || it.Agent.MachineID != a.Proposal.Owner.MachineID || it.Agent.SessionID != a.Proposal.Owner.SessionID) {
 		return errSuggestionStale
 	}
+	if a.Proposal != nil && a.Proposal.RouteOp != "" && !handedLayer1SuggestionCurrentLocked(it, a.Proposal) {
+		return errSuggestionStale
+	}
 	if b.items[it.ID] != it || !it.open() || suggestionAttempt(it, a.Version) != a ||
 		it.Suggestion == nil || it.Suggestion.Version != a.Version || !sameReplySuggestion(it.Suggestion, a.Proposal) {
 		return errSuggestionStale
@@ -493,6 +496,17 @@ func (s *Service) confirmSuggestionReplyLocked(ctx context.Context, it *InboxIte
 			b.mu.Unlock()
 			return out, err
 		}
+	}
+	if g.RouteOp != "" && !handedLayer1SuggestionCurrentLocked(it, g) {
+		out := it.listed()
+		b.mu.Unlock()
+		return out, errSuggestionStale
+	}
+	if approval, ok := ctx.Value(outboundApprovalKey{}).(outboundApproval); ok && approval.Kind == "standing_authorization" && it.blocksClassicAutoReplyLocked() {
+		// Never allow classic standing-authorization reservation on an item under active or evaluating Layer-1 routing.
+		out := it.listed()
+		b.mu.Unlock()
+		return out, errSuggestionStale
 	}
 	a := suggestionAttempt(it, g.Version)
 	if in.Changes != nil {
@@ -917,7 +931,11 @@ func (s *Service) confirmSuggestionReplyLocked(ctx context.Context, it *InboxIte
 	livePolicy := compileReplyPolicy(freshCfg.ReplyPolicy)
 	b.mu.Lock()
 	conflict := b.replyAttemptConflict(it, a)
-	current := conflict == nil && replyPolicySendGate(it, g, freshCfg.ReplyPolicy) == nil &&
+	routeCurrent := g.RouteOp == "" || handedLayer1SuggestionCurrentLocked(it, g)
+	if approval, ok := ctx.Value(outboundApprovalKey{}).(outboundApproval); ok && approval.Kind == "standing_authorization" && it.blocksClassicAutoReplyLocked() {
+		routeCurrent = false
+	}
+	current := conflict == nil && routeCurrent && replyPolicySendGate(it, g, freshCfg.ReplyPolicy) == nil &&
 		!inboxVisibilityWithMembersExcludedLocked(b, it, freshCfg.Visibility)
 	policyErr := verifyReplyPolicySendAttemptLocked(it, a, livePolicy)
 	b.mu.Unlock()

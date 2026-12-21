@@ -253,8 +253,19 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	if len(oncallInputs) > 0 {
 		s.urgentcall().ObserveOncallInbox(ctx, oncallInputs, now)
 	}
+	b.mu.Lock()
+	hasBotHandoff := false
+	for _, it := range b.items {
+		if it.Source == "larkcli" && it.Kind == "bot_handoff" && it.open() && !it.layer1HardRouted() && it.Context != "" {
+			hasBotHandoff = true
+			break
+		}
+	}
+	b.mu.Unlock()
 	s.ageOutInboxNoise(ctx, now)
-	s.handoffLarkMentions(ctx)
+	if hasBotHandoff {
+		s.handoffLarkMentions(ctx)
+	}
 	if st := s.inboxDB(); st != nil {
 		s.purgeInboxHistory(ctx, st, now)
 	}
@@ -270,7 +281,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	s.admitInbox(ctx, batch, todo)
 	b.mu.Lock()
 	followDue := slices.ContainsFunc(changed, func(it *InboxItem) bool {
-		return it.open() && it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetExternalEntity &&
+		return it.open() && !it.layer1HardRouted() && it.Follow != nil && it.Follow.TargetKind == assistantwire.FollowTargetExternalEntity &&
 			(it.Follow.Due || it.Follow.CheckAt != nil && !it.Follow.CheckAt.After(now))
 	})
 	b.mu.Unlock()

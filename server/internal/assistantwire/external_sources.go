@@ -124,12 +124,37 @@ type ExternalForwardMode string
 type ExternalActionRole string
 type ExternalNewItemPolicy string
 type ExternalDeliveryRoute string
+type ExternalChatKind string
+type ExternalRouteMachineID string
+type ExternalRouteSessionID string
+
+// ExternalBoolFlag is an explicit wire boolean flag whose pointer distinguishes omitted
+// (inherit/unset) from false while serializing on the wire as a standard JSON boolean.
+type ExternalBoolFlag bool
+
+func ExternalBool(v bool) *ExternalBoolFlag {
+	f := ExternalBoolFlag(v)
+	return &f
+}
 
 const (
 	ExternalDeliveryAuto            ExternalDeliveryRoute = "auto"
 	ExternalDeliverySupervisorFirst ExternalDeliveryRoute = "supervisor_first"
 	ExternalDeliveryAgentIfLive     ExternalDeliveryRoute = "agent_if_live"
+
+	ExternalChatDirect  ExternalChatKind = "direct"
+	ExternalChatGroup   ExternalChatKind = "group"
+	ExternalChatThread  ExternalChatKind = "thread"
+	ExternalChatChannel ExternalChatKind = "channel"
+	ExternalChatBot     ExternalChatKind = "bot"
 )
+
+// ExternalRouteTarget points a Layer-1 hard rule directly at a long-lived
+// conversation without requiring a schema change to target_kind.
+type ExternalRouteTarget struct {
+	MachineID ExternalRouteMachineID `json:"machine_id"`
+	SessionID ExternalRouteSessionID `json:"session_id"`
+}
 
 // ExternalPolicy is a sparse override. A nil field inherits, and an empty PreFilter
 // explicitly clears the inherited filter.
@@ -140,13 +165,28 @@ type ExternalPolicy struct {
 	ActionRole            *ExternalActionRole    `json:"action_role,omitempty"`
 	NewItemPolicy         *ExternalNewItemPolicy `json:"new_item_policy,omitempty"`
 	PreFilter             *ExternalPreFilter     `json:"pre_filter,omitempty"`
+	SilentRoute           *ExternalBoolFlag      `json:"silent_route,omitempty"`
+	Priority              *int                   `json:"priority,omitempty"`
+	TargetConversation    *ExternalRouteTarget   `json:"target_conversation,omitempty"`
+}
+
+// ExternalPreFilterExclude suppresses a rule when any configured exclusion
+// predicate matches the incoming external event.
+type ExternalPreFilterExclude struct {
+	ChatKinds []ExternalChatKind `json:"chat_kinds,omitempty"`
+	AtMe      *ExternalBoolFlag  `json:"at_me,omitempty"`
+	Senders   []string           `json:"senders,omitempty"`
+	Keywords  []string           `json:"keywords,omitempty"`
 }
 
 type ExternalPreFilter struct {
-	Kinds    []string `json:"kinds,omitempty"`
-	Keywords []string `json:"keywords,omitempty"`
-	Mentions []string `json:"mentions,omitempty"`
-	Senders  []string `json:"senders,omitempty"`
+	Kinds     []string                  `json:"kinds,omitempty"`
+	ChatKinds []ExternalChatKind        `json:"chat_kinds,omitempty"`
+	AtMe      *ExternalBoolFlag         `json:"at_me,omitempty"`
+	Keywords  []string                  `json:"keywords,omitempty"`
+	Mentions  []string                  `json:"mentions,omitempty"`
+	Senders   []string                  `json:"senders,omitempty"`
+	Exclude   *ExternalPreFilterExclude `json:"exclude,omitempty"`
 }
 
 const (
@@ -193,6 +233,9 @@ type ExternalPolicyProvenance struct {
 	ActionRole            ExternalPolicyOrigin  `json:"action_role"`
 	NewItemPolicy         ExternalPolicyOrigin  `json:"new_item_policy"`
 	PreFilter             ExternalPolicyOrigin  `json:"pre_filter"`
+	SilentRoute           *ExternalPolicyOrigin `json:"silent_route,omitempty"`
+	Priority              *ExternalPolicyOrigin `json:"priority,omitempty"`
+	TargetConversation    *ExternalPolicyOrigin `json:"target_conversation,omitempty"`
 }
 
 type ExternalEffectivePolicy struct {
@@ -306,6 +349,8 @@ type ExternalInboxEvent struct {
 	Title        string              `json:"title"`
 	Summary      string              `json:"summary"`
 	Kind         ExternalEventKind   `json:"kind,omitempty"`
+	ChatKind     ExternalChatKind    `json:"chat_kind,omitempty"`
+	AtMe         bool                `json:"at_me,omitempty"`
 	Senders      []string            `json:"senders,omitempty"`
 	Mentions     []string            `json:"mentions,omitempty"`
 	URL          string              `json:"url,omitempty"`
@@ -314,6 +359,18 @@ type ExternalInboxEvent struct {
 	ManualTask   TaskID              `json:"manual_task,omitempty"`
 	WatchOnly    bool                `json:"watch_only,omitempty"`
 	SharedCursor bool                `json:"shared_cursor,omitempty"`
+	// UnattributedMetadata marks events composed from a Meta-less multi-event batch whose
+	// batch-level sender and mention flags cannot be attributed to this split event alone.
+	// Layer-1 hard-rule pre-filters requiring sender or mention facts fail closed on such events.
+	UnattributedMetadata bool `json:"unattributed_metadata,omitempty"`
+	// UnattributedBody marks a Meta-less multi-event batch entry whose body text could not be
+	// attributed to this individual event (the batch body lacked per-message IDs). Layer-1
+	// keyword/exclude pre-filters fail closed and Layer-1 delivery strips cross-event batch text,
+	// while classic watch/binding consumers preserve baseline Body/Summary semantics.
+	UnattributedBody bool `json:"unattributed_body,omitempty"`
+	// AttributedBody holds the per-event text strictly attributed to this event when
+	// UnattributedMetadata is true (empty when UnattributedBody is true).
+	AttributedBody string `json:"attributed_body,omitempty"`
 	// Body is the newest message's full text on one line, cut to 4000 characters, when its source sent it (a
 	// connector thing's last_text). Watch rules and source pre-filters look for keywords and @ mentions in Title and
 	// Body, or in Title and Summary when Body is empty. Like Payload, it is dropped with the rest of the pending input
@@ -332,14 +389,35 @@ type ExternalInboxTarget struct {
 
 // ExternalInboxDelivery pins a routing decision and, once resolved, its recipient.
 type ExternalInboxDelivery struct {
-	Target    ExternalInboxTarget `json:"target"`
-	Scope     ExternalInboxTarget `json:"scope"` // authorizing target, including a created to-do's direction
-	AutoTodo  bool                `json:"auto_todo,omitempty"`
-	Method    string              `json:"method,omitempty"`
-	Machine   string              `json:"machine,omitempty"`
-	Session   string              `json:"session,omitempty"`
-	Tried     bool                `json:"tried,omitempty"`
-	Delivered bool                `json:"delivered,omitempty"`
+	Target        ExternalInboxTarget `json:"target"`
+	Scope         ExternalInboxTarget `json:"scope"` // authorizing target, including a created to-do's direction
+	RuleID        ExternalBindingID   `json:"rule_id,omitempty"`
+	SilentRoute   bool                `json:"silent_route,omitempty"`
+	TargetMachine string              `json:"target_machine,omitempty"`
+	TargetSession string              `json:"target_session,omitempty"`
+	AutoTodo      bool                `json:"auto_todo,omitempty"`
+	Method        string              `json:"method,omitempty"`
+	Machine       string              `json:"machine,omitempty"`
+	Session       string              `json:"session,omitempty"`
+	Tried         bool                `json:"tried,omitempty"`
+	Delivered     bool                `json:"delivered,omitempty"`
+}
+
+// InboxExternalRoute records Layer-1 deterministic routing metadata on an
+// InboxItem under a nested field so reopen, reject re-archive, and delivery
+// idempotency stay self-contained.
+type InboxExternalRoute struct {
+	RuleID       ExternalBindingID      `json:"rule_id,omitempty"`
+	SilentRoute  bool                   `json:"silent_route,omitempty"`
+	MachineID    ExternalRouteMachineID `json:"machine_id,omitempty"`
+	SessionID    ExternalRouteSessionID `json:"session_id,omitempty"`
+	EventID      ExternalEventID        `json:"event_id,omitempty"`
+	Cursor       string                 `json:"cursor,omitempty"`
+	HandoffOp    string                 `json:"handoff_op,omitempty"`
+	HandoffOps   []string               `json:"handoff_ops,omitempty"`
+	Active       bool                   `json:"active,omitempty"`
+	DeliveredOp  string                 `json:"delivered_op,omitempty"`
+	DeliveredOps []string               `json:"delivered_ops,omitempty"`
 }
 
 // ExternalInboxPlan is the resumable routing decision kept in Postgres.

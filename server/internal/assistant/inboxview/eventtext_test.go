@@ -29,4 +29,15 @@ func TestEventText(t *testing.T) {
 	if got := inboxview.EventText("没有 id 的文字", all, []string{"m1"}, true); got != "没有 id 的文字" {
 		t.Errorf("no ids: %q", got)
 	}
+	// H7: EventTextStrict fails closed on multi-event batches without per-message IDs,
+	// while keeping strict attribution on single-message batches and ID-tagged multi-event batches.
+	if got, ok := inboxview.EventTextStrict("没有 id 的文字", all, []string{"m1"}, false); ok || got != "" {
+		t.Errorf("EventTextStrict multi-event without IDs = (%q, %v), want (\"\", false)", got, ok)
+	}
+	if got, ok := inboxview.EventTextStrict("单条无 id 文字", []string{"m1"}, []string{"m1"}, false); !ok || got != "单条无 id 文字" {
+		t.Errorf("EventTextStrict single-event without IDs = (%q, %v), want (%q, true)", got, ok, "单条无 id 文字")
+	}
+	if got, ok := inboxview.EventTextStrict(text, all, []string{"m10"}, false); !ok || got != "[2] 乙：二，回 m1 (m10)" {
+		t.Errorf("EventTextStrict ID-tagged multi-event = (%q, %v)", got, ok)
+	}
 }

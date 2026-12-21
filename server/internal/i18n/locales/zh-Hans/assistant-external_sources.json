@@ -13,5 +13,12 @@
   "owner": "允许接收方根据更新采取行动。",
   "inherit_new_work": "新工作沿用继承的规则。继承的规则和更具体的规则都可能允许自动创建待办。",
   "auto_todo": "允许 Persona 自动创建待办，无需逐次询问。",
-  "ask_owner": "此范围内，创建待办前会先询问。更具体的规则仍可能允许自动创建待办。"
+  "ask_owner": "此范围内，创建待办前会先询问。更具体的规则仍可能允许自动创建待办。",
+  "silent_route_on": "命中后静默直通并归档（跳过收件箱分拣与未读红点）。",
+  "silent_route_off": "关闭静默直通（命中后保留在常规收件箱流程）。",
+  "priority": "规则优先级：{priority}。",
+  "target_conversation": "直通到指定会话：{machine}/{session}。",
+  "pre_filter": "过滤条件：{filter}。",
+  "pre_filter_inherit": "过滤条件：继承上级过滤条件。",
+  "pre_filter_clear": "过滤条件：清空继承的过滤条件（匹配全部更新）。"
 }

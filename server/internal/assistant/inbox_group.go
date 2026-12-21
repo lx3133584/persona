@@ -138,13 +138,16 @@ type groupPlan struct {
 
 // plannedEvent is one event a batch touches: an existing one or a new one (which may continue a done one).
 type plannedEvent struct {
-	existing     string // the event's id; "" a new one
-	messages     []string
-	continues    string
-	reopen       *bool // nil means true for a done event; ignored for open and new events
-	twinDisabled bool  // writeGroup snapshots the AI-twin switch before taking b.mu
-	dmJoined     bool  // at least one fallback-new entry was rewritten into this existing event
-	dmAssigned   bool  // an ordinary assignment to the same target also contributes the appended thing's rule floor
+	existing           string // the event's id; "" a new one
+	messages           []string
+	continues          string
+	reopen             *bool  // nil means true for a done event; ignored for open and new events
+	twinDisabled       bool   // writeGroup snapshots the AI-twin switch before taking b.mu
+	composed           bool   // true for Meta-less composed group events (batch Sender/Preview are unattributed)
+	composedText       string // this split event's own strictly attributed message lines from the batch
+	composedAttributed bool   // whether composedText was strictly attributed to this event (false on multi-event batch without IDs)
+	dmJoined           bool   // at least one fallback-new entry was rewritten into this existing event
+	dmAssigned         bool   // an ordinary assignment to the same target also contributes the appended thing's rule floor
 	// The highest explicit rule tier among those rewritten entries. ruleFloorDefault records that at least one had no
 	// explicit tier and still needs putEvent's fallback-new default; dmJoined distinguishes them from an ordinary append.
 	ruleFloor        string
@@ -525,6 +528,8 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 			thing, err = s.appendEvent(ctx, c.ID, a)
 		} else {
 			thing = s.composeEvent(c.ID, t, a)
+			e.composed = true
+			e.composedText, e.composedAttributed = inboxview.EventTextStrict(t.Context, t.Group.New, a.Messages, false)
 		}
 		if err != nil {
 			s.logf("inbox: %s: batch %s: writing %s: %v", c.ID, t.Group.Batch, inboxreconcile.OrNewEvent(a.Event), err)
@@ -575,7 +580,12 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 	for id := range s.saveInbox(ctx, saved) {
 		s.logf("inbox: %s: event %s could not be saved; it stays in memory until its next save", c.ID, id)
 	}
-	if len(saved) > 0 {
+	b.mu.Lock()
+	needsHand := slices.ContainsFunc(saved, func(it *InboxItem) bool {
+		return it != nil && it.open() && !it.layer1HardRouted()
+	})
+	b.mu.Unlock()
+	if needsHand {
 		s.handInbox(ctx) // a new "Needs you" may be the AI twin's
 	}
 	return failed
@@ -675,17 +685,41 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	it.Count, it.StartedAt = count+len(e.messages), started
 	m := b.mutedBy(it)
 	reopened := wasDone && (e.reopen == nil || *e.reopen) && m == nil
+	wasRouted := wasDone && it.DoneBy == DoneByRouted
 	keepDone := wasDone && !reopened
 	it.Meta, it.Group = thing.Meta, &InboxGroup{Connector: c.ID, Thread: thread}
 	if !keepDone {
 		it.Read = false
 	}
-	// A composed event can share its batch cursor with another event. Use
-	// its own most recent message as the receipt's source identity.
-	b.noteReceived(it, prev, nil, e.messages[max(0, len(e.messages)-1):]...)
-	if reopened {
+	if reopened && wasRouted {
+		// Only reopen DoneByRouted before noteReceived so Layer-1 group events are captured
+		// as open while preserving exact baseline ordering for all classic archived group items.
 		it.retireTurn(false)
 		it.DoneAt, it.DoneBy = nil, ""
+	}
+	// A composed event can share its batch cursor with another event. Use
+	// its own most recent message as the receipt's source identity.
+	movesBefore := len(it.externalMoves)
+	b.noteReceived(it, prev, nil, e.messages[max(0, len(e.messages)-1):]...)
+	if e.composed {
+		// M5 + H7: Preserve baseline Body/Summary/Senders/Mentions/AtMe on ExternalInboxEvent so
+		// classic watches and bindings keep 100% baseline behavior on Meta-less groups. Record strict
+		// per-event attribution separately for Layer-1 hard-rule filtering and isolated delivery.
+		attrBody := ""
+		if e.composedAttributed {
+			attrBody = cleanExternalText(e.composedText, inboxLastTextMax)
+		}
+		for i := movesBefore; i < len(it.externalMoves); i++ {
+			it.externalMoves[i].UnattributedMetadata = true
+			it.externalMoves[i].UnattributedBody = !e.composedAttributed
+			it.externalMoves[i].AttributedBody = attrBody
+		}
+	}
+	if reopened {
+		if !wasRouted {
+			it.retireTurn(false)
+			it.DoneAt, it.DoneBy = nil, ""
+		}
 		b.chainAdd(it, InboxChainEntry{Kind: ChainReopened, Via: it.Source,
 			Text: i18n.T(b.userLang(), "assistant-inbox_chain.reopened")})
 	}

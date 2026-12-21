@@ -30,6 +30,7 @@ func LarkRef(feed string, account int, thing connector.InboxThing) assistantwire
 	}
 	if rest, ok := strings.CutPrefix(thing.Thread, "larkcli:chat:"); ok {
 		rest, _, _ = strings.Cut(rest, ":release:")
+		rest, _, _ = strings.Cut(rest, ":handoff:")
 		chat, topic, _ = strings.Cut(rest, ":thread:")
 	}
 	if u, err := url.Parse(thing.OpenURL); err == nil && u.Scheme == "https" && u.User == nil &&

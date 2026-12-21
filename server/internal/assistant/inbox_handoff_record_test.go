@@ -110,7 +110,7 @@ func TestInboxRecordOfferedConversationCanWriteBack(t *testing.T) {
 		t.Fatal("recording twice changed the processing state or wrote two hand-offs")
 	}
 	h.Service.inbox.mu.Lock()
-	_, from, err := h.Service.inbox.handedItem(it.ID, want.SessionID)
+	_, from, err := h.Service.inbox.handedItem(it.ID, want.MachineID, want.SessionID)
 	h.Service.inbox.mu.Unlock()
 	if err != nil || from == nil || *from != want {
 		t.Fatalf("write-back from the offered conversation: %+v, %v", from, err)

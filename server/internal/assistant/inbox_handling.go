@@ -85,6 +85,10 @@ type InboxSuggestion struct {
 	// Owner and SourceOf bind an unsent reply to its author and source snapshot; persisted, not listed.
 	Owner    *SessionRef `json:"owner,omitempty"`
 	SourceOf string      `json:"source_of,omitempty"`
+	// RouteOp and RouteCursor bind any handed suggestion (reply, agent, conclusion, etc.) to the exact
+	// Layer-1 hard-rule event/cursor active when it was submitted; persisted, never listed.
+	RouteOp     string `json:"route_op,omitempty"`
+	RouteCursor string `json:"route_cursor,omitempty"`
 	// Reply policy fields are copied from the item by the server, never supplied by the drafting model.
 	ReplyCategory     string `json:"reply_category,omitempty"`
 	ReplyMode         string `json:"reply_mode,omitempty"`

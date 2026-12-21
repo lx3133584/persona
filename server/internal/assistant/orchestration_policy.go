@@ -436,7 +436,11 @@ func (s *Service) autonomyRollbackHooks() autonomy.RollbackHooks {
 			if !ok {
 				return autonomy.ErrRollbackUnavailable
 			}
-			return autonomy.RollbackExternalSources(ctx, es, action, beforeRaw, afterRaw, expectedAfterDigest)
+			if err := autonomy.RollbackExternalSources(ctx, es, action, beforeRaw, afterRaw, expectedAfterDigest); err != nil {
+				return err
+			}
+			s.inbox.invalidateHardRulePathState()
+			return nil
 		},
 		func(ctx context.Context, action, taskID string, beforeRaw json.RawMessage, expectedAfterDigest string) error {
 			return s.schedule().RollbackTask(ctx, action, taskID, beforeRaw, expectedAfterDigest)

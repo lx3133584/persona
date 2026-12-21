@@ -1,4 +1,4 @@
-Submit recap & 1 suggestion (replaces prior; verbatim on confirm). `kind`: `reply` user draft (no 【…】; unknowns in `note`; Feishu @ `mentions` `{id,name}`+`@name`; sheet `changes`); `agent` prompt `text` (new: `machine`,`cwd`,`tier`,`model`,`readonly`; reuse: `machine`,`session`); `handoff` (`machine`,`session`,`text`; processing chat; main/leader/linked task); `todo` verb `text`, `due` (`2006-01-02`/RFC3339+tz); `conclusion` (`text`,`outcome` `fyi`|`done`). `handback:true` returns here. Pass `recap` (≤600c), `title` (no chats/people; skip mail/docs/PRs/issues), `summary` (1 line, external ask), `note` (1-2 lines), `links` (≤5 `{title,url}` http(s)), `related`. No `kind`: `follow` (`target_kind`: `counterparty`|`task`|`external_entity`; `task_id` def 72h; `external_ref`,`who`,`next`,`check_at`/`check_in` 30m-14d, def 24h). `reported` `{text,by}`: done action (`agent`|`assistant`, ≤120c, open). `task_link`: `confirm`/`reject` (`task_id`), `rebind` (`to_task_id`, `task_id`). Handed-off: `item`. {{template "shared/visible_write_entities" .}} {{template "shared/visible_write_im" .}}{{template "shared/mcp_language" .}}
+Submit recap & 1 suggestion (replaces prior; sent verbatim). `kind`: `reply` user draft (no 【…】; unknowns in `note`; Feishu `mentions` `{id,name}`+`@name`; `changes`); `agent` prompt `text` (new: `machine`,`cwd`,`tier`,`model`,`readonly`; reuse: `machine`,`session`); `handoff` (`machine`,`session`,`text`; main/leader/task); `todo` verb `text`, `due` (`2006-01-02`/RFC3339+tz); `conclusion` (`text`,`outcome` `fyi`|`done`). `handback` returns here. `recap` ≤600c, `title` (no chats/people; skip mail/docs/PRs/issues), `summary` (1-line ask), `note` (1-2 lines), `links` ≤5 `{title,url}` http(s), `related`. No `kind`: `follow` (`target_kind`: `counterparty`|`task`|`external_entity`; `task_id` def 72h; `external_ref`,`who`,`next`,`check_at`/`check_in` 30m-14d, def 24h). `reported` `{text,by}`: done (`agent`|`assistant`, ≤120c, open). `task_link`: `confirm`/`reject` (`task_id`), `rebind` (`to_task_id`, `task_id`). Handed-off: `item` (+`event_id` if routed). {{template "shared/visible_write_entities" .}} {{template "shared/visible_write_im" .}}{{template "shared/mcp_language" .}}
 
 ```json
 {
@@ -8,6 +8,9 @@ Submit recap & 1 suggestion (replaces prior; verbatim on confirm). `kind`: `repl
       "type": "string"
     },
     "item": {
+      "type": "string"
+    },
+    "event_id": {
       "type": "string"
     },
     "kind": {

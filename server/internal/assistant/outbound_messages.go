@@ -498,7 +498,7 @@ func (s *Service) autoSendSuggestion(ctx context.Context, id string, version int
 	it := b.items[id]
 	var target, machine, session, text string
 	var hasHardBlocks bool
-	if it != nil && it.open() && it.Source == "larkcli" && it.Connector != nil && it.Connector.CanReply {
+	if it != nil && it.open() && !it.blocksClassicAutoReplyLocked() && it.Source == "larkcli" && it.Connector != nil && it.Connector.CanReply {
 		g := currentSuggestion(it)
 		if g != nil && g.Version == version && g.Kind == SuggestReply && g.Conversation == nil && !g.Handback && len(g.Changes) == 0 {
 			target = messageTarget(it.Connector.Thread)

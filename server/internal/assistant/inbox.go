@@ -50,6 +50,10 @@ const (
 	TierAction = "action" // "Needs you"
 	TierFYI    = "fyi"    // "FYI"
 	TierNoise  = "noise"  // "Noise"
+
+	// DoneByRouted marks an Inbox item silently archived by a Layer-1 deterministic hard rule.
+	// Clients treat any DoneAt != nil as Done and fall back to default Done wording on unknown done_by.
+	DoneByRouted = "routed"
 )
 
 type InboxItem struct {
@@ -74,7 +78,7 @@ type InboxItem struct {
 	Reason       string                          `json:"reason,omitempty"`
 	Read         bool                            `json:"read,omitempty"` // read somewhere else (Feishu, another mail client)
 	DoneAt       *time.Time                      `json:"done_at,omitempty"`
-	DoneBy       string                          `json:"done_by,omitempty"` // user | dismissed | read | replied | superseded | aged_out
+	DoneBy       string                          `json:"done_by,omitempty"` // user | dismissed | read | replied | superseded | aged_out | routed
 	Lark         *InboxLark                      `json:"lark,omitempty"`
 	// Conversation is where the item opens in a messaging source (docs/extensions/extension-messaging.md "9", #2138): listed
 	// only, from Lark; an app with the source opens it there, an older one uses Lark.
@@ -89,10 +93,16 @@ type InboxItem struct {
 	// ExternalPath names the source object and its parents in lookup order.
 	ExternalPath []assistantwire.ExternalRef `json:"external_path,omitempty"`
 	// ExternalRouteOf is the Inbox version which belongs to scoped routing.
-	ExternalAsked    string `json:"external_asked,omitempty"`
-	ExternalRouteOf  string `json:"external_route_of,omitempty"`
-	externalMoves    []assistantwire.ExternalInboxEvent
-	externalChecking bool
+	ExternalAsked       string                            `json:"external_asked,omitempty"`
+	ExternalRouteOf     string                            `json:"external_route_of,omitempty"`
+	// ExternalEvalPending records it.Last when external routing config reads failed during ingest,
+	// persisted in the Inbox row JSON so classic auto-send and classic suggest stay closed for that
+	// cursor even across Manager restarts until authoritative evaluation succeeds (without blocking
+	// journal persistence or normal Inbox display). Not listed.
+	ExternalEvalPending string                            `json:"external_eval_pending,omitempty"`
+	ExternalRoute       *assistantwire.InboxExternalRoute `json:"external_route,omitempty"`
+	externalMoves       []assistantwire.ExternalInboxEvent
+	externalChecking    bool
 	// lastText is the newest message's full text (InboxThing.LastText, cleaned) for that message's external Inbox event,
 	// lastTextOf the Last it belongs to; noteReceived drops both, so they are never stored or listed.
 	lastText, lastTextOf string
@@ -271,6 +281,40 @@ type InboxMail struct {
 // open: not filed, and not a member of a merged row (inbox_merge.go): a member is hidden and its survivor stands for it.
 func (it *InboxItem) open() bool { return it.DoneAt == nil && it.MergedInto == "" }
 
+// silentlyRouted reports whether the item was quietly archived by a Layer-1 hard rule
+// and remains eligible for external routing delivery and target-initiated reopen via inbox_suggest.
+func (it *InboxItem) silentlyRouted() bool {
+	return it != nil && !it.open() && it.DoneBy == DoneByRouted && it.MergedInto == ""
+}
+
+// nonSilentLayer1Routed reports whether the item is actively governed by an evaluated
+// non-silent Layer-1 hard rule for its current cursor.
+func (it *InboxItem) nonSilentLayer1Routed() bool {
+	return it != nil && it.layer1HardRouted() && !it.externalChecking && !it.ExternalRoute.SilentRoute
+}
+
+// blocksClassicAutoReplyLocked reports whether classic processing-agent suggest or
+// classic standing-authorization auto-send must stay closed for this item's current cursor.
+func (it *InboxItem) blocksClassicAutoReplyLocked() bool {
+	if it == nil {
+		return false
+	}
+	return it.externalChecking ||
+		(it.ExternalEvalPending != "" && it.ExternalEvalPending == it.Last) ||
+		it.layer1HardRouted() ||
+		(it.ExternalRoute != nil && it.ExternalRoute.Active)
+}
+
+func (s *Service) inboxBlocksClassicAutoReply(itemID string) bool {
+	if itemID == "" {
+		return false
+	}
+	s.inbox.mu.Lock()
+	blocked := s.inbox.items[itemID].blocksClassicAutoReplyLocked()
+	s.inbox.mu.Unlock()
+	return blocked
+}
+
 // tiered: the item has a tier for what it holds now, the model's (TriagedAt) or, while the model fails on it, the
 // rules' (RuleOf).
 func (it *InboxItem) tiered() bool { return it.TriagedAt == it.Last || it.RuleOf == it.Last }
@@ -353,7 +397,7 @@ func (it *InboxItem) listed() InboxItem {
 		c.Connector = &connector
 	}
 	c.ExternalPath = slices.Clone(it.ExternalPath)
-	c.ExternalAsked, c.ExternalRouteOf, c.externalMoves, c.externalChecking = "", "", nil, false
+	c.ExternalAsked, c.ExternalRouteOf, c.ExternalEvalPending, c.ExternalRoute, c.externalMoves, c.externalChecking = "", "", "", nil, nil, false
 	c.ChainSeq, c.SuggestSeq = 0, 0
 	c.ReplyApproval = nil
 	c.ReplyPolicy = nil
@@ -386,6 +430,7 @@ func (it *InboxItem) listed() InboxItem {
 		}
 		g.TargetStale = !g.Handback && it.Mail == nil && g.MailTarget == nil && replySuggestionTargetChanged(it, &g)
 		g.Mentions, g.Changes, g.Links, g.Cwd = slices.Clone(g.Mentions), slices.Clone(g.Changes), slices.Clone(g.Links), ""
+		g.RouteOp, g.RouteCursor = "", ""
 		g.MailTarget = nil // the reply's internal conflict check, not a client's target to choose
 		g.Owner, g.SourceOf, g.ReplyInstruction, g.ToneCard = nil, "", "", proto.ToneCardRef{}
 		g.OnDemand, g.ReplyPublicationPending, g.ReplyPublicationFailed, g.ComposeAnnotated = false, false, false, false

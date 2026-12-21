@@ -27,6 +27,17 @@ func TestLarkRefReleaseChat(t *testing.T) {
 	}
 }
 
+func TestLarkRefHandoffChat(t *testing.T) {
+	ref := inboxview.LarkRef("", 1, connector.InboxThing{Thread: "larkcli:chat:oc_example:handoff:om_1"})
+	if ref.Container != inboxview.ExternalNode("chat", "oc_example") || ref.Item.ID != "" {
+		t.Fatalf("handoff external reference = %+v", ref)
+	}
+	threaded := inboxview.LarkRef("", 1, connector.InboxThing{Thread: "larkcli:chat:oc_example:thread:omt_1:handoff:om_2"})
+	if threaded.Container != inboxview.ExternalNode("chat", "oc_example") || threaded.Item != inboxview.ExternalNode("thread", "omt_1") {
+		t.Fatalf("threaded handoff external reference = %+v", threaded)
+	}
+}
+
 func TestLarkReplayMessageReleaseFromDifferentChat(t *testing.T) {
 	if message := inboxview.LarkReplayMessage("larkcli:chat:oc_example", "larkcli:chat:oc_example_other:release:abc", "om_target:release:abc"); message != "" {
 		t.Fatalf("replay matched a release in another chat: %q", message)

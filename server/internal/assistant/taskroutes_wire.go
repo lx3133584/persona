@@ -155,6 +155,7 @@ func (s *Service) CommitInboxTask(ctx context.Context, row db.TodoRow, commit fu
 
 // TaskInboxChanged invalidates the Task views and gives the durable delivery worker a turn.
 func (s *Service) TaskInboxChanged(ctx context.Context, forward bool) {
+	s.inbox.invalidateHardRulePathState()
 	s.todosChanged(ctx)
 	if forward {
 		s.wakeExternalInbox()

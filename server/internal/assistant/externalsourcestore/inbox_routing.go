@@ -26,8 +26,22 @@ func (s *Store) ExternalInboxCaptureRefs(ctx context.Context, refs []assistantwi
 	err = db.ReadSnapshot(ctx, s.database, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
 			SELECT ref,
-			       (EXISTS (SELECT 1 FROM assistant_external_bindings WHERE external_ref = ref AND target_kind <> 'watch' AND policy ? 'mode')
-			        OR EXISTS (SELECT 1 FROM assistant_external_source_policies WHERE external_ref = ref AND policy ? 'mode')) AS has_scoped,
+			       (EXISTS (SELECT 1 FROM assistant_external_bindings
+			                WHERE external_ref = ref AND target_kind <> 'watch'
+			                  AND ((policy ? 'v2_policy' AND ((policy->'v2_policy') ? 'mode'
+			                        OR (policy->'v2_policy'->'silent_route') = 'true'::jsonb
+			                        OR (policy->'v2_policy') ? 'target_conversation'))
+			                       OR (NOT (policy ? 'v2_policy') AND (policy ? 'mode'
+			                        OR (policy->'silent_route') = 'true'::jsonb
+			                        OR policy ? 'target_conversation'))))
+			        OR EXISTS (SELECT 1 FROM assistant_external_source_policies
+			                   WHERE external_ref = ref
+			                     AND ((policy ? 'v2_policy' AND ((policy->'v2_policy') ? 'mode'
+			                           OR (policy->'v2_policy'->'silent_route') = 'true'::jsonb
+			                           OR (policy->'v2_policy') ? 'target_conversation'))
+			                          OR (NOT (policy ? 'v2_policy') AND (policy ? 'mode'
+			                           OR (policy->'silent_route') = 'true'::jsonb
+			                           OR policy ? 'target_conversation'))))) AS has_scoped,
 			       EXISTS (SELECT 1 FROM assistant_external_watches WHERE external_ref = ref AND status = 'active') AS has_watch
 			FROM jsonb_array_elements($1::jsonb) AS path(ref)`, refs)
 		if err != nil {
@@ -90,14 +104,112 @@ func (s *Store) ExternalRoutingConfiguration(ctx context.Context, path []assista
 	return out, err
 }
 
+// ExternalReceiptConflict identifies a specific (inbox_id, event_key, event_id) receipt
+// that could not be claimed because another Inbox row, cursor, or legacy forward owns it.
+type ExternalReceiptConflict struct {
+	InboxID  string
+	EventKey string
+	EventID  assistantwire.ExternalEventID
+}
+
+// ExternalReceiptConflictError reports that one or more Layer-1 pre-registered
+// Inbox rows could not claim their (external_ref, event_id) journal receipt
+// because another Inbox row or legacy forward already owns it.
+type ExternalReceiptConflictError struct {
+	InboxIDs  []string
+	Conflicts []ExternalReceiptConflict
+}
+
+func (e *ExternalReceiptConflictError) Error() string {
+	return "external inbox event receipt already owned by another route"
+}
+
+func preRegisteredLayer1RowIDs(rows []db.InboxRow) map[string]bool {
+	var out map[string]bool
+	for _, row := range rows {
+		if len(row.Data) == 0 {
+			continue
+		}
+		var peek struct {
+			DoneBy              string `json:"done_by"`
+			ExternalEvalPending string `json:"external_eval_pending"`
+			ExternalRoute       *struct {
+				Active bool `json:"active"`
+			} `json:"external_route"`
+		}
+		if json.Unmarshal(row.Data, &peek) == nil &&
+			(peek.DoneBy == "routed" || peek.ExternalEvalPending != "" || (peek.ExternalRoute != nil && peek.ExternalRoute.Active)) {
+			if out == nil {
+				out = make(map[string]bool)
+			}
+			out[row.ID] = true
+		}
+	}
+	return out
+}
+
 // SaveExternalInboxItems durably accepts source events and the corresponding Inbox
 // changes together. Receipt identity is independent of Inbox row and binding ids.
+// If a Layer-1 pre-registered row's event conflicts with an existing receipt owned
+// by a different Inbox row, cursor, or legacy forward claim, the transaction rolls back
+// with *ExternalReceiptConflictError so the caller strips pre-registration cleanly.
 func (s *Store) SaveExternalInboxItems(ctx context.Context, rows []db.InboxRow, events []assistantwire.ExternalInboxEvent, now time.Time) error {
+	preReg := preRegisteredLayer1RowIDs(rows)
 	return s.database.Transaction(ctx, func(tx pgx.Tx) error {
 		if err := db.WriteInboxItems(ctx, tx, rows); err != nil {
 			return err
 		}
-		return WriteExternalInboxEvents(ctx, tx, events, now)
+		if len(preReg) == 0 {
+			return WriteExternalInboxEvents(ctx, tx, events, now)
+		}
+		var conflicted []string
+		var conflicts []ExternalReceiptConflict
+		seenConflict := map[string]bool{}
+		seenConflictKey := map[string]bool{}
+		for _, event := range events {
+			tag, err := tx.Exec(ctx, `
+				INSERT INTO assistant_external_inbox_events (id, external_ref, event_id, input, received_at, ready_at, watch_only)
+				VALUES ($1, $2, $3, $4, $5, $5, $6)
+				ON CONFLICT DO NOTHING`, event.Key, event.Ref, event.EventID, event, now, event.WatchOnly)
+			if err != nil {
+				return err
+			}
+			inboxID := string(event.InboxID)
+			if tag.RowsAffected() != 0 || !preReg[inboxID] {
+				continue
+			}
+			var existingInboxID, existingCursor, legacyClaim string
+			var completed bool
+			if err := tx.QueryRow(ctx, `
+				SELECT COALESCE(input->>'inbox_id', ''), COALESCE(input->>'cursor', ''),
+				       COALESCE(input->>'legacy_forward_claim', ''), completed
+				FROM assistant_external_inbox_events
+				WHERE external_ref = $1 AND event_id = $2
+				FOR SHARE`, event.Ref, event.EventID).Scan(&existingInboxID, &existingCursor, &legacyClaim, &completed); err != nil {
+				return err
+			}
+			// A completed receipt has its input cleared, so completed=true or any
+			// mismatched inbox_id/cursor or legacy claim means no worker will route this row.
+			if legacyClaim != "" || completed || existingInboxID != inboxID || existingCursor != event.Cursor {
+				if !seenConflict[inboxID] {
+					seenConflict[inboxID] = true
+					conflicted = append(conflicted, inboxID)
+				}
+				ck := inboxID + "\x00" + event.Key
+				if !seenConflictKey[ck] {
+					seenConflictKey[ck] = true
+					conflicts = append(conflicts, ExternalReceiptConflict{
+						InboxID:  inboxID,
+						EventKey: event.Key,
+						EventID:  event.EventID,
+					})
+				}
+			}
+		}
+		if len(conflicted) > 0 {
+			return &ExternalReceiptConflictError{InboxIDs: conflicted, Conflicts: conflicts}
+		}
+		return nil
 	})
 }
 

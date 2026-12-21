@@ -8,6 +8,18 @@ import "strings"
 // first such line (a heading) go with every new event (head), not with what is
 // added to one. When no line names one: the whole text.
 func EventText(text string, all, mine []string, head bool) string {
+	out, ok := EventTextStrict(text, all, mine, head)
+	if !ok {
+		return strings.TrimSpace(text)
+	}
+	return out
+}
+
+// EventTextStrict extracts lines belonging to mine and reports whether the text
+// was strictly attributed to mine. For a multi-message batch (len(all) > 1) whose
+// body contains no per-message IDs, it returns ("", false) instead of falling back
+// to the whole batch text so Layer-1 rules fail closed and avoid cross-event leakage.
+func EventTextStrict(text string, all, mine []string, head bool) (string, bool) {
 	isMine := map[string]bool{}
 	for _, m := range mine {
 		isMine[m] = true
@@ -26,12 +38,15 @@ func EventText(text string, all, mine []string, head bool) string {
 		}
 	}
 	if !named {
-		return strings.TrimSpace(text)
+		if len(all) <= 1 {
+			return strings.TrimSpace(text), true
+		}
+		return "", false
 	}
 	if head {
 		out = append(heading, out...)
 	}
-	return strings.TrimSpace(strings.Join(out, "\n"))
+	return strings.TrimSpace(strings.Join(out, "\n")), true
 }
 
 // LineOwner is the message a line of a batch's text is about: of the batch's ids

@@ -211,6 +211,12 @@ func (c commands) bindRequest(w http.ResponseWriter, r *http.Request, store inbo
 	ctx := r.Context()
 	var result wire.TaskInboxBindingReply
 	err = store.TransactionContext(ctx, func(ctx context.Context, tx pgx.Tx) error {
+		// Acquire external ref advisory lock BEFORE requireTask's todos FOR SHARE lock
+		// to keep strict global lock order (advisory -> todos -> bindings -> policies)
+		// consistent with db.DeleteTodo and prevent AB-BA deadlocks.
+		if err := db.LockExternalSourceRefsTx(ctx, tx, binding.binding.ExternalRef); err != nil {
+			return err
+		}
 		if err := requireTask(ctx, tx, task); err != nil {
 			return err
 		}

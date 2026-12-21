@@ -97,6 +97,28 @@ Change Inbox source routing after owner approval. create_binding takes external_
             "auto_todo"
           ]
         },
+        "silent_route": {
+          "type": "boolean"
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "target_conversation": {
+          "type": "object",
+          "properties": {
+            "machine_id": {
+              "type": "string"
+            },
+            "session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "machine_id",
+            "session_id"
+          ],
+          "additionalProperties": false
+        },
         "pre_filter": {
           "type": "object",
           "properties": {
@@ -106,6 +128,22 @@ Change Inbox source routing after owner approval. create_binding takes external_
                 "type": "string"
               },
               "description": "Match events whose structured source kind equals any of these exactly, case-insensitively (for example review_requested)."
+            },
+            "chat_kinds": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "direct",
+                  "group",
+                  "thread",
+                  "channel",
+                  "bot"
+                ]
+              }
+            },
+            "at_me": {
+              "type": "boolean"
             },
             "keywords": {
               "type": "array",
@@ -124,6 +162,40 @@ Change Inbox source routing after owner approval. create_binding takes external_
               "items": {
                 "type": "string"
               }
+            },
+            "exclude": {
+              "type": "object",
+              "properties": {
+                "chat_kinds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "direct",
+                      "group",
+                      "thread",
+                      "channel",
+                      "bot"
+                    ]
+                  }
+                },
+                "at_me": {
+                  "type": "boolean"
+                },
+                "keywords": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "senders": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "additionalProperties": false
             }
           },
           "additionalProperties": false

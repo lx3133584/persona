@@ -395,19 +395,22 @@ func (s *Service) handoffLarkMentions(ctx context.Context, only ...string) {
 
 func (s *Service) forwardLarkMentions(ctx context.Context, only ...string) {
 	b := &s.inbox
-	type pending struct{ id, text, op string }
+	type pending struct {
+		id, text, op string
+		snap         InboxItem
+	}
 	var todo []pending
 	b.mu.Lock()
 	for _, it := range b.items {
 		if len(only) > 0 && !slices.Contains(only, it.ID) {
 			continue
 		}
-		if it.Source != "larkcli" || it.Kind != "bot_handoff" || !it.open() || it.Context == "" {
+		if it.Source != "larkcli" || it.Kind != "bot_handoff" || !it.open() || it.DoneBy == DoneByRouted || it.layer1HardRouted() || it.Context == "" {
 			continue
 		}
 		op := namedClientID("lark bot handoff\n" + it.ID + "\n" + it.Last)
 		if handoffOp(it, op) == nil {
-			todo = append(todo, pending{it.ID, prompts.RenderLarkBotHandoff(it.Context), op})
+			todo = append(todo, pending{id: it.ID, text: prompts.RenderLarkBotHandoff(it.Context), op: op, snap: it.sourceCopy()})
 		}
 	}
 	b.mu.Unlock()
@@ -415,6 +418,48 @@ func (s *Service) forwardLarkMentions(ctx context.Context, only ...string) {
 	for _, p := range todo {
 		if ctx.Err() != nil {
 			return
+		}
+		if store := s.externalInboxDB(); store != nil && b.externalCapture {
+			s.inbox.backfillExternalPath(&p.snap)
+			if len(p.snap.ExternalPath) > 0 {
+				pathGen := b.hardRulePathEpoch()
+				configured, cfgErr := store.ConfiguredExternalRefs(ctx, p.snap.ExternalPath)
+				if cfgErr != nil {
+					if b.pathConfirmedNoHardRules(p.snap.ExternalPath) {
+						// Zero hard rules previously confirmed on this exact path: preserve classic
+						// bot_handoff availability rather than delaying on a transient store error.
+						s.logf("inbox: bot mention %s external scope check failed (no hard rules observed on path); proceeding with classic handoff: %v", p.id, cfgErr)
+					} else {
+						s.logf("inbox: bot mention %s external scope check failed; retained for the next round: %v", p.id, cfgErr)
+						continue
+					}
+				} else if len(configured) == 0 {
+					b.recordHardRulePathState(pathGen, p.snap.ExternalPath, false)
+				} else {
+					cfgGen := b.hardRulePathEpoch()
+					cfg, cfgErr := store.ExternalRoutingConfiguration(ctx, p.snap.ExternalPath)
+					if cfgErr != nil {
+						if b.pathConfirmedNoHardRules(p.snap.ExternalPath) {
+							s.logf("inbox: bot mention %s external config check failed (no hard rules observed on path); proceeding with classic handoff: %v", p.id, cfgErr)
+						} else {
+							s.logf("inbox: bot mention %s external config check failed; retained for the next round: %v", p.id, cfgErr)
+							continue
+						}
+					} else if taskapp.HasAnyHardRuleConfig(cfg) {
+						b.recordHardRulePathState(cfgGen, p.snap.ExternalPath, true)
+						won, err := s.claimLegacyExternalInbox(ctx, p.snap, "lark_bot_handoff")
+						if err != nil {
+							s.logf("inbox: bot mention %s external claim failed; retained for the next round: %v", p.id, err)
+							continue
+						}
+						if !won {
+							continue
+						}
+					} else {
+						b.recordHardRulePathState(cfgGen, p.snap.ExternalPath, false)
+					}
+				}
+			}
 		}
 		if _, _, err := s.handOff(ctx, p.id, handoffReq{Text: p.text, ClientID: p.op}); err != nil {
 			s.logf("inbox: bot mention %s handoff failed; retained for the next round: %v", p.id, err)
@@ -426,18 +471,107 @@ func handoffTo(it *InboxItem, sid string) *InboxHandoff {
 	return inboxreconcile.HandoffTo(it.Handoffs, sid)
 }
 
+// isLayer1HandoffOp reports whether op was created by a Layer-1 hard rule delivery on it.
+// Historical Layer-1 handoffs are kept distinct from classic manual handoffs so a stale
+// hard-rule recipient cannot act on a newer message or across a routing re-evaluation window.
+func isLayer1HandoffOp(it *InboxItem, op string) bool {
+	if it == nil || it.ExternalRoute == nil || op == "" {
+		return false
+	}
+	r := it.ExternalRoute
+	if op == r.HandoffOp || op == r.DeliveredOp {
+		return true
+	}
+	return slices.Contains(r.HandoffOps, op) || slices.Contains(r.DeliveredOps, op)
+}
+
+// handedLayer1SuggestionCurrentLocked reports whether a handed suggestion produced under a
+// Layer-1 hard rule (g.RouteOp != "") still matches the item's live active hard route,
+// current cursor, and exact target recipient (machine + session), and is not mid-evaluation.
+func handedLayer1SuggestionCurrentLocked(it *InboxItem, g *InboxSuggestion) bool {
+	if it == nil || g == nil || g.RouteOp == "" || g.Conversation == nil {
+		return false
+	}
+	if !it.layer1HardRouted() || it.externalChecking {
+		return false
+	}
+	return it.ExternalRoute.HandoffOp == g.RouteOp &&
+		g.RouteCursor == it.Last &&
+		it.ExternalRoute.Cursor == it.Last &&
+		string(it.ExternalRoute.MachineID) == g.Conversation.MachineID &&
+		string(it.ExternalRoute.SessionID) == g.Conversation.SessionID
+}
+
+// handoffToCaller resolves the authorized hand-off for caller (machine, sid).
+// When the item has an active Layer-1 hard rule, ONLY the current active hard-rule
+// hand-off matching both caller machine and session is authorized (blocking both
+// cross-machine same-session spoofing and stale historical hand-offs). Historical
+// Layer-1 handoffs never authorize actions once the item moved on or while re-evaluating.
+func handoffToCaller(it *InboxItem, machine, sid string) *InboxHandoff {
+	if it == nil || sid == "" {
+		return nil
+	}
+	if it.layer1HardRouted() {
+		if it.externalChecking || machine == "" || it.ExternalRoute.HandoffOp == "" {
+			return nil
+		}
+		if string(it.ExternalRoute.MachineID) != machine || string(it.ExternalRoute.SessionID) != sid {
+			return nil
+		}
+		h := handoffOp(it, it.ExternalRoute.HandoffOp)
+		if h == nil || h.MachineID != machine || h.SessionID != sid {
+			return nil
+		}
+		return h
+	}
+	if it.ExternalRoute != nil {
+		// Even after a Layer-1 route was deactivated or superseded by a newer cursor,
+		// require explicit machine identity and exclude historical Layer-1 handoff ops
+		// so only genuine classic handoffs can still match.
+		if machine == "" {
+			return nil
+		}
+		for i := len(it.Handoffs) - 1; i >= 0; i-- {
+			if isLayer1HandoffOp(it, it.Handoffs[i].Op) {
+				continue
+			}
+			if it.Handoffs[i].MachineID == machine && it.Handoffs[i].SessionID == sid {
+				return &it.Handoffs[i]
+			}
+		}
+		return nil
+	}
+	if machine != "" {
+		for i := len(it.Handoffs) - 1; i >= 0; i-- {
+			if it.Handoffs[i].MachineID == machine && it.Handoffs[i].SessionID == sid {
+				return &it.Handoffs[i]
+			}
+		}
+		return nil
+	}
+	return handoffTo(it, sid)
+}
+
 func listedHandoffs(hs []InboxHandoff) []InboxHandoff { return inboxreconcile.ListedHandoffs(hs) }
 
-// handedItem is the item inbox_suggest's item names for conversation sid, under b.mu: the item of its own processing
-// conversation, as without item (from nil), or one handed to sid (from: that conversation). A refusal is said so the
-// model answers in the chat instead.
-func (b *inboxBook) handedItem(id, sid string) (*InboxItem, *SessionRef, error) {
+// handedItem is the item inbox_suggest's item names for conversation (machine, sid), under b.mu:
+// the item of its own processing conversation, as without item (from nil), or one handed to
+// (machine, sid) (from: that conversation). A refusal is said so the model answers in the chat instead.
+func (b *inboxBook) handedItem(id, machine, sid string) (*InboxItem, *SessionRef, error) {
 	it := b.items[id]
 	var h *InboxHandoff
 	if it != nil {
-		h = handoffTo(it, sid)
+		h = handoffToCaller(it, machine, sid)
 	}
-	ref, errMsg := inboxreconcile.ResolveHandedItem(id, it != nil, it != nil && it.open(), it != nil && sid != "" && it.Agent != nil && it.Agent.SessionID == sid, h)
+	isOwnAgent := it != nil && sid != "" && it.Agent != nil && it.Agent.SessionID == sid &&
+		(machine == "" || it.Agent.MachineID == "" || it.Agent.MachineID == machine)
+	if it != nil && it.layer1HardRouted() && !it.externalChecking && h != nil {
+		// When an active Layer-1 hard rule targets the same (machine, session) as a
+		// retired classic processing agent, resolve the call through the Layer-1 handoff
+		// so event_id checks apply and classic-turn blocking does not reject valid write-back.
+		isOwnAgent = false
+	}
+	ref, errMsg := inboxreconcile.ResolveHandedItem(id, it != nil, it != nil && (it.open() || it.silentlyRouted()), isOwnAgent, h)
 	if errMsg != "" {
 		return nil, nil, errSuggestion{errMsg}
 	}
@@ -529,17 +663,39 @@ func (s *Service) actOnHandedSuggestion(ctx context.Context, it *InboxItem, g *I
 	l := b.userLang()
 	edited := text != g.Text
 	to, title := *g.Conversation, clip(oneLine(it.Title), 80)
+	// Stage-3 guard: never execute a stale Layer-1 hard-rule confirmation card
+	// (conclusion, agent, or handback) after the item moved on to a newer message,
+	// started re-evaluating, or reassigned the same event to another (machine, session).
+	// Owners can still reject/dismiss the stale card safely without re-archiving the new message.
+	if in.Action == suggestConfirm && g.RouteOp != "" {
+		if !handedLayer1SuggestionCurrentLocked(it, g) {
+			out := it.listed()
+			b.mu.Unlock()
+			return out, errSuggestionStale
+		}
+	}
+	execute := in.Action == suggestConfirm && !g.Handback && g.Kind != SuggestConclusion
+	var w *inboxWrite
+	if !execute {
+		w = beginWrite(it)
+	}
+	resetInboxFollowChecks(it)
 	it.Suggestion = nil
 	if in.Action == suggestConfirm {
 		it.ReplyInstruction = nil
 	}
-	execute := in.Action == suggestConfirm && !g.Handback && g.Kind != SuggestConclusion
 	var note *inboxNote
 	closed := false
 	switch {
 	case in.Action == suggestReject:
 		it.ReplyInstruction = nil
 		b.chainAdd(it, rejectedEntry(l, g.Text, now))
+		if handedLayer1SuggestionCurrentLocked(it, g) && it.ExternalRoute.SilentRoute &&
+			!replySuggestionTargetChanged(it, g) {
+			// Restore silent Layer-1 archive on owner rejection only when the card (reply, agent,
+			// or conclusion) still belongs to the item's active silent cursor and exact recipient.
+			b.file(it, now, DoneByRouted)
+		}
 		note = &inboxNote{Name: prompts.NoteRejected, Text: g.Text}
 	case in.Action == suggestInstruct:
 		words := strings.TrimSpace(*in.Text)
@@ -557,9 +713,14 @@ func (s *Service) actOnHandedSuggestion(ctx context.Context, it *InboxItem, g *I
 	default:
 		b.chainAdd(it, confirmedEntry(l, text, edited, now))
 	}
+	if w != nil {
+		b.settle(w)
+	}
 	b.mu.Unlock()
 	if !execute {
-		s.saveInbox(ctx, []*InboxItem{it})
+		if s.saveWrites(ctx, []*inboxWrite{w}, "the handed suggestion action"); w.undone {
+			return InboxItem{}, errInboxNotPersisted
+		}
 		if closed {
 			s.tellSoon(ctx, it)
 		}

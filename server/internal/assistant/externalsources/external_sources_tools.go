@@ -237,7 +237,11 @@ func (c *Component) prepareExternalSourceChange(ctx context.Context, store exter
 			externalPolicyApprovalText(l, policy)
 		change.before = before
 		change.apply = func(ctx context.Context) (any, error) {
-			return row, store.ChangeExternalSourcePolicy(ctx, row, before.Policy)
+			err := store.ChangeExternalSourcePolicy(ctx, row, before.Policy)
+			if err == nil {
+				c.notifySourcesChanged()
+			}
+			return row, err
 		}
 		return change, nil
 	}
@@ -286,18 +290,32 @@ func (c *Component) prepareExternalSourceChange(ctx context.Context, store exter
 		change.summary = i18n.T(l, "assistant-external_sources.create_binding", i18n.Args{"binding": c.externalBindingLabel(ctx, binding)}) +
 			externalPolicyApprovalText(l, binding.Policy)
 		change.apply = func(ctx context.Context) (any, error) {
-			return store.CreateExternalBinding(ctx, binding)
+			created, err := store.CreateExternalBinding(ctx, binding)
+			if err == nil {
+				c.notifySourcesChanged()
+			}
+			return created, err
 		}
 	case "update_binding":
 		change.summary = i18n.T(l, "assistant-external_sources.update_binding", i18n.Args{
 			"before": c.externalBindingLabel(ctx, before.ExternalBindingInput), "after": c.externalBindingLabel(ctx, binding),
 		}) + externalPolicyApprovalText(l, binding.Policy)
 		change.apply = func(ctx context.Context) (any, error) {
-			return w.ExternalBinding{ID: in.ID, ExternalBindingInput: binding}, store.ChangeExternalBinding(ctx, *before, &binding)
+			err := store.ChangeExternalBinding(ctx, *before, &binding)
+			if err == nil {
+				c.notifySourcesChanged()
+			}
+			return w.ExternalBinding{ID: in.ID, ExternalBindingInput: binding}, err
 		}
 	case "delete_binding":
 		change.summary = i18n.T(l, "assistant-external_sources.delete_binding", i18n.Args{"binding": c.externalBindingLabel(ctx, before.ExternalBindingInput)})
-		change.apply = func(ctx context.Context) (any, error) { return nil, store.ChangeExternalBinding(ctx, *before, nil) }
+		change.apply = func(ctx context.Context) (any, error) {
+			err := store.ChangeExternalBinding(ctx, *before, nil)
+			if err == nil {
+				c.notifySourcesChanged()
+			}
+			return nil, err
+		}
 	}
 	return change, nil
 }
@@ -404,5 +422,91 @@ func externalPolicyApprovalText(l i18n.Lang, p w.ExternalPolicy) string {
 	default:
 		parts = append(parts, i18n.T(l, prefix+"ask_owner"))
 	}
+	if p.SilentRoute != nil {
+		if bool(*p.SilentRoute) {
+			parts = append(parts, i18n.T(l, prefix+"silent_route_on"))
+		} else {
+			parts = append(parts, i18n.T(l, prefix+"silent_route_off"))
+		}
+	}
+	if p.Priority != nil {
+		parts = append(parts, i18n.T(l, prefix+"priority", i18n.Args{"priority": fmt.Sprint(*p.Priority)}))
+	}
+	if p.TargetConversation != nil {
+		parts = append(parts, i18n.T(l, prefix+"target_conversation", i18n.Args{
+			"machine": string(p.TargetConversation.MachineID),
+			"session": string(p.TargetConversation.SessionID),
+		}))
+	}
+	switch {
+	case p.PreFilter == nil:
+		parts = append(parts, i18n.T(l, prefix+"pre_filter_inherit"))
+	default:
+		if filterText := externalPreFilterSummary(p.PreFilter); filterText != "" {
+			parts = append(parts, i18n.T(l, prefix+"pre_filter", i18n.Args{"filter": filterText}))
+		} else {
+			parts = append(parts, i18n.T(l, prefix+"pre_filter_clear"))
+		}
+	}
 	return "\n\n" + strings.Join(parts, " ")
+}
+
+func externalPreFilterSummary(f *w.ExternalPreFilter) string {
+	if f == nil {
+		return ""
+	}
+	var bits []string
+	if len(f.Kinds) > 0 {
+		ks := make([]string, len(f.Kinds))
+		for i, k := range f.Kinds {
+			ks[i] = string(k)
+		}
+		bits = append(bits, "kinds="+strings.Join(ks, ","))
+	}
+	if len(f.ChatKinds) > 0 {
+		ks := make([]string, len(f.ChatKinds))
+		for i, k := range f.ChatKinds {
+			ks[i] = string(k)
+		}
+		bits = append(bits, "chat_kinds="+strings.Join(ks, ","))
+	}
+	if f.AtMe != nil {
+		bits = append(bits, fmt.Sprintf("at_me=%t", bool(*f.AtMe)))
+	}
+	if len(f.Senders) > 0 {
+		bits = append(bits, "senders="+strings.Join(f.Senders, ","))
+	}
+	if len(f.Keywords) > 0 {
+		bits = append(bits, "keywords="+strings.Join(f.Keywords, ","))
+	}
+	if len(f.Mentions) > 0 {
+		ms := make([]string, len(f.Mentions))
+		for i, m := range f.Mentions {
+			ms[i] = string(m)
+		}
+		bits = append(bits, "mentions="+strings.Join(ms, ","))
+	}
+	if f.Exclude != nil {
+		var ex []string
+		if len(f.Exclude.ChatKinds) > 0 {
+			ks := make([]string, len(f.Exclude.ChatKinds))
+			for i, k := range f.Exclude.ChatKinds {
+				ks[i] = string(k)
+			}
+			ex = append(ex, "chat_kinds="+strings.Join(ks, ","))
+		}
+		if f.Exclude.AtMe != nil {
+			ex = append(ex, fmt.Sprintf("at_me=%t", bool(*f.Exclude.AtMe)))
+		}
+		if len(f.Exclude.Senders) > 0 {
+			ex = append(ex, "senders="+strings.Join(f.Exclude.Senders, ","))
+		}
+		if len(f.Exclude.Keywords) > 0 {
+			ex = append(ex, "keywords="+strings.Join(f.Exclude.Keywords, ","))
+		}
+		if len(ex) > 0 {
+			bits = append(bits, "exclude("+strings.Join(ex, "; ")+")")
+		}
+	}
+	return strings.Join(bits, "; ")
 }

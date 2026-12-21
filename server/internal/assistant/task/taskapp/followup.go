@@ -160,6 +160,41 @@ func ExternalEventMentions(ownerMentioned, everyoneMentioned bool, kind string) 
 	return mentions
 }
 
+// ExternalHardRuleFilterMatches evaluates a Layer-1 hard-rule pre-filter against ev.
+// On Meta-less multi-event batches (UnattributedMetadata), sender/mention/at_me predicates fail
+// closed, and keyword/exclude-keyword predicates match strictly against ev.AttributedBody (or
+// fail closed when UnattributedBody is true), preventing cross-event leakage without altering
+// baseline classic ExternalFilterMatches behavior for existing watches and scoped bindings.
+func ExternalHardRuleFilterMatches(filter *w.ExternalPreFilter, ev w.ExternalInboxEvent) bool {
+	if filter == nil {
+		return true
+	}
+	if ev.UnattributedMetadata {
+		if len(filter.Senders) > 0 || filter.AtMe != nil || len(filter.Mentions) > 0 ||
+			(filter.Exclude != nil && (len(filter.Exclude.Senders) > 0 || filter.Exclude.AtMe != nil)) {
+			return false
+		}
+		if ev.UnattributedBody {
+			if len(filter.Keywords) > 0 || (filter.Exclude != nil && len(filter.Exclude.Keywords) > 0) {
+				return false
+			}
+		}
+		scoped := ev
+		scoped.Senders = nil
+		scoped.Mentions = nil
+		scoped.AtMe = false
+		if ev.UnattributedBody {
+			scoped.Body = ""
+			scoped.Summary = ""
+		} else {
+			scoped.Body = ev.AttributedBody
+			scoped.Summary = ev.AttributedBody
+		}
+		return ExternalFilterMatches(filter, scoped)
+	}
+	return ExternalFilterMatches(filter, ev)
+}
+
 func ExternalFilterMatches(filter *w.ExternalPreFilter, ev w.ExternalInboxEvent) bool {
 	if filter == nil {
 		return true
@@ -172,6 +207,13 @@ func ExternalFilterMatches(filter *w.ExternalPreFilter, ev w.ExternalInboxEvent)
 		newest = ev.Body
 	}
 	text := strings.ToLower(ev.Title + "\n" + newest)
+	atMe := ev.AtMe || slices.Contains(ev.Mentions, w.ExternalMentionMe)
+	if len(filter.ChatKinds) > 0 && !externalChatKindMatches(filter.ChatKinds, ev.ChatKind) {
+		return false
+	}
+	if filter.AtMe != nil && atMe != bool(*filter.AtMe) {
+		return false
+	}
 	if len(filter.Keywords) > 0 && !slices.ContainsFunc(filter.Keywords, func(keyword string) bool {
 		return strings.Contains(text, strings.ToLower(keyword))
 	}) {
@@ -187,17 +229,59 @@ func ExternalFilterMatches(filter *w.ExternalPreFilter, ev w.ExternalInboxEvent)
 	}) {
 		return false
 	}
-	if len(filter.Mentions) == 0 {
+	if len(filter.Mentions) > 0 {
+		mentions := strings.FieldsFunc(text, func(r rune) bool {
+			return r != '@' && r != '_' && r != '-' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		})
+		if !slices.ContainsFunc(filter.Mentions, func(term string) bool {
+			term = strings.TrimPrefix(strings.ToLower(term), "@")
+			if term == w.ExternalMentionDirect {
+				return slices.Contains(ev.Mentions, term)
+			}
+			return slices.Contains(mentions, "@"+term) || slices.Contains(ev.Mentions, term)
+		}) {
+			return false
+		}
+	}
+	if ex := filter.Exclude; ex != nil && externalExcludeMatches(ex, ev, text, atMe) {
+		return false
+	}
+	return true
+}
+
+func externalChatKindMatches(allowed []w.ExternalChatKind, actual w.ExternalChatKind) bool {
+	if actual == "" {
+		return false
+	}
+	norm := w.ExternalChatKind(strings.ToLower(strings.TrimSpace(string(actual))))
+	if norm == "dm" {
+		norm = w.ExternalChatDirect
+	}
+	return slices.ContainsFunc(allowed, func(kind w.ExternalChatKind) bool {
+		k := w.ExternalChatKind(strings.ToLower(strings.TrimSpace(string(kind))))
+		if k == "dm" {
+			k = w.ExternalChatDirect
+		}
+		return k == norm
+	})
+}
+
+func externalExcludeMatches(ex *w.ExternalPreFilterExclude, ev w.ExternalInboxEvent, lowerText string, atMe bool) bool {
+	if len(ex.ChatKinds) > 0 && externalChatKindMatches(ex.ChatKinds, ev.ChatKind) {
 		return true
 	}
-	mentions := strings.FieldsFunc(text, func(r rune) bool {
-		return r != '@' && r != '_' && r != '-' && !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	})
-	return slices.ContainsFunc(filter.Mentions, func(term string) bool {
-		term = strings.TrimPrefix(strings.ToLower(term), "@")
-		if term == w.ExternalMentionDirect {
-			return slices.Contains(ev.Mentions, term)
-		}
-		return slices.Contains(mentions, "@"+term) || slices.Contains(ev.Mentions, term)
-	})
+	if ex.AtMe != nil && atMe == bool(*ex.AtMe) {
+		return true
+	}
+	if len(ex.Senders) > 0 && slices.ContainsFunc(ex.Senders, func(term string) bool {
+		return slices.ContainsFunc(ev.Senders, func(sender string) bool { return strings.EqualFold(sender, term) })
+	}) {
+		return true
+	}
+	if len(ex.Keywords) > 0 && slices.ContainsFunc(ex.Keywords, func(keyword string) bool {
+		return strings.Contains(lowerText, strings.ToLower(keyword))
+	}) {
+		return true
+	}
+	return false
 }

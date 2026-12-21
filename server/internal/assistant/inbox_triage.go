@@ -58,7 +58,7 @@ func (s *Service) triageInbox(ctx context.Context) {
 	var todo, stale, ruled []*InboxItem
 	var kept []*inboxWrite
 	for _, it := range b.items {
-		if it.VisibilityExcluded || it.externallyRouted() {
+		if it.VisibilityExcluded || (it.externallyRouted() && !it.nonSilentLayer1Routed()) {
 			continue
 		}
 		if it.open() && it.TriagedAt != it.Last && it.Context != "" {
@@ -94,12 +94,21 @@ func (s *Service) triageInbox(ctx context.Context) {
 		b.retriaged[it.ID] = true
 		todo = append(todo, it)
 	}
+	allSilentlyRouted := len(b.items) > 0
+	for _, it := range b.items {
+		if !it.silentlyRouted() {
+			allSilentlyRouted = false
+			break
+		}
+	}
 	b.mu.Unlock()
 	s.saveWrites(ctx, kept, "its triage by rule")
 	if len(todo) == 0 {
 		b.triaging.Unlock()
 		s.fileFoldersSoon(ctx)
-		s.handInbox(ctx)
+		if !allSilentlyRouted || len(kept) > 0 {
+			s.handInbox(ctx)
+		}
 		return
 	}
 	// The pass outlives the caller: a pull to refresh answers before it is done.
@@ -151,7 +160,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 	b := &s.inbox
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if it.Last != last || it.handlesNewMessages() || it.externallyRouted() { // the item moved on while the model answered
+	if it.Last != last || it.handlesNewMessages() || (it.externallyRouted() && !it.nonSilentLayer1Routed()) { // the item moved on while the model answered
 		return nil
 	}
 	ruled := it.RuleOf == last

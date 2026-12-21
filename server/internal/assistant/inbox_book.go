@@ -44,7 +44,10 @@ type inboxBook struct {
 	passHook              func()              // tests: runs as each pass starts
 	waitHook              func()              // tests: replaces the poll sleep while suggestFrom waits for startup
 	workbenchDraftHook    func()              // tests: runs after Workbench generation and before its card item is reloaded
-	onDemandDraftSaveHook func()              // tests: runs after an on-demand draft save attempt, before its failure tombstone
+	onDemandDraftSaveHook func()          // tests: runs after an on-demand draft save attempt, before its failure tombstone
+	hardRulePathMu        sync.Mutex      // guards hardRulePathState and hardRulePathGen
+	hardRulePathGen       uint64          // incremented on every external-source config mutation to reject stale backfill
+	hardRulePathState     map[string]bool // full external path key -> whether Layer-1 hard rules were observed on that path
 	translating           sync.Mutex          // one translation pass at a time (inboxtranslate_wire.go)
 	replies               sync.Map            // item id -> *inboxReply: replies to one item, one at a time (inbox_triage.go)
 	handingOff            sync.Map            // item id -> *sync.Mutex: hand-offs of one item, one at a time (inbox_handoff.go)

@@ -147,6 +147,7 @@ func (c *Component) ExecuteDurable(ctx context.Context, d approvalops.Durable, r
 	case err != nil:
 		return "", err
 	}
+	c.notifySourcesChanged()
 	text, err := json.Marshal(map[string]any{"saved": saved, "previous": before})
 	return string(text), err
 }

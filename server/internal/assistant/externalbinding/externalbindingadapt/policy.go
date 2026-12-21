@@ -53,7 +53,39 @@ func policyFromWire(in assistantwire.ExternalPolicy) (externalbinding.Policy, er
 		}
 		filter = opt.Some(value)
 	}
-	return unpack(externalbinding.NewPolicy(forwarding, role, handling, filter))
+	silentRoute := opt.None[externalbinding.SilentRoute]()
+	if in.SilentRoute != nil {
+		silentRoute = opt.Some(externalbinding.ParseSilentRoute(bool(*in.SilentRoute)))
+	}
+	priority, err := optional(in.Priority, externalbinding.ParseRulePriority)
+	if err != nil {
+		return zero, err
+	}
+	target := opt.None[externalbinding.RouteTarget]()
+	if in.TargetConversation != nil {
+		rm, err := unpack(externalbinding.ParseRouteMachine(string(in.TargetConversation.MachineID)))
+		if err != nil {
+			return zero, err
+		}
+		rs, err := unpack(externalbinding.ParseRouteSession(string(in.TargetConversation.SessionID)))
+		if err != nil {
+			return zero, err
+		}
+		rt, err := unpack(externalbinding.NewRouteTarget(rm, rs))
+		if err != nil {
+			return zero, err
+		}
+		target = opt.Some(rt)
+	}
+	rules, err := unpack(externalbinding.NewRuleOptions(silentRoute, priority, target))
+	if err != nil {
+		return zero, err
+	}
+	policy, err := unpack(externalbinding.NewPolicy(forwarding, role, handling, filter))
+	if err != nil {
+		return zero, err
+	}
+	return policy.WithRuleOptions(rules), nil
 }
 
 func optionalText[W ~string, C any](raw *W, parse func(string) outcome.Of[C, externalbinding.Fail]) (opt.Option[C], error) {
@@ -78,6 +110,14 @@ func filterFromWire(in assistantwire.ExternalPreFilter) (externalbinding.PreFilt
 	if err != nil {
 		return zero, err
 	}
+	chatKinds, err := chatKindsFromWire(in.ChatKinds)
+	if err != nil {
+		return zero, err
+	}
+	atMe := opt.None[externalbinding.AtMeFilter]()
+	if in.AtMe != nil {
+		atMe = opt.Some(externalbinding.ParseAtMeFilter(bool(*in.AtMe)))
+	}
 	keywords, err := filterTerms(in.Keywords, true)
 	if err != nil {
 		return zero, err
@@ -90,7 +130,44 @@ func filterFromWire(in assistantwire.ExternalPreFilter) (externalbinding.PreFilt
 	if err != nil {
 		return zero, err
 	}
-	return externalbinding.NewPreFilter(kinds, keywords, mentions, senders), nil
+	exclude := opt.None[externalbinding.PreFilterExclude]()
+	if in.Exclude != nil {
+		exChatKinds, err := chatKindsFromWire(in.Exclude.ChatKinds)
+		if err != nil {
+			return zero, err
+		}
+		exAtMe := opt.None[externalbinding.AtMeFilter]()
+		if in.Exclude.AtMe != nil {
+			exAtMe = opt.Some(externalbinding.ParseAtMeFilter(bool(*in.Exclude.AtMe)))
+		}
+		exSenders, err := filterTerms(in.Exclude.Senders, false)
+		if err != nil {
+			return zero, err
+		}
+		exKeywords, err := filterTerms(in.Exclude.Keywords, true)
+		if err != nil {
+			return zero, err
+		}
+		ex, err := unpack(externalbinding.NewPreFilterExclude(exChatKinds, exAtMe, exSenders, exKeywords))
+		if err != nil {
+			return zero, err
+		}
+		exclude = opt.Some(ex)
+	}
+	return unpack(externalbinding.NewPreFilter(kinds, keywords, mentions, senders).WithRuleFilters(chatKinds, atMe, exclude))
+}
+
+func chatKindsFromWire(raw []assistantwire.ExternalChatKind) (externalbinding.ChatKinds, error) {
+	var zero externalbinding.ChatKinds
+	parsed := make([]externalbinding.ChatKind, 0, len(raw))
+	for _, item := range raw {
+		ck, err := unpack(externalbinding.ParseChatKind(string(item)))
+		if err != nil {
+			return zero, err
+		}
+		parsed = append(parsed, ck)
+	}
+	return unpack(externalbinding.NewChatKinds(parsed))
 }
 
 func filterTerms(raw []string, lower bool) (externalbinding.FilterTerms, error) {
@@ -131,6 +208,31 @@ func (r *policyReader) VisitHandling(role opt.Option[externalbinding.ActionRole]
 	r.policy.PreFilter = wireOption(filter, filterWire)
 }
 
+func (r *policyReader) VisitRuleOptions(silentRoute opt.Option[externalbinding.SilentRoute], priority opt.Option[externalbinding.RulePriority], target opt.Option[externalbinding.RouteTarget]) {
+	r.policy.SilentRoute = wireOption(silentRoute, func(v externalbinding.SilentRoute) assistantwire.ExternalBoolFlag {
+		return assistantwire.ExternalBoolFlag(v.Wire() == "true")
+	})
+	r.policy.Priority = wireOption(priority, externalbinding.RulePriority.Wire)
+	r.policy.TargetConversation = wireOption(target, routeTargetWire)
+}
+
+type routeTargetReader struct {
+	target assistantwire.ExternalRouteTarget
+}
+
+func (r *routeTargetReader) VisitRouteTarget(machine externalbinding.RouteMachine, session externalbinding.RouteSession) {
+	r.target = assistantwire.ExternalRouteTarget{
+		MachineID: assistantwire.ExternalRouteMachineID(machine.Wire()),
+		SessionID: assistantwire.ExternalRouteSessionID(session.Wire()),
+	}
+}
+
+func routeTargetWire(t externalbinding.RouteTarget) assistantwire.ExternalRouteTarget {
+	var r routeTargetReader
+	t.Accept(&r)
+	return r.target
+}
+
 func wireOption[C, W any](value opt.Option[C], encode func(C) W) *W {
 	return opt.Fold(value, func(v C) *W { return new(encode(v)) }, func() *W { return nil })
 }
@@ -147,6 +249,40 @@ func (r *termsReader) VisitFilterTerm(term externalbinding.FilterTerm) {
 	r.terms = append(r.terms, term.Wire())
 }
 
+type chatKindsReader struct {
+	kinds []assistantwire.ExternalChatKind
+}
+
+func (r *chatKindsReader) VisitChatKind(kind externalbinding.ChatKind) {
+	r.kinds = append(r.kinds, assistantwire.ExternalChatKind(kind.Wire()))
+}
+
+type excludeReader struct {
+	exclude assistantwire.ExternalPreFilterExclude
+}
+
+func (r *excludeReader) VisitPreFilterExclude(chatKinds externalbinding.ChatKinds, atMe opt.Option[externalbinding.AtMeFilter], senders, keywords externalbinding.FilterTerms) {
+	var ck chatKindsReader
+	var s, k termsReader
+	chatKinds.Accept(&ck)
+	senders.Accept(&s)
+	keywords.Accept(&k)
+	r.exclude = assistantwire.ExternalPreFilterExclude{
+		ChatKinds: ck.kinds,
+		AtMe: wireOption(atMe, func(v externalbinding.AtMeFilter) assistantwire.ExternalBoolFlag {
+			return assistantwire.ExternalBoolFlag(v.Wire() == "true")
+		}),
+		Senders:  s.terms,
+		Keywords: k.terms,
+	}
+}
+
+func excludeWire(e externalbinding.PreFilterExclude) assistantwire.ExternalPreFilterExclude {
+	var r excludeReader
+	e.Accept(&r)
+	return r.exclude
+}
+
 type filterReader struct {
 	filter assistantwire.ExternalPreFilter
 }
@@ -157,7 +293,17 @@ func (r *filterReader) VisitPreFilter(kinds, keywords, mentions, senders externa
 	keywords.Accept(&k)
 	mentions.Accept(&m)
 	senders.Accept(&s)
-	r.filter = assistantwire.ExternalPreFilter{Kinds: kd.terms, Keywords: k.terms, Mentions: m.terms, Senders: s.terms}
+	r.filter.Kinds, r.filter.Keywords, r.filter.Mentions, r.filter.Senders = kd.terms, k.terms, m.terms, s.terms
+}
+
+func (r *filterReader) VisitPreFilterRules(chatKinds externalbinding.ChatKinds, atMe opt.Option[externalbinding.AtMeFilter], exclude opt.Option[externalbinding.PreFilterExclude]) {
+	var ck chatKindsReader
+	chatKinds.Accept(&ck)
+	r.filter.ChatKinds = ck.kinds
+	r.filter.AtMe = wireOption(atMe, func(v externalbinding.AtMeFilter) assistantwire.ExternalBoolFlag {
+		return assistantwire.ExternalBoolFlag(v.Wire() == "true")
+	})
+	r.filter.Exclude = wireOption(exclude, excludeWire)
 }
 
 func filterWire(f externalbinding.PreFilter) assistantwire.ExternalPreFilter {
@@ -225,6 +371,12 @@ func (r *resolutionReader) VisitHandlingSources(role, newItem, filter externalbi
 	r.result.Provenance.ActionRole = r.origin(role)
 	r.result.Provenance.NewItemPolicy = r.origin(newItem)
 	r.result.Provenance.PreFilter = r.origin(filter)
+}
+
+func (r *resolutionReader) VisitRuleSources(silentRoute, priority, target opt.Option[externalbinding.Scope]) {
+	r.result.Provenance.SilentRoute = wireOption(silentRoute, r.origin)
+	r.result.Provenance.Priority = wireOption(priority, r.origin)
+	r.result.Provenance.TargetConversation = wireOption(target, r.origin)
 }
 
 func (r *resolutionReader) origin(scope externalbinding.Scope) assistantwire.ExternalPolicyOrigin {

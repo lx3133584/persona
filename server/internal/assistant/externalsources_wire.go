@@ -162,3 +162,5 @@ func (h externalSourcesHost) WaitPreparedCard(ctx context.Context, ix proto.Inte
 }
 
 func (h externalSourcesHost) WatchesChanged(ctx context.Context) { h.s.broadcastWatchesChanged(ctx) }
+
+func (h externalSourcesHost) ExternalSourcesChanged() { h.s.inbox.invalidateHardRulePathState() }

@@ -33,6 +33,16 @@ type SourceStore interface {
 	PutExternalSourcePolicy(context.Context, assistantwire.ExternalScopedPolicy) error
 }
 
+type sourcesChangedObserver interface {
+	ExternalSourcesChanged()
+}
+
+func (c *Component) notifySourcesChanged() {
+	if obs, ok := c.host.(sourcesChangedObserver); ok {
+		obs.ExternalSourcesChanged()
+	}
+}
+
 type externalSourceRoutes struct{ service *Component }
 
 // SourceRoutes is the external source routes, as the kernel's module.
@@ -141,6 +151,7 @@ func (x externalSourceRoutes) saveBinding(w http.ResponseWriter, r *http.Request
 			x.storeError(w, err)
 			return
 		}
+		x.service.notifySourcesChanged()
 		apierr.WriteJSON(w, saved)
 		return
 	}
@@ -149,6 +160,7 @@ func (x externalSourceRoutes) saveBinding(w http.ResponseWriter, r *http.Request
 		x.storeError(w, err)
 		return
 	}
+	x.service.notifySourcesChanged()
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusCreated)
 	_ = jsonv2.MarshalWrite(w, saved)
@@ -177,6 +189,7 @@ func (x externalSourceRoutes) deleteBinding(w http.ResponseWriter, r *http.Reque
 		x.storeError(w, err)
 		return
 	}
+	x.service.notifySourcesChanged()
 	x.service.host.TodosChanged(r.Context())
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -381,6 +394,7 @@ func (x externalSourceRoutes) writePolicy(w http.ResponseWriter, r *http.Request
 		x.storeError(w, err)
 		return
 	}
+	x.service.notifySourcesChanged()
 	apierr.WriteJSON(w, row)
 }
 

@@ -207,3 +207,46 @@ func TestWatchViewNamesDirectMessagesInPlainWords(t *testing.T) {
 		}
 	}
 }
+
+func TestExternalPolicyApprovalTextIncludesLayer1Fields(t *testing.T) {
+	pOn := assistantwire.ExternalPolicy{
+		SilentRoute:        assistantwire.ExternalBool(true),
+		Priority:           new(80),
+		TargetConversation: &assistantwire.ExternalRouteTarget{MachineID: "srv-1", SessionID: "s_ops"},
+		PreFilter: &assistantwire.ExternalPreFilter{
+			ChatKinds: []assistantwire.ExternalChatKind{"group"},
+			AtMe:      assistantwire.ExternalBool(true),
+			Keywords:  []string{"deploy"},
+			Exclude:   &assistantwire.ExternalPreFilterExclude{Keywords: []string{"dry-run"}},
+		},
+	}
+	pOff := pOn
+	pOff.SilentRoute = assistantwire.ExternalBool(false)
+	pOff.PreFilter = &assistantwire.ExternalPreFilter{Keywords: []string{"other"}}
+
+	pInherit := assistantwire.ExternalPolicy{Mode: new(assistantwire.ExternalForwardMode("realtime"))}
+	pClear := assistantwire.ExternalPolicy{Mode: new(assistantwire.ExternalForwardMode("realtime")), PreFilter: &assistantwire.ExternalPreFilter{}}
+
+	for _, l := range []i18n.Lang{"en", "zh-Hans", "ja"} {
+		gotOn := externalPolicyApprovalText(l, pOn)
+		gotOff := externalPolicyApprovalText(l, pOff)
+		gotInherit := externalPolicyApprovalText(l, pInherit)
+		gotClear := externalPolicyApprovalText(l, pClear)
+		if gotOn == gotOff {
+			t.Fatalf("%s: distinct silent_route/pre_filter policies produced identical approval text: %q", l, gotOn)
+		}
+		if gotInherit == gotClear || gotClear == gotOn || gotInherit == gotOn {
+			t.Fatalf("%s: approval text failed to distinguish nil (inherit) vs empty (clear) vs explicit pre_filter:\ninherit=%q\nclear=%q\nexplicit=%q", l, gotInherit, gotClear, gotOn)
+		}
+		for _, want := range []string{"80", "srv-1/s_ops", "chat_kinds=group", "at_me=true", "keywords=deploy", "exclude(keywords=dry-run)"} {
+			if !strings.Contains(gotOn, want) {
+				t.Fatalf("%s: externalPolicyApprovalText missing %q: %q", l, want, gotOn)
+			}
+		}
+		for _, txt := range []string{gotOn, gotOff, gotInherit, gotClear} {
+			if strings.Contains(txt, "assistant-external_sources.") {
+				t.Fatalf("%s: missing i18n key in approval text: %q", l, txt)
+			}
+		}
+	}
+}

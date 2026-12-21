@@ -3,17 +3,95 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
+
+type receiptConflictRecord struct {
+	wholeRow bool
+	keys     map[string]bool
+	eventIDs map[assistantwire.ExternalEventID]bool
+}
+
+func (r *receiptConflictRecord) add(conflict *externalsourcestore.ExternalReceiptConflictError, inboxID string) {
+	if len(conflict.Conflicts) == 0 {
+		r.wholeRow = true
+		return
+	}
+	matched := false
+	for _, c := range conflict.Conflicts {
+		if c.InboxID != inboxID {
+			continue
+		}
+		matched = true
+		if c.EventKey == "" {
+			r.wholeRow = true
+			continue
+		}
+		if r.keys == nil {
+			r.keys = map[string]bool{}
+		}
+		r.keys[c.EventKey] = true
+		if c.EventID != "" {
+			if r.eventIDs == nil {
+				r.eventIDs = map[assistantwire.ExternalEventID]bool{}
+			}
+			r.eventIDs[c.EventID] = true
+		}
+	}
+	if !matched && slices.Contains(conflict.InboxIDs, inboxID) {
+		r.wholeRow = true
+	}
+}
+
+type receiptConflictTracker struct {
+	inner     externalInboxStore
+	conflicts map[string]*receiptConflictRecord
+}
+
+func (t *receiptConflictTracker) SaveExternalInboxItems(ctx context.Context, rows []db.InboxRow, events []assistantwire.ExternalInboxEvent, now time.Time) error {
+	err := t.inner.SaveExternalInboxItems(ctx, rows, events, now)
+	var conflict *externalsourcestore.ExternalReceiptConflictError
+	if errors.As(err, &conflict) {
+		if t.conflicts == nil {
+			t.conflicts = map[string]*receiptConflictRecord{}
+		}
+		seen := map[string]bool{}
+		for _, c := range conflict.Conflicts {
+			if c.InboxID != "" {
+				seen[c.InboxID] = true
+			}
+		}
+		for _, id := range conflict.InboxIDs {
+			if id != "" {
+				seen[id] = true
+			}
+		}
+		for id := range seen {
+			rec := t.conflicts[id]
+			if rec == nil {
+				rec = &receiptConflictRecord{}
+				t.conflicts[id] = rec
+			}
+			rec.add(conflict, id)
+		}
+	} else if len(rows) == 1 && t.conflicts != nil {
+		// Single-row retry either succeeded or failed for a non-conflict DB reason;
+		// never drop unconflicted events on a transient DB error.
+		delete(t.conflicts, rows[0].ID)
+	}
+	return err
+}
 
 // inboxStore is the database's inbox (table inbox_items); a store without it keeps the inbox in memory. It keeps the
 // done items for inboxKeepHistory (GET /api/v1/inbox/done pages them); the manager holds the open ones and those done
@@ -264,9 +342,119 @@ func (s *Service) saveInboxRows(ctx context.Context, changed, silent []*InboxIte
 		return nil
 	}
 	var failed map[string]bool
+	var tracker *receiptConflictTracker
 	if st := s.inboxDB(); st != nil {
 		routing, _ := st.(externalInboxStore)
-		failed = inboxreconcile.PutRows(ctx, st, routing, source, post, s.logf, rollback, rows, events, now)
+		if routing != nil && len(events) != 0 {
+			tracker = &receiptConflictTracker{inner: routing}
+			failed = inboxreconcile.PutRows(ctx, st, tracker, source, post, s.logf, rollback, rows, events, now)
+		} else {
+			failed = inboxreconcile.PutRows(ctx, st, routing, source, post, s.logf, rollback, rows, events, now)
+		}
+		// R5-M6 / R6-M2: If any Layer-1 pre-registered row failed because another Inbox row or
+		// legacy forward already owns specific (external_ref, event_id) journal receipt(s), drop
+		// only the conflicted event key(s), strip Layer-1 pre-registration only if the pre-registered
+		// event itself conflicted (or no events remain), and atomically persist the row with any
+		// remaining unconflicted events.
+		if tracker != nil && len(tracker.conflicts) > 0 {
+			for _, it := range changed {
+				rec := tracker.conflicts[it.ID]
+				if !failed[it.ID] || rec == nil {
+					continue
+				}
+				origSent := events[it.ID]
+				remaining := slices.Clone(origSent)
+				for attempt := 0; attempt <= len(origSent); attempt++ {
+					var dropKeys map[string]bool
+					var dropEventIDs map[assistantwire.ExternalEventID]bool
+					if rec.wholeRow {
+						remaining = nil
+					} else {
+						dropKeys = rec.keys
+						dropEventIDs = rec.eventIDs
+						remaining = slices.DeleteFunc(remaining, func(e assistantwire.ExternalInboxEvent) bool {
+							return dropKeys[e.Key]
+						})
+					}
+					var rewritten db.InboxRow
+					b.mu.Lock()
+					stripPreReg := rec.wholeRow || len(remaining) == 0 ||
+						(it.ExternalRoute != nil && (it.ExternalRoute.EventID == "" || dropEventIDs[it.ExternalRoute.EventID]))
+					if stripPreReg {
+						if it.ExternalRoute != nil && it.ExternalRoute.Active && !hardRuleRouteDelivered(it.ExternalRoute, it.ExternalRoute.EventID) {
+							op := it.ExternalRoute.HandoffOp
+							it.ExternalRoute.Active = false
+							it.ExternalRoute.HandoffOp = ""
+							if op != "" {
+								it.Handoffs = slices.DeleteFunc(it.Handoffs, func(h InboxHandoff) bool {
+									return h.Op == op && !h.PendingSuggestion
+								})
+							}
+						}
+						if it.DoneBy == DoneByRouted && currentSuggestion(it) == nil {
+							it.DoneAt, it.DoneBy = nil, ""
+						}
+						if it.ExternalRouteOf == it.Last {
+							it.ExternalRouteOf = ""
+						}
+					}
+					// R7-M1 / R8-M1: If no unconflicted owner-evaluable event matching ExternalEvalPending's
+					// exact cursor remains for this row, clear ExternalEvalPending so it cannot stay stranded
+					// forever with no worker event capable of clearing it.
+					if it.ExternalEvalPending != "" && it.ExternalEvalPending == it.Last &&
+						(rec.wholeRow || !slices.ContainsFunc(remaining, func(e assistantwire.ExternalInboxEvent) bool {
+							return !e.WatchOnly && e.ManualTask == "" && e.Cursor == it.ExternalEvalPending
+						})) {
+						it.ExternalEvalPending = ""
+					}
+					if rec.wholeRow {
+						if len(origSent) > 0 {
+							it.externalMoves = slices.DeleteFunc(it.externalMoves, func(e assistantwire.ExternalInboxEvent) bool {
+								return slices.ContainsFunc(origSent, func(saved assistantwire.ExternalInboxEvent) bool { return e.Key == saved.Key })
+							})
+						}
+					} else if len(dropKeys) > 0 {
+						it.externalMoves = slices.DeleteFunc(it.externalMoves, func(e assistantwire.ExternalInboxEvent) bool {
+							return dropKeys[e.Key]
+						})
+					}
+					row := it
+					if b.filing[it.ID] != nil {
+						row, _ = b.filingSnapshot(it, nil)
+					}
+					raw, _ := json.Marshal(row)
+					rewritten = db.InboxRow{ID: row.ID, Data: raw, UpdatedAt: row.UpdatedAt, DoneAt: row.DoneAt}
+					b.mu.Unlock()
+
+					if len(remaining) == 0 {
+						if err := st.PutInboxItem(ctx, rewritten.ID, rewritten.Data, rewritten.UpdatedAt, rewritten.DoneAt); err == nil {
+							events[it.ID] = nil
+							delete(failed, it.ID)
+						} else {
+							s.logf("inbox: save %s after external receipt conflict: %v", rewritten.ID, err)
+						}
+						break
+					}
+					err := routing.SaveExternalInboxItems(ctx, []db.InboxRow{rewritten}, remaining, now)
+					if err == nil {
+						events[it.ID] = remaining
+						delete(failed, it.ID)
+						break
+					}
+					var nextConflict *externalsourcestore.ExternalReceiptConflictError
+					if !errors.As(err, &nextConflict) {
+						s.logf("inbox: save %s remaining external receipts after conflict: %v", rewritten.ID, err)
+						break
+					}
+					nextRec := &receiptConflictRecord{}
+					nextRec.add(nextConflict, it.ID)
+					if !nextRec.wholeRow && len(nextRec.keys) == 0 {
+						nextRec.wholeRow = true
+					}
+					rec = nextRec
+				}
+			}
+		}
 	}
 	var plans []inboxautoagent.HardBrakeTarget
 	released := false

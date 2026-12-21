@@ -62,7 +62,10 @@ type suggestIn struct {
 	Reported  *suggestReported                 `json:"reported"`
 	TaskLink  *assistantwire.TwinTaskLinkInput `json:"task_link,omitempty"`
 	// Item names the event: needed from a conversation it was handed to (Hand to AI, inbox_handoff.go).
-	Item           string `json:"item"`
+	Item string `json:"item"`
+	// EventID optionally binds a handed-off Layer-1 reply or conclusion to the specific external event_id
+	// being answered, disambiguating multiple sequential events routed to the same conversation.
+	EventID        string `json:"event_id,omitempty"`
 	ProcessingTurn string `json:"processing_turn"`
 }
 
@@ -120,11 +123,14 @@ func (s *Service) suggest(ctx context.Context, sessionID string, in suggestIn) (
 // suggestFrom is suggest, also naming the conversation the event was handed to when the suggestion came from one
 // (in.Item; nil for the event's processing conversation). titleIgnored says a source-named item kept its own title.
 func (s *Service) suggestFrom(ctx context.Context, sessionID string, in suggestIn) (string, *DocChange, *SessionRef, bool, error) {
-	id, refused, from, titleIgnored, _, _, err := s.suggestFromWithLink(ctx, sessionID, in)
+	id, refused, from, titleIgnored, _, _, err := s.suggestFromWithLink(ctx, toolCallerMachine(ctx), sessionID, in)
 	return id, refused, from, titleIgnored, err
 }
 
-func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in suggestIn) (string, *DocChange, *SessionRef, bool, bool, *assistantwire.TwinTaskLinkResult, error) {
+func (s *Service) suggestFromWithLink(ctx context.Context, callerMachine, sessionID string, in suggestIn) (string, *DocChange, *SessionRef, bool, bool, *assistantwire.TwinTaskLinkResult, error) {
+	if callerMachine == "" {
+		callerMachine = toolCallerMachine(ctx)
+	}
 	if err := in.check(); err != nil {
 		return "", nil, nil, false, false, nil, err
 	}
@@ -163,7 +169,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 	item := strings.TrimSpace(in.Item)
 	lookup := func() (*InboxItem, *SessionRef, bool, error) {
 		if item != "" {
-			got, ref, err := b.handedItem(item, sessionID)
+			got, ref, err := b.handedItem(item, callerMachine, sessionID)
 			// While the item's own agent is still starting (SessionID not yet recorded), both a lookup error and a
 			// hand-off match are provisional: once Agent.SessionID is populated, handedItem gives the item's own
 			// processing conversation precedence over any recorded hand-off to the same session.
@@ -228,6 +234,76 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 		b.mu.Unlock()
 		return "", nil, nil, false, false, nil, errTodoFromHandoff
 	}
+	trimmedEventID := strings.TrimSpace(in.EventID)
+	startCursor := it.Last
+	wantRouteActive := false
+	wantRuleID := assistantwire.ExternalBindingID("")
+	wantRouteOp, wantRouteCursor, wantEventID := "", "", ""
+	var matchedHandoff *InboxHandoff
+	if from != nil {
+		matchedHandoff = handoffToCaller(it, callerMachine, sessionID)
+	}
+	matchedLayer1Handoff := matchedHandoff != nil && isLayer1HandoffOp(it, matchedHandoff.Op)
+	if from == nil && in.Kind != "" && it.blocksClassicAutoReplyLocked() {
+		b.mu.Unlock()
+		return "", nil, nil, false, false, nil, errStaleInboxTurn
+	}
+	if from != nil && (it.layer1HardRouted() || it.externalChecking || matchedLayer1Handoff || trimmedEventID != "") {
+		if trimmedEventID != "" {
+			if !it.layer1HardRouted() || it.externalChecking ||
+				string(it.ExternalRoute.EventID) != trimmedEventID ||
+				string(it.ExternalRoute.MachineID) != from.MachineID ||
+				string(it.ExternalRoute.SessionID) != from.SessionID {
+				b.mu.Unlock()
+				return "", nil, nil, false, false, nil, errSuggestion{"this inbox item moved on to a newer message, so the action for an earlier event was not applied"}
+			}
+		}
+		if in.Kind == SuggestConclusion || in.Kind == SuggestAgent {
+			if it.externalChecking || !it.layer1HardRouted() {
+				b.mu.Unlock()
+				return "", nil, nil, false, false, nil, errSuggestion{"this inbox item moved on to a newer message, so the action for an earlier event was not applied"}
+			}
+			if trimmedEventID == "" || trimmedEventID != string(it.ExternalRoute.EventID) {
+				b.mu.Unlock()
+				return "", nil, nil, false, false, nil, errSuggestion{"pass the exact event_id from <external_update> to submit an agent or conclusion action for a routed item"}
+			}
+		}
+		if it.layer1HardRouted() && !it.externalChecking {
+			wantRouteActive = true
+			wantRuleID = it.ExternalRoute.RuleID
+			wantRouteOp = it.ExternalRoute.HandoffOp
+			wantRouteCursor = it.Last
+			wantEventID = string(it.ExternalRoute.EventID)
+		}
+	}
+	checkHandedRouteLocked := func(cur *InboxItem) error {
+		if from == nil {
+			if in.Kind != "" && cur.blocksClassicAutoReplyLocked() {
+				return errStaleInboxTurn
+			}
+			return nil
+		}
+		h := handoffToCaller(cur, callerMachine, sessionID)
+		if h == nil || h.MachineID != from.MachineID || h.SessionID != from.SessionID {
+			return errNotProcessing
+		}
+		if wantRouteActive {
+			if !cur.layer1HardRouted() || cur.externalChecking ||
+				cur.ExternalRoute.RuleID != wantRuleID ||
+				cur.ExternalRoute.HandoffOp != wantRouteOp ||
+				cur.ExternalRoute.Cursor != wantRouteCursor ||
+				cur.Last != wantRouteCursor ||
+				string(cur.ExternalRoute.EventID) != wantEventID ||
+				string(cur.ExternalRoute.MachineID) != from.MachineID ||
+				string(cur.ExternalRoute.SessionID) != from.SessionID {
+				return errSuggestion{"this inbox item moved on to a newer message, so the action for an earlier event was not applied"}
+			}
+		} else if cur.ExternalRoute != nil && (in.Kind == SuggestConclusion || in.Kind == SuggestAgent) &&
+			(cur.externalChecking || cur.Last != startCursor || cur.layer1HardRouted()) {
+			return errSuggestion{"this inbox item moved on to a newer message, so the action for an earlier event was not applied"}
+		}
+		return nil
+	}
 	if from != nil && in.TaskLink != nil {
 		b.mu.Unlock()
 		return "", nil, nil, false, false, nil, errSuggestion{"task_link is only allowed in the item's own Inbox processing conversation"}
@@ -262,7 +338,10 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 		b.mu.Unlock()
 		return "", nil, nil, false, false, nil, errSuggestion{err.Error()}
 	}
-	if in.Reported != nil && !it.open() {
+	canSuggest := func(cur *InboxItem) bool {
+		return cur.open() || (from != nil && cur.silentlyRouted())
+	}
+	if in.Reported != nil && !canSuggest(it) {
 		b.mu.Unlock()
 		return "", nil, nil, false, false, nil, errReportedFiled
 	}
@@ -292,7 +371,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 	}
 	var inboxComposed outboundcomposeadapt.FrozenPublishResult
 	inboxComposeApplied := false
-	if composeMode == outboundcompose.ModeEnforce && in.Kind == SuggestReply && !in.Handback && len(in.Changes) == 0 && it.open() {
+	if composeMode == outboundcompose.ModeEnforce && in.Kind == SuggestReply && !in.Handback && len(in.Changes) == 0 && canSuggest(it) {
 		legacySeq := 0
 		if legacySuggestion(it) != nil {
 			legacySeq = 1
@@ -326,12 +405,16 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 				return "", nil, nil, false, false, nil, cmp.Or(associationErr, errNotProcessing)
 			}
 			it, from = associated, associatedFrom
+			if routeErr := checkHandedRouteLocked(it); routeErr != nil {
+				b.mu.Unlock()
+				return "", nil, nil, false, false, nil, routeErr
+			}
 			if from == nil && (it.Agent == nil || in.ProcessingTurn != it.Agent.ProcessingTurn) || stalePendingNew() ||
 				it.SuggestSeq != preSuggestSeq || it.Last != preLast || it.Context != preContext {
 				b.mu.Unlock()
 				return "", nil, nil, false, false, nil, errStaleInboxTurn
 			}
-			if !it.open() {
+			if !canSuggest(it) {
 				b.mu.Unlock()
 				return "", nil, nil, false, false, nil, errSuggestFiled
 			}
@@ -406,7 +489,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 		}
 	}
 	var policySnap *InboxReplyPolicySnapshot
-	if policy.appliesToItem(it) && (in.Kind == SuggestReply || in.Kind == SuggestAgent) && it.open() {
+	if policy.appliesToItem(it) && (in.Kind == SuggestReply || in.Kind == SuggestAgent) && canSuggest(it) {
 		instruction, needsInstructionReview := replyInstructionForSuggestion(it, in.Text, policy)
 		if instruction != nil {
 			instructionID = instruction.ID
@@ -432,13 +515,17 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			b.mu.Unlock()
 			return "", nil, nil, false, false, nil, replyPolicySuggestionErr(snap, gateErr)
 		}
-		if b.items[itemData.id] != it || !it.open() {
+		if b.items[itemData.id] != it || !canSuggest(it) {
 			b.mu.Unlock()
 			return "", nil, nil, false, false, nil, errSuggestFiled
 		}
 		if from == nil && (it.Agent == nil || in.ProcessingTurn != it.Agent.ProcessingTurn) {
 			b.mu.Unlock()
 			return "", nil, nil, false, false, nil, errStaleInboxTurn
+		}
+		if routeErr := checkHandedRouteLocked(it); routeErr != nil {
+			b.mu.Unlock()
+			return "", nil, nil, false, false, nil, routeErr
 		}
 		if inboxVisibilityWithMembersExcludedLocked(b, it, freshCfg.Visibility) {
 			b.mu.Unlock()
@@ -460,8 +547,11 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 		if checkTurn && in.ProcessingTurn != cur.Agent.ProcessingTurn {
 			return nil, errStaleInboxTurn
 		}
-		if !cur.open() {
+		if !canSuggest(cur) {
 			return nil, errSuggestFiled
+		}
+		if err := checkHandedRouteLocked(cur); err != nil {
+			return nil, err
 		}
 		return cur, nil
 	}
@@ -598,6 +688,13 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 	}
 	now := time.Now().UTC()
 	w := beginWrite(it)
+	if from != nil && it.silentlyRouted() && (in.Kind != "" || in.Follow != nil) {
+		it.reopen()
+		if it.Tier == "" || it.Tier == TierFYI {
+			it.Tier = TierAction
+		}
+		b.chainAdd(it, InboxChainEntry{Kind: ChainReopened, At: now, Text: i18n.T(b.userLang(), "assistant-inbox_chain.reopened")})
+	}
 	if r := in.Reported; r != nil {
 		if !inboxreconcile.IsDuplicateReported(it.Chain, func(e InboxChainEntry) (bool, string) { return e.Kind == ChainReported, e.Detail }, r.Text) {
 			b.chainAdd(it, InboxChainEntry{Kind: ChainReported, At: now,
@@ -667,6 +764,10 @@ func (s *Service) suggestFromWithLink(ctx context.Context, sessionID string, in 
 			g.Owner, g.ToneCard = &SessionRef{MachineID: it.Agent.MachineID, SessionID: it.Agent.SessionID}, s.tonecards().SpokenOr(it.Agent.SessionID, it.Agent.ToneCard)
 		}
 		g.SourceOf = suggestionReplyTarget(it)
+		if from != nil && wantRouteActive && it.layer1HardRouted() && !it.externalChecking {
+			g.RouteOp = it.ExternalRoute.HandoffOp
+			g.RouteCursor = it.Last
+		}
 		snapshotReplyPolicy(g, it, replyPolicy)
 		if in.Kind == SuggestReply && !in.Handback {
 			g.MailTarget = mailTarget(*it)
@@ -790,8 +891,10 @@ suggestionKept:
 	if shadowSnap.Valid() {
 		s.shadowComposeInboxReply(ctx, shadowSnap)
 	}
-	if sent, err := s.autoSendSuggestion(ctx, id, version); sent || err != nil {
-		return id, nil, from, titleIgnored, cwdFallback, linkRes, err
+	if in.Kind == SuggestReply && from == nil {
+		if sent, err := s.autoSendSuggestion(ctx, id, version); sent || err != nil {
+			return id, nil, from, titleIgnored, cwdFallback, linkRes, err
+		}
 	}
 	if autoNotifyReady {
 		notifyAutoAgentReady(ctx, s, id, version, autoNotifyTrigger)
@@ -841,11 +944,15 @@ func (s *Service) inboxDraft(ctx context.Context, sessionID, text, note string, 
 }
 
 func (s *Service) toolInboxSuggest(ctx context.Context, self string, args json.RawMessage) (string, error) {
+	return s.toolInboxSuggestFrom(ctx, toolCallerMachine(ctx), self, args)
+}
+
+func (s *Service) toolInboxSuggestFrom(ctx context.Context, callerMachine, self string, args json.RawMessage) (string, error) {
 	var in suggestIn
 	if err := json.Unmarshal(args, &in); err != nil {
 		return "", fmt.Errorf("arguments: %v", err)
 	}
-	_, refused, from, titleIgnored, cwdFallback, linkRes, err := s.suggestFromWithLink(ctx, self, in)
+	_, refused, from, titleIgnored, cwdFallback, linkRes, err := s.suggestFromWithLink(ctx, callerMachine, self, in)
 	if err != nil {
 		return "", err
 	}

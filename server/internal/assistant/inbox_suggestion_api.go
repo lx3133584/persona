@@ -321,7 +321,6 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		return it.listed(), nil
 	}
 	if g != nil && g.Conversation != nil {
-		resetInboxFollowChecks(it)
 		return s.actOnHandedSuggestion(ctx, it, g, in, text) // it lets b.mu go
 	}
 	var todoFields db.PersonalTodoFieldsEdit

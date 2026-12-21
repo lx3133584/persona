@@ -13,5 +13,12 @@
   "owner": "Allow the recipient to act on updates.",
   "inherit_new_work": "Inherit the rule for new work. Inherited and more specific rules can allow automatic to-do creation.",
   "auto_todo": "Allow Persona to create to-dos without asking each time.",
-  "ask_owner": "Ask before creating a to-do at this scope. More specific rules can still allow automatic to-do creation."
+  "ask_owner": "Ask before creating a to-do at this scope. More specific rules can still allow automatic to-do creation.",
+  "silent_route_on": "Route matched messages silently (bypass Inbox triage and unread badge).",
+  "silent_route_off": "Disable silent routing (keep matched messages in the normal Inbox).",
+  "priority": "Rule priority: {priority}.",
+  "target_conversation": "Route directly to conversation {machine}/{session}.",
+  "pre_filter": "Filter: {filter}.",
+  "pre_filter_inherit": "Filter: inherit parent filter.",
+  "pre_filter_clear": "Filter: clear inherited filter (match all updates)."
 }

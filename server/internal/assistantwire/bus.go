@@ -179,6 +179,9 @@ const (
 	// /handoff/queue). The hub lists inbox_handoff_images only while every manager whose inbox it merges names it, and
 	// fails closed with 501 if a request carries images for an older manager so they are never silently dropped.
 	CapabilityHandoffImages = "inbox_handoff_images"
+	// CapabilityExternalSourceRulesV2 advertises support for Layer-1 deterministic hard-rule fields
+	// (silent_route, priority, target_conversation, pre_filter.chat_kinds/at_me/exclude) under strict JSON decoding.
+	CapabilityExternalSourceRulesV2 = "external_source_rules_v2"
 )
 
 // BusLanesHello is the hub's matching opt-in, returned only to a manager that offered lanes.

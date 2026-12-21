@@ -155,6 +155,9 @@ func (s *Service) connectorReply(ctx context.Context, source string, r connector
 		return false, i18n.Err("assistant-outbound.scope_changed")
 	}
 	if automatic && approval.Kind == "standing_authorization" {
+		if r.ItemID != "" && s.inboxBlocksClassicAutoReply(r.ItemID) {
+			return false, i18n.Err("assistant-outbound.scope_changed")
+		}
 		// Collection may have updated the item after its suggestion was checked.
 		// Authorize the actual recipient at the transport boundary, not the snapshot.
 		grant, err := s.messageGrant(ctx, source, messageTarget(r.Thread), approval.Scenario, approval.Identity)
@@ -186,6 +189,9 @@ func (s *Service) connectorReply(ctx context.Context, source string, r connector
 		}
 	}
 	send := func() (bool, string, error) {
+		if automatic && approval.Kind == "standing_authorization" && r.ItemID != "" && s.inboxBlocksClassicAutoReply(r.ItemID) {
+			return false, "", i18n.Err("assistant-outbound.scope_changed")
+		}
 		err := s.appCall(ctx, AppInbox, inboxReplyMethod, params, &sent)
 		return sent.Already, sent.MessageRef, err
 	}

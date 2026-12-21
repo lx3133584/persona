@@ -3,14 +3,20 @@
 package assistant
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/payloadmetrics"
 )
 
 func TestFeedPaginationCursorRoundtrip(t *testing.T) {
@@ -160,5 +166,264 @@ func TestFeedPaginationSnapshotZeroOmitsRepeatedSnapshotsOnContinuationPages(t *
 	}
 	if slimPlans["plan-pending-other"] != nil {
 		t.Fatalf("slim continuation page repeated main pending plan: %v", slimPlans)
+	}
+}
+
+type clearFloorFakeStore struct {
+	*sideFeedStore
+	logicalConversationStore
+	floor time.Time
+}
+
+func (f clearFloorFakeStore) LogicalConversation(_ context.Context, machine, id string) (*db.LogicalConversation, error) {
+	at := f.floor
+	return &db.LogicalConversation{MachineID: machine, SessionID: id, ClearFloorAt: &at}, nil
+}
+
+func (f clearFloorFakeStore) LogicalConversations(context.Context) ([]db.LogicalConversation, error) {
+	return nil, nil
+}
+
+func (f clearFloorFakeStore) FeedPage(context.Context, string, time.Time, time.Time, time.Time, string, int) ([]db.FeedRow, error) {
+	return nil, nil
+}
+
+func TestFeedPayloadMetricsJSONEquivalence(t *testing.T) {
+	floor := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	itemAt := floor.Add(10 * time.Minute)
+
+	seedService := func(t *testing.T, enabled bool) *Service {
+		t.Helper()
+		if enabled {
+			t.Setenv(payloadmetrics.EnvVar, "1")
+		} else {
+			t.Setenv(payloadmetrics.EnvVar, "0")
+		}
+		s, _ := newTaskService(t)
+		setSettings(t, s, func(v *Settings) { v.Main = "eq-main" })
+		if err := s.savePlan(t.Context(), &TaskPlan{
+			ID: "plan-eq", Conversation: "eq-main", State: planOpen, CreatedAt: itemAt, UpdatedAt: itemAt,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		htmlBody, _ := json.Marshal(map[string]any{
+			"draft": `<script>alert("x") & y</script>` + "\u2028\u2029中文",
+		})
+		s.tasks.mu.Lock()
+		s.tasks.feed["eq-main"] = []FeedItem{
+			{ID: "i1", Conversation: "eq-main", At: itemAt, Kind: feedMessage, Body: htmlBody},
+		}
+		s.tasks.mu.Unlock()
+		return s
+	}
+
+	doGet := func(s *Service, target string, headers map[string]string) []byte {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("GET", target, nil)
+		for k, v := range headers {
+			r.Header.Set(k, v)
+		}
+		s.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatalf("GET %s status=%d body=%s", target, w.Code, w.Body.String())
+		}
+		return w.Body.Bytes()
+	}
+
+	sOn := seedService(t, true)
+	sOff := seedService(t, false)
+
+	// 1. Empty conversation (items==nil normalized to [], task_cards==null, snapshot maps present).
+	emptyPath := "/api/v1/assistant/conversations/empty-conv/feed"
+	onEmpty := doGet(sOn, emptyPath, map[string]string{feedwindow.Header: feedwindow.Feature})
+	offEmpty := doGet(sOff, emptyPath, map[string]string{feedwindow.Header: feedwindow.Feature})
+	if !bytes.Equal(onEmpty, offEmpty) {
+		t.Fatalf("empty feed JSON diverged:\non:  %s\noff: %s", onEmpty, offEmpty)
+	}
+	for _, want := range []string{`"items":[]`, `"task_cards":[]`, `"views":{}`, `"view_actions":{}`, `"view_blocks":[]`} {
+		if !bytes.Contains(onEmpty, []byte(want)) {
+			t.Fatalf("empty feed missing %s in %s", want, onEmpty)
+		}
+	}
+
+	// 2. Full main conversation with HTML escaping, pending_plan_ids, and snapshot fields.
+	fullPath := "/api/v1/assistant/conversations/eq-main/feed"
+	onFull := doGet(sOn, fullPath, map[string]string{feedwindow.Header: feedwindow.Feature})
+	offFull := doGet(sOff, fullPath, map[string]string{feedwindow.Header: feedwindow.Feature})
+	if !bytes.Equal(onFull, offFull) {
+		t.Fatalf("full feed JSON diverged:\non:  %s\noff: %s", onFull, offFull)
+	}
+	for _, want := range []string{`\u003cscript\u003e`, `\u0026`, `"pending_plan_ids":["plan-eq"]`} {
+		if !bytes.Contains(onFull, []byte(want)) {
+			t.Fatalf("full feed missing %s in %s", want, onFull)
+		}
+	}
+
+	// 3. Paginated first page (next_cursor) and continuation page with skipSnapshot=true (snapshot=0).
+	pagePath := "/api/v1/assistant/conversations/eq-main/feed?paginate=1"
+	onPage := doGet(sOn, pagePath, map[string]string{feedwindow.Header: feedwindow.Feature})
+	offPage := doGet(sOff, pagePath, map[string]string{feedwindow.Header: feedwindow.Feature})
+	if !bytes.Equal(onPage, offPage) {
+		t.Fatalf("paginated feed JSON diverged:\non:  %s\noff: %s", onPage, offPage)
+	}
+	if !bytes.Contains(onPage, []byte(`"next_cursor":""`)) {
+		t.Fatalf("paginated feed missing next_cursor: %s", onPage)
+	}
+
+	// Build a valid continuation cursor and compare snapshot=0 (skipSnapshot=true).
+	cur, ok := feedwindow.Start("eq-main", time.Time{}, itemAt.Add(time.Hour), nil, false)
+	if !ok {
+		t.Fatal("failed to start cursor")
+	}
+	tok := cur.Next(itemAt, "i0")
+	skipPath := "/api/v1/assistant/conversations/eq-main/feed?cursor=" + url.QueryEscape(tok) + "&snapshot=0"
+	onSkip := doGet(sOn, skipPath, nil)
+	offSkip := doGet(sOff, skipPath, nil)
+	if !bytes.Equal(onSkip, offSkip) {
+		t.Fatalf("skipSnapshot feed JSON diverged:\non:  %s\noff: %s", onSkip, offSkip)
+	}
+	for _, absent := range []string{`"views"`, `"view_actions"`, `"view_blocks"`, `"pending_plan_ids"`} {
+		if bytes.Contains(onSkip, []byte(absent)) {
+			t.Fatalf("skipSnapshot feed unexpectedly contained %s: %s", absent, onSkip)
+		}
+	}
+
+	// 4. clear_floor_at parity using a store implementing logicalConversationStore.
+	seedClearFloor := func(enabled bool) *Service {
+		if enabled {
+			t.Setenv(payloadmetrics.EnvVar, "1")
+		} else {
+			t.Setenv(payloadmetrics.EnvVar, "0")
+		}
+		st := clearFloorFakeStore{sideFeedStore: &sideFeedStore{}, floor: floor}
+		s, _ := newTaskServiceOn(t, st)
+		return s
+	}
+	cfOn := doGet(seedClearFloor(true), "/api/v1/assistant/conversations/cf-conv/feed", map[string]string{feedwindow.Header: feedwindow.Feature})
+	cfOff := doGet(seedClearFloor(false), "/api/v1/assistant/conversations/cf-conv/feed", map[string]string{feedwindow.Header: feedwindow.Feature})
+	if !bytes.Equal(cfOn, cfOff) {
+		t.Fatalf("clear_floor_at feed JSON diverged:\non:  %s\noff: %s", cfOn, cfOff)
+	}
+	if !bytes.Contains(cfOn, []byte(`"clear_floor_at":"2026-12-20T12:00:00Z"`)) {
+		t.Fatalf("clear_floor_at missing from feed JSON: %s", cfOn)
+	}
+}
+
+func TestFeedPayloadMetricsRecordingAndBusRPC(t *testing.T) {
+	t.Setenv(payloadmetrics.EnvVar, "1")
+	s, _ := newTaskService(t)
+	setSettings(t, s, func(v *Settings) {
+		v.Main = "conv-secret-main"
+		v.Leaders = []string{"conv-secret-lead"}
+	})
+	now := time.Now().UTC()
+	s.tasks.mu.Lock()
+	s.tasks.feed["conv-secret-main"] = []FeedItem{
+		{ID: "f1", Conversation: "conv-secret-main", At: now.Add(-time.Minute), Kind: feedMessage, Body: json.RawMessage(`{"draft":"SECRET_DRAFT_TEXT"}`)},
+	}
+	s.tasks.feed["conv-secret-lead"] = []FeedItem{
+		{ID: "f2", Conversation: "conv-secret-lead", At: now.Add(-time.Minute), Kind: feedMessage, Body: json.RawMessage(`{"draft":"SECRET_LEAD_TEXT"}`)},
+	}
+	s.tasks.mu.Unlock()
+
+	// Main feed with Hub-injected authoritative platform header.
+	w1 := httptest.NewRecorder()
+	r1 := httptest.NewRequest("GET", "/api/v1/assistant/conversations/conv-secret-main/feed?paginate=1", nil)
+	r1.Header.Set(assistantwire.TrafficPlatformHeader, "ios")
+	r1.Header.Set(assistantwire.ClientHeader, "web/1") // Hub platform header takes precedence.
+	s.ServeHTTP(w1, r1)
+	if w1.Code != 200 {
+		t.Fatalf("main feed status=%d body=%s", w1.Code, w1.Body.String())
+	}
+
+	// Leader feed continuation with snapshot=0 and fallback to ClientHeader when TrafficPlatformHeader is absent.
+	cur, _ := feedwindow.Start("conv-secret-lead", time.Time{}, now.Add(time.Minute), nil, false)
+	tok := cur.Next(now.Add(-2*time.Minute), "f0")
+	w2 := httptest.NewRecorder()
+	r2 := httptest.NewRequest("GET", "/api/v1/assistant/conversations/conv-secret-lead/feed?cursor="+url.QueryEscape(tok)+"&snapshot=0", nil)
+	r2.Header.Set(assistantwire.ClientHeader, "web/1")
+	s.ServeHTTP(w2, r2)
+	if w2.Code != 200 {
+		t.Fatalf("lead feed status=%d body=%s", w2.Code, w2.Body.String())
+	}
+
+	// Fetch snapshot over the Assistant Bus RPC handler.
+	b := &BusHub{svc: s, helloed: make(chan struct{})}
+	close(b.helloed)
+	out, err := b.answer(t.Context(), assistantwire.MethodPayloadMetrics, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("MethodPayloadMetrics error: %v", err)
+	}
+	snap, ok := out.(assistantwire.PayloadMetricsSnapshot)
+	if !ok {
+		t.Fatalf("unexpected RPC return type %T", out)
+	}
+	if !snap.Enabled || snap.StartedAt.IsZero() {
+		t.Fatalf("unexpected snapshot header: %+v", snap)
+	}
+	if len(snap.ViewsSnapshot) != 1 || snap.ViewsSnapshot[0].Platform != "ios" || snap.ViewsSnapshot[0].Mode != "paginated_first" || snap.ViewsSnapshot[0].ConvCategory != "main" {
+		t.Fatalf("views_snapshot = %+v, want only ios/paginated_first/main", snap.ViewsSnapshot)
+	}
+	if len(snap.FeedSkipSnapshot) != 1 || snap.FeedSkipSnapshot[0].Platform != "web" || snap.FeedSkipSnapshot[0].Mode != "paginated_next_nosnap" || snap.FeedSkipSnapshot[0].ConvCategory != "direction_lead" || snap.FeedSkipSnapshot[0].Count != 1 {
+		t.Fatalf("feed_skip_snapshot = %+v", snap.FeedSkipSnapshot)
+	}
+	// Privacy guard: zero conversation IDs or draft bodies may appear in the snapshot JSON.
+	raw, _ := json.Marshal(snap)
+	for _, secret := range []string{"conv-secret-main", "conv-secret-lead", "SECRET_DRAFT_TEXT", "SECRET_LEAD_TEXT"} {
+		if strings.Contains(string(raw), secret) {
+			t.Fatalf("payload metrics snapshot leaked %q: %s", secret, raw)
+		}
+	}
+}
+
+type tailSplitFakeStore struct {
+	*sideFeedStore
+	timeline []db.FeedRow
+	pending  []db.PendingFeedUnit
+}
+
+func (f tailSplitFakeStore) FeedTail(_ context.Context, _ string, _, _, _ time.Time, _ string, _ int) ([]db.FeedRow, error) {
+	return f.timeline, nil
+}
+
+func (f tailSplitFakeStore) FeedPending(_ context.Context, _ string, _, _ time.Time, _ bool, _ int, _ string, _ int) ([]db.PendingFeedUnit, error) {
+	return f.pending, nil
+}
+
+func TestFeedPayloadMetricsTailItemsCountSplit(t *testing.T) {
+	t.Setenv(payloadmetrics.EnvVar, "1")
+	now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+	st := tailSplitFakeStore{
+		sideFeedStore: &sideFeedStore{},
+		timeline: []db.FeedRow{
+			{ID: "tl-1", Conversation: "tail-c", At: now, Kind: feedAnswered, Body: json.RawMessage(`{}`)},
+		},
+		pending: []db.PendingFeedUnit{
+			{
+				Kind: db.PendingFeedTask, ID: "todo-1", Conversation: "tail-c",
+				Items: []db.FeedRow{
+					{ID: "p-1", Conversation: "tail-c", At: now.Add(-2 * time.Minute), Kind: feedTask, Ref: "todo-1", Body: json.RawMessage(`{}`)},
+					{ID: "p-2", Conversation: "tail-c", At: now.Add(-time.Minute), Kind: feedReport, Ref: "todo-1", Body: json.RawMessage(`{}`)},
+				},
+			},
+		},
+	}
+	s, _ := newTaskServiceOn(t, st)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/api/v1/assistant/conversations/tail-c/feed?tail=10", nil)
+	r.Header.Set(assistantwire.TrafficPlatformHeader, "ios")
+	s.ServeHTTP(w, r)
+	if w.Code != 200 {
+		t.Fatalf("tail feed status=%d body=%s", w.Code, w.Body.String())
+	}
+	snap := s.viewsComp().PayloadMetrics().Snapshot()
+	if len(snap.FeedTotal) != 1 || len(snap.FeedItems) != 1 {
+		t.Fatalf("expected 1 tail series, got total=%+v items=%+v", snap.FeedTotal, snap.FeedItems)
+	}
+	if snap.FeedItems[0].Mode != "tail_first" || snap.FeedItems[0].SumItems != 1 {
+		t.Fatalf("feed_items must count only out[items] (1), got %+v", snap.FeedItems[0])
+	}
+	if snap.FeedTotal[0].SumItems != 3 {
+		t.Fatalf("feed_total must count timeline+pending_items (3), got %+v", snap.FeedTotal[0])
 	}
 }

@@ -43,7 +43,8 @@ var hopHeaders = map[string]bool{"Connection": true, "Keep-Alive": true, "Te": t
 var strippedRelayHeaders = []string{
 	"Authorization", "Cookie", "X-Persona-Csrf", compat.HeaderName("X-Persona-CSRF"),
 	assistantwire.RoleHeader, assistantwire.ExtensionHeader, assistantwire.AdminHeader,
-	assistantwire.DeviceNameHeader, assistantwire.DeviceIDHeader, assistantwire.ClientHeader, assistantwire.PersonHeader,
+	assistantwire.DeviceNameHeader, assistantwire.DeviceIDHeader, assistantwire.ClientHeader,
+	assistantwire.TrafficPlatformHeader, assistantwire.PersonHeader,
 	assistantwire.UIPlacementHubHeader, assistantwire.HealthCatalogHeader, assistantwire.ConversationPinsHeader,
 	extwire.HeaderVoiceOriginDevice,
 }
@@ -385,6 +386,9 @@ func (h *Hub) relayHTTP(w http.ResponseWriter, r *http.Request, id string, send,
 			v += "/" + rc.Version
 		}
 		hdr.Set(assistantwire.ClientHeader, v)
+	}
+	if attr := h.requestTrafficAttribution(r, p); attr.platform != "" {
+		hdr.Set(assistantwire.TrafficPlatformHeader, attr.platform)
 	}
 	if personSent(ctx) { // and whether a person's own app asks: what may change a held message (#10661)
 		hdr.Set(assistantwire.PersonHeader, "1")

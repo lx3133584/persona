@@ -157,28 +157,36 @@ func marshalItemsFramesWithBudget(opts itemsFrameOpts, budget int) ([][]byte, er
 }
 
 func marshalItemsFramesWithLimits(opts itemsFrameOpts, budget, maxRewriteBytes, maxRewriteFrames int) ([][]byte, bool, error) {
+	frames, _, downgraded, err := marshalItemsFramesWithCounts(opts, budget, maxRewriteBytes, maxRewriteFrames)
+	return frames, downgraded, err
+}
+
+func marshalItemsFramesWithCounts(opts itemsFrameOpts, budget, maxRewriteBytes, maxRewriteFrames int) ([][]byte, []int, bool, error) {
 	items := opts.items
 	if items == nil {
 		items = []proto.Item{}
 	}
 	full, err := marshalItems(buildItemsFrameMap(opts, items, opts.span, true, true))
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	resetSeq, canDowngrade := canDowngradeRewriteBroadcast(opts, items)
 	if canDowngrade && maxRewriteBytes > 0 && len(full) > maxRewriteBytes {
 		frames, err := marshalRewriteResetFrame(opts, resetSeq)
-		return frames, err == nil, err
+		if err != nil {
+			return nil, nil, false, err
+		}
+		return frames, make([]int, len(frames)), true, nil
 	}
 	if budget <= 0 || len(full) <= budget || len(items) <= 1 {
-		return [][]byte{full}, false, nil
+		return [][]byte{full}, []int{len(items)}, false, nil
 	}
 
 	itemSizes := make([]int, len(items))
 	for i := range items {
 		b, err := marshalItems(items[i])
 		if err != nil {
-			return nil, false, err
+			return nil, nil, false, err
 		}
 		itemSizes[i] = len(b)
 	}
@@ -190,12 +198,13 @@ func marshalItemsFramesWithLimits(opts itemsFrameOpts, budget, maxRewriteBytes, 
 	}
 	baseFrame, err := marshalItems(buildItemsFrameMap(opts, []proto.Item{}, sampleSpan, true, true))
 	if err != nil {
-		return nil, false, err
+		return nil, nil, false, err
 	}
 	// Reserve 64 bytes of slack for multi-digit from_seq/to_seq values.
 	baseBytes := len(baseFrame) + 64
 
 	var frames [][]byte
+	var counts []int
 	var prevTo int
 	for start := 0; start < len(items); {
 		first := start == 0
@@ -211,13 +220,14 @@ func marshalItemsFramesWithLimits(opts itemsFrameOpts, budget, maxRewriteBytes, 
 			chunkSpan := splitChunkSpan(opts.span, chunk, first, last, prevTo)
 			frame, err := marshalItems(buildItemsFrameMap(opts, chunk, chunkSpan, first, last))
 			if err != nil {
-				return nil, false, err
+				return nil, nil, false, err
 			}
 			if len(frame) <= budget || end-start == 1 {
 				if chunkSpan.ToSeq != nil {
 					prevTo = *chunkSpan.ToSeq
 				}
 				frames = append(frames, frame)
+				counts = append(counts, len(chunk))
 				start = end
 				break
 			}
@@ -226,9 +236,12 @@ func marshalItemsFramesWithLimits(opts itemsFrameOpts, budget, maxRewriteBytes, 
 	}
 	if canDowngrade && maxRewriteFrames > 0 && len(frames) > maxRewriteFrames {
 		resetFrames, err := marshalRewriteResetFrame(opts, resetSeq)
-		return resetFrames, err == nil, err
+		if err != nil {
+			return nil, nil, false, err
+		}
+		return resetFrames, make([]int, len(resetFrames)), true, nil
 	}
-	return frames, false, nil
+	return frames, counts, false, nil
 }
 
 func (c *client) warnOversizedFrame(b []byte) {
@@ -236,7 +249,11 @@ func (c *client) warnOversizedFrame(b []byte) {
 }
 
 func (c *client) warnOversizedFrameAt(b []byte, threshold int) {
-	if threshold <= 0 || len(b) < threshold || c.hub == nil || c.hub.logger == nil {
+	if threshold <= 0 || len(b) < threshold || c.hub == nil {
+		return
+	}
+	pm := c.hub.ensurePayloadMetrics()
+	if c.hub.logger == nil && !pm.Enabled() {
 		return
 	}
 	var meta struct {
@@ -246,6 +263,10 @@ func (c *client) warnOversizedFrameAt(b []byte, threshold int) {
 		Sessions  []json.RawMessage `json:"sessions"`
 	}
 	_ = json.Unmarshal(b, &meta)
+	pm.RecordWSOversizedFrame(c.traffic.platform, meta.Type, int64(len(b)))
+	if c.hub.logger == nil {
+		return
+	}
 	if meta.Type != "sessions" {
 		c.hub.logf("warn: oversized websocket frame type=%q machine_id=%q session_id=%q bytes=%d", meta.Type, meta.MachineID, meta.SessionID, len(b))
 		return

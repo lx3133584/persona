@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/sdk/go/wire"
@@ -23,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/payloadmetrics"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -157,7 +159,21 @@ type Component struct {
 	viewActions               viewActionWakeBook // view_actions.go: pending card actions waiting for their conversation
 	viewEvents                viewNotifications  // views.go: only coalesced notifications; contents are stored first
 	viewMemo                  viewMemo           // views.go: encoded cards for the feed snapshot, checked against the database
+	payloadMetricsOnce        sync.Once
+	payloadMetrics            *payloadmetrics.ManagerCollector
 }
 
 // New is the views component on h, its books empty as the Service's were.
-func New(h Host) *Component { return &Component{host: h} }
+func New(h Host) *Component {
+	c := &Component{host: h}
+	_ = c.PayloadMetrics()
+	return c
+}
+
+// PayloadMetrics returns the manager-side payload metrics collector owned by this component.
+func (c *Component) PayloadMetrics() *payloadmetrics.ManagerCollector {
+	c.payloadMetricsOnce.Do(func() {
+		c.payloadMetrics = payloadmetrics.NewManagerCollector()
+	})
+	return c.payloadMetrics
+}

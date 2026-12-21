@@ -572,6 +572,18 @@ func (s *Service) writeConversationJSON(ctx context.Context, w http.ResponseWrit
 	apierr.WriteJSON(w, value)
 }
 
+func (s *Service) writeConversationRawJSON(ctx context.Context, w http.ResponseWriter, id string, body []byte) bool {
+	s.deletedConversations.mu.Lock()
+	defer s.deletedConversations.mu.Unlock()
+	if err := s.conversationIDAvailableLocked(ctx, id); err != nil {
+		apierr.Call(w, err)
+		return false
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = w.Write(body)
+	return true
+}
+
 func conversationWrite(method string) bool {
 	if a2aDeliveryMethod(method) {
 		return true

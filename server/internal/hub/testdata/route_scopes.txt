@@ -429,6 +429,7 @@ machines.read        GET /api/v1/execution/topology
 -                    GET /api/v1/fleet
 -                    GET /api/v1/health
 -                    GET /api/v1/health/deep
+-                    GET /api/v1/health/payload-metrics
 -                    GET /api/v1/hub/changelog
 -                    GET /api/v1/hub/changelog/settings
 -                    GET /api/v1/hub/errors/summary

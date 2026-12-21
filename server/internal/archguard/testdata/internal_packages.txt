@@ -547,6 +547,7 @@ internal/outboundhookwire core-capability pure outbound hook DTOs, enums and Pro
 internal/outboxcli legacy
 internal/pageruntime legacy
 internal/passwordpake legacy
+internal/payloadmetrics core-capability in-memory zero-content payload size histograms shared by Hub and Assistant health diagnostics
 internal/pgdocker legacy
 internal/pinneddial legacy
 internal/preview legacy

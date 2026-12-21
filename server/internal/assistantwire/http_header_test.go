@@ -24,6 +24,7 @@ func TestAssistantWireHeaderConstantsCanonical(t *testing.T) {
 		"DeviceNameHeader":           assistantwire.DeviceNameHeader,
 		"DeviceIDHeader":             assistantwire.DeviceIDHeader,
 		"ClientHeader":               assistantwire.ClientHeader,
+		"TrafficPlatformHeader":      assistantwire.TrafficPlatformHeader,
 		"PersonHeader":               assistantwire.PersonHeader,
 		"TodoRevisionHeader":         assistantwire.TodoRevisionHeader,
 		"TodoWriteSeqHeader":         assistantwire.TodoWriteSeqHeader,

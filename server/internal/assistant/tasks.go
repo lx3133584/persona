@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modapi"
+	"github.com/nwverse/persona/server/internal/payloadmetrics"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
@@ -1599,7 +1600,16 @@ func (s *Service) taskRoutes() {
 		var tail feedwindow.TailPage
 		store := s.store()
 		_, supportsPages := store.(feedwindow.PageStore)
-		main := !ext && (!skipSnapshot || read.Tail()) && id == s.settings(ctx).Main
+		var cfg Settings
+		cfgLoaded := false
+		loadCfg := func() Settings {
+			if !cfgLoaded {
+				cfg = s.settings(ctx)
+				cfgLoaded = true
+			}
+			return cfg
+		}
+		main := !ext && (!skipSnapshot || read.Tail()) && id == loadCfg().Main
 		if read.Tail() {
 			tail, err = feedwindow.LoadTail(ctx, store, id, read, window.at, main)
 			if err == nil {
@@ -1671,7 +1681,16 @@ func (s *Service) taskRoutes() {
 		if items == nil {
 			items = []FeedItem{}
 		}
+		pm := s.viewsComp().PayloadMetrics()
+		var cardsStart time.Time
+		if pm.Enabled() {
+			cardsStart = time.Now()
+		}
 		cards, cardErr := s.taskCards(ctx, items, plans, tail.TodoIDs()...)
+		var taskCardsDur time.Duration
+		if pm.Enabled() {
+			taskCardsDur = time.Since(cardsStart)
+		}
 		if cardErr != nil {
 			s.logf("feed: task card projection: %v", cardErr)
 		}
@@ -1684,6 +1703,7 @@ func (s *Service) taskRoutes() {
 		}
 		tail.AddFields(out, items)
 		read.AddWatermark(out, now, window.at, !paginated && nextCursor != "")
+		var viewsCount, actionsCount, blocksCount int
 		if !skipSnapshot {
 			ctx := r.Context()
 			if window.at != nil {
@@ -1707,6 +1727,7 @@ func (s *Service) taskRoutes() {
 			if ext {
 				feedwindow.FilterViewSnapshot(views, actions, extensionViewHidden)
 			}
+			viewsCount, actionsCount, blocksCount = len(views), len(actions), len(blocks)
 			out["views"] = views
 			out["view_actions"] = actions
 			out["view_blocks"] = blocks
@@ -1720,7 +1741,36 @@ func (s *Service) taskRoutes() {
 		if paginated {
 			out["next_cursor"] = nextCursor
 		}
-		s.writeConversationJSON(r.Context(), w, r.PathValue("id"), out)
+		if pm.Enabled() {
+			itemsFieldCount := len(items)
+			if outItems, ok := out["items"].([]FeedItem); ok {
+				itemsFieldCount = len(outItems)
+			}
+			totalItemsCount := itemsFieldCount
+			if pendingItems, ok := out["pending_items"].([]FeedItem); ok {
+				totalItemsCount += len(pendingItems)
+			}
+			if body, sizes, encErr := payloadmetrics.EncodeFeedResponse(out, skipSnapshot); encErr == nil {
+				if s.writeConversationRawJSON(r.Context(), w, id, body) {
+					platform := r.Header.Get(assistantwire.TrafficPlatformHeader)
+					if platform == "" {
+						platform, _, _ = strings.Cut(r.Header.Get(assistantwire.ClientHeader), "/")
+					}
+					curCfg := loadCfg()
+					pm.RecordFeed(
+						platform,
+						payloadmetrics.ClassifyFeedMode(read.Tail(), read.TailContinuation(), query.Has("older_cursor"), query.Has("pending_cursor"), read.Incremental(), paginated, read.Cursor() != "", skipSnapshot, read.Bounded()),
+						payloadmetrics.ClassifyConvCategory(id, curCfg.Main, curCfg.BackgroundSupervisor, curCfg.Leaders),
+						skipSnapshot,
+						sizes,
+						totalItemsCount, itemsFieldCount, len(plans), len(cards), taskCardsDur,
+						viewsCount, actionsCount, blocksCount,
+					)
+				}
+				return
+			}
+		}
+		s.writeConversationJSON(r.Context(), w, id, out)
 	})
 	s.handle("POST /api/v1/assistant/conversations/{id}/route", func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {

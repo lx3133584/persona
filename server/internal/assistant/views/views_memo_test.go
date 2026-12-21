@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
+	"strings"
 	"testing"
 	"time"
 
@@ -184,5 +185,76 @@ func TestViewsMemoEvicts(t *testing.T) {
 	before := st.read
 	if _, err := s.ConversationViews(ctx, "conversation-1"); err != nil || st.read != before+1 {
 		t.Fatalf("evicted conversation read %d cards, %v", st.read-before, err)
+	}
+}
+
+func TestViewsMemoPayloadMetricsStats(t *testing.T) {
+	st := &keyedViewsStore{}
+	at := time.Now().UTC()
+	st.put(db.AssistantViewRow{ID: "v1", Conversation: "conv-0", MachineID: "server", View: json.RawMessage(`{"fallback":"alpha","sections":[]}`), Version: 1, CreatedAt: at, UpdatedAt: at})
+	st.put(db.AssistantViewRow{ID: "v2", Conversation: "conv-0", MachineID: "server", View: json.RawMessage(`{"fallback":"beta","sections":[]}`), Version: 1, CreatedAt: at, UpdatedAt: at})
+	st.put(db.AssistantViewRow{ID: "v3", Conversation: "conv-1", MachineID: "server", View: json.RawMessage(`{"fallback":"gamma","sections":[]}`), Version: 1, CreatedAt: at, UpdatedAt: at})
+	st.put(db.AssistantViewRow{ID: "v4", Conversation: "conv-2", MachineID: "server", View: json.RawMessage(`{"fallback":"delta","sections":[]}`), Version: 1, CreatedAt: at, UpdatedAt: at})
+	bigPayload := fmt.Sprintf(`{"fallback":%q,"sections":[]}`, strings.Repeat("Z", 1024))
+	st.put(db.AssistantViewRow{ID: "vbig", Conversation: "conv-big", MachineID: "server", View: json.RawMessage(bigPayload), Version: 1, CreatedAt: at, UpdatedAt: at})
+
+	s := newComponent(t, newFakeHub().withMachine(), st)
+	ctx := context.Background()
+
+	// 1. Cold miss (2 cards fetched, 0 reused).
+	c0, err := s.ConversationViews(ctx, "conv-0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 2. Full hit (2 cards reused, 0 fetched).
+	if _, err := s.ConversationViews(ctx, "conv-0"); err != nil {
+		t.Fatal(err)
+	}
+	// 3. Partial hit (update 1 of 2 cards).
+	if _, err := st.UpdateAssistantView(ctx, "conv-0", "v1", 1, json.RawMessage(`{"fallback":"alpha-v2","sections":[]}`), at.Add(time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConversationViews(ctx, "conv-0"); err != nil {
+		t.Fatal(err)
+	}
+
+	snap := s.PayloadMetrics().Snapshot().ViewMemo
+	if snap.Requests != 3 || snap.Misses != 1 || snap.FullHits != 1 || snap.PartialHits != 1 {
+		t.Fatalf("hit/miss stats = %+v, want requests=3 misses=1 full=1 partial=1", snap)
+	}
+	if snap.ReusedCards != 3 || snap.FetchedCards != 3 || snap.OversizedSkips != 0 || snap.LRUEvictions != 0 {
+		t.Fatalf("card/cache stats = %+v", snap)
+	}
+
+	// 4. Force LRU eviction with a cap just large enough for 2 small conversations.
+	oneSize := len("v1") + len(c0["v1"]) + len("v2") + len(c0["v2"])
+	s.viewMemo.most = oneSize + 150
+	if _, err := s.ConversationViews(ctx, "conv-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ConversationViews(ctx, "conv-2"); err != nil {
+		t.Fatal(err)
+	}
+	snap = s.PayloadMetrics().Snapshot().ViewMemo
+	if snap.LRUEvictions < 1 {
+		t.Fatalf("expected LRUEvictions >= 1, got %+v", snap)
+	}
+	if snap.CurrentBytes > int64(s.viewMemo.most) {
+		t.Fatalf("CurrentBytes=%d exceeded cap=%d", snap.CurrentBytes, s.viewMemo.most)
+	}
+
+	// 5. Oversized single conversation (> cap, modeling >4 MiB breach) is skipped and counted.
+	if _, err := s.ConversationViews(ctx, "conv-big"); err != nil {
+		t.Fatal(err)
+	}
+	snap = s.PayloadMetrics().Snapshot().ViewMemo
+	if snap.OversizedSkips != 1 {
+		t.Fatalf("OversizedSkips = %d, want 1 (%+v)", snap.OversizedSkips, snap)
+	}
+	if snap.MaxConvSnapshotBytes <= int64(s.viewMemo.most) {
+		t.Fatalf("MaxConvSnapshotBytes = %d, want > %d", snap.MaxConvSnapshotBytes, s.viewMemo.most)
+	}
+	if _, cached := s.viewMemo.index["conv-big"]; cached {
+		t.Fatal("oversized conversation should not be stored in viewMemo")
 	}
 }

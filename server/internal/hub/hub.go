@@ -70,7 +70,8 @@ type Hub struct {
 	// development snapshot (quiesce.go).
 	quiesce       writeQuiescer
 	assistantProc assistantGate
-	healthMon     healthMonitor // readiness & four-threshold self-heal circuit (#18578)
+	healthMon     healthMonitor        // readiness & four-threshold self-heal circuit (#18578)
+	payloadMon    payloadMetricsMonitor // on-demand zero-content payload size diagnostics (/api/v1/health/payload-metrics)
 	// deviceFinishes: device sessions that ended while a snapshot paused
 	// writes, written on resume (devicesessions.go).
 	deviceFinishesMu      sync.Mutex
@@ -358,6 +359,7 @@ func runHub(ctx context.Context, b update.Build, cfg *Config, budget *shutdownBu
 		defer h.bus.stats.flush(true)
 	}
 	h.extLost.started = time.Now() // managers' extensions may call before their managers are back (extensions_proof.go)
+	_ = h.ensurePayloadMetrics()
 	h.teeErrors()                  // the log's error lines become reports while an extension takes them (error_reports.go)
 	defer telemetry.Start("persona-hub", b.Version, cfg.Telemetry, h.telemetryNames, h.logf).Stop()
 	h.builtinLooks = builtinPersonaFS()

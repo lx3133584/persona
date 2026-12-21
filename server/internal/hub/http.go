@@ -63,6 +63,7 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/health", h.health)
 	mux.HandleFunc("GET /api/v1/ready", h.ready)
 	mux.HandleFunc("GET /api/v1/health/deep", h.healthDeep)
+	mux.HandleFunc("GET /api/v1/health/payload-metrics", h.healthPayloadMetrics)
 	mux.HandleFunc("GET /healthz", h.healthz)
 	passwordAPI := h.passwordLoginHandler()
 	browserAPI := h.browserLoginHandler()
@@ -542,10 +543,66 @@ func marshalItems(v any) ([]byte, error) {
 	return bytes.TrimSuffix(b.Bytes(), []byte("\n")), nil
 }
 
+type countWriter struct {
+	w    io.Writer
+	n    int64
+	last byte
+}
+
+func (c *countWriter) Write(p []byte) (int, error) {
+	n, err := c.w.Write(p)
+	if n > 0 {
+		c.n += int64(n)
+		c.last = p[n-1]
+	}
+	return n, err
+}
+
+func (c *countWriter) payloadBytes() int64 {
+	if c.n > 0 && c.last == '\n' {
+		return c.n - 1
+	}
+	return c.n
+}
+
+func writeJSONCounted(w http.ResponseWriter, v any) int64 {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	cw := countWriter{w: w}
+	_ = json.NewEncoder(&cw).Encode(v)
+	return cw.payloadBytes()
+}
+
 // writeItemsJSON is writeJSON for a body of transcript items (marshalItems).
 func writeItemsJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_ = itemsEncoder(w).Encode(v)
+}
+
+func writeItemsJSONCounted(w http.ResponseWriter, v any) int64 {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	cw := countWriter{w: w}
+	_ = itemsEncoder(&cw).Encode(v)
+	return cw.payloadBytes()
+}
+
+func classifySessionItemsReadMode(q url.Values) string {
+	switch {
+	case q.Get("user_inputs") == "1":
+		return "user_inputs"
+	case q.Has("through_seq"):
+		return "fold_expand"
+	case q.Has("after_seq"):
+		return "after_seq"
+	case q.Get("before_seq") != "":
+		return "before_seq"
+	case q.Get("turns") != "":
+		if atoi(q.Get("turns")) == 2 {
+			return "turns_2"
+		}
+		return "turns_other"
+	default:
+		return "default_latest"
+	}
 }
 
 func itemsEncoder(w io.Writer) *json.Encoder {
@@ -757,7 +814,12 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 			}
 		}
 		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, index)
+		if pm := h.ensurePayloadMetrics(); pm.Enabled() {
+			n := writeJSONCounted(w, index)
+			pm.RecordSessionItemsHTTP(h.requestTrafficAttribution(r, principalOf(r.Context())).platform, "user_inputs", n, len(index.Inputs))
+		} else {
+			writeJSON(w, index)
+		}
 		return
 	}
 	sid := r.PathValue("sid")
@@ -817,7 +879,12 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 	if q.Get("lazy_images") == "1" {
 		res.SetItems(proto.WithoutImageData(res.Items()))
 	}
-	writeItemsJSON(w, res)
+	if pm := h.ensurePayloadMetrics(); pm.Enabled() {
+		n := writeItemsJSONCounted(w, res)
+		pm.RecordSessionItemsHTTP(h.requestTrafficAttribution(r, principalOf(r.Context())).platform, classifySessionItemsReadMode(q), n, len(res.Items()))
+	} else {
+		writeItemsJSON(w, res)
+	}
 }
 
 // Pass only potential cards from the trusted node response, before compatibility rewrites for the client.
@@ -2273,9 +2340,14 @@ func (h *Hub) itemsToSubscribers(machineID, sessionID string, items []proto.Item
 	if items == nil {
 		items = []proto.Item{}
 	}
+	type builtFrames struct {
+		frames     [][]byte
+		itemCounts []int
+		downgraded bool
+	}
 	loggedDowngrade := false
-	buildFrames := func(items []proto.Item) [][]byte {
-		frames, downgraded, _ := marshalItemsFramesWithLimits(itemsFrameOpts{
+	buildFrames := func(items []proto.Item) builtFrames {
+		frames, itemCounts, downgraded, _ := marshalItemsFramesWithCounts(itemsFrameOpts{
 			machineID: machineID,
 			sessionID: sessionID,
 			items:     items,
@@ -2290,7 +2362,7 @@ func (h *Hub) itemsToSubscribers(machineID, sessionID string, items []proto.Item
 			}
 			h.logf("warn: downgraded oversized rewrite items broadcast machine_id=%q session_id=%q items=%d to_seq=%d", machineID, sessionID, len(items), to)
 		}
-		return frames
+		return builtFrames{frames: frames, itemCounts: itemCounts, downgraded: downgraded}
 	}
 	// One message per language and image mode: the node's Chinese lines read in each connection's (transcript_text.go).
 	type form struct {
@@ -2332,47 +2404,68 @@ func (h *Hub) itemsToSubscribers(machineID, sessionID string, items []proto.Item
 		c.mu.Unlock()
 	}
 	h.mu.Unlock()
-	msgs := make(map[form][][]byte)
-	legacy := make(map[form][][]byte)
-	framesFor := func(v variant) [][]byte {
-		frames, ok := msgs[v.form]
+	msgs := make(map[form]builtFrames)
+	legacy := make(map[form]builtFrames)
+	framesFor := func(v variant) builtFrames {
+		built, ok := msgs[v.form]
 		if !ok {
 			its := clientItemsCompat(v.lang, v.ring, v.markdownCloseout, v.toolViews, transcripttext.Items(v.lang, items))
 			if v.lazy {
 				its = proto.WithoutImageData(its)
 			}
-			frames = buildFrames(its)
-			msgs[v.form] = frames
+			built = buildFrames(its)
+			msgs[v.form] = built
 		}
 		if v.canonical {
-			return frames
+			return built
 		}
 		if _, ok := legacy[v.form]; !ok {
-			projected := slices.Clone(frames)
-			for i, b := range frames {
+			projected := slices.Clone(built.frames)
+			for i, b := range built.frames {
 				projected[i] = compat.ProjectJSON(b, false)
 			}
-			legacy[v.form] = projected
+			legacy[v.form] = builtFrames{frames: projected, itemCounts: built.itemCounts, downgraded: built.downgraded}
 		}
 		return legacy[v.form]
 	}
+	pm := h.ensurePayloadMetrics()
 	for _, to := range targets {
 		c, v := to.client, to.variant
 		for {
-			frames := framesFor(v)
+			built := framesFor(v)
+			var (
+				admittedBytes  int64
+				admittedMax    int64
+				admittedFrames int
+				admittedItems  int
+				dropped        bool
+			)
 			h.mu.Lock()
 			c.mu.Lock()
 			current := variantLocked(c)
 			subscribed := c.subs[key] && c.indexedSubs[key] == to.generation
 			if subscribed && current == v {
-				for _, b := range frames {
+				for i, b := range built.frames {
 					if !c.queueProjected(b) {
+						dropped = true
 						break
+					}
+					n := int64(len(b))
+					admittedBytes += n
+					if n > admittedMax {
+						admittedMax = n
+					}
+					admittedFrames++
+					if i < len(built.itemCounts) {
+						admittedItems += built.itemCounts[i]
 					}
 				}
 			}
 			c.mu.Unlock()
 			h.mu.Unlock()
+			if (admittedFrames > 0 || dropped) && pm.Enabled() {
+				pm.RecordWSBroadcast(c.traffic.platform, admittedBytes, admittedMax, admittedFrames, admittedItems, built.downgraded, dropped)
+			}
 			if !subscribed || current == v {
 				break
 			}
@@ -2840,6 +2933,30 @@ func (h *Hub) sendBacklog(ctx context.Context, c *client, m *Machine, sid string
 	c.mu.Unlock()
 	after := since
 	var catchup *transcript.SilentTailTracker
+	backlogMode := "initial_turns2"
+	if since > 0 {
+		backlogMode = "catchup_since"
+	}
+	var (
+		totalBytes   int64
+		totalFrames  int
+		maxFrame     int
+		totalItems   int
+		pages        int
+		hitPageCap   bool
+		queueDropped bool
+	)
+	recordBacklog := func() {
+		if pages == 0 && !queueDropped {
+			return
+		}
+		h.ensurePayloadMetrics().RecordWSBacklog(
+			c.traffic.platform, backlogMode,
+			totalBytes, int64(maxFrame),
+			totalFrames, totalItems, pages,
+			hitPageCap, queueDropped,
+		)
+	}
 	for page := 0; ; page++ {
 		params := map[string]any{"session_id": sid, "lazy_images": lazy}
 		if since > 0 {
@@ -2859,6 +2976,7 @@ func (h *Hub) sendBacklog(ctx context.Context, c *client, m *Machine, sid string
 			itemSpan
 		}
 		if err := m.call(ctx, "session.items", params, &res); err != nil {
+			recordBacklog()
 			_, raw := callErrBytes(c.lang(), err)
 			var failure map[string]any
 			_ = json.Unmarshal(raw, &failure)
@@ -2911,21 +3029,57 @@ func (h *Hub) sendBacklog(ctx context.Context, c *client, m *Machine, sid string
 		if more && page+1 >= backlogPages {
 			opts.moreAfter = true
 			more = false
+			hitPageCap = true
 		}
-		if frames, err := marshalItemsFrames(opts); err == nil {
+		if frames, itemCounts, _, err := marshalItemsFramesWithCounts(opts, wsItemsFrameBudgetBytes, wsRewriteBroadcastMaxBytes, wsRewriteBroadcastMaxFrames); err == nil {
+			canonical := c.canonical()
+			wireFrames := make([][]byte, len(frames))
+			for i, b := range frames {
+				wireFrames[i] = compat.ProjectJSON(b, canonical)
+			}
+			var (
+				pageBytes  int64
+				pageMax    int
+				pageFrames int
+				pageItems  int
+			)
+			pageDropped := false
 			if !m.queueConversationBacklog(sid, func() {
-				for _, b := range frames {
-					if !c.queue(b) {
+				for i, wire := range wireFrames {
+					if !c.queueProjected(wire) {
+						pageDropped = true
 						break
+					}
+					pageBytes += int64(len(wire))
+					if len(wire) > pageMax {
+						pageMax = len(wire)
+					}
+					pageFrames++
+					if i < len(itemCounts) {
+						pageItems += itemCounts[i]
 					}
 				}
 			}) {
+				recordBacklog()
 				c.sendJSON(deletedConversationEvent(m.cfg.ID, sid))
 				return
+			}
+			if pageFrames > 0 {
+				pages++
+				totalItems += pageItems
+				totalBytes += pageBytes
+				totalFrames += pageFrames
+				if pageMax > maxFrame {
+					maxFrame = pageMax
+				}
+			}
+			if pageDropped {
+				queueDropped = true
 			}
 		}
 		if !more {
 			h.sendLiveText(c, m.cfg.ID, sid)
+			recordBacklog()
 			return
 		}
 		after = res.Items[len(res.Items)-1].Seq

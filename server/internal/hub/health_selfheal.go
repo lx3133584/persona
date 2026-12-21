@@ -14,8 +14,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/buswire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/payloadmetrics"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // EnvSelfHealAutoRestart controls whether threshold 4 of the four-threshold hysteresis circuit
@@ -617,5 +620,82 @@ func (h *Hub) healthDeep(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(resp)
+}
+
+type payloadMetricsMonitor struct {
+	once         sync.Once
+	collector    *payloadmetrics.HubCollector
+	probeManager func(context.Context) (assistantwire.PayloadMetricsSnapshot, bool, error)
+}
+
+func (h *Hub) ensurePayloadMetrics() *payloadmetrics.HubCollector {
+	h.payloadMon.once.Do(func() {
+		if h.payloadMon.collector == nil {
+			h.payloadMon.collector = payloadmetrics.NewHubCollector()
+		}
+	})
+	return h.payloadMon.collector
+}
+
+func (h *Hub) probeManagerPayloadMetrics(ctx context.Context) (assistantwire.PayloadMetricsSnapshot, bool, error) {
+	if h.payloadMon.probeManager != nil {
+		return h.payloadMon.probeManager(ctx)
+	}
+	if h.busConnOf(assistantwire.AssistantID) == nil {
+		return assistantwire.PayloadMetricsSnapshot{}, false, nil
+	}
+	mctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	rep, err := buswire.Call(mctx, h.managerCaller(assistantwire.AssistantID), assistantwire.PayloadMetricsMethod, buswire.None{})
+	if err != nil {
+		return assistantwire.PayloadMetricsSnapshot{}, true, err
+	}
+	return rep, true, nil
+}
+
+func isUnknownPayloadMetricsMethod(err error) bool {
+	var re *rpc.Error
+	if !errors.As(err, &re) {
+		return false
+	}
+	return re.Code == bus.CodeUnknownMethod || strings.HasPrefix(strings.ToLower(re.Message), "unknown method")
+}
+
+// healthPayloadMetrics answers GET /api/v1/health/payload-metrics on demand with Hub and
+// Manager in-memory payload size histograms. Public callers are denied with 403; loopback/LAN
+// callers always receive 200, gracefully degrading if an older manager lacks the bus method.
+func (h *Hub) healthPayloadMetrics(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if h.sourceOf(r) == sourcePublic {
+		h.securityError(w, r, http.StatusForbidden, "forbidden", 0)
+		return
+	}
+	hubSnap := h.ensurePayloadMetrics().Snapshot()
+	resp := assistantwire.HealthPayloadMetricsResponse{
+		StartedAt:     hubSnap.StartedAt,
+		UptimeSeconds: hubSnap.UptimeSeconds,
+		Hub:           hubSnap,
+	}
+	mgrSnap, connected, err := h.probeManagerPayloadMetrics(r.Context())
+	if !connected {
+		resp.AssistantErr = "disconnected"
+	} else if err != nil {
+		switch {
+		case isUnknownPayloadMetricsMethod(err):
+			resp.AssistantErr = "unsupported"
+		case errors.Is(err, context.DeadlineExceeded):
+			resp.AssistantErr = "timeout"
+		default:
+			resp.AssistantErr = "unavailable"
+		}
+	} else {
+		snapCopy := mgrSnap
+		resp.Assistant = &snapCopy
+		resp.AssistantStartedAt = snapCopy.StartedAt
+		resp.AssistantUptimeS = snapCopy.UptimeSeconds
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
 	_ = json.NewEncoder(w).Encode(resp)
 }

@@ -147,7 +147,12 @@ func (h *Hub) sessionItemsWindow(ctx context.Context, w http.ResponseWriter, r *
 	out.Items = clientItemsCompat(lang, h.requestWants(r, featureCardRing), h.requestWants(r, featureMarkdownCloseout), h.requestWants(r, proto.FeatureToolViews), transcripttext.Items(lang, transcript.FoldSilentSupervisionClosing(h.withInjected(out.Items))))
 	h.ttft.Annotate(m.cfg.ID, string(p.SessionID), out.Items, false)
 	out.Items = proto.WithoutImageData(out.Items)
-	writeItemsJSON(w, out)
+	if pm := h.ensurePayloadMetrics(); pm.Enabled() {
+		n := writeItemsJSONCounted(w, out)
+		pm.RecordSessionItemsHTTP(h.requestTrafficAttribution(r, principalOf(r.Context())).platform, "window", n, len(out.Items))
+	} else {
+		writeItemsJSON(w, out)
+	}
 }
 
 func (h *Hub) sessionNavigationError(w http.ResponseWriter, r *http.Request, err error) {

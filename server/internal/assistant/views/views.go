@@ -190,6 +190,7 @@ type viewMemo struct {
 	mu    sync.Mutex
 	most  int // 0: viewMemoBytes
 	bytes int
+	seq   uint64 // monotonic stamp minted under mu so out-of-order callers never regress live metrics gauges
 	lru   list.List // *viewMemoConversation, most recently read first
 	index map[string]*list.Element
 }
@@ -229,12 +230,32 @@ func (m *viewMemo) reuse(conversation string, keys []db.AssistantViewKey, out ma
 	return missing
 }
 
+type viewMemoKeepStat struct {
+	seq           uint64
+	convBytes     int
+	oversizedSkip bool
+	lruEvictions  int
+	currentBytes  int
+	currentConvs  int
+	capBytes      int
+}
+
 // keep records the cards just read, forgets the ones keys no longer list, and evicts conversations over the cap.
-func (m *viewMemo) keep(conversation string, keys []db.AssistantViewKey, read map[string]viewMemoCard) {
+// It returns a value-typed summary so callers record metrics outside m.mu without heap allocation.
+func (m *viewMemo) keep(conversation string, keys []db.AssistantViewKey, read map[string]viewMemoCard) viewMemoKeepStat {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.seq++
+	if m.seq == 0 {
+		m.seq = 1
+	}
+	seq := m.seq
 	if m.index == nil {
 		m.index = map[string]*list.Element{}
+	}
+	most := m.most
+	if most == 0 {
+		most = viewMemoBytes
 	}
 	e := m.index[conversation]
 	var old map[string]viewMemoCard
@@ -242,7 +263,13 @@ func (m *viewMemo) keep(conversation string, keys []db.AssistantViewKey, read ma
 		m.lru.MoveToFront(e)
 		old = e.Value.(*viewMemoConversation).cards
 		if len(read) == 0 && len(old) == len(keys) && allMatch(old, keys) {
-			return
+			return viewMemoKeepStat{
+				seq:          seq,
+				convBytes:    e.Value.(*viewMemoConversation).bytes,
+				currentBytes: m.bytes,
+				currentConvs: len(m.index),
+				capBytes:     most,
+			}
 		}
 	}
 	cards := make(map[string]viewMemoCard, len(keys))
@@ -258,20 +285,33 @@ func (m *viewMemo) keep(conversation string, keys []db.AssistantViewKey, read ma
 		cards[k.ID] = c
 		size += len(k.ID) + len(c.raw)
 	}
-	most := m.most
-	if most == 0 {
-		most = viewMemoBytes
-	}
 	if e != nil {
 		m.drop(e)
 	}
 	if len(cards) == 0 || size > most {
-		return
+		return viewMemoKeepStat{
+			seq:           seq,
+			convBytes:     size,
+			oversizedSkip: len(cards) > 0 && size > most,
+			currentBytes:  m.bytes,
+			currentConvs:  len(m.index),
+			capBytes:      most,
+		}
 	}
 	m.index[conversation] = m.lru.PushFront(&viewMemoConversation{conversation: conversation, bytes: size, cards: cards})
 	m.bytes += size
+	evictions := 0
 	for m.bytes > most {
 		m.drop(m.lru.Back())
+		evictions++
+	}
+	return viewMemoKeepStat{
+		seq:          seq,
+		convBytes:    size,
+		lruEvictions: evictions,
+		currentBytes: m.bytes,
+		currentConvs: len(m.index),
+		capBytes:     most,
 	}
 }
 
@@ -342,6 +382,10 @@ func (c *Component) ConversationViews(ctx context.Context, conversation string) 
 			read[row.ID] = viewMemoCard{version: row.Version, xmin: row.Xmin, raw: raw}
 		}
 	}
-	c.viewMemo.keep(conversation, keys, read)
+	stat := c.viewMemo.keep(conversation, keys, read)
+	c.PayloadMetrics().RecordViewMemo(
+		stat.seq, len(keys)-len(missing), len(missing), stat.convBytes,
+		stat.oversizedSkip, stat.lruEvictions, stat.currentBytes, stat.currentConvs, stat.capBytes,
+	)
 	return out, nil
 }

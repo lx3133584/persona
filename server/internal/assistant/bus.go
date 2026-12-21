@@ -1011,6 +1011,11 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			func(ctx context.Context, _ buswire.None) (assistantwire.HealthDeepReport, error) {
 				return dbpools.HealthDeep(ctx, s.store(), b.opts.Extensions), nil
 			})
+	case assistantwire.MethodPayloadMetrics:
+		return handleBusRequest(ctx, assistantwire.PayloadMetricsMethod, decode,
+			func(ctx context.Context, _ buswire.None) (assistantwire.PayloadMetricsSnapshot, error) {
+				return s.viewsComp().PayloadMetrics().Snapshot(), nil
+			})
 	}
 	if out, ok, err := s.conversationsRequest(ctx, method, params); ok { // extensions' assistant.read (conversations_rpc.go)
 		return out, err

@@ -54,6 +54,7 @@ GET /api/v1/endpoints
 GET /api/v1/fleet
 GET /api/v1/health
 GET /api/v1/health/deep
+GET /api/v1/health/payload-metrics
 GET /api/v1/ready
 GET /healthz # readiness for general-purpose monitors (#28863)
 GET /api/v1/hub/changelog # deployed build history and derived release highlights

@@ -308,6 +308,19 @@ func withProviderModels(res proto.LauncherModels, l StoredLauncher) proto.Launch
 		saved = savedProviderModels(l)
 		res.Models = slices.Clone(res.Models)
 	}
+	var standaloneVariantBases map[string]bool
+	if claude && l.ChannelAlias == "" && len(l.Models) > 1 {
+		ids := make([]string, len(l.Models))
+		for i, m := range l.Models {
+			ids[i] = m.ID
+		}
+		for _, v := range effortVariants(ids) {
+			if standaloneVariantBases == nil {
+				standaloneVariantBases = map[string]bool{}
+			}
+			standaloneVariantBases[v.base] = true
+		}
+	}
 	seen := map[string]bool{}
 	for i, m := range res.Models {
 		seen[m.ID] = true
@@ -315,7 +328,17 @@ func withProviderModels(res proto.LauncherModels, l StoredLauncher) proto.Launch
 			seen[m.Resolved] = true
 		}
 		if claude && !m.Custom && (!m.Default || len(m.Efforts) > 0) {
-			fillProviderModelEffort(&res.Models[i], savedModelForEffort(saved, m))
+			savedRow := savedModelForEffort(saved, m)
+			if savedRow.ID != "" && len(savedRow.Efforts) == 0 && standaloneVariantBases[savedRow.ID] {
+				// Standalone launchers fold suffix variants via channelModels() (EffortModelSuffix) rather than
+				// sending separate Claude --effort levels; clear any broader CLI efforts (and honor NoEffort) so
+				// foldEffortVariantsFor leaves only the declared variant levels. Using savedRow.ID (not trimmed)
+				// ensures an explicitly declared M[1m] row keeps its own capabilities while opus->M[1m] falling
+				// back to bare M inherits M's suffix-variant folding.
+				res.Models[i].Efforts, res.Models[i].DefaultEffort = nil, ""
+				continue
+			}
+			fillProviderModelEffort(&res.Models[i], savedRow)
 		}
 	}
 	for _, m := range l.Models {
@@ -324,7 +347,9 @@ func withProviderModels(res proto.LauncherModels, l StoredLauncher) proto.Launch
 		}
 		seen[m.ID] = true
 		row := proto.AgentModel{ID: m.ID, Name: cmp.Or(m.Name, m.ID), Description: cmp.Or(l.DisplayName, l.Name)}
-		if !m.NoEffort {
+		if claude && (len(m.Efforts) > 0 || !standaloneVariantBases[m.ID]) {
+			fillProviderModelEffort(&row, m)
+		} else if !m.NoEffort {
 			row.Efforts, row.DefaultEffort = m.Efforts, m.DefaultEffort
 		}
 		res.Models = append(res.Models, row)

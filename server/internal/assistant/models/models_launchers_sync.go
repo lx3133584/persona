@@ -270,11 +270,13 @@ func reconcileGatewayCatalog(l StoredLauncher, bindings []string) ([]proto.Provi
 	}
 	saved := savedProviderModels(l)
 	listed := make(map[string]bool, len(l.GatewayCatalog.Models))
+	listedCanonical := make(map[string]bool, len(l.GatewayCatalog.Models))
 	rows := make([]proto.ProviderModel, 0, len(l.GatewayCatalog.Models))
 	vocab := ProviderEffortVocab(l.Kind, l.AgentType())
 	for _, m := range l.GatewayCatalog.Models {
 		listed[m.ID] = true
-		if previous, ok := saved[m.ID]; ok {
+		listedCanonical[proto.CanonicalModelWindow(m.ID)] = true
+		if previous, ok := lookupSavedExact(saved, m.ID); ok {
 			if previous.Manual {
 				rows = append(rows, previous)
 				continue
@@ -289,28 +291,46 @@ func reconcileGatewayCatalog(l StoredLauncher, bindings []string) ([]proto.Provi
 		rows = append(rows, SettleSavedEfforts(m, vocab))
 	}
 	for _, m := range l.Models {
-		if m.Manual && m.ID != "" && !listed[m.ID] {
+		if m.Manual && m.ID != "" && !listed[m.ID] && !listedCanonical[proto.CanonicalModelWindow(m.ID)] {
 			rows = append(rows, m)
 		}
 	}
-	bound := map[string]bool{}
+	bound := map[string]string{} // canonical window ID -> chosen spelling (lowercase "[1m]" preferred)
 	for _, id := range append([]string{l.Model, l.SmallModel, l.SubagentModel, l.CustomModel, l.OpusModel, l.SonnetModel, l.HaikuModel, l.FableModel}, bindings...) {
-		if !listed[id] {
+		if !listed[id] && !listedCanonical[proto.CanonicalModelWindow(id)] {
 			// Tier names can be aliases for the concrete model stored in the provider's corresponding slot.
 			if resolved, err := resolveAPITierAlias(l, id); err == nil {
 				id = resolved
 			}
 		}
-		if id != "" && !listed[id] {
-			bound[id] = true
+		if id != "" && !listed[id] && !listedCanonical[proto.CanonicalModelWindow(id)] {
+			canon := proto.CanonicalModelWindow(id)
+			if prev, exists := bound[canon]; !exists || (id == canon && prev != canon) {
+				bound[canon] = id
+			}
 		}
 	}
 	var unlisted []string
-	for _, id := range slices.Sorted(maps.Keys(bound)) {
-		if !(l.MessagesBase() && !l.DisableOneMillionSuffix && listed[proto.TrimModelWindow(id)]) {
+	reconciledByID := make(map[string]proto.ProviderModel, len(rows))
+	for _, r := range rows {
+		reconciledByID[r.ID] = r
+	}
+	for _, canon := range slices.Sorted(maps.Keys(bound)) {
+		id := bound[canon]
+		base := proto.TrimModelWindow(id)
+		inheritsBase := l.MessagesBase() && !l.DisableOneMillionSuffix && base != id && listed[base]
+		if !inheritsBase {
 			unlisted = append(unlisted, id)
 		}
-		m := saved[id]
+		m, foundSaved := lookupSavedExact(saved, id)
+		if !foundSaved && inheritsBase {
+			if baseRow, ok := reconciledByID[base]; ok {
+				m = baseRow
+				m.Efforts = slices.Clone(baseRow.Efforts)
+				m.AllEfforts = slices.Clone(baseRow.AllEfforts)
+				m.Manual = false
+			}
+		}
 		if !m.Manual {
 			m.ID = id
 			rows = append(rows, m)
@@ -324,11 +344,14 @@ func reconcileGatewayCatalog(l StoredLauncher, bindings []string) ([]proto.Provi
 func gatewayLauncherModelRows(res proto.LauncherModels, l StoredLauncher) proto.LauncherModels {
 	allowed := savedProviderModels(l)
 	allows := func(id string) bool {
-		_, ok := allowed[id]
-		if !ok && l.MessagesBase() && !l.DisableOneMillionSuffix {
-			_, ok = allowed[proto.TrimModelWindow(id)]
+		if _, ok := lookupSavedExact(allowed, id); ok {
+			return true
 		}
-		return ok
+		if l.MessagesBase() && !l.DisableOneMillionSuffix {
+			_, ok := lookupSavedExact(allowed, proto.TrimModelWindow(id))
+			return ok
+		}
+		return false
 	}
 	res.Models = slices.DeleteFunc(slices.Clone(res.Models), func(row proto.AgentModel) bool {
 		return !row.Default && !row.Custom && !allows(cmp.Or(row.Resolved, row.ID)) && !allows(row.ID)
@@ -364,17 +387,25 @@ func (c *Component) gatewayLauncherView(l StoredLauncher, state assistantwire.Ga
 // CatalogModels so clients can render the available universe without treating it as the checked set.
 func selectedGatewayModels(l StoredLauncher, reconciled []proto.ProviderModel) []proto.ProviderModel {
 	byID := make(map[string]proto.ProviderModel, len(reconciled))
+	byCanon := make(map[string]proto.ProviderModel, len(reconciled))
 	for _, m := range reconciled {
 		byID[m.ID] = m
+		canon := proto.CanonicalModelWindow(m.ID)
+		if _, exists := byCanon[canon]; !exists {
+			byCanon[canon] = m
+		}
 	}
 	selected := make([]proto.ProviderModel, 0, len(l.Models))
 	seen := map[string]bool{}
 	for _, m := range l.Models {
-		if m.ID == "" || seen[m.ID] {
+		canon := proto.CanonicalModelWindow(m.ID)
+		if m.ID == "" || seen[canon] {
 			continue
 		}
-		seen[m.ID] = true
+		seen[canon] = true
 		if r, ok := byID[m.ID]; ok {
+			selected = append(selected, r)
+		} else if r, ok := byCanon[canon]; ok {
 			selected = append(selected, r)
 		} else {
 			selected = append(selected, m)
@@ -389,38 +420,49 @@ func selectedGatewayModels(l StoredLauncher, reconciled []proto.ProviderModel) [
 // user has not checked are excluded.
 func offeredGatewayModels(l StoredLauncher, reconciled []proto.ProviderModel, activeBindings []string) []proto.ProviderModel {
 	byID := make(map[string]proto.ProviderModel, len(reconciled))
+	byCanon := make(map[string]proto.ProviderModel, len(reconciled))
 	for _, m := range reconciled {
 		byID[m.ID] = m
+		canon := proto.CanonicalModelWindow(m.ID)
+		if _, exists := byCanon[canon]; !exists {
+			byCanon[canon] = m
+		}
 	}
 	pinned := map[string]bool{}
+	pinnedCanonical := map[string]bool{}
 	for _, id := range activeBindings {
 		if id != "" {
 			pinned[id] = true
+			pinnedCanonical[proto.CanonicalModelWindow(id)] = true
 		}
 	}
 	for _, id := range []string{l.Model, l.SmallModel, l.SubagentModel, l.CustomModel, l.OpusModel, l.SonnetModel, l.HaikuModel, l.FableModel} {
 		if id != "" {
 			pinned[id] = true
+			pinnedCanonical[proto.CanonicalModelWindow(id)] = true
 		}
 	}
 	out := make([]proto.ProviderModel, 0, len(l.Models)+len(pinned))
 	seen := map[string]bool{}
 	add := func(m proto.ProviderModel) {
-		if m.ID == "" || seen[m.ID] {
+		canon := proto.CanonicalModelWindow(m.ID)
+		if m.ID == "" || seen[canon] {
 			return
 		}
-		seen[m.ID] = true
+		seen[canon] = true
 		out = append(out, m)
 	}
 	for _, m := range l.Models {
 		if r, ok := byID[m.ID]; ok {
+			add(r)
+		} else if r, ok := byCanon[proto.CanonicalModelWindow(m.ID)]; ok {
 			add(r)
 		} else {
 			add(m)
 		}
 	}
 	for _, r := range reconciled {
-		if pinned[r.ID] {
+		if pinned[r.ID] || pinnedCanonical[proto.CanonicalModelWindow(r.ID)] {
 			add(r)
 		}
 	}

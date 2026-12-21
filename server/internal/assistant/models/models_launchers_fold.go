@@ -3,6 +3,7 @@ package models
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -335,8 +336,9 @@ func tierDescriptions(models []proto.AgentModel) {
 
 // oneRowPerModel is res's list with Claude Code's tier aliases named and described by their model (tierNames,
 // tierDescriptions), folded (foldModels) and told apart (routeNames) for launcher name.
-func (c *Component) oneRowPerModel(ctx context.Context, name string, res proto.LauncherModels) proto.LauncherModels {
-	if res.Agent == "" || res.Agent == "claude" {
+func (c *Component) oneRowPerModel(ctx context.Context, name string, res proto.LauncherModels, l StoredLauncher, managed bool) proto.LauncherModels {
+	claude := res.Agent == "" || res.Agent == "claude"
+	if claude {
 		tierNames(res.Models, c.RequestCtxLang(ctx))
 		tierDescriptions(res.Models)
 	}
@@ -347,13 +349,15 @@ func (c *Component) oneRowPerModel(ctx context.Context, name string, res proto.L
 	concrete := false
 	// A Messages API provider (kind api) is started as Claude Code too (with its address and key, as for the main
 	// chat), so its /model list carries the same tier alias rows.
-	if l, ok := c.ManagedNamed(ctx, name); ok && (l.Kind != "api" || MessagesAPI(l.API)) {
+	if managed && (l.Kind != "api" || MessagesAPI(l.API)) {
 		declared = l.Models
 		concrete = !proto.AnthropicAPI(c.effectiveBaseURL(l))
 	}
 	res.Models = foldModels(res.Models, concrete, declared)
 	if res.Agent != "agy" { // Antigravity picks its effort variants itself (node agyEffortModel)
-		res.Models = foldEffortVariants(res.Models, declared)
+		// Standalone launchers (ChannelAlias == "") compile suffix variants into EffortModelSuffix in channelModels,
+		// so only channel-backed Claude launchers should backfill catalogClaudeEfforts onto empty-effort variant bases.
+		res.Models = foldEffortVariantsFor(res.Models, declared, claude && managed && l.ChannelAlias != "")
 	}
 	routeNames(res.Models, c.RequestCtxLang(ctx))
 	return res
@@ -366,23 +370,103 @@ func (c *Component) oneRowPerModel(ctx context.Context, name string, res proto.L
 // the level). The picker then offers the model once and its efforts beside it, and a pick sends the base id and the
 // effort, which the hub turns into the suffixed id (withExecTurn, withBindingTurn).
 func foldEffortVariants(models []proto.AgentModel, declared []proto.ProviderModel) []proto.AgentModel {
+	return foldEffortVariantsFor(models, declared, false)
+}
+
+func foldEffortVariantsFor(models []proto.AgentModel, declared []proto.ProviderModel, claude bool) []proto.AgentModel {
 	if len(declared) == 0 || len(models) < 2 {
 		return models
 	}
 	ids := make([]string, len(declared))
+	declaredByID := make(map[string]proto.ProviderModel, len(declared))
 	for i, m := range declared {
 		ids[i] = m.ID
+		if id := strings.TrimSpace(m.ID); id != "" {
+			if _, exists := declaredByID[id]; !exists {
+				declaredByID[id] = m
+			}
+		}
 	}
 	variants := effortVariants(ids)
+	if len(variants) == 0 {
+		return models
+	}
+	allVariantBases := make(map[string]bool, len(variants))
+	for _, v := range variants {
+		allVariantBases[v.base] = true
+	}
 	foldable := func(m proto.AgentModel) bool { return !m.Default && !m.Custom }
-	// each base's row: its own when listed, else one made from its first variant
+	// Each base's row: exact ID match first, then an alias row whose Resolved or Aliases already carries that exact
+	// base ID (keeping different context windows like "[1m]" separate), else one synthesized from its first variant.
 	rows := map[string]*proto.AgentModel{}
-	for _, m := range models {
+	indexBase := map[int]string{}
+	for i, m := range models {
 		if _, v := variants[m.ID]; !v && foldable(m) && rows[m.ID] == nil {
 			row := m
 			rows[m.ID] = &row
+			indexBase[i] = m.ID
 		}
 	}
+	missingBase := false
+	for base := range allVariantBases {
+		if _, declaredBase := lookupSavedExact(declaredByID, base); declaredBase && rows[base] == nil {
+			missingBase = true
+			break
+		}
+	}
+	if missingBase {
+		for i, m := range models {
+			if _, v := variants[m.ID]; v || !foldable(m) || allVariantBases[m.ID] {
+				continue
+			}
+			oldKey, ok := indexBase[i]
+			if !ok || rows[oldKey] == nil {
+				continue
+			}
+			canBind := func(candidate string) bool {
+				if !allVariantBases[candidate] || rows[candidate] != nil {
+					return false
+				}
+				_, declaredBase := lookupSavedExact(declaredByID, candidate)
+				return declaredBase
+			}
+			matchBase := ""
+			if canBind(m.Resolved) {
+				matchBase = m.Resolved
+			} else {
+				for _, a := range m.Aliases {
+					if canBind(a) {
+						matchBase = a
+						break
+					}
+				}
+			}
+			if matchBase != "" {
+				row := rows[oldKey]
+				delete(rows, oldKey)
+				rows[matchBase] = row
+				indexBase[i] = matchBase
+			}
+		}
+	}
+	seedBaseEfforts := func(row *proto.AgentModel, base string) {
+		if len(row.Efforts) > 0 {
+			return
+		}
+		pm, ok := lookupSavedExact(declaredByID, base)
+		if !ok || pm.NoEffort {
+			return
+		}
+		if claude {
+			fillProviderModelEffort(row, pm)
+		} else if len(pm.Efforts) > 0 {
+			row.Efforts = slices.Clone(pm.Efforts)
+			if row.DefaultEffort == "" && pm.DefaultEffort != "" && slices.Contains(row.Efforts, pm.DefaultEffort) {
+				row.DefaultEffort = pm.DefaultEffort
+			}
+		}
+	}
+	cloned := map[*proto.AgentModel]bool{}
 	grouped := false
 	for _, m := range models {
 		v, ok := variants[m.ID]
@@ -391,9 +475,27 @@ func foldEffortVariants(models []proto.AgentModel, declared []proto.ProviderMode
 		}
 		row := rows[v.base]
 		if row == nil {
-			row = &proto.AgentModel{ID: v.base, Name: cmp.Or(withoutEffortName(m.Name, v.effort), v.base), Description: m.Description}
+			name := withoutEffortName(m.Name, v.effort)
+			if pm, ok := lookupSavedExact(declaredByID, v.base); ok && pm.Name != "" {
+				name = pm.Name
+			}
+			row = &proto.AgentModel{ID: v.base, Name: cmp.Or(name, v.base), Description: m.Description}
 			rows[v.base] = row
+			cloned[row] = true
+		} else if !cloned[row] {
+			row.Aliases = slices.Clone(row.Aliases)
+			row.EffortModels = maps.Clone(row.EffortModels)
+			cloned[row] = true
+			if len(declaredByID) > 0 {
+				baseDecl, baseDeclared := lookupSavedExact(declaredByID, v.base)
+				if !baseDeclared || (!claude && len(baseDecl.Efforts) == 0) {
+					// Undeclared bare base (variants-only channel) or standalone empty-effort suffix base:
+					// discard broader CLI-supplied efforts so only declared variant levels survive.
+					row.Efforts, row.DefaultEffort = nil, ""
+				}
+			}
 		}
+		seedBaseEfforts(row, v.base)
 		if _, dup := row.EffortModels[v.effort]; dup {
 			continue
 		}
@@ -401,7 +503,9 @@ func foldEffortVariants(models []proto.AgentModel, declared []proto.ProviderMode
 			row.EffortModels = map[string]string{}
 		}
 		row.EffortModels[v.effort] = m.ID
-		row.Aliases = append(row.Aliases, m.ID)
+		if !slices.Contains(row.Aliases, m.ID) {
+			row.Aliases = append(row.Aliases, m.ID)
+		}
 		row.Efforts = proto.ProjectEfforts(append(slices.Clone(row.Efforts), v.effort), proto.EffortWords)
 		if made := !slices.Contains(ids, v.base); made && row.Name == v.base {
 			row.Name = cmp.Or(withoutEffortName(m.Name, v.effort), v.base) // a later variant may carry the name
@@ -418,11 +522,30 @@ func foldEffortVariants(models []proto.AgentModel, declared []proto.ProviderMode
 	}
 	out := make([]proto.AgentModel, 0, len(models))
 	placed := map[string]bool{}
-	for _, m := range models {
-		base := m.ID
+	for i, m := range models {
+		var base string
 		if v, ok := variants[m.ID]; ok && foldable(m) {
 			base = v.base
-		} else if !foldable(m) || rows[m.ID] == nil || rows[m.ID].EffortModels == nil {
+		} else if key, ok := indexBase[i]; ok && rows[key] != nil && rows[key].EffortModels != nil {
+			base = key
+		} else {
+			// When a channel declares only effort-suffixed variants (no bare base model), or a standalone launcher
+			// folds suffix variants via channelModels() (!claude), any non-custom row (including Default, CLI tier
+			// aliases, and concrete-folded M[1m] rows whose Resolved was cleared by foldModels) targeting that
+			// folded base must share its variant efforts unless that exact windowed spelling was itself declared.
+			if target := cmp.Or(m.Resolved, m.ID); !m.Custom && target != "" {
+				resolvedBase := proto.TrimModelWindow(target)
+				_, baseDeclared := lookupSavedExact(declaredByID, resolvedBase)
+				if folded := rows[resolvedBase]; folded != nil && folded.EffortModels != nil && (!baseDeclared || !claude) {
+					_, exactWindowDecl := lookupSavedExact(declaredByID, target)
+					if target == resolvedBase || !exactWindowDecl {
+						m.Efforts = slices.Clone(folded.Efforts)
+						if m.DefaultEffort != "" && !slices.Contains(m.Efforts, m.DefaultEffort) {
+							m.DefaultEffort = folded.DefaultEffort
+						}
+					}
+				}
+			}
 			out = append(out, m)
 			continue
 		}

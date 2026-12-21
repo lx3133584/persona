@@ -283,3 +283,215 @@ func TestFoldModelsPreservesConcreteAndBroaderEfforts(t *testing.T) {
 		t.Fatalf("NoEffort model resurrected alias efforts during fold: %+v", gotNoEffort)
 	}
 }
+
+func TestFoldEffortVariantsPreservesBaseEffortsAndAliasRows(t *testing.T) {
+	allEfforts := []string{"low", "medium", "high", "xhigh", "max"}
+	t.Run("reuses existing alias row resolving to base instead of synthesizing narrow duplicate", func(t *testing.T) {
+		declared := []proto.ProviderModel{
+			{ID: "claude-opus-5-5", Efforts: allEfforts, DefaultEffort: "high"},
+			{ID: "claude-opus-5-5-high"},
+			{ID: "claude-opus-5-5-low"},
+			{ID: "claude-opus-5-5-medium"},
+		}
+		in := []proto.AgentModel{
+			{ID: "default", Default: true, Resolved: "claude-opus-5-5", Efforts: allEfforts},
+			{ID: "opus", Name: "Opus 5.5", Resolved: "claude-opus-5-5", Efforts: allEfforts, DefaultEffort: "high"},
+			{ID: "claude-opus-5-5-high"},
+			{ID: "claude-opus-5-5-low"},
+			{ID: "claude-opus-5-5-medium"},
+		}
+		got := foldEffortVariants(in, declared)
+		if len(got) != 2 {
+			t.Fatalf("expected 2 rows (default + opus), got %d: %+v", len(got), got)
+		}
+		if got[1].ID != "opus" || got[1].Resolved != "claude-opus-5-5" || !slices.Equal(got[1].Efforts, allEfforts) {
+			t.Fatalf("folded alias row lost efforts or identity: %+v", got[1])
+		}
+		if len(in[1].Aliases) != 0 || len(in[1].EffortModels) != 0 {
+			t.Fatalf("input row was mutated in place: %+v", in[1])
+		}
+	})
+
+	t.Run("synthesized row for declared base inherits declared efforts", func(t *testing.T) {
+		declared := []proto.ProviderModel{
+			{ID: "claude-opus-5-5", Name: "Opus 5.5", Efforts: allEfforts, DefaultEffort: "high"},
+			{ID: "claude-opus-5-5-high"},
+			{ID: "claude-opus-5-5-low"},
+			{ID: "claude-opus-5-5-medium"},
+		}
+		in := []proto.AgentModel{
+			{ID: "opus", Name: "Opus 5.5 (1M)", Resolved: "claude-opus-5-5[1m]", Efforts: allEfforts},
+			{ID: "claude-opus-5-5-high"},
+			{ID: "claude-opus-5-5-low"},
+			{ID: "claude-opus-5-5-medium"},
+		}
+		got := foldEffortVariants(in, declared)
+		if len(got) != 2 || got[1].ID != "claude-opus-5-5" {
+			t.Fatalf("got rows = %+v", got)
+		}
+		if !slices.Equal(got[1].Efforts, allEfforts) || got[1].DefaultEffort != "high" {
+			t.Fatalf("synthesized base row narrowed declared efforts: %+v", got[1])
+		}
+	})
+
+	t.Run("variants-only and NoEffort bases stay restricted", func(t *testing.T) {
+		variantsOnly := foldEffortVariants(
+			[]proto.AgentModel{{ID: "claude-sonnet-4-6-low"}, {ID: "claude-sonnet-4-6-high"}},
+			[]proto.ProviderModel{{ID: "claude-sonnet-4-6-low"}, {ID: "claude-sonnet-4-6-high"}},
+		)
+		if len(variantsOnly) != 1 || !slices.Equal(variantsOnly[0].Efforts, []string{"low", "high"}) {
+			t.Fatalf("variants-only model expanded beyond variants: %+v", variantsOnly)
+		}
+		// Even when CLI reports a tier alias resolving to the undeclared base with broader efforts, a variants-only
+		// declaration must not bind that alias and accept undeclared levels like xhigh.
+		variantsOnlyWithAlias := foldEffortVariantsFor(
+			[]proto.AgentModel{
+				{ID: "opus", Resolved: "claude-opus-5-5", Efforts: allEfforts},
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-medium"},
+				{ID: "claude-opus-5-5-high"},
+			},
+			[]proto.ProviderModel{
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-medium"},
+				{ID: "claude-opus-5-5-high"},
+			},
+			true,
+		)
+		var synth *proto.AgentModel
+		for i := range variantsOnlyWithAlias {
+			if variantsOnlyWithAlias[i].ID == "claude-opus-5-5" {
+				synth = &variantsOnlyWithAlias[i]
+			}
+		}
+		if synth == nil || !slices.Equal(synth.Efforts, []string{"low", "medium", "high"}) {
+			t.Fatalf("variants-only channel with CLI alias failed to constrain synthesized base row: %+v", variantsOnlyWithAlias)
+		}
+		// Variants-only channel where CLI returns opus -> M[1m] with broader efforts must clamp the alias row
+		// so ResolveCatalogModelEffort still rejects undeclared xhigh on M[1m].
+		variantsOnly1MAlias := foldEffortVariantsFor(
+			[]proto.AgentModel{
+				{ID: "opus", Resolved: "claude-opus-5-5[1m]", Efforts: allEfforts, DefaultEffort: "xhigh"},
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-medium"},
+				{ID: "claude-opus-5-5-high"},
+			},
+			[]proto.ProviderModel{
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-medium"},
+				{ID: "claude-opus-5-5-high"},
+			},
+			true,
+		)
+		if !slices.Equal(variantsOnly1MAlias[0].Efforts, []string{"low", "medium", "high"}) || variantsOnly1MAlias[0].DefaultEffort == "xhigh" {
+			t.Fatalf("variants-only 1M alias row was not clamped to declared variants: %+v", variantsOnly1MAlias[0])
+		}
+		if bad := proto.ResolveCatalogModelEffort(variantsOnly1MAlias, "claude-opus-5-5[1m]", "xhigh", proto.CatalogResolveOptions{AllowAliasMatch: true}); !bad.EffortUnsupported || bad.Matched {
+			t.Fatalf("variants-only 1M alias allowed unsupported xhigh: %+v", bad)
+		}
+		if ok := proto.ResolveCatalogModelEffort(variantsOnly1MAlias, "claude-opus-5-5[1m]", "high", proto.CatalogResolveOptions{AllowAliasMatch: true}); !ok.Matched || ok.EffortUnsupported {
+			t.Fatalf("variants-only 1M alias refused declared high: %+v", ok)
+		}
+		// Variants-only channel where CLI supplies BOTH a broad bare base row and opus/default -> M[1m]
+		// must discard undeclared bare base efforts and clamp Default + alias rows to declared variants.
+		variantsOnlyWithBroadBare := foldEffortVariantsFor(
+			[]proto.AgentModel{
+				{ID: "default", Default: true, Resolved: "claude-opus-5-5[1m]", Efforts: allEfforts},
+				{ID: "opus", Resolved: "claude-opus-5-5[1m]", Efforts: allEfforts},
+				{ID: "claude-opus-5-5", Efforts: allEfforts},
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-medium"},
+				{ID: "claude-opus-5-5-high"},
+			},
+			[]proto.ProviderModel{
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-medium"},
+				{ID: "claude-opus-5-5-high"},
+			},
+			true,
+		)
+		for _, r := range variantsOnlyWithBroadBare {
+			if !slices.Equal(r.Efforts, []string{"low", "medium", "high"}) {
+				t.Fatalf("variants-only row %s kept undeclared efforts despite variants-only declaration: %+v", r.ID, r)
+			}
+		}
+		// Concrete-folded undeclared M[1m] row (Resolved cleared by foldModels when opus & sonnet share M[1m])
+		// must also sync to the folded variant efforts on variants-only channels and standalone launchers.
+		concreteFolded1M := foldEffortVariantsFor(
+			[]proto.AgentModel{
+				{ID: "claude-opus-5-5[1m]", Aliases: []string{"opus", "sonnet"}, Efforts: allEfforts},
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-medium"},
+				{ID: "claude-opus-5-5-high"},
+			},
+			[]proto.ProviderModel{
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-medium"},
+				{ID: "claude-opus-5-5-high"},
+			},
+			true,
+		)
+		if !slices.Equal(concreteFolded1M[0].Efforts, []string{"low", "medium", "high"}) {
+			t.Fatalf("concrete-folded undeclared M[1m] row kept unsupported efforts: %+v", concreteFolded1M[0])
+		}
+		// Independently declared empty-effort M[1m] alongside M-low/M-high (no bare M) must keep its own efforts.
+		declared1MWithBareVariants := foldEffortVariantsFor(
+			[]proto.AgentModel{
+				{ID: "opus", Resolved: "claude-opus-5-5[1m]", Efforts: allEfforts},
+				{ID: "claude-opus-5-5[1m]", Efforts: allEfforts},
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-high"},
+			},
+			[]proto.ProviderModel{
+				{ID: "claude-opus-5-5[1m]"},
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-high"},
+			},
+			true,
+		)
+		if !slices.Equal(declared1MWithBareVariants[0].Efforts, allEfforts) || !slices.Equal(declared1MWithBareVariants[1].Efforts, allEfforts) {
+			t.Fatalf("independently declared M[1m] was narrowed by bare variants: %+v", declared1MWithBareVariants)
+		}
+		// Standalone launcher (!claude) with base (empty efforts) + suffix variants must clamp CLI 1M alias row
+		// and Default row to the declared variants so AskLauncherModels does not backfill xhigh/max.
+		standalone1MAlias := foldEffortVariantsFor(
+			[]proto.AgentModel{
+				{ID: "default", Default: true, Resolved: "claude-opus-5-5"},
+				{ID: "opus", Resolved: "claude-opus-5-5[1m]"},
+				{ID: "claude-opus-5-5"},
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-medium"},
+				{ID: "claude-opus-5-5-high"},
+			},
+			[]proto.ProviderModel{
+				{ID: "claude-opus-5-5"},
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-medium"},
+				{ID: "claude-opus-5-5-high"},
+			},
+			false,
+		)
+		if !slices.Equal(standalone1MAlias[0].Efforts, []string{"low", "medium", "high"}) || !slices.Equal(standalone1MAlias[1].Efforts, []string{"low", "medium", "high"}) {
+			t.Fatalf("standalone bare-Default/1M-alias rows were not aligned with suffix variants: %+v", standalone1MAlias)
+		}
+		if bad := proto.ResolveCatalogModelEffort(standalone1MAlias, "claude-opus-5-5[1m]", "xhigh", proto.CatalogResolveOptions{AllowAliasMatch: true}); !bad.EffortUnsupported || bad.Matched {
+			t.Fatalf("standalone 1M alias allowed xhigh beyond suffix variants: %+v", bad)
+		}
+		noEffortBase := foldEffortVariantsFor(
+			[]proto.AgentModel{{ID: "claude-opus-5-5"}, {ID: "claude-opus-5-5-low"}, {ID: "claude-opus-5-5-high"}},
+			[]proto.ProviderModel{{ID: "claude-opus-5-5", NoEffort: true}, {ID: "claude-opus-5-5-low"}, {ID: "claude-opus-5-5-high"}},
+			true,
+		)
+		if len(noEffortBase) != 1 || !slices.Equal(noEffortBase[0].Efforts, []string{"low", "high"}) {
+			t.Fatalf("NoEffort base expanded beyond explicit variants: %+v", noEffortBase)
+		}
+		claudeCatalogBase := foldEffortVariantsFor(
+			[]proto.AgentModel{{ID: "claude-opus-5-5"}, {ID: "claude-opus-5-5-low"}, {ID: "claude-opus-5-5-medium"}, {ID: "claude-opus-5-5-high"}},
+			[]proto.ProviderModel{{ID: "claude-opus-5-5"}, {ID: "claude-opus-5-5-low"}, {ID: "claude-opus-5-5-medium"}, {ID: "claude-opus-5-5-high"}},
+			true,
+		)
+		if len(claudeCatalogBase) != 1 || !slices.Equal(claudeCatalogBase[0].Efforts, allEfforts) {
+			t.Fatalf("Claude base with empty efforts lost catalog fallback on variant fold: %+v", claudeCatalogBase)
+		}
+	})
+}

@@ -299,7 +299,8 @@ func ResolveCatalogModelEffort(catalog []AgentModel, model, effort string, opts 
 	effort = strings.ToLower(strings.TrimSpace(effort))
 	explicit := effort != "" && effort != "auto"
 	orch := IsOrchestratorModelID(core)
-	var row, baseRow, aliasRow, defaultAlias *AgentModel
+	var row, exactWindowAlias, baseRow, exactSpellingAlias, exactBaseAlias, routedWindowAlias, aliasRow, defaultAlias *AgentModel
+	has1M := window != ""
 	for i := range catalog {
 		m := &catalog[i]
 		id := strings.TrimSpace(m.ID)
@@ -320,13 +321,47 @@ func ResolveCatalogModelEffort(catalog []AgentModel, model, effort string, opts 
 				if defaultAlias == nil {
 					defaultAlias = m
 				}
-			} else if aliasRow == nil {
-				aliasRow = m
+				continue
+			}
+			resolved := strings.TrimSpace(m.Resolved)
+			matchesExactSpelling := strings.EqualFold(resolved, model) ||
+				slices.ContainsFunc(m.Aliases, func(a string) bool { return strings.EqualFold(strings.TrimSpace(a), model) })
+			matchesExactBase := strings.EqualFold(TrimModelWindow(resolved), core) ||
+				slices.ContainsFunc(m.Aliases, func(a string) bool { return strings.EqualFold(TrimModelWindow(a), core) })
+			switch {
+			case matchesExactSpelling && has1M && exactWindowAlias == nil:
+				exactWindowAlias = m
+			case matchesExactSpelling && !has1M && exactSpellingAlias == nil:
+				exactSpellingAlias = m
+			case matchesExactBase && exactBaseAlias == nil:
+				exactBaseAlias = m
+			default:
+				sameWindow := func(candidate string) bool {
+					c := strings.TrimSpace(candidate)
+					return c != "" && SameLauncherModel(core, c) && (TrimModelWindow(c) != c) == has1M
+				}
+				if routedWindowAlias == nil && (sameWindow(id) || sameWindow(resolved) || slices.ContainsFunc(m.Aliases, sameWindow)) {
+					routedWindowAlias = m
+				} else if aliasRow == nil {
+					aliasRow = m
+				}
 			}
 		}
 	}
 	if row == nil {
+		row = exactWindowAlias
+	}
+	if row == nil {
 		row = baseRow
+	}
+	if row == nil {
+		row = exactSpellingAlias
+	}
+	if row == nil {
+		row = exactBaseAlias
+	}
+	if row == nil {
+		row = routedWindowAlias
 	}
 	if row == nil {
 		row = aliasRow
@@ -335,13 +370,19 @@ func ResolveCatalogModelEffort(catalog []AgentModel, model, effort string, opts 
 		row = defaultAlias
 	}
 	hasExact := row != nil && strings.EqualFold(TrimModelWindow(row.ID), core)
+	declaredAlias := row != nil && (row == exactWindowAlias || row == exactSpellingAlias || row == exactBaseAlias)
+	defaultDirect := row != nil && row == defaultAlias && (strings.EqualFold(TrimModelWindow(row.Resolved), core) ||
+		slices.ContainsFunc(row.Aliases, func(a string) bool { return strings.EqualFold(TrimModelWindow(a), core) }))
 	base, suffix, hasSuffix := SplitModelEffortSuffix(core)
 	if !hasSuffix || !slices.Contains(EffortLevels, suffix) {
 		base, suffix, hasSuffix = core, "", false
 	}
 	var match CatalogModelMatch
 	var variants map[string]string
-	if !orch && !(hasExact && !hasSuffix && (!explicit || slices.Contains(row.Efforts, effort))) {
+	directSupports := row != nil && !hasSuffix && (hasExact && (!explicit || slices.Contains(row.Efforts, effort)) ||
+		opts.AllowAliasMatch && ((declaredAlias && (!explicit || slices.Contains(row.Efforts, effort))) ||
+			(defaultDirect && explicit && slices.Contains(row.Efforts, effort))))
+	if !orch && !directSupports {
 		variants = CatalogVariantGroups(catalog)[strings.ToLower(base)]
 	}
 	if len(variants) > 1 || !hasSuffix && !hasExact && len(variants) == 1 {

@@ -848,7 +848,7 @@ func (s *Component) AskLauncherModels(ctx context.Context, machine, name string,
 	// Antigravity accepts only its own concrete IDs. Channel aliases also carry
 	// gateway recommendations, which cannot add to or rename the runtime rows.
 	if res.Agent != "agy" {
-		res = s.oneRowPerModel(ctx, name, s.presetModels(ctx, machine, name, res, l, managed))
+		res = s.oneRowPerModel(ctx, name, s.presetModels(ctx, machine, name, res, l, managed), l, managed)
 	}
 	res = s.ApplyChannelModelEdges(ctx, name, res)
 	claude := res.Agent == "" || res.Agent == "claude"

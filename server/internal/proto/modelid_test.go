@@ -250,3 +250,91 @@ func TestResolveCatalogModelEffortSkipsDefaultRowHijack(t *testing.T) {
 		t.Fatalf("concrete Default row was demoted behind alias: %+v", routed)
 	}
 }
+
+func TestResolveCatalogModelEffortAliasRowBeatsNarrowVariantGroup(t *testing.T) {
+	opts := CatalogResolveOptions{AllowDefaultEffort: true, AllowAliasMatch: true}
+	allEfforts := []string{"low", "medium", "high", "xhigh", "max"}
+	catalog := []AgentModel{
+		{ID: "default", Default: true, Resolved: "claude-opus-5-5[1m]", Efforts: allEfforts},
+		{ID: "opus", Resolved: "claude-opus-5-5[1m]", Efforts: allEfforts},
+		{ID: "claude-opus-5-5-high"},
+		{ID: "claude-opus-5-5-low"},
+		{ID: "claude-opus-5-5-medium"},
+	}
+	if got := ResolveCatalogModelEffort(catalog, "claude-opus-5-5[1m]", "xhigh", opts); !got.Matched || got.EffortUnsupported || got.Folded || got.ConcreteModel != "opus[1m]" || got.WireEffort != "xhigh" {
+		t.Fatalf("alias row supporting xhigh was hijacked by narrow variant group: %+v", got)
+	}
+	if got := ResolveCatalogModelEffort(catalog, "claude-opus-5-5[1m]", "high", opts); !got.Matched || got.EffortUnsupported || got.Folded || got.ConcreteModel != "opus[1m]" || got.WireEffort != "high" {
+		t.Fatalf("alias row supporting high should stay unfolded: %+v", got)
+	}
+	// Default-only catalog (no separate opus row) with explicit full efforts still permits xhigh.
+	defaultOnly := []AgentModel{
+		{ID: "default", Default: true, Resolved: "claude-opus-5-5[1m]", Efforts: allEfforts},
+		{ID: "claude-opus-5-5-high"},
+		{ID: "claude-opus-5-5-low"},
+		{ID: "claude-opus-5-5-medium"},
+	}
+	if got := ResolveCatalogModelEffort(defaultOnly, "claude-opus-5-5[1m]", "xhigh", opts); !got.Matched || got.EffortUnsupported || got.Folded || got.WireEffort != "xhigh" {
+		t.Fatalf("default alias row supporting xhigh was hijacked by narrow variant group: %+v", got)
+	}
+	// Paired negative cases: unsupported effort on restricted alias + narrow variants is still refused.
+	if bad := ResolveCatalogModelEffort(catalog, "claude-opus-5-5[1m]", "ultra", opts); !bad.EffortUnsupported || bad.Matched {
+		t.Fatalf("unsupported effort ultra was accepted: %+v", bad)
+	}
+	restricted := []AgentModel{
+		{ID: "opus", Resolved: "claude-opus-4-5[1m]", Efforts: []string{"low", "medium", "high"}},
+		{ID: "claude-opus-4-5-low"},
+		{ID: "claude-opus-4-5-medium"},
+		{ID: "claude-opus-4-5-high"},
+	}
+	if bad := ResolveCatalogModelEffort(restricted, "claude-opus-4-5[1m]", "xhigh", opts); !bad.EffortUnsupported || bad.Matched {
+		t.Fatalf("restricted alias row accepted unsupported xhigh: %+v", bad)
+	}
+	// Exact [1m] window alias outranks bare base row.
+	windowAliasVsBare := []AgentModel{
+		{ID: "opus", Resolved: "claude-opus-5-5[1m]", Efforts: allEfforts},
+		{ID: "claude-opus-5-5", Efforts: []string{"low", "medium", "high"}},
+	}
+	if got := ResolveCatalogModelEffort(windowAliasVsBare, "claude-opus-5-5[1m]", "xhigh", opts); !got.Matched || got.EffortUnsupported || got.ConcreteModel != "opus[1m]" {
+		t.Fatalf("exact [1m] alias lost to bare base row: %+v", got)
+	}
+	// Exact non-routed alias outranks slash-routed SameLauncherModel row.
+	routedBeforeExactAlias := []AgentModel{
+		{ID: "vendor/claude-opus-5-5", Efforts: []string{"low", "medium", "high"}},
+		{ID: "opus", Resolved: "claude-opus-5-5", Efforts: allEfforts},
+	}
+	if got := ResolveCatalogModelEffort(routedBeforeExactAlias, "claude-opus-5-5[1m]", "xhigh", opts); !got.Matched || got.EffortUnsupported || got.ConcreteModel != "opus[1m]" {
+		t.Fatalf("exact base alias lost to slash-routed row: %+v", got)
+	}
+	// Bare model request prefers exact bare spelling alias over a [1m] alias regardless of catalog order.
+	bareOrderA := []AgentModel{
+		{ID: "opus-1m", Resolved: "claude-opus-5-5[1m]", Efforts: []string{"low", "medium", "high"}},
+		{ID: "opus-bare", Resolved: "claude-opus-5-5", Efforts: allEfforts},
+	}
+	if got := ResolveCatalogModelEffort(bareOrderA, "claude-opus-5-5", "xhigh", opts); !got.Matched || got.EffortUnsupported || got.ConcreteModel != "opus-bare" {
+		t.Fatalf("bare request let [1m] alias beat exact bare alias: %+v", got)
+	}
+	// Routed SameLauncherModel rows prefer matching window spelling regardless of order.
+	routedWindowOrder := []AgentModel{
+		{ID: "vendor/claude-opus-5-5", Efforts: []string{"low", "medium", "high"}},
+		{ID: "vendor/claude-opus-5-5[1m]", Efforts: allEfforts},
+	}
+	if got := ResolveCatalogModelEffort(routedWindowOrder, "claude-opus-5-5[1m]", "xhigh", opts); !got.Matched || got.EffortUnsupported || got.ConcreteModel != "vendor/claude-opus-5-5[1m]" {
+		t.Fatalf("1M request did not prefer matching-window routed row: %+v", got)
+	}
+	// Single-variant catalog with either an unleveled or explicitly leveled routed row must still fold and reject unsupported xhigh.
+	singleVariantRouted := []AgentModel{
+		{ID: "vendor/sample"},
+		{ID: "sample-high"},
+	}
+	if bad := ResolveCatalogModelEffort(singleVariantRouted, "sample", "xhigh", opts); !bad.EffortUnsupported || bad.Matched {
+		t.Fatalf("unleveled routed row bypassed single-variant effort restriction: %+v", bad)
+	}
+	singleVariantLeveledRouted := []AgentModel{
+		{ID: "vendor/sample", Efforts: []string{"high", "xhigh"}},
+		{ID: "sample-high"},
+	}
+	if bad := ResolveCatalogModelEffort(singleVariantLeveledRouted, "sample", "xhigh", opts); !bad.EffortUnsupported || bad.Matched {
+		t.Fatalf("leveled routed row bypassed single-variant effort restriction: %+v", bad)
+	}
+}

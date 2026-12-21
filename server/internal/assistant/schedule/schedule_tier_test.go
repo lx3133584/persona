@@ -360,3 +360,214 @@ func TestScheduledTaskManagedChannel1MModelAndNarrowCLIEfforts(t *testing.T) {
 		})
 	}
 }
+
+func TestScheduledTaskManagedChannelWithBridgeEffortVariants(t *testing.T) {
+	ctx := t.Context()
+	f := newFakeHubST().withMachine()
+	const discoveredLauncher = "gateway-discovered-claude"
+	const aliasResolvedLauncher = "gateway-alias-claude"
+	const standaloneLauncher = "standalone-suffix-claude"
+	f.launcherList = []proto.Launcher{
+		{Name: discoveredLauncher, Source: "persona", Agent: "claude", Assistant: true},
+		{Name: aliasResolvedLauncher, Source: "persona", Agent: "claude", Assistant: true},
+		{Name: standaloneLauncher, Source: "persona", Agent: "claude", Assistant: true},
+	}
+	narrowCLI := []string{"low", "medium", "high", "max"}
+	f.answerNode(assistantwire.DeviceLaunchersModels, func(_ string, raw json.RawMessage) (any, error) {
+		var req struct{ Name, Purpose string }
+		if err := json.Unmarshal(raw, &req); err != nil {
+			return nil, err
+		}
+		switch req.Name {
+		case discoveredLauncher, standaloneLauncher:
+			// Mirrors Claude Code 2.1 initialize output when Default/Opus resolve to the 1M spelling while the
+			// managed channel carries discovered models without explicit effort lists alongside compatibility bridge
+			// variants (-low/-medium/-high).
+			return proto.LauncherModels{
+				Agent: "claude",
+				Models: []proto.AgentModel{
+					{ID: "default", Name: "Default", Default: true, Resolved: "claude-opus-5-5[1m]", Efforts: narrowCLI},
+					{ID: "opus", Name: "Opus", Resolved: "claude-opus-5-5[1m]", Efforts: narrowCLI},
+					{ID: "sonnet", Name: "Sonnet", Resolved: "claude-sonnet-5", Efforts: narrowCLI},
+				},
+			}, nil
+		case aliasResolvedLauncher:
+			// Mirrors Claude Code initialize output when opus resolves to the bare base model ID ("claude-opus-5-5"),
+			// causing withProviderModels to mark the base ID as seen while still appending the bridge variant rows.
+			return proto.LauncherModels{
+				Agent: "claude",
+				Models: []proto.AgentModel{
+					{ID: "default", Name: "Default", Default: true, Resolved: "claude-opus-5-5", Efforts: narrowCLI},
+					{ID: "opus", Name: "Opus", Resolved: "claude-opus-5-5", Efforts: narrowCLI},
+				},
+			}, nil
+		default:
+			return proto.LauncherModels{}, nil
+		}
+	})
+	c := newTestServiceSK(t, f)
+	passthrough := proto.ModelPolicy{Mode: proto.ModelPolicyPassthrough}
+	chDiscovered := models.StoredChannel{
+		Name:        "gateway-discovered",
+		BaseURL:     "https://gateway.example.com",
+		Share:       models.ShareAll,
+		ModelPolicy: &passthrough,
+		Endpoints:   []proto.ChannelEndpoint{{Protocol: proto.ProtocolAnthropicMessages}},
+		Models: []proto.ChannelModel{
+			// Empty Efforts & ContextWindow:0 as produced by /v1/models discovery.
+			{Canonical: "claude-opus-5-5", Name: "claude-opus-5-5", Edges: []proto.ChannelEdge{{Protocol: proto.ProtocolAnthropicMessages, Tier: proto.EdgeNative}}},
+			{Canonical: "claude-opus-5-5-high", Name: "claude-opus-5-5-high", Edges: []proto.ChannelEdge{{Protocol: proto.ProtocolAnthropicMessages, Tier: proto.EdgeBridgedExperimental}}},
+			{Canonical: "claude-opus-5-5-low", Name: "claude-opus-5-5-low", Edges: []proto.ChannelEdge{{Protocol: proto.ProtocolAnthropicMessages, Tier: proto.EdgeBridgedExperimental}}},
+			{Canonical: "claude-opus-5-5-medium", Name: "claude-opus-5-5-medium", Edges: []proto.ChannelEdge{{Protocol: proto.ProtocolAnthropicMessages, Tier: proto.EdgeBridgedExperimental}}},
+			// Restricted base model alongside bridge variants: must keep refusing xhigh.
+			{Canonical: "claude-opus-4-5", Name: "claude-opus-4-5", Efforts: []string{"low", "medium", "high"}},
+			{Canonical: "claude-opus-4-5-low", Name: "claude-opus-4-5-low"},
+			{Canonical: "claude-opus-4-5-medium", Name: "claude-opus-4-5-medium"},
+			{Canonical: "claude-opus-4-5-high", Name: "claude-opus-4-5-high"},
+			// Variants-only model (no bare base declared): must refuse xhigh.
+			{Canonical: "claude-sonnet-4-6-low", Name: "claude-sonnet-4-6-low"},
+			{Canonical: "claude-sonnet-4-6-high", Name: "claude-sonnet-4-6-high"},
+			// NoEffort model: must refuse any explicit effort.
+			{Canonical: "flat-model", Name: "Flat Model", EffortWire: &proto.EffortWire{Via: proto.EffortNone}},
+		},
+		AliasNames: []models.ChannelAliasName{
+			{Runtime: "claude", Name: discoveredLauncher, Model: "claude-opus-5-5"},
+		},
+	}
+	chAliasResolved := models.StoredChannel{
+		Name:        "gateway-alias",
+		BaseURL:     "https://gateway.example.com",
+		Share:       models.ShareAll,
+		ModelPolicy: &passthrough,
+		Endpoints:   []proto.ChannelEndpoint{{Protocol: proto.ProtocolAnthropicMessages}},
+		Models: []proto.ChannelModel{
+			{Canonical: "claude-opus-5-5", Name: "Opus 5.5", ContextWindow: 1000000, Efforts: []string{"low", "medium", "high", "xhigh", "max"}, DefaultEffort: "high"},
+			{Canonical: "claude-opus-5-5-high", Name: "claude-opus-5-5-high", Edges: []proto.ChannelEdge{{Protocol: proto.ProtocolAnthropicMessages, Tier: proto.EdgeBridgedExperimental}}},
+			{Canonical: "claude-opus-5-5-low", Name: "claude-opus-5-5-low", Edges: []proto.ChannelEdge{{Protocol: proto.ProtocolAnthropicMessages, Tier: proto.EdgeBridgedExperimental}}},
+			{Canonical: "claude-opus-5-5-medium", Name: "claude-opus-5-5-medium", Edges: []proto.ChannelEdge{{Protocol: proto.ProtocolAnthropicMessages, Tier: proto.EdgeBridgedExperimental}}},
+		},
+		AliasNames: []models.ChannelAliasName{
+			{Runtime: "claude", Name: aliasResolvedLauncher, Model: "claude-opus-5-5"},
+		},
+	}
+	if err := c.host.Models().PutSetting(ctx, models.ExecChannelsKey, []models.StoredChannel{chDiscovered, chAliasResolved}); err != nil {
+		t.Fatal(err)
+	}
+	setModel(t, c, "assistant", assistantwire.ModelBinding{
+		Provider: models.LauncherProvider(discoveredLauncher),
+		Model:    "claude-opus-5-5[1m]",
+		Effort:   "xhigh",
+	})
+
+	task := Task{ID: "evening", Title: "Evening Review", Prompt: "Summarize today", ExecutionMachineID: "server", Repeat: RepeatDaily, Time: "21:30", Enabled: true}
+	setTasks(c, task)
+
+	// Allowed side: inherited 1M + xhigh passes on both discovered-empty-efforts and alias-resolved-base launchers,
+	// preserving [1m] and separate wire effort without folding to bridged -high variants.
+	for _, tc := range []struct {
+		name     string
+		launcher string
+		model    string
+		effort   string
+	}{
+		{name: "discovered channel 1m xhigh", launcher: discoveredLauncher, model: "claude-opus-5-5[1m]", effort: "xhigh"},
+		{name: "discovered channel 1m high stays unfolded", launcher: discoveredLauncher, model: "claude-opus-5-5[1m]", effort: "high"},
+		{name: "alias-resolved base 1m xhigh", launcher: aliasResolvedLauncher, model: "claude-opus-5-5[1m]", effort: "xhigh"},
+		{name: "alias-resolved base 1m high stays unfolded", launcher: aliasResolvedLauncher, model: "claude-opus-5-5[1m]", effort: "high"},
+	} {
+		t.Run("allow/"+tc.name, func(t *testing.T) {
+			b := assistantwire.ModelBinding{Provider: models.LauncherProvider(tc.launcher), Model: tc.model, Effort: tc.effort}
+			ex, err := c.TaskExecution(ctx, task, true, b)
+			if err != nil {
+				t.Fatalf("TaskExecution(%s, %s, %s) refused valid binding: %v", tc.launcher, tc.model, tc.effort, err)
+			}
+			if ex.Model != tc.model || ex.Effort != tc.effort {
+				t.Fatalf("TaskExecution(%s, %s, %s) altered binding to model=%q effort=%q", tc.launcher, tc.model, tc.effort, ex.Model, ex.Effort)
+			}
+			// Outgoing wire params (FinishModel -> WithBindingTurn) must preserve [1m] and separate effort without clamping/folding to -high.
+			params := TaskResumeParams(task, task.Prompt, ex)
+			if err := c.host.Models().FinishModel(ctx, "task."+task.ID, params, assistantwire.ModelBinding{
+				Provider: models.LauncherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort,
+			}); err != nil {
+				t.Fatalf("FinishModel(%s, %s, %s): %v", tc.launcher, tc.model, tc.effort, err)
+			}
+			if params["model"] != tc.model || params["effort"] != tc.effort {
+				t.Fatalf("FinishModel(%s, %s, %s) altered outgoing wire params: model=%v effort=%v", tc.launcher, tc.model, tc.effort, params["model"], params["effort"])
+			}
+			turn, ok := params["exec"].(proto.ExecTurn)
+			if !ok || turn.WireModel != tc.model || turn.WireEffort != tc.effort {
+				t.Fatalf("FinishModel(%s, %s, %s) ExecTurn = %#v (ok=%v), want WireModel=%q WireEffort=%q", tc.launcher, tc.model, tc.effort, turn, ok, tc.model, tc.effort)
+			}
+		})
+	}
+
+	// Standalone managed launcher with empty-effort base + suffix variants folds via channelModels() (EffortModelSuffix):
+	// preflight must accept declared high and refuse xhigh even when CLI returns opus->M[1m] with broader efforts.
+	putLaunchers(t, c, models.StoredLauncher{
+		ManagedLauncher: proto.ManagedLauncher{
+			Name:  standaloneLauncher,
+			Agent: "claude",
+			Model: "claude-opus-5-5",
+			Models: []proto.ProviderModel{
+				{ID: "claude-opus-5-5"},
+				{ID: "claude-opus-5-5-low"},
+				{ID: "claude-opus-5-5-medium"},
+				{ID: "claude-opus-5-5-high"},
+			},
+		},
+		Share: models.ShareAll,
+	})
+	if _, err := c.TaskExecution(ctx, task, true, assistantwire.ModelBinding{
+		Provider: models.LauncherProvider(standaloneLauncher), Model: "claude-opus-5-5[1m]", Effort: "high",
+	}); err != nil {
+		t.Fatalf("standalone suffix launcher refused declared high: %v", err)
+	}
+	if _, err := c.TaskExecution(ctx, task, true, assistantwire.ModelBinding{
+		Provider: models.LauncherProvider(standaloneLauncher), Model: "claude-opus-5-5[1m]", Effort: "xhigh",
+	}); err == nil {
+		t.Fatalf("standalone suffix launcher accepted unsupported xhigh")
+	} else {
+		var msg *i18n.Message
+		if !errors.As(err, &msg) || msg.Key != "assistant-models.err_effort_unsupported" {
+			t.Fatalf("standalone suffix launcher xhigh err = %v, want assistant-models.err_effort_unsupported", err)
+		}
+	}
+	// Effort-only binding (empty model) on standalone suffix launcher must also follow the Default row's folded variants.
+	if _, err := c.TaskExecution(ctx, task, true, assistantwire.ModelBinding{
+		Provider: models.LauncherProvider(standaloneLauncher), Effort: "high",
+	}); err != nil {
+		t.Fatalf("standalone suffix launcher effort-only high refused: %v", err)
+	}
+	if _, err := c.TaskExecution(ctx, task, true, assistantwire.ModelBinding{
+		Provider: models.LauncherProvider(standaloneLauncher), Effort: "xhigh",
+	}); err == nil {
+		t.Fatalf("standalone suffix launcher effort-only accepted unsupported xhigh via Default row")
+	} else {
+		var msg *i18n.Message
+		if !errors.As(err, &msg) || msg.Key != "assistant-models.err_effort_unsupported" {
+			t.Fatalf("standalone suffix launcher effort-only xhigh err = %v, want assistant-models.err_effort_unsupported", err)
+		}
+	}
+
+	// Rejection side: restricted base, variants-only missing level, unknown word, and NoEffort must stay refused.
+	for _, tc := range []struct {
+		name     string
+		launcher string
+		model    string
+		effort   string
+	}{
+		{name: "restricted model with bridge variants xhigh", launcher: discoveredLauncher, model: "claude-opus-4-5[1m]", effort: "xhigh"},
+		{name: "variants-only model xhigh", launcher: discoveredLauncher, model: "claude-sonnet-4-6[1m]", effort: "xhigh"},
+		{name: "unknown effort word", launcher: discoveredLauncher, model: "claude-opus-5-5[1m]", effort: "bogus"},
+		{name: "no-effort model xhigh", launcher: discoveredLauncher, model: "flat-model[1m]", effort: "xhigh"},
+	} {
+		t.Run("reject/"+tc.name, func(t *testing.T) {
+			b := assistantwire.ModelBinding{Provider: models.LauncherProvider(tc.launcher), Model: tc.model, Effort: tc.effort}
+			_, err := c.TaskExecution(ctx, task, true, b)
+			var msg *i18n.Message
+			if !errors.As(err, &msg) || msg.Key != "assistant-models.err_effort_unsupported" {
+				t.Fatalf("TaskExecution(%s, %s, %s) err = %v, want assistant-models.err_effort_unsupported", tc.launcher, tc.model, tc.effort, err)
+			}
+		})
+	}
+}

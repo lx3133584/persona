@@ -243,3 +243,98 @@ func TestWithProviderModelsAuthoritativeChannelEffortsAndDefaultRow(t *testing.T
 		t.Fatalf("missing expected rows in result: %v", want)
 	}
 }
+
+func TestWithProviderModelsAppendedClaudeRowGetsCatalogEfforts(t *testing.T) {
+	allEfforts := []string{"low", "medium", "high", "xhigh", "max"}
+	l := StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
+		Name: "relay-claude",
+		Models: []proto.ProviderModel{
+			{ID: "claude-opus-5-5"},
+			{ID: "claude-opus-4-5", Efforts: []string{"low", "medium", "high"}, DefaultEffort: "medium"},
+			{ID: "flat-model", NoEffort: true},
+			{ID: "gemini-4-neon"},
+		},
+	}}
+	in := proto.LauncherModels{
+		Agent: "claude",
+		Models: []proto.AgentModel{
+			{ID: "default", Default: true, Resolved: "claude-opus-5-5[1m]", Efforts: []string{"low", "medium", "high", "max"}},
+		},
+	}
+	res := withProviderModels(in, l)
+	byID := map[string]proto.AgentModel{}
+	for _, m := range res.Models {
+		byID[m.ID] = m
+	}
+	if got := byID["claude-opus-5-5"].Efforts; !slices.Equal(got, allEfforts) {
+		t.Fatalf("appended claude-opus-5-5 efforts = %v, want %v", got, allEfforts)
+	}
+	if got := byID["claude-opus-4-5"]; !slices.Equal(got.Efforts, []string{"low", "medium", "high"}) || got.DefaultEffort != "medium" {
+		t.Fatalf("appended restricted claude-opus-4-5 = %+v", got)
+	}
+	if got := byID["flat-model"]; len(got.Efforts) != 0 || got.DefaultEffort != "" {
+		t.Fatalf("appended NoEffort row leaked efforts: %+v", got)
+	}
+	if got := byID["gemini-4-neon"]; len(got.Efforts) != 0 {
+		t.Fatalf("appended non-Claude row gained Claude efforts: %+v", got)
+	}
+
+	// Standalone managed launcher (ChannelAlias == "") with suffix variants must NOT backfill catalogClaudeEfforts
+	// onto an empty-effort variant base, matching channelModels()/judgeOn's EffortModelSuffix levels.
+	standaloneSuffix := StoredLauncher{ManagedLauncher: proto.ManagedLauncher{
+		Name: "standalone-suffix",
+		Models: []proto.ProviderModel{
+			{ID: "claude-opus-5-5"},
+			{ID: "claude-opus-5-5-low"},
+			{ID: "claude-opus-5-5-medium"},
+			{ID: "claude-opus-5-5-high"},
+		},
+	}}
+	resStandalone := withProviderModels(proto.LauncherModels{Agent: "claude"}, standaloneSuffix)
+	for _, m := range resStandalone.Models {
+		if m.ID == "claude-opus-5-5" && len(m.Efforts) != 0 {
+			t.Fatalf("standalone suffix-variant base unexpectedly gained catalog efforts: %+v", m)
+		}
+	}
+	// Channel-backed alias (ChannelAlias != "") does not run channelModels() suffix folding, so it keeps catalog efforts.
+	// Standalone launcher with CLI opus->M[1m] carrying broader efforts must have CLI efforts cleared
+	// so foldEffortVariantsFor constrains it to the declared suffix variants (aligned with channelModels()).
+	resStandaloneCLI := withProviderModels(proto.LauncherModels{
+		Agent: "claude",
+		Models: []proto.AgentModel{
+			{ID: "opus", Resolved: "claude-opus-5-5[1m]", Efforts: allEfforts, DefaultEffort: "high"},
+		},
+	}, standaloneSuffix)
+	if len(resStandaloneCLI.Models[0].Efforts) != 0 || resStandaloneCLI.Models[0].DefaultEffort != "" {
+		t.Fatalf("standalone launcher preserved broader CLI efforts on variant-folded alias: %+v", resStandaloneCLI.Models[0])
+	}
+	standaloneNoEffort := standaloneSuffix
+	standaloneNoEffort.Models = []proto.ProviderModel{
+		{ID: "claude-opus-5-5", NoEffort: true},
+		{ID: "claude-opus-5-5-low"},
+		{ID: "claude-opus-5-5-medium"},
+		{ID: "claude-opus-5-5-high"},
+	}
+	resStandaloneNoEffort := withProviderModels(proto.LauncherModels{
+		Agent: "claude",
+		Models: []proto.AgentModel{
+			{ID: "opus", Resolved: "claude-opus-5-5[1m]", Efforts: allEfforts, DefaultEffort: "high"},
+		},
+	}, standaloneNoEffort)
+	if len(resStandaloneNoEffort.Models[0].Efforts) != 0 || resStandaloneNoEffort.Models[0].DefaultEffort != "" {
+		t.Fatalf("standalone launcher NoEffort base preserved CLI efforts: %+v", resStandaloneNoEffort.Models[0])
+	}
+
+	channelAlias := standaloneSuffix
+	channelAlias.ChannelAlias = "relay"
+	resChannel := withProviderModels(proto.LauncherModels{Agent: "claude"}, channelAlias)
+	var chanBase *proto.AgentModel
+	for i := range resChannel.Models {
+		if resChannel.Models[i].ID == "claude-opus-5-5" {
+			chanBase = &resChannel.Models[i]
+		}
+	}
+	if chanBase == nil || !slices.Equal(chanBase.Efforts, allEfforts) {
+		t.Fatalf("channel-backed alias base lost catalog efforts: %+v", resChannel.Models)
+	}
+}

@@ -338,8 +338,17 @@ private struct WaveStrip: UIViewRepresentable {
 }
 
 final class WaveStripView: UIView {
+    private struct RenderState: Equatable {
+        var columns: [DictationWave.Column]
+        var taken: Int
+        var ink: Color
+        var slides: Bool
+        var size: CGSize
+    }
+
     private let host = UIHostingController(rootView: WaveCanvas(columns: [], ink: .clear))
     private var shown = 0
+    private var lastState: RenderState?
 
     init() {
         super.init(frame: .zero)
@@ -355,18 +364,27 @@ final class WaveStripView: UIView {
     @available(*, unavailable) required init?(coder: NSCoder) { fatalError() }
 
     fileprivate func update(columns: [DictationWave.Column], taken: Int, ink: Color, slides: Bool, size: CGSize) {
+        let state = RenderState(columns: columns, taken: taken, ink: ink, slides: slides, size: size)
+        guard state != lastState else { return }
+        let previous = lastState
+        lastState = state
+
         let pitch = Theme.DictationBar.pitch
         let layer = host.view.layer
         if taken < shown { shown = taken } // a new take
         let steps = taken - shown
         shown = taken
-        // The new drawing and the slide's restart go to the screen in the same transaction.
+        // The new drawing and the slide's restart go to the screen in the same transaction, without calling
+        // `layoutIfNeeded()` synchronously inside `updateUIView`.
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        host.view.bounds = CGRect(origin: .zero, size: size)
-        host.view.center = CGPoint(x: size.width / 2, y: size.height / 2)
-        host.rootView = WaveCanvas(columns: columns, ink: ink)
-        host.view.layoutIfNeeded()
+        let targetBounds = CGRect(origin: .zero, size: size)
+        let targetCenter = CGPoint(x: size.width / 2, y: size.height / 2)
+        if host.view.bounds != targetBounds { host.view.bounds = targetBounds }
+        if host.view.center != targetCenter { host.view.center = targetCenter }
+        if previous?.columns != columns || previous?.ink != ink {
+            host.rootView = WaveCanvas(columns: columns, ink: ink)
+        }
         // At rest the strip sits a pitch left of its frame (the newest at the wave's right edge).
         let rest = -pitch
         if !slides {

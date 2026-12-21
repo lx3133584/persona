@@ -449,6 +449,10 @@ final class ComposerTextView: UITextView {
     /// Deferred responder transition scheduled outside SwiftUI's AttributeGraph update stack.
     private var scheduledFocusSync: (target: Bool, generation: UInt64)?
     private var focusSyncGeneration: UInt64 = 0
+    private var editableSyncGeneration: UInt64 = 0
+    private var scheduledEditableDisable = false
+    /// Blocks edits immediately during the single run-loop tick before deferred `isEditable = false` commits.
+    var isEditableLocked = false
 
     /// Number of O(1) parent `sizeThatFits` calls served (for diagnostics/tests).
     private(set) var parentProposalCount = 0
@@ -456,6 +460,8 @@ final class ComposerTextView: UITextView {
     var updateCount = 0
     /// Number of deferred responder transitions scheduled (for diagnostics/tests).
     private(set) var deferredFocusSyncCount = 0
+    /// Number of deferred editable-disable transitions scheduled (for diagnostics/tests).
+    private(set) var deferredEditableDisableCount = 0
 
     init(typography: BoundedComposerTypography) {
         self.currentTypography = typography
@@ -510,6 +516,7 @@ final class ComposerTextView: UITextView {
             reconcileMeasurementIfNeeded()
         } else {
             cancelPendingFocusSync()
+            cancelPendingEditableSync()
         }
     }
 
@@ -581,6 +588,46 @@ final class ComposerTextView: UITextView {
     func cancelPendingFocusSync() {
         focusSyncGeneration &+= 1
         scheduledFocusSync = nil
+    }
+
+    func cancelPendingEditableSync() {
+        editableSyncGeneration &+= 1
+        scheduledEditableDisable = false
+    }
+
+    /// Applies `isEditable` / `isSelectable` safely outside SwiftUI's active `AG::Graph::UpdateStack`.
+    /// Setting `UITextView.isEditable = false` while it is first responder synchronously calls `resignFirstResponder()`
+    /// inside `updateUIView`, bypassing `scheduleFocusSync` on iOS 26/27.
+    func applyEditable(_ isEnabled: Bool) {
+        isEditableLocked = !isEnabled
+        if isEnabled {
+            cancelPendingEditableSync()
+            if !textView.isEditable { textView.isEditable = true }
+            if !textView.isSelectable { textView.isSelectable = true }
+            return
+        }
+        if !textView.isFirstResponder {
+            cancelPendingEditableSync()
+            if textView.isEditable { textView.isEditable = false }
+            if textView.isSelectable { textView.isSelectable = false }
+            return
+        }
+        guard !scheduledEditableDisable else { return }
+        editableSyncGeneration &+= 1
+        let generation = editableSyncGeneration
+        scheduledEditableDisable = true
+        deferredEditableDisableCount += 1
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            guard let self, self.editableSyncGeneration == generation else { return }
+            self.scheduledEditableDisable = false
+            guard self.isEditableLocked else { return }
+            self.pendingFocusRequest = false
+            if self.textView.isFirstResponder {
+                self.textView.resignFirstResponder()
+            }
+            if self.textView.isEditable { self.textView.isEditable = false }
+            if self.textView.isSelectable { self.textView.isSelectable = false }
+        }
     }
 
     /// Defers `becomeFirstResponder()` / `resignFirstResponder()` to the next main run-loop turn, outside SwiftUI's
@@ -792,6 +839,7 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
     static func dismantleUIView(_ container: BoundedComposerContainer, coordinator: Coordinator) {
         container.pendingFocusRequest = false
         container.cancelPendingFocusSync()
+        container.cancelPendingEditableSync()
     }
 
     /// O(1) parent sizing contract: returns finite committed dimensions with zero TextKit work.
@@ -848,11 +896,9 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
         }
 
         // Avoid mutating `textView.accessibilityTraits`: writing it statically overrides UIKit's dynamic
-        // editing/keyboard-focus traits on `UITextView`.
-        if textView.isEditable != isEnabled {
-            textView.isEditable = isEnabled
-            textView.isSelectable = isEnabled
-        }
+        // editing/keyboard-focus traits on `UITextView`. Defer `isEditable = false` while first responder so UIKit
+        // cannot synchronously call `resignFirstResponder()` inside `updateUIView`.
+        container.applyEditable(isEnabled)
 
         textView.listKeys = listKeys
         textView.returnSendsEnabled = returnSendsEnabled
@@ -942,7 +988,7 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
             coordinator.pendingEndEditingSync = false
         }
         if !coordinator.pendingBeginEditingSync && !coordinator.pendingEndEditingSync {
-            let wantsFocus = isFocused && effectivelyActive
+            let wantsFocus = isFocused && effectivelyActive && isEnabled
             let shouldSyncFocus = wantsFocus != coordinator.lastRequestedFocus
                 || (wantsFocus && becameActive && !textView.isFirstResponder)
                 || (!wantsFocus && textView.isFirstResponder)
@@ -988,6 +1034,7 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
         }
 
         func handleReturnSend() {
+            guard container?.isEditableLocked != true else { return }
             switch ReturnSends.outcome(canSend: parent.canSend, gated: parent.gate != nil) {
             case .send:
                 parent.onReturnSend()
@@ -999,6 +1046,7 @@ struct BoundedComposerEditorRepresentable: UIViewRepresentable {
         }
 
         func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+            if container?.isEditableLocked == true { return false }
             guard let composerView = textView as? ComposerTextView else { return true }
             let composing = TypedText.composing(composerView)
 

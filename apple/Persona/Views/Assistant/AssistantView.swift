@@ -208,7 +208,9 @@ struct AssistantView: View {
         } else {
             // The sidebar takes the whole height, like ChatGPT's: the tab bar fades away as it comes out
             // (`AssistantDrawer.tabBar`).
-            AssistantDrawerLayout(drawer: drawer, enabled: atRoot, sidebar: { sidebar(column: false) }, page: stack)
+            AssistantDrawerLayout(drawer: drawer, enabled: atRoot,
+                                  sidebarKey: AnyHashable(pending == nil ? current : nil),
+                                  sidebar: { sidebar(column: false) }, page: stack)
         }
     }
 
@@ -220,33 +222,45 @@ struct AssistantView: View {
                                 open: { key in
                                     model.assistantCurrent = key
                                     pending = nil
-                                    drawer.close()
+                                    drawer.closeDeferred()
                                     // The conversation, not the page pushed over it (the same one open: no change to see).
                                     if places { leavePlace() }
                                 },
                                 openDirectionAgent: { openSidebarDirectionAgent($0) },
-                                newConversation: { newConversation(); drawer.close(); if places { leavePlace() } },
+                                newConversation: {
+                                    if isAtCleanHome {
+                                        model.assistantCurrent = nil
+                                        if starterEffort != nil { starterEffort = nil }
+                                        drawer.closeDeferred()
+                                        return
+                                    }
+                                    underDrawer {
+                                        if places { leavePlace() } else { backToRoot() }
+                                        newConversation(animated: !drawer.isOut)
+                                    }
+                                    drawer.closeDeferred()
+                                },
                                 // The iPad's column: places, each keeping its stack (`show`, docs/design/sidebar-navigation.md).
-                                openProfile: places ? { show(.profile) } : { drawer.close(); navPath.wrappedValue.append(AssistantProfileRootRoute()) },
-                                openRoutines: places ? { show(.routines) } : { drawer.close(); showRoutines = true },
-                                openKnowledge: places ? { show(.knowledge) } : { drawer.close(); showKnowledge = true },
+                                openProfile: places ? { show(.profile) } : { drawer.closeDeferred(); navPath.wrappedValue.append(AssistantProfileRootRoute()) },
+                                openRoutines: places ? { show(.routines) } : { drawer.closeDeferred(); showRoutines = true },
+                                openKnowledge: places ? { show(.knowledge) } : { drawer.closeDeferred(); showKnowledge = true },
                                 openSettings: places ? { model.shellSettings = true }
-                                    : column ? nil : { drawer.close(); model.selectedTab = .settings },
+                                    : column ? nil : { drawer.closeDeferred(); model.selectedTab = .settings },
                                 drawer: column ? nil : drawer,
                                 openInbox: places ? { show(.inbox) } : nil,
                                 openTodos: places ? { show(.todos) } : {
                                     // A place picked in the sidebar is taken here too (its list changes in place).
                                     _ = TodoWorkspace.shared.opening(inFront: showTodos)
-                                    drawer.close()
+                                    drawer.closeDeferred()
                                     showTodos = true
                                 },
                                 onOverview: places ? { show(.overview) } : nil,
                                 onMachines: places ? { show(.machines) } : nil,
                                 openTerminal: places ? { show(.terminal) } : nil,
-                                onOpenExtension: places ? { show(.extensionPage($0)) } : { r in drawer.close(); openedExtension = r },
-                                openSpace: places ? { show(.space($0)) } : { slug in drawer.close(); enterSpace(slug) },
-                                openNewSpace: places ? { show(.newSpace) } : { drawer.close(); backToRoot(); present(.newSpace) },
-                                openRecordingsPage: Self.recordingsPage(places ? { show(.recordings) } : { drawer.close(); showRecordings = true }),
+                                onOpenExtension: places ? { show(.extensionPage($0)) } : { r in drawer.closeDeferred(); openedExtension = r },
+                                openSpace: places ? { show(.space($0)) } : { slug in drawer.closeDeferred(); enterSpace(slug) },
+                                openNewSpace: places ? { show(.newSpace) } : { drawer.closeDeferred(); backToRoot(); present(.newSpace) },
+                                openRecordingsPage: Self.recordingsPage(places ? { show(.recordings) } : { drawer.closeDeferred(); showRecordings = true }),
                                 openStarred: sidebarStars,
                                 openPublishedPages: { show(.publishedPages) })
     }
@@ -580,7 +594,7 @@ struct AssistantView: View {
                 pending = nil
             }
             // A conversation from the sidebar: the place in front is kept, the page switches under the drawer, then it closes.
-            .onChange(of: model.assistantReveal) { leavePlace(); activeDrawer.close() }
+            .onChange(of: model.assistantReveal) { leavePlace(); activeDrawer.closeDeferred() }
             // Another assistant is current: a pushed page (the profile, scheduled tasks, memory…) read the one before and
             // would write to this one, so it closes.
             .onChange(of: model.assistantSwitches) { forgetPlaces() }
@@ -845,7 +859,13 @@ struct AssistantView: View {
         underDrawer {
             openTodoAgentChat(key, in: model, push: conversationAgentPush(chat))
         }
-        if activeDrawer.isOut { activeDrawer.close() }
+        if activeDrawer.isOut { activeDrawer.closeDeferred() }
+    }
+
+    /// Already on the clean new-conversation home page with nothing pushed or cleared: tapping New Chat from the drawer
+    /// only needs to dismiss the drawer without rewriting `assistantCurrent` or re-running navigation/animation work.
+    private var isAtCleanHome: Bool {
+        current == nil && pending == nil && atRoot && !showsClearedMain && (!embedded || unified?.atRoot == true)
     }
 
     /// A page the shell asked for (the drawer, the home page): from the conversation's root, so back comes to it. A place
@@ -857,6 +877,12 @@ struct AssistantView: View {
         #if os(iOS)
         if model.returnToStartIfHidden(page.navigationPage) { return }
         #endif
+        if page == .newConversation, isAtCleanHome {
+            model.assistantCurrent = nil
+            if starterEffort != nil { starterEffort = nil }
+            if activeDrawer.isOut { activeDrawer.closeDeferred() }
+            return
+        }
         // A To-dos place the sidebar picked (#10465): To-dos opens on it at its root, what it kept being the place
         // before's. Its own row is All To-dos where To-dos is the place in front.
         let fresh = page == .todos && TodoWorkspace.shared.opening(inFront: todosInFront)
@@ -879,7 +905,7 @@ struct AssistantView: View {
                 return
             }
             switch page {
-            case .newConversation: newConversation()
+            case .newConversation: newConversation(animated: !activeDrawer.isOut)
             case .overview: navPath.wrappedValue.append(ShellRoute.overview)
             case .profile: if placesByValue { navPath.wrappedValue.append(ShellRoute.profile) } else { navPath.wrappedValue.append(AssistantProfileRootRoute()) }
             case .routines: if placesByValue { navPath.wrappedValue.append(ShellRoute.routines) } else { showRoutines = true }
@@ -900,7 +926,7 @@ struct AssistantView: View {
             case .messages: navPath.wrappedValue.append(SidebarRoute.messages)
             }
         }
-        if let shell, shell.drawer.isOut { shell.drawer.close() }
+        if let shell, shell.drawer.isOut { shell.drawer.closeDeferred() }
     }
 
     /// An Inbox item opened from outside the Inbox (a Needs-you line over the composer): pushed over the Inbox, the list
@@ -944,8 +970,14 @@ struct AssistantView: View {
     private func showRoot(_ page: ShellPage, in unified: UnifiedSidebar, fresh: Bool = false) {
         switch page {
         case .newConversation:
+            if isAtCleanHome {
+                model.assistantCurrent = nil
+                if starterEffort != nil { starterEffort = nil }
+                if activeDrawer.isOut { activeDrawer.closeDeferred() }
+                return
+            }
             traceRoot(page, unified.select(.conversation, path: navPath, contentChanged: true))
-            newConversation()
+            newConversation(animated: !activeDrawer.isOut)
         case .space(let slug):
             traceRoot(page, nil)
             enterSpace(slug)
@@ -1048,7 +1080,7 @@ struct AssistantView: View {
             }
             navPath.wrappedValue = NavigationPath([route])
         }
-        activeDrawer.close()
+        activeDrawer.closeDeferred()
     }
 
     /// While the drawer is out the page is under it: it changes at once, and the drawer's closing is the only motion.
@@ -1068,7 +1100,7 @@ struct AssistantView: View {
     /// New opens the current space's home, or the assistant's outside a space.
     private var newFromTopBar: () -> Void {
         if let slug = currentSpace { return { starterEffort = nil; backToRoot(); present(.space(slug)) } }
-        return newConversation
+        return { newConversation(animated: true) }
     }
 
     /// The sidebar's space home and new-conversation entry always open that space's own page.
@@ -1154,7 +1186,7 @@ struct AssistantView: View {
         #endif
     }
 
-    private func newConversation() {
+    private func newConversation(animated: Bool = true) {
         let from = NewChatCheck.name(current, main: model.assistantMain)
         #if DEBUG
         ShellTrace.shared.note("new conversation from \(from)")
@@ -1167,10 +1199,17 @@ struct AssistantView: View {
         // From an open conversation, New chat is the welcome page. The empty page after Clear context stays only
         // when New chat is tapped from that page (nothing is open) (#5100).
         model.forgetMainClearForNewChat(from: current)
-        withAnimation(Theme.Motion.standard) {
-            starterEffort = nil
+        let apply = {
+            if starterEffort != nil { starterEffort = nil }
             model.assistantCurrent = nil
-            pending = nil
+            if pending != nil { pending = nil }
+        }
+        // Never re-enable SwiftUI animation inside `underDrawer(disablesAnimations: true)`: under an open drawer the
+        // page updates without animation so the drawer's close spring is the sole motion (#6599).
+        if animated && !activeDrawer.isOut {
+            withAnimation(Theme.Motion.standard) { apply() }
+        } else {
+            apply()
         }
     }
 

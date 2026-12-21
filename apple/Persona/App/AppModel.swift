@@ -898,23 +898,28 @@ final class AppModel {
         set {
             let old = currentStore
             currentStore = newValue
-            if newValue != old, newValue != nil {
-                #if DEBUG
-                if dictationRequest != nil { ShellTrace.shared.note("dictation request cleared by a conversation") }
-                #endif
-                dictationRequest = nil
-                #if os(iOS)
-                starterComposerFocus = nil
-                #endif
-            }
-            if newValue != old { withMutation(keyPath: \.assistantCurrent) {} }
-            UserDefaults.standard.set(newValue?.path ?? "", forKey: "assistant.current")
-            #if DEBUG
+            let stored = newValue?.path ?? ""
             if newValue != old {
+                if newValue != nil {
+                    #if DEBUG
+                    if dictationRequest != nil { ShellTrace.shared.note("dictation request cleared by a conversation") }
+                    #endif
+                    dictationRequest = nil
+                    #if os(iOS)
+                    starterComposerFocus = nil
+                    #endif
+                }
+                withMutation(keyPath: \.assistantCurrent) {}
+                #if DEBUG
                 let name = { (k: SessionKey?) in k == nil ? "none" : k == self.assistantMain ? "main" : "other" }
                 ShellTrace.shared.note("current \(name(old))->\(name(newValue))")
+                #endif
             }
-            #endif
+            // Persist whenever UserDefaults disagrees (new selection, absent key on first explicit nil, or stale
+            // mismatch) while skipping redundant writes on repeated equal assignments (`nil -> nil`, `k -> k`).
+            if UserDefaults.standard.string(forKey: "assistant.current") != stored {
+                UserDefaults.standard.set(stored, forKey: "assistant.current")
+            }
         }
     }
     /// Only the main assistant's new-conversation starter may take this exact request. A space leaves it for that page;

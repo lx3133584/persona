@@ -37,6 +37,7 @@ struct ShellView: View {
         @Bindable var model = model
         AssistantDrawerLayout(drawer: shell.drawer, enabled: shell.atRoot,
                               backdrop: Theme.Shell.drawer, pager: tabBar ? nil : shell.pager, edgeOpens: tabBar,
+                              sidebarKey: AnyHashable(model.assistantCurrent),
                               sidebar: { sidebar }, page: content)
             .environment(\.shell, shell)
             .environment(\.shellRailEdge, railEdge)
@@ -138,10 +139,11 @@ struct ShellView: View {
         AssistantSidebar(current: model.assistantCurrent,
                          open: { key in
                              // Under the open drawer: no slide; the page switches, then closes the drawer (AssistantView).
+                             let drawerSerial = shell.drawer.settleSerial
                              shell.select(0, animated: false)
                              model.assistantCurrent = key
                              model.assistantReveal += 1
-                             closeIfLeftOpen()
+                             closeIfLeftOpen(serial: drawerSerial)
                          },
                          openDirectionAgent: { key in
                              shell.select(0, animated: false)
@@ -191,14 +193,19 @@ struct ShellView: View {
     /// switches there without animation and then closes the drawer (`AssistantView.show`). Before, the strip slid, the stack
     /// pushed and the drawer closed in the same moment (#6599).
     private func go(_ page: ShellPage) {
+        let drawerSerial = shell.drawer.settleSerial
         shell.select(0, animated: false)
         shell.show(page)
-        closeIfLeftOpen()
+        closeIfLeftOpen(serial: drawerSerial)
     }
 
     /// The Assistant page closes the drawer once it has switched; should nothing have taken the request, this still does.
-    private func closeIfLeftOpen() {
-        DispatchQueue.main.async { if shell.drawer.isOut { shell.drawer.close() } }
+    /// Guarded by `settleSerial` so a drawer already closed or re-opened after this request is never touched again.
+    private func closeIfLeftOpen(serial: UInt64) {
+        DispatchQueue.main.async {
+            guard shell.drawer.settleSerial == serial, shell.drawer.isOut else { return }
+            shell.drawer.close()
+        }
     }
 }
 

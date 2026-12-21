@@ -273,7 +273,7 @@ struct SplitNavigation<Sidebar: View, Empty: View, Destinations: ViewModifier>: 
     /// color (the Agents list's own page color without one): its head and foot and the list are one surface, in dark mode too.
     private func drawerLayout(_ drawer: AssistantDrawer) -> some View {
         // With roots (#8359) the drawer's drag works at the root, and a pushed page's back swipe has the first page too.
-        AssistantDrawerLayout(drawer: drawer, enabled: firstPage, backdrop: columnColor ?? Theme.groupedPage, firstPages: !rootsSwap, sidebar: { sidebar }, page:
+        AssistantDrawerLayout(drawer: drawer, enabled: firstPage, backdrop: columnColor ?? Theme.groupedPage, firstPages: !rootsSwap, sidebarKey: nil, sidebar: { sidebar }, page:
             NavigationStack(path: $path) { empty.modifier(destinations) })
             .environment(\.splitDetail, SplitDetail(isFirstPage: firstPage, listHidden: true, drawer: true))
             .environment(\.splitShowList, showList.set(show: { drawer.open() }))

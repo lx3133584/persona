@@ -215,6 +215,7 @@ import UIKit
         var focused = false
         var maximumLines = 1
         var canSend = false
+        var disabled = false
         var sendCount = 0
         var lastMetrics: BoundedComposerMetrics?
         var listKeys: ComposerListKeys?
@@ -242,6 +243,7 @@ import UIKit
                 onMetricsChange: { state.lastMetrics = $0 }
             )
             .frame(width: 300)
+            .disabled(state.disabled)
         }
     }
 
@@ -509,6 +511,106 @@ import UIKit
         window.layoutIfNeeded()
         RunLoop.main.run(mode: .default, before: Date.now.addingTimeInterval(0.05))
         #expect(!textView.isFirstResponder && !state.focused, "stale deferred focus must not focus a blurred editor")
+    }
+
+    @Test func disablingWhileFocusedDefersResignOutsideUpdateUIViewAndLocksEdits() throws {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let scene = try #require(scenes.first { $0.activationState == .foregroundActive } ?? scenes.first)
+        let previousKey = scene.keyWindow
+
+        // 1) Standalone container check: `applyEditable(false)` while first responder defers both
+        //    `resignFirstResponder()` and `isEditable = false` to the next run-loop turn while immediately blocking edits.
+        do {
+            let standaloneWindow = UIWindow(windowScene: scene)
+            standaloneWindow.frame = CGRect(x: 0, y: 0, width: 320, height: 200)
+            let rootVC = UIViewController()
+            let directContainer = BoundedComposerContainer(typography: standardTypography)
+            directContainer.frame = CGRect(x: 0, y: 40, width: 300, height: 44)
+            let rep = BoundedComposerEditorRepresentable(
+                text: "", selection: nil, isFocused: true, placeholder: "Ask",
+                accessibilityIdentifier: "direct-field", maximumLines: 6, reservedTrailingWidth: 0,
+                isActive: true, canSend: false, gate: nil, returnSendsEnabled: false,
+                returnSendsPaused: false, listKeys: nil,
+                setText: { _ in }, setSelection: { _ in }, setFocused: { _ in },
+                onReturnSend: {}, onMetricsChange: { _ in }
+            )
+            let coordinator = rep.makeCoordinator()
+            coordinator.container = directContainer
+            directContainer.textView.delegate = coordinator
+            rootVC.view.addSubview(directContainer)
+            standaloneWindow.rootViewController = rootVC
+            standaloneWindow.makeKeyAndVisible()
+            standaloneWindow.layoutIfNeeded()
+            defer {
+                directContainer.textView.resignFirstResponder()
+                standaloneWindow.isHidden = true
+                standaloneWindow.rootViewController = nil
+            }
+
+            try #require(directContainer.textView.becomeFirstResponder())
+            #expect(directContainer.textView.isFirstResponder && directContainer.textView.isEditable)
+
+            let directBefore = directContainer.deferredEditableDisableCount
+            directContainer.applyEditable(false)
+            #expect(directContainer.deferredEditableDisableCount == directBefore + 1)
+            #expect(directContainer.isEditableLocked)
+            #expect(directContainer.textView.isFirstResponder, "applyEditable(false) must not synchronously resignFirstResponder")
+            #expect(directContainer.textView.isEditable, "applyEditable(false) must not synchronously flip isEditable while first responder")
+            let allowEditDirect = coordinator.textView(directContainer.textView, shouldChangeTextIn: NSRange(location: 0, length: 0), replacementText: "x")
+            #expect(!allowEditDirect)
+
+            #expect(settle(standaloneWindow) {
+                !directContainer.textView.isFirstResponder && !directContainer.textView.isEditable && !directContainer.textView.isSelectable
+            })
+        }
+
+        // 2) Hosted SwiftUI `.disabled(true)` check: `updateUIView` defers `isEditable = false` outside AttributeGraph,
+        //    locks edits immediately, and completes cleanly on the next run-loop turn.
+        let state = HostState()
+        let host = UIHostingController(rootView: HostedEditor(state: state))
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 320, height: 480)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            let wasKey = window.isKeyWindow
+            window.isHidden = true
+            window.rootViewController = nil
+            if wasKey { previousKey?.makeKey() }
+        }
+
+        try #require(settle(window) { self.findComposerTextView(in: host.view) != nil })
+        let textView = try #require(findComposerTextView(in: host.view))
+        let container = try #require(textView.superview as? BoundedComposerContainer)
+        defer { textView.resignFirstResponder() }
+
+        state.focused = true
+        try #require(settle(window) { textView.isFirstResponder && state.focused && textView.isEditable })
+
+        let deferredBefore = container.deferredEditableDisableCount
+        state.disabled = true
+        window.layoutIfNeeded()
+
+        #expect(container.deferredEditableDisableCount > deferredBefore)
+        #expect(container.isEditableLocked)
+        #expect(textView.isEditable, "updateUIView must not synchronously set isEditable = false while first responder")
+        let allowEditWhileLocked = textView.delegate?.textView?(textView, shouldChangeTextIn: NSRange(location: 0, length: 0), replacementText: "x")
+        #expect(allowEditWhileLocked == false)
+
+        // Draining the run loop completes resignation and disables UIKit editing cleanly.
+        #expect(settle(window) { !textView.isFirstResponder && !textView.isEditable && !textView.isSelectable })
+
+        // Re-enabling immediately restores editability; rapid disable -> re-enable cancels the stale disable task.
+        state.disabled = false
+        #expect(settle(window) { textView.isEditable && textView.isSelectable && !container.isEditableLocked })
+        state.focused = true
+        try #require(settle(window) { textView.isFirstResponder })
+        state.disabled = true
+        window.layoutIfNeeded()
+        state.disabled = false
+        window.layoutIfNeeded()
+        RunLoop.main.run(mode: .default, before: Date.now.addingTimeInterval(0.05))
+        #expect(textView.isEditable && !container.isEditableLocked, "re-enabling must cancel stale deferred disable")
     }
 
     private func findComposerTextView(in view: UIView) -> ComposerTextView? {

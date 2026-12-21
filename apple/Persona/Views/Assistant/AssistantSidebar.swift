@@ -1,4 +1,5 @@
 import BeautifulUI
+import MarkdownUI
 import PersonaKit
 import SwiftUI
 import UIKit
@@ -12,13 +13,34 @@ import PersonaNavigationSchedules
 @Observable final class AssistantDrawer {
     var progress: CGFloat = 0 {
         didSet {
-            if (progress > 0) != isOut { isOut = progress > 0 }
-            applyToUIKit()
+            if !applyingSettle {
+                if isSettling {
+                    cancelSettleAnimation()
+                }
+                settleTarget = (progress == 0 || progress == 1) ? progress : nil
+                if (progress > 0) != isOut { isOut = progress > 0 }
+                applyToUIKit()
+            }
         }
     }
     /// Out at all: changes only when the sidebar starts to come out or is fully back, so views that only care
     /// whether it is out (the sidebar clearing its search) do not redraw on every frame of a drag.
     private(set) var isOut = false
+    /// A settle's animation is running: the sidebar stays visible and `DrawerPageMotion` keeps its tap-shielding
+    /// overlay until the matching `settleSerial` completion finishes.
+    private(set) var isSettling = false
+    /// Target progress of the current or resting settle (`0` closed, `1` open, `nil` while dragging or mid-progress).
+    @ObservationIgnored private(set) var settleTarget: CGFloat? = 0
+    /// Monotonic generation guard (aligned with `ShellPager.serial`): any new settle, drag, or direct progress write
+    /// invalidates older completions and deferred close callbacks.
+    @ObservationIgnored private(set) var settleSerial: UInt64 = 0
+    /// Set during `settle` while publishing `progress` to SwiftUI so `progress.didSet` does not fight the separate
+    /// UIKit spring animation or emit synchronous nested state updates.
+    @ObservationIgnored private var applyingSettle = false
+    /// Invoked once a settle finishes cleanly (used by `DrawerSidebarHost` to flush updates deferred during closing).
+    @ObservationIgnored var onSettleCompleted: (() -> Void)?
+    /// Invoked right before the drawer starts opening from rest (used by `DrawerSidebarHost` for dynamic sidebars).
+    @ObservationIgnored var onWillOpen: (() -> Void)?
     /// The sidebar's width, measured by `AssistantDrawerLayout`.
     @ObservationIgnored var width: CGFloat = 300 {
         didSet { if inPlace, width != oldValue { applyToUIKit() } }
@@ -42,56 +64,146 @@ import PersonaNavigationSchedules
     }
     /// The screen's own bottom inset (the home indicator) without the tab bar: the sidebar reaches down to it.
     var screenBottom: CGFloat = 0
-    /// A settle's animation is running: the sidebar is hidden when it ends, not when it starts.
-    @ObservationIgnored private var settling = false
 
     var isOpen: Bool { isOut }
+    /// True while a close animation is actively sliding the sidebar away.
+    var isClosing: Bool { isSettling && settleTarget == 0 }
+    /// True while the underlying page must keep its tap-shielding overlay (open or mid-settle) so rapid taps along the
+    /// trailing edge during the 0.32 s close spring cannot leak through to the composer's mic button underneath.
+    var blocksUnderlyingTaps: Bool { progress > 0 || isSettling }
 
-    /// The UIKit side of the progress: the tab bar fades and the stationary sidebar lifts slightly. Inside `settle`
-    /// they animate with UIKit, on the same spring as the page.
+    /// Fallback bound for clearing `isSettling` if UIKit drops an animation completion (spring is 0.32 s).
+    static let settleFallbackSeconds: TimeInterval = 0.7
+    @ObservationIgnored private var settleFallbackTimer: Timer?
+
+    private func fadingTabBarContainer() -> UIView? {
+        guard let tabBar else { return nil }
+        return tabBar.superview.flatMap { $0.subviews == [tabBar] ? $0 : nil } ?? tabBar
+    }
+
+    private func sidebarTransform(for p: CGFloat) -> CGAffineTransform {
+        if inPlace {
+            // Over the page, which stays (iPhone Duo's side bars): in from the leading edge, under the finger.
+            return CGAffineTransform(translationX: -(1 - p) * width, y: 0)
+        }
+        // The page is the upper sheet: sliding it away uncovers a sidebar that is already underneath.
+        // Keep every horizontal position and the text size fixed; only a subtle vertical lift adds depth.
+        return CGAffineTransform(translationX: 0, y: (1 - p) * Theme.Motion.drawerLift)
+    }
+
+    private func cancelSettleAnimation() {
+        settleSerial &+= 1
+        settleFallbackTimer?.invalidate()
+        settleFallbackTimer = nil
+        isSettling = false
+        sidebarView?.layer.removeAllAnimations()
+        fadingTabBarContainer()?.layer.removeAllAnimations()
+    }
+
+    /// The UIKit side of the progress: the tab bar fades and the stationary sidebar lifts slightly.
     func applyToUIKit() {
-        if let tabBar {
+        if let tabBar, let fading = fadingTabBarContainer() {
             // The bar's own container, when it holds only the bar: the tab bar controller sets the bar's alpha back to
             // 1 whenever SwiftUI refreshes the tab bar's visibility (a launch with the sidebar out showed it again).
-            let fading = tabBar.superview.flatMap { $0.subviews == [tabBar] ? $0 : nil } ?? tabBar
             let alpha = 1 - progress
             if fading.alpha != alpha { fading.alpha = alpha }
             tabBar.isUserInteractionEnabled = progress == 0
             tabBar.accessibilityElementsHidden = progress > 0
         }
         if let sidebarView {
-            if inPlace {
-                // Over the page, which stays (iPhone Duo's side bars): in from the leading edge, under the finger.
-                sidebarView.transform = CGAffineTransform(translationX: -(1 - progress) * width, y: 0)
-            } else {
-                // The page is the upper sheet: sliding it away uncovers a sidebar that is already underneath.
-                // Keep every horizontal position and the text size fixed; only a subtle vertical lift adds depth.
-                sidebarView.transform = CGAffineTransform(translationX: 0, y: (1 - progress) * Theme.Motion.drawerLift)
-            }
-            let hidden = progress == 0 && !settling
-            if inPlace {
-                // Opaque all the way in: inside `settle` the alpha would fade in with the slide and show the page through.
-                UIView.performWithoutAnimation { sidebarView.alpha = hidden ? 0 : 1 }
-            } else {
-                sidebarView.alpha = hidden ? 0 : 1
-            }
+            sidebarView.transform = sidebarTransform(for: progress)
+            let hidden = progress == 0 && !isSettling
+            sidebarView.alpha = hidden ? 0 : 1
             sidebarView.isHidden = hidden
             sidebarView.accessibilityElementsHidden = hidden
         }
     }
 
+    /// Applies non-animatable UIKit visibility flags ahead of the UIKit spring so the animation block itself only
+    /// mutates animatable layer geometry/opacity without nested `UIView.performWithoutAnimation` or SwiftUI updates.
+    private func prepareUIKitForSettle(target: CGFloat) {
+        if let tabBar {
+            tabBar.isUserInteractionEnabled = target == 0
+            tabBar.accessibilityElementsHidden = target > 0
+        }
+        if let sidebarView {
+            sidebarView.isHidden = false
+            sidebarView.accessibilityElementsHidden = target == 0
+            if inPlace {
+                // Opaque all the way in and out: never fade over the stationary page.
+                sidebarView.alpha = 1
+            } else if target > 0 {
+                sidebarView.alpha = 1
+            }
+        }
+    }
+
+    /// Animatable UIKit targets moved by the spring: pure Core Animation properties, no `@Observable` writes.
+    private func applyUIKitAnimatedTargets(target: CGFloat) {
+        if let fading = fadingTabBarContainer() {
+            let alpha = 1 - target
+            if fading.alpha != alpha { fading.alpha = alpha }
+        }
+        if let sidebarView {
+            sidebarView.transform = sidebarTransform(for: target)
+            if !inPlace {
+                sidebarView.alpha = target == 0 ? 0 : 1
+            }
+        }
+    }
+
     /// `velocity`: the finger's, in points per second, when a drag lets go (the spring carries on at that speed).
     func open(velocity: CGFloat = 0) {
+        if progress == 1, !isSettling {
+            settleTarget = 1
+            return
+        }
+        if isSettling, settleTarget == 1, progress == 1 { return }
+        onWillOpen?()
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         settle(at: 1, velocity: velocity)
     }
 
     func close(velocity: CGFloat = 0) { settle(at: 0, velocity: velocity) }
 
+    /// Schedules `close()` on the next main run-loop turn (outside active SwiftUI `.onChange` / AttributeGraph updates),
+    /// guarded by `settleSerial` so an intervening open or drag cancels the pending close automatically.
+    func closeDeferred() {
+        guard isOut, !isClosing else { return }
+        let mine = settleSerial
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            guard let self, self.settleSerial == mine, self.isOut else { return }
+            self.close()
+        }
+    }
+
     /// A drag took hold: the finger takes over where the page is (even mid-animation).
     func dragBegan() {
+        let wasSettling = isSettling
+        var currentProgress = progress
+        if wasSettling {
+            if let presentation = sidebarView?.layer.presentation() {
+                if inPlace, width > 1 {
+                    let tx = presentation.affineTransform().tx
+                    currentProgress = min(1, max(0, 1 + tx / width))
+                } else if !inPlace, Theme.Motion.drawerLift > 0 {
+                    let ty = presentation.affineTransform().ty
+                    currentProgress = min(1, max(0, 1 - ty / Theme.Motion.drawerLift))
+                }
+            }
+            cancelSettleAnimation()
+            if currentProgress != progress {
+                var t = Transaction()
+                t.disablesAnimations = true
+                withTransaction(t) { progress = currentProgress }
+            }
+        } else {
+            settleSerial &+= 1
+        }
+        settleTarget = nil
         dragStart = progress
         if progress == 0 {
+            onWillOpen?()
             UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
         }
     }
@@ -116,6 +228,13 @@ import PersonaNavigationSchedules
     }
 
     private func settle(at target: CGFloat, velocity: CGFloat) {
+        // Idempotent early exit (aligned with `ShellPager.slide`).
+        if progress == target, !isSettling {
+            settleTarget = target
+            return
+        }
+        if isSettling, settleTarget == target, progress == target { return }
+
         let way = (target - progress) * max(width, 1)
         let share = abs(way) > 1 ? max(0, Double(velocity / way)) : 0
         let motion = Theme.Motion.drawer(velocity: share)
@@ -125,15 +244,76 @@ import PersonaNavigationSchedules
         #if DEBUG
         ShellTrace.shared.note("drawer \(target == 0 ? "close" : "open")")
         #endif
-        // The same spring for the tab bar and the sidebar (UIKit) as for the page (SwiftUI).
-        settling = true
-        UIView.animate(motion) {
+
+        settleSerial &+= 1
+        let mine = settleSerial
+        settleTarget = target
+        isSettling = true
+
+        // Update `isOut` outside any animation transaction so observers (search reset, sidebar feed) do not run inside
+        // a nested UIKit/SwiftUI spring bridge.
+        let nextOut = target > 0
+        if isOut != nextOut { isOut = nextOut }
+
+        // 1. SwiftUI side: commit target `progress` first inside an independent spring transaction so even if UIKit
+        // invokes its animation completion synchronously (e.g. animations disabled or offscreen), `finishSettle`
+        // always observes the target `progress` and applies the right visibility flags.
+        let reduceMotion = Theme.Motion.reduced
+        applyingSettle = true
+        if reduceMotion {
+            progress = target
+        } else {
             withAnimation(motion) { progress = target }
-        } completion: { [weak self] in
-            guard let self else { return }
-            settling = false
-            applyToUIKit()
         }
+        applyingSettle = false
+
+        // 2. UIKit side: native UIKit spring on pure layer/view properties, completely decoupled from SwiftUI's
+        // transaction so neither framework re-enters the other mid-update.
+        prepareUIKitForSettle(target: target)
+        let hasUIKitTarget = sidebarView != nil || tabBar != nil
+        let animateUIKit = hasUIKitTarget && !reduceMotion && UIView.areAnimationsEnabled
+        if animateUIKit {
+            UIView.animate(
+                springDuration: 0.32,
+                bounce: 0,
+                initialSpringVelocity: share,
+                delay: 0,
+                options: [.allowUserInteraction, .beginFromCurrentState]
+            ) {
+                self.applyUIKitAnimatedTargets(target: target)
+            } completion: { [weak self] _ in
+                self?.finishSettle(serial: mine)
+            }
+        } else {
+            applyUIKitAnimatedTargets(target: target)
+        }
+
+        settleFallbackTimer?.invalidate()
+        settleFallbackTimer = nil
+        if !animateUIKit {
+            // Complete asynchronously on the next run-loop turn so callers observing `isSettling` during the turn
+            // see the exact same lifecycle as an animated settle, without holding the shield forever.
+            RunLoop.main.perform(inModes: [.common]) { [weak self] in
+                self?.finishSettle(serial: mine)
+            }
+        } else if settleSerial == mine, isSettling {
+            let timer = Timer(timeInterval: Self.settleFallbackSeconds, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.finishSettle(serial: mine)
+                }
+            }
+            settleFallbackTimer = timer
+            RunLoop.main.add(timer, forMode: .common)
+        }
+    }
+
+    private func finishSettle(serial: UInt64) {
+        guard settleSerial == serial, isSettling else { return }
+        settleFallbackTimer?.invalidate()
+        settleFallbackTimer = nil
+        isSettling = false
+        applyToUIKit()
+        onSettleCompleted?()
     }
 
     /// Where a drag lets go, like the system's back swipe: a flick goes its way, otherwise past half way (counting a
@@ -171,6 +351,9 @@ struct AssistantDrawerLayout<Sidebar: View, Page: View>: View {
     /// The Sidebar layout on a phone (#6332): what the sidebar opens is the page stack's first page, with no back, and a
     /// drag on it opens the drawer as on the root (`DrawerPan.firstPages`).
     var firstPages = false
+    /// Equatable revision for gating `DrawerSidebarHost` `host.rootView` updates when the caller's sidebar parameters
+    /// are stable across unrelated page redraws. Pass `nil` for dynamic external sidebars (e.g. `SplitNavigation`).
+    var sidebarKey: AnyHashable? = 0
     @ViewBuilder var sidebar: Sidebar
     var page: Page
     /// iPhone Duo's bars down the side (the shell's `shellRailEdge`): the page stays and the sidebar comes over it.
@@ -181,8 +364,12 @@ struct AssistantDrawerLayout<Sidebar: View, Page: View>: View {
             let width = min(geo.size.width * 0.82, 380)
             let inPlace = railEdge != nil
             ZStack(alignment: .leading) {
-                DrawerSidebarHost(drawer: drawer, content: sidebar.padding(.bottom, drawer.screenBottom)
-                    .background { if inPlace { DrawerSidebarGround(backdrop: backdrop) } })
+                DrawerSidebarHost(
+                    drawer: drawer,
+                    contentKey: DrawerSidebarContentKey(inPlace: inPlace, screenBottom: drawer.screenBottom, sidebarKey: sidebarKey),
+                    content: sidebar.padding(.bottom, drawer.screenBottom)
+                        .background { if inPlace { DrawerSidebarGround(backdrop: backdrop) } }
+                )
                     .frame(width: width)
                     // Down under the faded tab bar, to the screen's own edge.
                     .ignoresSafeArea(.container, edges: .bottom)
@@ -269,10 +456,168 @@ private struct DrawerTabBarProbe: UIViewRepresentable {
     }
 }
 
-/// The sidebar in a hosting controller of its own, with the page's whole environment. It stays built while closed
-/// (building it on a drag's first frame cost that frame 15–20 ms on the simulator), and closed it has to be gone from
-/// VoiceOver too: SwiftUI's `accessibilityHidden` left its search field, scroll view and rows in the tree. A UIKit view
-/// can be hidden for real (`AssistantDrawer.sidebarView`), and moved and faded without SwiftUI updating anything.
+/// Content-side fingerprint for gating `DrawerSidebarHost`'s `host.rootView` refreshes.
+private struct DrawerSidebarContentKey: Equatable {
+    var inPlace: Bool
+    var screenBottom: CGFloat
+    /// Nil marks an unkeyed dynamic sidebar (e.g. `SplitNavigation`) whose body reads caller-local `@State`.
+    var sidebarKey: AnyHashable?
+}
+
+/// Explicit snapshot of the environment values forwarded into `DrawerSidebarHost`'s nested `UIHostingController`.
+/// Mirrors `IslandLook` (`LayoutIsland.swift`): compares value-by-value and skips host-private SwiftUI entries so
+/// outer focus/hosting/responder state never overwrites the nested controller.
+struct SidebarLook: Equatable {
+    var colorScheme: ColorScheme
+    var dynamicTypeSize: DynamicTypeSize
+    var shellBaseTypeSize: DynamicTypeSize?
+    var readingTypeSize: DynamicTypeSize?
+    var locale: Locale
+    var layoutDirection: LayoutDirection
+    var legibilityWeight: LegibilityWeight?
+    var isEnabled: Bool
+    var displayScale: CGFloat
+    var horizontalSizeClass: UserInterfaceSizeClass?
+    var calendar: Calendar
+    var timeZone: TimeZone
+    var tabIsActive: Bool
+    var shellRailEdge: HorizontalEdge?
+    var splitSideBars: Bool
+    var splitDetail: SplitDetail?
+    var shellChat: Bool
+    var agentConsole: Bool
+    var agentConsoleMode: AgentConsoleAgentsMode?
+    var style: AppStyle
+    var color: ThemeColor
+    var appLook: AppModel.Look
+    var modelID: ObjectIdentifier
+    var shellID: ObjectIdentifier?
+    #if os(iOS)
+    var padRouterID: ObjectIdentifier?
+    #endif
+    var unifiedSidebarID: ObjectIdentifier?
+    var splitDrawerID: ObjectIdentifier?
+    var splitShowListID: ObjectIdentifier?
+    var splitPushID: ObjectIdentifier?
+    var splitOpenID: ObjectIdentifier?
+    var shownTreeID: ObjectIdentifier?
+    var builtTreeID: ObjectIdentifier?
+    var foldNavigationID: ObjectIdentifier?
+    var openSpaceID: ObjectIdentifier?
+    var openSubagentsOverviewID: ObjectIdentifier?
+    var hasUnifiedPath: Bool
+    var hasNewAgentShown: Bool
+
+    @MainActor init(_ env: EnvironmentValues, model: AppModel, windowStyle: UIUserInterfaceStyle) {
+        switch windowStyle {
+        case .dark: colorScheme = .dark
+        case .light: colorScheme = .light
+        default: colorScheme = env.colorScheme
+        }
+        dynamicTypeSize = env.dynamicTypeSize
+        shellBaseTypeSize = env.shellBaseTypeSize
+        readingTypeSize = env.readingTypeSize
+        locale = env.locale
+        layoutDirection = env.layoutDirection
+        legibilityWeight = env.legibilityWeight
+        isEnabled = env.isEnabled
+        displayScale = env.displayScale
+        horizontalSizeClass = env.horizontalSizeClass
+        calendar = env.calendar
+        timeZone = env.timeZone
+        tabIsActive = env.tabIsActive
+        shellRailEdge = env.shellRailEdge
+        splitSideBars = env.splitSideBars
+        splitDetail = env.splitDetail
+        shellChat = env.shellChat
+        agentConsole = env.agentConsole
+        agentConsoleMode = env.agentConsoleMode?.wrappedValue
+        style = model.style
+        color = ThemeColor.current
+        appLook = model.look
+        modelID = ObjectIdentifier(model)
+        shellID = env.shell.map(ObjectIdentifier.init)
+        #if os(iOS)
+        padRouterID = env.padRouter.map(ObjectIdentifier.init)
+        #endif
+        unifiedSidebarID = env.unifiedSidebar.map(ObjectIdentifier.init)
+        splitDrawerID = env.splitDrawer.map(ObjectIdentifier.init)
+        splitShowListID = env.splitShowList.map(ObjectIdentifier.init)
+        splitPushID = env.splitPush.map(ObjectIdentifier.init)
+        splitOpenID = env.splitOpen.map(ObjectIdentifier.init)
+        shownTreeID = env.shownTree.map(ObjectIdentifier.init)
+        builtTreeID = env.builtTree.map(ObjectIdentifier.init)
+        foldNavigationID = env.foldNavigation.map(ObjectIdentifier.init)
+        openSpaceID = env.openSpace.map(ObjectIdentifier.init)
+        openSubagentsOverviewID = env.openSubagentsOverview.map(ObjectIdentifier.init)
+        hasUnifiedPath = env.unifiedPath != nil
+        hasNewAgentShown = env.newAgentShown != nil
+    }
+}
+
+/// Explicit allowlist of environment values passed into `DrawerSidebarHost`'s nested `UIHostingController`.
+/// Never uses `.environment(\.self, ...)` so the nested controller keeps its own SwiftUI host, focus store, responder
+/// graph, and accessibility tree (same invariant as `IslandEnvironment` in `LayoutIsland.swift`).
+struct SidebarEnvironment: ViewModifier {
+    let env: EnvironmentValues
+    let model: AppModel
+    let colorScheme: ColorScheme
+
+    func body(content: Content) -> some View {
+        let base = content
+            .environment(model)
+            .environment(\.shell, env.shell)
+            .environment(\.shellChat, env.shellChat)
+            .environment(\.shellRailEdge, env.shellRailEdge)
+            .environment(\.buiTheme, env.buiTheme)
+            .environment(\.shellBaseTypeSize, env.shellBaseTypeSize)
+            .environment(\.dynamicTypeSize, env.dynamicTypeSize)
+            .environment(\.readingTypeSize, env.readingTypeSize)
+            .environment(\.colorScheme, colorScheme)
+            .environment(\.locale, env.locale)
+            .environment(\.layoutDirection, env.layoutDirection)
+            .environment(\.legibilityWeight, env.legibilityWeight)
+            .environment(\.isEnabled, env.isEnabled)
+            .environment(\.displayScale, env.displayScale)
+            .environment(\.horizontalSizeClass, env.horizontalSizeClass)
+            .environment(\.calendar, env.calendar)
+            .environment(\.timeZone, env.timeZone)
+            .environment(\.tabIsActive, env.tabIsActive)
+        let split = base
+            .environment(\.unifiedSidebar, env.unifiedSidebar)
+            .environment(\.unifiedPath, env.unifiedPath)
+            .environment(\.splitDetail, env.splitDetail)
+            .environment(\.splitShowList, env.splitShowList)
+            .environment(\.splitDrawer, env.splitDrawer)
+            .environment(\.splitSideBars, env.splitSideBars)
+            .environment(\.splitPush, env.splitPush)
+            .environment(\.splitOpen, env.splitOpen)
+            .environment(\.newAgentShown, env.newAgentShown)
+            .environment(\.shownTree, env.shownTree)
+            .environment(\.builtTree, env.builtTree)
+            .environment(\.foldNavigation, env.foldNavigation)
+            .environment(\.openSpace, env.openSpace)
+            .environment(\.openSubagentsOverview, env.openSubagentsOverview)
+            .environment(\.agentConsole, env.agentConsole)
+            .environment(\.agentConsoleMode, env.agentConsoleMode)
+            .fontDesign(model.style.fontDesign)
+            .tint(Theme.accent)
+            .scrollIndicators(.hidden)
+            .markdownInlineImageProvider(MathInlineImages())
+            .markdownImageProvider(WebMarkdownImages())
+        #if os(iOS)
+        return split.environment(\.padRouter, env.padRouter)
+        #else
+        return split
+        #endif
+    }
+}
+
+/// The sidebar in a hosting controller of its own, with an explicit allowlisted environment (`SidebarEnvironment`). It
+/// stays built while closed (building it on a drag's first frame cost that frame 15–20 ms on the simulator), and closed
+/// it has to be gone from VoiceOver too: SwiftUI's `accessibilityHidden` left its search field, scroll view and rows in
+/// the tree. A UIKit view can be hidden for real (`AssistantDrawer.sidebarView`), and moved and faded without SwiftUI
+/// updating anything.
 ///
 /// The look (light or dark) is the one thing not taken from the page: it is the window's. The copied environment is only
 /// as new as the last update SwiftUI sent here (and SwiftUI hands the same value down as the hosted controllers' traits),
@@ -281,20 +626,42 @@ private struct DrawerTabBarProbe: UIViewRepresentable {
 /// always come (#4496). The window is where Settings › Appearance › Light & Dark and the system set the look (`ColorSchemeChoice`).
 private struct DrawerSidebarHost<Content: View>: UIViewControllerRepresentable {
     let drawer: AssistantDrawer
+    let contentKey: DrawerSidebarContentKey
     let content: Content
+    @Environment(AppModel.self) private var injectedModel: AppModel?
+
+    private var model: AppModel { injectedModel ?? AppModel.shared }
 
     /// SwiftUI sets the frame, transform, alpha and hidden flag of the view it is given (every update put the
     /// sidebar back in place, shown): the hosting view inside it is the drawer's own.
     final class Container: UIViewController {
         let host: UIHostingController<AnyView>
-        /// The page's content and environment, as last handed in (`set`): the look goes on top of it.
+        /// The page's content, model, key and environment, as last handed in (`set`).
         private var content: AnyView
         private var environment: EnvironmentValues
+        private var model: AppModel
+        private var contentKey: DrawerSidebarContentKey
+        private var lastLook: SidebarLook?
+        private var lastContentKey: DrawerSidebarContentKey?
+        private var pendingRender = false
+        private weak var drawer: AssistantDrawer?
+        #if DEBUG
+        private(set) var rootRenderCount = 0
+        #endif
 
-        init(_ content: AnyView, _ environment: EnvironmentValues) {
+        init(_ content: AnyView, _ environment: EnvironmentValues, model: AppModel, contentKey: DrawerSidebarContentKey, drawer: AssistantDrawer) {
             self.content = content
             self.environment = environment
-            host = UIHostingController(rootView: AnyView(content.environment(\.self, environment)))
+            self.model = model
+            self.contentKey = contentKey
+            self.drawer = drawer
+            let look = SidebarLook(environment, model: model, windowStyle: .unspecified)
+            self.lastLook = look
+            self.lastContentKey = contentKey
+            host = UIHostingController(rootView: AnyView(content.modifier(SidebarEnvironment(env: environment, model: model, colorScheme: look.colorScheme))))
+            #if DEBUG
+            rootRenderCount = 1
+            #endif
             super.init(nibName: nil, bundle: nil)
         }
 
@@ -320,17 +687,38 @@ private struct DrawerSidebarHost<Content: View>: UIViewControllerRepresentable {
         private weak var watched: UIWindow?
         private var watching: UITraitChangeRegistration?
 
+        /// The traits that affect how the hosted sidebar draws (#29052, mirrors `MenuIslandController`).
+        /// Intentionally omits `UITraitUserInterfaceStyle`: color scheme follows the `UIWindow` via `watchWindow()`
+        /// (#4496), never stale outer-page SwiftUI environment/app-switcher snapshot traits.
+        private static var drawingTraits: [UITrait] {
+            [
+                UITraitAccessibilityContrast.self, UITraitUserInterfaceLevel.self,
+                UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self, UITraitLayoutDirection.self,
+                UITraitHorizontalSizeClass.self, UITraitVerticalSizeClass.self, UITraitDisplayScale.self,
+            ]
+        }
+
+        /// Freezes the parent trait collection forwarded into `host` so SwiftUI's per-update private environment
+        /// trait mutations on the outer page do not cascade full re-renders into the nested sidebar (#29052).
+        private func keepTraits() {
+            setOverrideTraitCollection(traitCollection, forChild: host)
+        }
+
         /// In a window (or another one): follow its look.
         private func watchWindow() {
             let window = view.window
             if window !== watched {
                 if let watching, let watched { watched.unregisterForTraitChanges(watching) }
                 watched = window
-                watching = window?.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (_: UIWindow, _) in
-                    self?.render()
+                watching = window?.registerForTraitChanges([UITraitUserInterfaceStyle.self]) { [weak self] (win: UIWindow, _) in
+                    self?.host.overrideUserInterfaceStyle = win.traitCollection.userInterfaceStyle
+                    self?.renderIfNeeded(forceContent: false)
                 }
             }
-            render()
+            if let window {
+                host.overrideUserInterfaceStyle = window.traitCollection.userInterfaceStyle
+            }
+            renderIfNeeded(forceContent: false)
         }
 
         override func loadView() {
@@ -349,6 +737,15 @@ private struct DrawerSidebarHost<Content: View>: UIViewControllerRepresentable {
             addChild(host)
             view.addSubview(host.view)
             host.didMove(toParent: self)
+            keepTraits()
+            registerForTraitChanges(Self.drawingTraits) { (container: Container, _: UITraitCollection) in
+                container.keepTraits()
+            }
+        }
+
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
+            keepTraits()
         }
 
         override func viewDidLayoutSubviews() {
@@ -358,33 +755,76 @@ private struct DrawerSidebarHost<Content: View>: UIViewControllerRepresentable {
             host.view.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
         }
 
-        func set(_ content: AnyView, _ environment: EnvironmentValues) {
+        func set(_ content: AnyView, _ environment: EnvironmentValues, model: AppModel, contentKey: DrawerSidebarContentKey, drawer: AssistantDrawer) {
             self.content = content
             self.environment = environment
-            if isViewLoaded { render() }
+            self.model = model
+            self.contentKey = contentKey
+            self.drawer = drawer
+            guard isViewLoaded else { return }
+            let unkeyedDynamic = contentKey.sidebarKey == nil
+            if drawer.isClosing {
+                // Never synchronously rewrite `host.rootView` while the drawer is mid-close animation: defer until settle finishes.
+                pendingRender = true
+                return
+            }
+            if unkeyedDynamic && !drawer.isOut && !drawer.isSettling {
+                let look = currentLook()
+                if look == lastLook && contentKey == lastContentKey {
+                    pendingRender = true
+                    return
+                }
+            }
+            renderIfNeeded(forceContent: unkeyedDynamic)
         }
 
-        /// The page's environment with the window's look in it; the hosting controller's traits on the same look, for
-        /// what UIKit and the glass draw in the sidebar. Not in a window yet: the page's.
-        private func render() {
-            var look = environment
-            let style = view.window?.traitCollection.userInterfaceStyle ?? .unspecified
-            if style == .dark { look.colorScheme = .dark } else if style == .light { look.colorScheme = .light }
+        func flushPendingRenderIfNeeded() {
+            guard pendingRender, isViewLoaded else { return }
+            pendingRender = false
+            renderIfNeeded(forceContent: contentKey.sidebarKey == nil)
+        }
+
+        private func currentWindowStyle() -> UIUserInterfaceStyle {
+            view.window?.traitCollection.userInterfaceStyle ?? .unspecified
+        }
+
+        private func currentLook() -> SidebarLook {
+            SidebarLook(environment, model: model, windowStyle: currentWindowStyle())
+        }
+
+        /// Applies the allowlisted environment with the window's look and only refreshes `host.rootView` when the
+        /// allowlisted look or content key actually changed.
+        private func renderIfNeeded(forceContent: Bool) {
+            let style = currentWindowStyle()
             if host.overrideUserInterfaceStyle != style { host.overrideUserInterfaceStyle = style }
-            host.rootView = AnyView(content.environment(\.self, look))
+            let look = SidebarLook(environment, model: model, windowStyle: style)
+            guard forceContent || look != lastLook || contentKey != lastContentKey else { return }
+            lastLook = look
+            lastContentKey = contentKey
+            pendingRender = false
+            host.rootView = AnyView(content.modifier(SidebarEnvironment(env: environment, model: model, colorScheme: look.colorScheme)))
+            #if DEBUG
+            rootRenderCount += 1
+            #endif
         }
     }
 
     func makeUIViewController(context: Context) -> Container {
-        let c = Container(root, context.environment)
+        let c = Container(root, context.environment, model: model, contentKey: contentKey, drawer: drawer)
         c.loadViewIfNeeded()
-        drawer.sidebarView = c.host.view
+        bindDrawer(c)
         return c
     }
 
     func updateUIViewController(_ c: Container, context: Context) {
-        c.set(root, context.environment)
+        c.set(root, context.environment, model: model, contentKey: contentKey, drawer: drawer)
+        bindDrawer(c)
+    }
+
+    private func bindDrawer(_ c: Container) {
         if drawer.sidebarView !== c.host.view { drawer.sidebarView = c.host.view }
+        drawer.onSettleCompleted = { [weak c] in c?.flushPendingRenderIfNeeded() }
+        drawer.onWillOpen = { [weak c] in c?.flushPendingRenderIfNeeded() }
     }
 
     private var root: AnyView { AnyView(content.accessibilityIdentifier("assistant-sidebar")) }
@@ -402,6 +842,7 @@ private struct DrawerPageMotion: ViewModifier {
     func body(content: Content) -> some View {
         let p = drawer.progress
         let out = p > 0
+        let shielding = drawer.blocksUnderlyingTaps
         // The corners only change when the page leaves or comes back to full screen (where the screen's own, rounder
         // corners hide them), so the mask and the shadow are not redrawn on every frame. A page that stays is no card.
         let card = RoundedRectangle(cornerRadius: out && !inPlace ? Theme.Radius.page : 0, style: .continuous)
@@ -418,7 +859,7 @@ private struct DrawerPageMotion: ViewModifier {
                 .ignoresSafeArea()
             }
             .overlay {
-                if out {
+                if shielding {
                     // In dark mode the shadow is invisible: a hairline keeps the card apart from the sidebar.
                     card.strokeBorder(DrawerEdge.line, lineWidth: Theme.Size.line)
                         .opacity(edge)
@@ -431,7 +872,8 @@ private struct DrawerPageMotion: ViewModifier {
                         .opacity(p)
                         .ignoresSafeArea()
                         .allowsHitTesting(false)
-                    // A tap on it closes the sidebar: the whole card, or the part beside the sidebar where the page stays.
+                    // A tap on it closes the sidebar: kept through the entire 0.32 s close settle (`blocksUnderlyingTaps`)
+                    // so rapid taps along the trailing edge cannot penetrate to the underlying composer's mic button.
                     Color.clear
                         .contentShape(.rect)
                         .onTapGesture { drawer.close() }
@@ -440,7 +882,7 @@ private struct DrawerPageMotion: ViewModifier {
                         .accessibilityAddTraits(.isButton)
                         .accessibilityAction { drawer.close() }
                         .accessibilityIdentifier("assistant-drawer-close")
-                        .padding(.leading, inPlace ? width : 0)
+                        .padding(.leading, inPlace && drawer.isOut ? width : 0)
                         .ignoresSafeArea()
                 }
             }
@@ -783,13 +1225,20 @@ struct SwipeRowMark: UIViewRepresentable {
 }
 
 /// Calls `closed` when the drawer is back in: only this empty view reads whether it is out, so the sidebar itself is
-/// not redrawn when it comes out.
+/// not redrawn when it comes out. Dispatches through `RunLoop.main` (`.common`) so clearing `@FocusState` never
+/// re-enters SwiftUI's active AttributeGraph update stack on iOS 26/27.
 private struct SidebarClosed: View {
     let drawer: AssistantDrawer
     var closed: () -> Void
 
     var body: some View {
-        Color.clear.onChange(of: drawer.isOut) { _, out in if !out { closed() } }
+        Color.clear.onChange(of: drawer.isOut) { _, out in
+            guard !out else { return }
+            RunLoop.main.perform(inModes: [.common]) {
+                guard !drawer.isOut else { return }
+                closed()
+            }
+        }
     }
 }
 
@@ -1573,13 +2022,20 @@ extension AssistantSidebar {
         }
     }
 
+    /// Clears inline search focus on the button-action stack before navigating out of the sidebar, so resigning the
+    /// search field never waits for a synchronous `.onChange` during drawer dismissal.
+    private func leaveDrawer(_ run: () -> Void) {
+        if searching { searching = false }
+        run()
+    }
+
     /// One row per space (`SpaceStore.sidebar`, worked out when the tracks change), then New space.
     @ViewBuilder private var spaceRows: some View {
         if let openSpace {
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(SpaceStore.shared.sidebar) { track in
                     AssistantSidebarSpace(track: track, hub: model.hub?.group ?? "", live: model.spaceConversations,
-                                          home: { openSpace(track.slug) }) { session in
+                                          home: { leaveDrawer { openSpace(track.slug) } }) { session in
                         row(session)
                     }
                     .id(SpaceSidebarDisclosure.key(track.slug, hub: model.hub?.group ?? ""))
@@ -1650,7 +2106,7 @@ extension AssistantSidebar {
                 #if os(iOS)
                 WorkspaceAvailability(link: model.hub) { group in
                     action(String(localized: "Workspace"), Theme.Icon.workspaceHost, id: "sidebar-workspace") {
-                        drawer?.close()
+                        drawer?.closeDeferred()
                         WorkspaceStore.shared.open(group)
                     }
                 }
@@ -1824,13 +2280,14 @@ extension AssistantSidebar {
     @ViewBuilder private func extensionRow(_ p: ExtensionUIPlace, route: ExtensionNavRoute, run: @escaping () -> Void) -> some View {
         let symbol = ExtensionSlots.icon(p.icon)
         let selected = Self.isExtensionSelected(route, shown: shownPlace)
+        let wrappedRun = { leaveDrawer(run) }
         Group {
             if AppStyle.current.usesBeautifulUI {
-                BUISidebarRow(p.title, symbol: Theme.Icon.styled(symbol), isActive: selected, action: run) {
+                BUISidebarRow(p.title, symbol: Theme.Icon.styled(symbol), isActive: selected, action: wrappedRun) {
                     if let b = p.badge { ExtensionBadgeView(badge: b) }
                 }
             } else {
-                Button(action: run) {
+                Button(action: wrappedRun) {
                     HStack(spacing: Theme.Sidebar.gap) {
                         Image(systemName: symbol).resizable().scaledToFit().fontWeight(isShell ? .medium : .regular)
                             .foregroundStyle(Color.primary)
@@ -1855,7 +2312,7 @@ extension AssistantSidebar {
         .accessibilityLabel(p.title)
         .accessibilityValue(p.badge?.text ?? "")
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
-        .accessibilityAction { run() }
+        .accessibilityAction { wrappedRun() }
         .accessibilityIdentifier("sidebar-extension-\(p.owner)-\(p.id)")
     }
 
@@ -1879,7 +2336,7 @@ extension AssistantSidebar {
             ForEach(TabPins.shown(model: model).filter { showsEntry($0.id) }) { pin in
                 tabPlaceRow(symbol: pin.symbol, title: pin.title, selected: shell.pinShown == pin.id,
                             id: "pin-" + pin.id) {
-                    drawer?.close()
+                    drawer?.closeDeferred()
                     shell.showPin(pin.id)
                 }
             }
@@ -1890,7 +2347,7 @@ extension AssistantSidebar {
     private func placeRow(_ item: ShellTabBar.Item, shell: ShellState) -> some View {
         tabPlaceRow(symbol: ShellTabBar.symbol(item), title: ShellTabBar.title(item), selected: inFront(item, shell: shell),
                     id: ShellTabBar.id(item)) {
-            if item != .assistant { drawer?.close() }
+            if item != .assistant { drawer?.closeDeferred() }
             switch item {
             case .agents: shell.leaveMore(); shell.select(1)
             case .assistant: pickAssistantPlace(shell)
@@ -1901,7 +2358,7 @@ extension AssistantSidebar {
     }
 
     private func pickAssistantPlace(_ shell: ShellState) {
-        drawer?.close()
+        drawer?.closeDeferred()
         shell.leaveMore()
         shell.select(0)
         if let key = model.assistantMain { open(key) }
@@ -1910,7 +2367,7 @@ extension AssistantSidebar {
     /// One of those rows: the place's symbol and name, shaded while it is in front.
     private func tabPlaceRow(symbol: String, title: String, selected: Bool, id: String,
                              action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button { leaveDrawer(action) } label: {
             HStack(spacing: Theme.Sidebar.gap) {
                 ThemedIcon(symbol)
                     .font(Theme.Font.body)
@@ -1986,7 +2443,9 @@ extension AssistantSidebar {
         let backgroundActivity = treeRunning && (main?.state == .needsYou || main?.state == .unread)
             ? AgentState.working.label : nil
         return Button {
-            if let pick { pick() } else if let key { open(key) } else { newConversation() }
+            leaveDrawer {
+                if let pick { pick() } else if let key { open(key) } else { newConversation() }
+            }
         } label: {
             HStack(spacing: Theme.Sidebar.gap) {
                 if treeCounts != nil {
@@ -2087,7 +2546,7 @@ extension AssistantSidebar {
         let count = model.todoNavigationCount
         if let fold {
             if AppStyle.current.usesBeautifulUI {
-                BUISidebarRow(title, symbol: Theme.Icon.styled(Theme.Icon.todo), isActive: selected, action: run) {
+                BUISidebarRow(title, symbol: Theme.Icon.styled(Theme.Icon.todo), isActive: selected, action: { leaveDrawer(run) }) {
                     if let count, count > 0 { CountBadge(count: count, look: .needs) }
                     Color.clear.scaledFrame(width: Theme.Size.tapTarget)
                 }
@@ -2113,7 +2572,7 @@ extension AssistantSidebar {
         let count = item.count > 0 ? StateName.count(.needsYou, item.count) : ""
         Group {
             if AppStyle.current.usesBeautifulUI {
-                BUISidebarRow(item.title, symbol: Theme.Icon.styled(item.symbol), isActive: item.selected, indent: 1, action: item.run) {
+                BUISidebarRow(item.title, symbol: Theme.Icon.styled(item.symbol), isActive: item.selected, indent: 1, action: { leaveDrawer(item.run) }) {
                     if item.count > 0 { CountBadge(count: item.count, look: .needs) }
                 }
                 .accessibilityLabel(item.title)
@@ -2148,7 +2607,7 @@ extension AssistantSidebar {
                                                            @ViewBuilder badge: () -> Badge) -> some View {
         if AppStyle.current.usesBeautifulUI {
             // SidebarNav's primary items.
-            BUISidebarRow(title, symbol: Theme.Icon.styled(symbol), isActive: selected, action: run) {
+            BUISidebarRow(title, symbol: Theme.Icon.styled(symbol), isActive: selected, action: { leaveDrawer(run) }) {
                 badge()
             }
             .accessibilityIdentifier(id ?? "sidebar-" + title)
@@ -2168,7 +2627,7 @@ extension AssistantSidebar {
     private func plainActionWithBadge<Badge: View>(_ title: String, _ symbol: String, id: String? = nil,
                                                    selected: Bool = false, run: @escaping () -> Void,
                                                    @ViewBuilder badge: () -> Badge) -> some View {
-        Button(action: run) {
+        Button { leaveDrawer(run) } label: {
             HStack(spacing: Theme.Sidebar.gap) {
                 // One box for every symbol: a wide one (Knowledge's books) scales down into it instead of pushing its words.
                 Image(systemName: symbol).resizable().scaledToFit().fontWeight(isShell ? .medium : .regular).foregroundStyle(Color.primary)
@@ -2557,8 +3016,10 @@ extension AssistantSidebar {
         let source = isMain ? nil : AutoConversations.source(of: s, tasks: taskChats.known(on: model.api))
         let opener = ConversationOpener.of(s)
         return Button {
-            if let said { model.messageJump = MessageJump(key: s.key, item: said.itemID) }
-            open(s.key)
+            leaveDrawer {
+                if let said { model.messageJump = MessageJump(key: s.key, item: said.itemID) }
+                open(s.key)
+            }
         } label: {
             HStack(spacing: Theme.Space.m) {
                 // The shell's list is ChatGPT's: titles only, all in one column (the marks made it busy); the main
@@ -2697,8 +3158,10 @@ extension AssistantSidebar {
     ) -> some View {
         if let target = entry.target {
             Button {
-                drawer?.close()
-                openTodoAgentChat(model.inHub(target), in: model)
+                leaveDrawer {
+                    drawer?.closeDeferred()
+                    openTodoAgentChat(model.inHub(target), in: model)
+                }
             } label: {
                 outsideLabel(entry, named: named, selected: selected, drawsShade: drawsShade)
             }
@@ -2753,14 +3216,15 @@ extension AssistantSidebar {
         HStack(spacing: Theme.Space.xs) {
             if let openSettings {
                 footButton(Theme.Icon.settings, label: String(localized: "Settings"), id: "sidebar-settings") {
-                    searching = false
-                    openSettings()
+                    leaveDrawer(openSettings)
                 }
                 .overlay(alignment: .topTrailing) { if onOpenExtension == nil { ExtensionSettingsBadge() } }
             }
             drawerSearch
             footButton(Theme.Icon.compose, label: String(localized: "New Chat [Quick Actions ea4b29]"),
-                       id: "sidebar-new", ink: Theme.accent, action: newConversation)
+                       id: "sidebar-new", ink: Theme.accent) {
+                leaveDrawer(newConversation)
+            }
         }
         .padding(Theme.Space.xs)
         .surface(in: .capsule)
@@ -2867,7 +3331,7 @@ extension AssistantSidebar {
     /// The shell's foot, ChatGPT's: a New Chat pill in the Theme Color on the left (#1312), Settings in a glass circle on the right.
     private var shellFooter: some View {
         HStack(spacing: Theme.Space.m) {
-            Button(action: newConversation) {
+            Button { leaveDrawer(newConversation) } label: {
                 // Its name while it fits, else its icon alone: beside Search and Settings in the open Duo's 320 pt
                 // column the name was cut to "…" (#4206; a button's words never wrap or cut).
                 ViewThatFits(in: .horizontal) {
@@ -2885,12 +3349,14 @@ extension AssistantSidebar {
                 // column's one, over the whole window, Persona's chats and the Agents.
                 HStack(spacing: Theme.Space.flush) {
                     footButton(Theme.Icon.search, label: String(localized: "Search"), id: "sidebar-search", action: openFullSearch)
-                    footButton(Theme.Icon.settings, label: String(localized: "Settings"), id: "sidebar-settings", action: openSettings)
+                    footButton(Theme.Icon.settings, label: String(localized: "Settings"), id: "sidebar-settings") {
+                        leaveDrawer(openSettings)
+                    }
                         .overlay(alignment: .topTrailing) { if onOpenExtension == nil { ExtensionSettingsBadge() } }
                 }
                 .surface(interactive: true, in: .capsule)
             } else if let openSettings {
-                Button(action: openSettings) {
+                Button { leaveDrawer(openSettings) } label: {
                     ThemedIcon(Theme.Icon.settings)
                         .font(Theme.Font.heading)
                         .foregroundStyle(Color.primary)

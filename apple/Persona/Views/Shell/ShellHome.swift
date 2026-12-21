@@ -75,7 +75,7 @@ struct ShellHome: View {
         .contentMargins(.top, AssistantTopBar.room(railEdge), for: .scrollContent)
         // Room to scroll the last things to ask clear of the fade.
         .contentMargins(.bottom, pending == nil ? Self.fade : ChatView.newestGap, for: .scrollContent)
-        .onPreferenceChange(WelcomeFold.self) { room.fold = $0 }
+        .onPreferenceChange(WelcomeFold.self) { value in updateRoom { $0.updateFold(value, now: $1) } }
         .background(Theme.pageBackground.ignoresSafeArea())
         .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(alignment: .leading, spacing: Theme.Space.m) {
@@ -83,15 +83,16 @@ struct ShellHome: View {
                 if pending == nil || pending?.failed != nil {
                     if let error = shownError {
                         StartErrorNote(text: error)
-                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.error = $0 }
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { value in updateRoom { $0.updateError(value, now: $1) } }
+                            .onDisappear { updateRoom { $0.updateError(0, now: $1) } }
                     }
                     VStack(spacing: Theme.Space.m) {
                         TabBarNotice() // where the navigation went, the first time the places are along the foot (#24480)
                         PushHealthNotice(group: model.hub?.group ?? "")
                         ReadinessHomeCard(route: $route)
                     }
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.card = $0 }
-                    .onDisappear { room.card = 0 }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { value in updateRoom { $0.updateCard(value, now: $1) } }
+                    .onDisappear { updateRoom { $0.updateCard(0, now: $1) } }
                 }
                 if pending == nil, !mentionOpen, !cleared {
                     ShellNeedsYou(maxHeight: room.needs(withError: shownError != nil, top: AssistantTopBar.room(railEdge)), openInbox: openInbox).shellScaled()
@@ -104,7 +105,7 @@ struct ShellHome: View {
                 StarterComposer(disabled: pending != nil || starting || model.assistantManagerOffline != nil, shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort),
                                 gate: model.readinessGate(route: $route), offersClear: cleared && pending == nil, call: call, send: send)
                     .environment(\.mentionRoom, listRoom)
-                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { room.composerAtRest($0, typeSize: typeSize) }
+                    .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { value in updateRoom { $0.composerAtRest(value, typeSize: typeSize, now: $1) } }
                     .onPreferenceChange(MentionMenuOpen.self) { open in withAnimation(Theme.Motion.standard) { mentionOpen = open } }
             }
             .padding(.horizontal, Theme.Space.m)
@@ -127,7 +128,7 @@ struct ShellHome: View {
         }
         .keepsHeightUnderUndockedKeyboard() // the composer stays at the bottom under a floating keyboard (#2565)
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size in
-            room.pageAtRest(size)
+            updateRoom { $0.pageAtRest(size, now: $1) }
             if abs(listRoom.mentionPage - size.height) >= 1 { listRoom.mentionPage = size.height }
         }
         .onChange(of: AssistantTopBar.room(railEdge), initial: true) { _, top in listRoom.mentionReserved = top }
@@ -136,6 +137,13 @@ struct ShellHome: View {
         .modifier(ReadinessRefresh())
         .readinessSheets($route)
     }
+
+    private func updateRoom(_ change: (inout NeedsRoom, TimeInterval) -> Bool) {
+        var next = room
+        if change(&next, ProcessInfo.processInfo.systemUptime) {
+            room = next
+        }
+    }
 }
 
 /// How tall Needs You may be on the new conversation page: what is left between the end of the welcome's first two rows of
@@ -143,33 +151,88 @@ struct ShellHome: View {
 /// screen and cut the suggestions in two). It shows as many rows as fit there; with no room for a row and its "N more"
 /// line, one line: the first row with the rest as a "+N" at its end (#28095: under the tab bar the room went below a row
 /// and its line at the default text size). No limit until it is all measured.
-private struct NeedsRoom {
+///
+/// Every measured metric is guarded with `LayoutEchoGuard.tolerance` (0.5 pt) and an independent `LayoutEchoGuard`
+/// (0.5 s A -> B -> A rejection) so sub-pixel jitter or layout feedback between `safeAreaInset` and `ScrollView` can
+/// never trigger an endless relayout loop (docs/apple/performance.md P7).
+struct NeedsRoom {
     /// The page's height with the keyboard down: the most it has been at this width. The keyboard makes the whole page
     /// shorter (not its safe area: `ignoresSafeArea(.keyboard)` does not get the height back), and typing must not take
     /// rows away; turning the phone or the other screen of an iPhone Duo changes the width.
     private(set) var page: CGFloat = 0
     private var pageWidth: CGFloat = 0
+    private var pageGuard = LayoutEchoGuard()
     /// Where the welcome's things to ask that stay in view end, from the top of the scroll content (`WelcomeFold`).
-    var fold: CGFloat = 0
+    private(set) var fold: CGFloat = 0
+    private var foldGuard = LayoutEchoGuard()
     /// The composer at rest, one line: the least it has been at this text size (typing grows it, which must not take
     /// rows away either).
     private(set) var composer: CGFloat = 0
     private var composerSize: DynamicTypeSize?
+    private var composerGuard = LayoutEchoGuard()
     /// The start error over Needs You, while it shows.
-    var error: CGFloat = 0
+    private(set) var error: CGFloat = 0
+    private var errorGuard = LayoutEchoGuard()
     /// The readiness card over Needs You (`ReadinessHomeCard`), while it shows.
-    var card: CGFloat = 0
+    private(set) var card: CGFloat = 0
+    private var cardGuard = LayoutEchoGuard()
 
-    mutating func pageAtRest(_ size: CGSize) {
-        guard size.height > 0 else { return }
-        page = size.width == pageWidth ? max(page, size.height) : size.height
-        pageWidth = size.width
+    @discardableResult
+    mutating func updateFold(_ raw: CGFloat, now: TimeInterval) -> Bool {
+        guard raw.isFinite, raw >= 0, abs(raw - fold) >= LayoutEchoGuard.tolerance, foldGuard.accepts(raw, now: now) else { return false }
+        fold = raw
+        return true
     }
 
-    mutating func composerAtRest(_ height: CGFloat, typeSize: DynamicTypeSize) {
-        guard height > 0 else { return }
-        composer = composerSize == typeSize && composer > 0 ? min(composer, height) : height
+    @discardableResult
+    mutating func updateError(_ raw: CGFloat, now: TimeInterval) -> Bool {
+        guard raw.isFinite, raw >= 0, abs(raw - error) >= LayoutEchoGuard.tolerance, errorGuard.accepts(raw, now: now) else { return false }
+        error = raw
+        return true
+    }
+
+    @discardableResult
+    mutating func updateCard(_ raw: CGFloat, now: TimeInterval) -> Bool {
+        guard raw.isFinite, raw >= 0, abs(raw - card) >= LayoutEchoGuard.tolerance, cardGuard.accepts(raw, now: now) else { return false }
+        card = raw
+        return true
+    }
+
+    @discardableResult
+    mutating func pageAtRest(_ size: CGSize, now: TimeInterval) -> Bool {
+        guard size.width.isFinite, size.height.isFinite, size.width > 0, size.height > 0 else { return false }
+        let sameWidth = pageWidth > 0 && abs(size.width - pageWidth) < LayoutEchoGuard.tolerance
+        if sameWidth {
+            let candidate = max(page, size.height)
+            guard abs(candidate - page) >= LayoutEchoGuard.tolerance, pageGuard.accepts(candidate, now: now) else { return false }
+            page = candidate
+            return true
+        }
+        pageWidth = size.width
+        pageGuard = LayoutEchoGuard()
+        _ = pageGuard.accepts(size.height, now: now)
+        page = size.height
+        // Always commit when width changes (even if height matches) so `pageWidth` and reset `pageGuard` persist
+        // and subsequent keyboard shrinkage at the new width preserves the resting maximum height.
+        return true
+    }
+
+    @discardableResult
+    mutating func composerAtRest(_ height: CGFloat, typeSize: DynamicTypeSize, now: TimeInterval) -> Bool {
+        guard height.isFinite, height > 0 else { return false }
+        if composerSize == typeSize, composer > 0 {
+            let candidate = min(composer, height)
+            guard abs(candidate - composer) >= LayoutEchoGuard.tolerance, composerGuard.accepts(candidate, now: now) else { return false }
+            composer = candidate
+            return true
+        }
         composerSize = typeSize
+        composerGuard = LayoutEchoGuard()
+        _ = composerGuard.accepts(height, now: now)
+        composer = height
+        // Always commit when Dynamic Type changes (even if height matches) so `composerSize` and reset `composerGuard`
+        // persist and subsequent multi-line growth at the new type size does not overwrite the resting minimum.
+        return true
     }
 
     /// `top`: what the page leaves free at its top for the bar (`AssistantTopBar.room`).

@@ -552,8 +552,13 @@ final class Dictation {
         do { try engine.start() } catch {
             self.hub = nil
             engine.inputNode.removeTap(onBus: 0)
-            if callGate() == nil { try? AudioSessionBroker.shared.setActive(false, options: .notifyOthersOnDeactivation) }
             RecordingMicrophone.shared.release(microphoneOwner)
+            if callGate() == nil {
+                Self.audioQueue.async {
+                    guard !LiveCallGate.liveNow else { return }
+                    try? AudioSessionBroker.shared.setActive(false, options: .notifyOthersOnDeactivation)
+                }
+            }
             return String(localized: "Couldn't open the microphone")
         }
         self.engine = engine
@@ -714,7 +719,12 @@ final class Dictation {
                 }
             }
         } else {
-            try? AudioSessionBroker.shared.setActive(false, options: .notifyOthersOnDeactivation)
+            // Keep deactivation serialized with `setActive(true)` and system calls on `LiveCallGate.sessionQueue`
+            // so `AVAudioSession.setActive(false)` never blocks the main thread or races an incoming call's category.
+            Self.audioQueue.async {
+                guard !LiveCallGate.liveNow else { return }
+                try? AudioSessionBroker.shared.setActive(false, options: .notifyOthersOnDeactivation)
+            }
         }
     }
 

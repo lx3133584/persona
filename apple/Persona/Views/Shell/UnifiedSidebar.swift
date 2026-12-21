@@ -261,7 +261,7 @@ struct UnifiedSidebarColumn<Agents: View>: View {
                          openProfile: { show(.profile) },
                          openRoutines: { show(.routines) },
                          openKnowledge: { show(.knowledge) },
-                         openSettings: { state.drawer.close(); model.shellSettings = true },
+                         openSettings: { state.drawer.closeDeferred(); model.shellSettings = true },
                          drawer: inDrawer ? state.drawer : nil,
                          openInbox: { show(.inbox) },
                          openTodos: { show(.todos) },
@@ -293,7 +293,7 @@ struct UnifiedSidebarColumn<Agents: View>: View {
         // The Agents tab's foot opens Persona's pages (New Chat, Settings' places) on the Persona tab (#4206).
         if state.part == .agents, model.selectedTab != .assistant { model.selectedTab = .assistant }
         router?.show(page)
-        if inDrawer { state.drawer.close() }
+        if inDrawer { state.drawer.closeDeferred() }
         // Laid over the page (the open Duo upright): a pick slides the column away, even one that leaves the page as it
         // was (#4852); a pick that changes the page does it through the split's path too.
         showList?.hideOverlay?()

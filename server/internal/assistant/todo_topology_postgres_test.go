@@ -430,9 +430,7 @@ func TestTodoTopologyPostgresDirectionCreationTransferAndReparent(t *testing.T) 
 	}
 	requireDirection(second)
 	parent, err := e.s.createTodo(ctx, "Legacy view parent", "", first, "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	if _, err := e.s.reorganizeTodos(ctx, todoReorganizeRequest{IDs: []string{task.ID}, PartOf: &parent.ID}); err != nil {
 		t.Fatal(err)
 	}
@@ -470,9 +468,7 @@ func requireBlockerTodoSnapshot(t *testing.T, database *db.DB, todoID string, wa
 		t.Fatalf("blocker resolution closed or changed completion for %s: %+v", todoID, got.todo)
 	}
 	rows, err := database.ListTodoFreshnessSignals(t.Context(), todoID, 20)
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	got.freshness = rows
 	gotRefs := make([]string, 0, len(rows))
 	for _, row := range rows {
@@ -488,9 +484,7 @@ func requireBlockerTodoSnapshot(t *testing.T, database *db.DB, todoID string, wa
 		t.Fatalf("blocker freshness refs for %s = %v, want %v", todoID, gotRefs, wantRefs)
 	}
 	pending, err := todoruntime.NewOutbox(database).Pending(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	mustDo(t, err)
 	for _, delivery := range pending {
 		if delivery.Key().TodoID() == todoID {
 			got.deliveries = append(got.deliveries, delivery)
@@ -629,9 +623,7 @@ func TestTodoTopologyPostgresCriticalPathIgnoresHierarchy(t *testing.T) {
 		t.Helper()
 		var list todosList
 		w := e.must(http.MethodGet, "/api/v1/todos", "")
-		if err := json.Unmarshal(w.Body.Bytes(), &list); err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, json.Unmarshal(w.Body.Bytes(), &list))
 		ranks := make(map[string]int)
 		for _, item := range list.Todos {
 			if item.View != nil && item.View.Section == assistantwire.TodoListSectionNeedsYou {
@@ -690,13 +682,9 @@ func TestTodoMergeClosesTheSourceAsBefore(t *testing.T) {
 		s, _ := newTopologyTestEnv(t, true)
 		ctx := context.Background()
 		target, err := s.createPlainTodo(ctx, "Primary goal", "", db.TodoEdit{}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, err)
 		source, err := s.createPlainTodo(ctx, "Duplicate goal", "", db.TodoEdit{}, nil)
-		if err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, err)
 		from, to := merge(t, s, target.ID, source.ID)
 		check(t, s, from, to, target.ID, source.ID)
 	})
@@ -708,9 +696,7 @@ func TestTodoMergeClosesTheSourceAsBefore(t *testing.T) {
 		from, to := merge(t, e.s, target.ID, source.ID)
 		check(t, e.s, from, to, target.ID, source.ID)
 		reloaded := newServiceOn(t, e.f, st)
-		if err := reloaded.ensureTodosLoaded(context.Background()); err != nil {
-			t.Fatal(err)
-		}
+		mustDo(t, reloaded.ensureTodosLoaded(context.Background()))
 		check(t, reloaded, from, to, target.ID, source.ID)
 	})
 }
@@ -765,6 +751,9 @@ func TestMatterWatchPostgres(t *testing.T) {
 	check(now, "ok", cache)
 	failSupervisionIf(t, len(cache) != 0, "short read leaked into shared cache")
 	root.Agents = nil
+	check(now, "ok", nil)
+	check(now.Add(5*time.Minute-time.Second), "ok", nil)
+	now = now.Add(5 * time.Minute)
 	check(now, "violation", nil)
 	pending := func(to string) superviseSignal {
 		t.Helper()
@@ -778,9 +767,7 @@ func TestMatterWatchPostgres(t *testing.T) {
 	}
 	g := pending("lead")
 	entry, ok := s.digestEntry(ctx, g, "")
-	if !ok || entry.ID != root.ID {
-		t.Fatal(entry, g)
-	}
+	failSupervisionIf(t, !ok || entry.ID != root.ID, "%+v %+v", entry, g)
 	s.supervise.dedupMu.Lock()
 	for i, want := range []int{1, 0} {
 		out, _, _, err := s.reserveSupervision(ctx, []prompts.SuperviseEntry{entry}, []superviseSignal{g}, now.Add(time.Duration(i)*time.Hour))
@@ -797,20 +784,33 @@ func TestMatterWatchPostgres(t *testing.T) {
 	if entry, ok := s.digestEntry(ctx, main, ""); !ok || entry.ID != "" || main.Todo != "" || strings.Contains(entry.Title, root.ID) {
 		t.Fatal(entry, main)
 	}
-	if _, ok := s.digestEntry(ctx, g, ""); ok {
-		t.Fatal("old incident still deliverable")
-	}
+	_, ok = s.digestEntry(ctx, g, "")
+	failSupervisionIf(t, ok, "old incident still deliverable")
 	root.Supervision = &Supervision{Supervisor: "lead", State: reviewPending, PendingSince: &old}
 	check(now.Add(31*time.Minute), "escalated", nil)
 	root.Supervision = &Supervision{Supervisor: "lead", Waits: &OwnerWait{InteractionID: "ask", CardlessToldAt: &now}}
 	check(now.Add(32*time.Minute), "escalated", nil)
 	root.Supervision = &Supervision{Supervisor: "lead", Waits: &OwnerWait{InteractionID: "ask"}}
 	check(now.Add(33*time.Minute), "ok", nil)
-	if _, ok := s.digestEntry(ctx, main, ""); ok {
-		t.Fatal("recovered escalation still deliverable")
-	}
+	_, ok = s.digestEntry(ctx, main, "")
+	failSupervisionIf(t, ok, "recovered escalation still deliverable")
 	root.Supervision = &Supervision{Supervisor: "lead", Waits: &OwnerWait{At: old}}
-	check(now.Add(34*time.Minute), "violation", nil)
+	check(now.Add(34*time.Minute), "ok", nil)
+	check(now.Add(39*time.Minute), "violation", nil)
+	dep, pr := createRequestAndPiece(t, s, "lead", "Upstream", "", "", nil), "https://github.com/example/app/pull/8"
+	mustAddTodoBlocker(t, ctx, s, root.ID, todoBlockerKindTodoDone, dep.ID, "") // it has no plan and no After
+	dep.Agents = cover.Agents
+	putTodo(s, dep)
+	check(now.Add(40*time.Minute), "ok", machineSessions{"server": {list: []proto.Session{{MachineID: "server", SessionID: "new", Starting: true}}}})
+	dep.Agents = []TodoAgent{{MachineID: "server", SessionID: "new", ReleasedAt: &now}}
+	putTodo(s, dep)
+	check(now.Add(41*time.Minute), "ok", nil)
+	check(now.Add(46*time.Minute), "violation", nil)
+	mustAddTodoBlocker(t, ctx, s, root.ID, todoBlockerKindPRMerged, pr, "")
+	check(now.Add(47*time.Minute), "ok", nil)
+	s.blockerReconcile.prs.record(pr, todoBlockerPRFact{URL: pr, State: "closed", CheckedAt: now}, true, now, now)
+	check(now.Add(48*time.Minute), "ok", nil)
+	check(now.Add(53*time.Minute), "violation", nil)
 }
 
 func TestMatterAcceptancePostgres(t *testing.T) {

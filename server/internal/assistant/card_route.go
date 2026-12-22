@@ -68,10 +68,14 @@ func (s *Service) capabilityDecide(ctx context.Context, ix proto.Interaction) (p
 	}
 	verified := bound && write && sess.PermissionMode != proto.ModePlan && !s.isInboxOrigin(ctx, ix.MachineID, ix.SessionID, false) && readonlycmd.WorkspaceShape(tool, ix.ToolInput, ix.Cwd)
 	delegated := false
-	if persona && ix.Kind == proto.IxPermission && !ix.OutwardWrite && ix.GatedCommand == nil && (ix.MCPServerName == "" || compat.IsMCPServer(ix.MCPServerName)) {
-		if _, err := s.toolVisibilityRefusal(ctx, ix.MachineID, ix.SessionID, tool, false); err == nil {
-			_, delegated = readAccess(s).ForCall(ctx, s.canonical(ix.MachineID), ix.SessionID, tool, false)
+	if persona && ix.Kind == proto.IxPermission {
+		// Only a plain call of a tool of Persona's own that the session may see; a report to its supervisor may write outward.
+		foreign := ix.MCPServerName != "" && !compat.IsMCPServer(ix.MCPServerName)
+		_, hidden := s.toolVisibilityRefusal(ctx, ix.MachineID, ix.SessionID, tool, false)
+		if foreign || hidden != nil || ix.GatedCommand != nil || ix.OutwardWrite && tool != "report_to_supervisor" {
+			return proto.Resolution{}, false, nil
 		}
+		_, delegated = readAccess(s).ForCall(ctx, s.canonical(ix.MachineID), ix.SessionID, tool, false)
 	}
 	rule := capabilityadapt.ScopedRule(level, ix.Kind, tool, persona, safe, verified, delegated)
 	var r proto.Resolution

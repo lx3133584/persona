@@ -71,7 +71,15 @@ func TestRuleReadsWhoseToolItIs(t *testing.T) {
 		persona bool
 		want    string
 	}{
-		{"persona_tools_search", true, "allow"}, {"persona_tools_search", false, "defer"}, {"todo_decisions", true, "allow"}, {"todo_repositories_get", true, "allow"},
+		{"persona_tools_search", true, "allow"}, {"persona_tools_search", false, "defer"},
+		{"todo_decisions", true, "allow"}, {"todo_repositories_get", true, "allow"},
+		// Side-effect-free read-only Persona lookup allowlist:
+		{"kb_search", true, "allow"}, {"kb_search", false, "defer"},
+		{"kb_get", true, "allow"}, {"task_get", true, "allow"}, {"task_list", true, "allow"},
+		{"todo_list", true, "allow"}, {"todo_get", true, "allow"}, {"list_followups", true, "allow"},
+		// Cross-session read tools and write/outward tools MUST remain deferred:
+		{"conversations_list", true, "defer"}, {"conversation_read", true, "defer"}, {"agent_read", true, "defer"},
+		{"agent_send", true, "defer"}, {"todo_update", true, "defer"}, {"mail_send", true, "defer"},
 		{"report_to_supervisor", true, "allow"},
 		{"report_to_supervisor", false, "defer"},
 		{"Bash", true, "defer"},

@@ -122,9 +122,6 @@ type persistedEscalatedState struct {
 	Fingerprints map[string]time.Time              `json:"fingerprints,omitempty"`
 }
 
-// maxDialogChoices is how many of a terminal dialog's choices its text names (the bot's card shows as many buttons).
-const maxDialogChoices = 8
-
 // escalatedKeep bounds how long an escalated card is remembered unanswered (it expired, was cancelled or its node went).
 const (
 	escalatedKeep    = 48 * time.Hour
@@ -258,6 +255,7 @@ func userScreen(ix proto.Interaction) string                       { return owne
 func screenDecisionClass(ix proto.Interaction) proto.DecisionClass { return ownercard.ScreenClass(ix) }
 func supervisedScreen(ix proto.Interaction) bool                   { return ownercard.SupervisedScreen(ix) }
 func safeScreenDialog(ix proto.Interaction) bool                   { return ownercard.SafeScreenDialog(ix) }
+func terminalQuestionText(ix proto.Interaction) string             { return ownercard.TerminalQuestion(ix) }
 
 // dedicatedTaskWorkspaceCard resolves the Persona to-do owning the dedicated
 func (s *Service) dedicatedTaskWorkspaceCard(ctx context.Context, ix proto.Interaction) (Todo, bool) {
@@ -292,7 +290,7 @@ func (s *Service) cardTask(ctx context.Context, ix proto.Interaction) (Todo, boo
 
 // ownerTurnQuestion is an Agent question the owner answers on the spot. They started this turn, and no open Persona
 func (s *Service) ownerTurnQuestion(ctx context.Context, ix proto.Interaction) bool {
-	if !agentQuestionForOwner(ix) {
+	if !ownercard.QuestionForOwner(ix) {
 		return false
 	}
 	if s.openTaskSupervises(ctx, ix) {
@@ -316,39 +314,6 @@ func (s *Service) claimOwnerTurnQuestion(ix proto.Interaction) bool {
 	return true
 }
 
-// agentQuestionForOwner is a question the owner can answer in the conversation: a hook AskUserQuestion, or the same
-func agentQuestionForOwner(ix proto.Interaction) bool {
-	if secretOrForm(ix) || ix.Private || ix.OutwardWrite || ix.OwnerProposal || ix.ApprovalBatchID != "" {
-		return false
-	}
-	switch ix.Kind {
-	case proto.IxQuestion:
-		return ix.ToolName != "ask_user" && len(ix.Questions) > 0
-	case proto.IxScreen:
-		return ownerQuestionScreen(ix)
-	default:
-		return false
-	}
-}
-
-// ownerQuestionScreen is a parsed terminal question with nothing about a command. Folder trust, bypass permissions
-func ownerQuestionScreen(ix proto.Interaction) bool {
-	d := ix.Dialog
-	if d == nil || strings.TrimSpace(d.Command) != "" || d.Risk == screen.RiskDelete {
-		return false
-	}
-	for _, o := range d.Options {
-		label := strings.ToLower(strings.TrimSpace(o.Label))
-		if label == "yes, i trust this folder" || label == "yes, allow external imports" {
-			return false
-		}
-		if label == "yes, i accept" && strings.Contains(d.Detail+" "+d.Question, "Bypass Permissions mode") {
-			return false
-		}
-	}
-	return supervisedScreen(ix)
-}
-
 // openTaskSupervises reports whether an open Persona task supervises machine/session. A failure to load the tasks
 func (s *Service) openTaskSupervises(ctx context.Context, ix proto.Interaction) bool {
 	if ix.MachineID == "" || ix.SessionID == "" {
@@ -367,31 +332,6 @@ func (s *Service) openTaskSupervises(ctx context.Context, ix proto.Interaction) 
 	default:
 		return true
 	}
-}
-
-// terminalQuestionText is the question and its choice labels, as plain text in the
-func terminalQuestionText(ix proto.Interaction) string {
-	d := ix.Dialog
-	choices := make([]string, 0, len(d.Options))
-	for _, o := range d.Options {
-		if o.Kind == "" && o.Label != "" {
-			choices = append(choices, clip(oneLine(o.Label), 60))
-			if len(choices) == maxDialogChoices {
-				break
-			}
-		}
-	}
-	question := clip(oneLine(d.Question), 300)
-	if d.Command != "" {
-		question += " · $ " + clip(oneLine(d.Command), 300)
-	}
-	if d.Warning != "" {
-		question += " · ⚠ " + clip(oneLine(d.Warning), 160)
-	}
-	if len(choices) == 0 {
-		return question
-	}
-	return question + " · " + strings.Join(choices, " / ")
 }
 
 // routable: ix is a card a supervisor can decide on or pass up. Unparsed

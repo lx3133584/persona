@@ -523,6 +523,7 @@ type superviseBook struct {
 	batchInterval    time.Duration        // last scheduled optional interval, to release it when disabled
 	told             map[string]time.Time // conversation → last accepted supervision message
 	todoTold         map[string]time.Time // conversation + to-do → last wake carrying that to-do's routine news (digest on)
+	matterGrace      truth.GraceTracker   // how long each matter has had nobody at work
 	timer            *time.Timer
 	timerAt          time.Time
 	lastOutageSince  time.Time              // monotonic outage-episode anchor for distinct recovery digest keys (#13158)
@@ -1991,18 +1992,22 @@ func sameJobWake(a, b superviseSignal) bool {
 func (s *Service) sweepMatters(ctx context.Context, now time.Time, lists machineSessions) {
 	st, ok := s.store().(truth.MatterWriter)
 	if !ok || !s.autoSupervisionOn(ctx) || !s.todosLoaded() {
+		s.supervise.matterGrace.ResetAll()
 		return
 	}
 	cfg := s.settings(ctx)
-	var tasks []Todo
+	tasks, tree := []Todo(nil), truth.NewTree()
 	s.todos.mu.RLock()
 	for _, t := range s.todos.todos {
-		if t.DoneAt == nil && !t.Cancelled() && !t.isConcern() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) && t.ItemType != db.ItemTypePersonal && (t.PartOf != "" || supervisorOf(*t) != "") {
+		step := !t.isConcern() && !isAskTodo(t.ID) && !isOutsideDecisionTodo(t.ID) && t.ItemType != db.ItemTypePersonal // db.matterNodes
+		tree.Add(t.ID, t.PartOf, step)
+		if step && t.DoneAt == nil && !t.Cancelled() && (t.PartOf != "" || supervisorOf(*t) != "") {
 			tasks = append(tasks, copyTodoLocked(t))
 		}
 	}
 	s.todos.mu.RUnlock()
 	if len(tasks) == 0 {
+		s.supervise.matterGrace.ResetAll()
 		return
 	}
 	lists = maps.Clone(lists)
@@ -2014,7 +2019,7 @@ func (s *Service) sweepMatters(ctx context.Context, now time.Time, lists machine
 	if err != nil {
 		waits.Missing("schedule")
 	}
-	sweep := truth.NewSweep(waits, now)
+	sweep := truth.NewSweep(waits, now).WithGrace(&s.supervise.matterGrace)
 	for _, f := range scheduled {
 		if f.Repeat == schedule.RepeatOnce && f.Enabled && f.LastRun.IsZero() {
 			sweep.Follow(f.TodoID, f.At)
@@ -2029,13 +2034,15 @@ func (s *Service) sweepMatters(ctx context.Context, now time.Time, lists machine
 	}
 	s.supervise.mu.Unlock()
 taskLoop:
-	for _, t := range tasks {
+	for i := 0; i < len(tasks); i++ { // grows by the to-dos nobody supervises that others wait for
+		t := tasks[i]
+		sweep.SetRoot(t.ID, tree.Above(t.ID)...)
 		var until time.Time
 		if p := t.Supervision.parking(); p != nil && p.Reason != "" &&
 			(slices.Contains(parkWaitingOn, p.WaitingOn) || p.WaitingOn == parkTodoHandoff) {
 			until = p.Until
 		}
-		working := pendingWake[t.ID] || s.matterReviewActive(t, now)
+		working := pendingWake[t.ID] || s.matterReviewActive(t, now) || s.taskStartOnWay(t.ID)
 		if v := t.Supervision; v != nil && v.Progress != nil && truth.ProgressLive(v.Progress.At, now, stallAfter(v.ExpectMinutes)) {
 			working = true
 		}
@@ -2053,12 +2060,22 @@ taskLoop:
 				continue
 			}
 			_, _ = s.noProgressSignal(t, c, now)
-			if truth.AgentLive(c, now, superviseAllStoppedAfter) {
+			if truth.AgentLive(c, now, superviseAllStoppedAfter) || truth.Pending(c) {
 				working = true
 				break
 			}
 		}
-		sweep.Observe(t.ID, working, until, t.WaitState)
+		if sweep.Observe(t.ID, working, until, t.WaitState) {
+			continue
+		}
+		open, other, err := s.startWaits(ctx, t, now)
+		sweep.Waits(t.ID, other, err == nil && cardlessAgentsReachable(t, lists))
+		for _, dep := range open {
+			sweep.WaitsFor(t.ID, dep.ID)
+			if len(dep.Agents) > 0 && !slices.ContainsFunc(tasks, func(t Todo) bool { return t.ID == dep.ID }) {
+				tasks = append(tasks, dep)
+			}
+		}
 	}
 	if err := sweep.Apply(ctx, st, cfg.Main, func(id, kind, key, to string) {
 		s.signal(superviseSignal{Todo: id, Kind: kind, Key: key, To: to, At: now})

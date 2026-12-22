@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/gates"
 	"github.com/nwverse/persona/server/internal/assistant/todo/topology"
@@ -105,6 +106,28 @@ func (r todoReadiness) refs() []string {
 		refs = append(refs, row.TargetRef)
 	}
 	return cleanIDs(refs)
+}
+
+// startWaits is what holds the start of todo back: the open to-dos it cannot start before, and whether it waits for
+// something other than a to-do, its turn in the queue, a person or a pull request (unless that was closed unmerged).
+func (s *Service) startWaits(ctx context.Context, todo Todo, now time.Time) (open []Todo, other bool, err error) {
+	task, err := s.readinessPlan(ctx, todo)
+	if err != nil {
+		return nil, false, err
+	}
+	if q := task.Queue; q != nil && !q.Claimed && task.Error == "" && q.Key != blockerWaitQueueKey && len(q.Blockers) == 0 {
+		_, stuck := queuedTaskOrphan("", task, now)
+		other = !stuck
+	}
+	ready, err := s.readTodoReadiness(ctx, todo, task, false)
+	for _, id := range ready.refs() {
+		if dep, available := s.todoBlockerPrerequisite(id); available && dep.DoneAt == nil {
+			open = append(open, dep)
+		}
+	}
+	return open, other || slices.ContainsFunc(ready.active, func(row db.TodoBlockerRow) bool {
+		return row.Kind != topology.TodoDone && !s.blockerReconcile.prs.closed(row.TargetRef)
+	}), err
 }
 
 func (s *Service) taskTodoReadiness(ctx context.Context, todo Todo, task PlanTask) (todoReadiness, error) {

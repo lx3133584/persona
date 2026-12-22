@@ -91,6 +91,13 @@ func (c *externalPRObservations) lookup(ref string, now time.Time) (todoBlockerP
 	return fact, fact.URL != ""
 }
 
+// closed reports whether ref was closed unmerged when last seen.
+func (c *externalPRObservations) closed(ref string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return strings.EqualFold(c.byURL[externalPRObservationKey(ref)].fact.State, "closed")
+}
+
 func (c *externalPRObservations) record(ref string, fact todoBlockerPRFact, ok bool, attempted, finished time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()

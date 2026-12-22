@@ -1531,7 +1531,10 @@ every way the Agent was started (the unified dispatch and supervision design, se
    the distinct workspace-plus-initial-plan posture: `ExitPlanMode` may be submitted and approval continues at
    workspace authority, while a legacy `permission_mode=plan` without that capability remains the readonly spelling.
    A report, a read, a web read and a strictly read-only command (`server/internal/readonlycmd`) run without
-   a card; at `readonly` a write or leaving plan mode is refused with the reason. The resolved readonly capability is
+   a card. So do Persona's own lookups `kb_search`, `kb_get`, `task_get`, `task_list`, `todo_get`, `todo_list` and
+   `list_followups`, but only while the session may see the tool (`toolVisibilityRefusal`) and the request is no
+   outward write; reading another session (`conversations_list`, `conversation_read`, `agent_read`) still raises a
+   card. At `readonly` a write or leaving plan mode is refused with the reason. The resolved readonly capability is
    also carried to the Node independently of the permission mode, and Claude's `PreToolUse` hook refuses unsafe Bash
    and mutating built-ins before execution even when the CLI would raise no permission request. Runtimes without a
    proven pre-execution or sandbox enforcement mechanism fail closed for a dispatch readonly start. Neither becomes a

@@ -35,6 +35,93 @@ type MatterTransition struct {
 	At                    time.Time
 }
 
+// MatterFact is one open matter root's transactional liveness snapshot read inside ReconcileMattersEvaluated.
+type MatterFact struct {
+	Root       string
+	Supervisor string
+	Prior      string
+	UpdatedAt  time.Time
+	Live       bool
+	Known      bool
+}
+
+// ReconcileMattersEvaluated reads all open matter facts (including active healthy supervised jobs) and locks the
+// matter_contracts rows in a single transaction, passes that exact snapshot to eval (which returns root IDs still
+// inside an in-process grace window and thus deferred from ok -> violation), and applies all state transitions in the
+// same transaction. eval may also settle Live and Known of a fact in place, for a matter that depends on another one.
+// Zero schema changes and zero TOCTOU gap between job observation and violation writes.
+func (d *DB) ReconcileMattersEvaluated(ctx context.Context, seen, live []string, complete bool, now time.Time, hasMain bool, eval func([]MatterFact) map[string]bool) ([]MatterTransition, error) {
+	lease := d.WriterLease()
+	var out []MatterTransition
+	err := d.Transaction(ctx, func(tx pgx.Tx) error {
+		if err := d.checkWriterLeaseTx(ctx, tx, lease); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, `WITH RECURSIVE nodes AS (`+matterNodes+`),
+ tree(root,id,done_at) AS (
+ SELECT n.id,n.id,n.done_at FROM nodes n JOIN matter_contracts m ON m.todo_id=n.id
+ JOIN todo_supervision s ON s.todo_id=n.id AND s.supervisor<>''
+ WHERE n.part_of='' AND n.done_at IS NULL AND m.invariant_state<>'closed'`+matterDescendants+`,
+ facts AS (SELECT root,
+ bool_or(t.id=ANY(coalesce($2::text[],ARRAY[]::text[])) OR j.id IS NOT NULL) AS live,
+ bool_and(t.id=ANY(coalesce($1::text[],ARRAY[]::text[]))) AS known
+ FROM tree t LEFT JOIN supervised_jobs j ON j.todo_id=t.id AND `+activeJob+`
+ WHERE t.done_at IS NULL GROUP BY root)
+ SELECT f.root,s.supervisor,m.invariant_state,m.updated_at,f.live,f.known
+ FROM facts f JOIN matter_contracts m ON m.todo_id=f.root
+ JOIN todo_supervision s ON s.todo_id=f.root
+ ORDER BY f.root
+ FOR UPDATE OF m`, seen, live)
+		if err != nil {
+			return err
+		}
+		facts, err := pgx.CollectRows(rows, pgx.RowToStructByPos[MatterFact])
+		if err != nil {
+			return err
+		}
+		var deferred map[string]bool
+		if eval != nil {
+			deferred = eval(facts)
+		}
+		escalateBefore := now.Add(-30 * time.Minute)
+		out = out[:0]
+		for _, f := range facts {
+			target := ""
+			switch {
+			case f.Live:
+				target = "ok"
+			case complete && f.Known && f.Prior == "ok" && !deferred[f.Root]:
+				target = "violation"
+			case complete && f.Known && hasMain && f.Prior == "violation" && !f.UpdatedAt.After(escalateBefore):
+				target = "escalated"
+			}
+			if target == "" || target == f.Prior {
+				continue
+			}
+			var changed MatterTransition
+			err := tx.QueryRow(ctx, `UPDATE matter_contracts SET invariant_state=$1,updated_at=$2
+ WHERE todo_id=$3 AND invariant_state=$4 AND updated_at=$5 AND invariant_state<>'closed'
+ RETURNING todo_id,$6::text,invariant_state,updated_at`,
+				target, now, f.Root, f.Prior, f.UpdatedAt, f.Supervisor).
+				Scan(&changed.ID, &changed.Supervisor, &changed.State, &changed.At)
+			if err != nil {
+				if err == pgx.ErrNoRows {
+					continue
+				}
+				return err
+			}
+			if changed.State != "ok" {
+				out = append(out, changed)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ReconcileMatters emits only committed incident transitions. Missing reads
 // cannot start or escalate an incident. Positive facts can still resolve it.
 func (d *DB) ReconcileMatters(ctx context.Context, seen, live []string, complete bool, now time.Time, hasMain bool) ([]MatterTransition, error) {

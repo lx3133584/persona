@@ -22,6 +22,6 @@ Decline incorrect, unreasonable, or low-return requests and record the evidence 
 对事实有误、不合理或投入产出不佳的要求，不予执行，并在任务中记录依据。合理的要求如果涉及新增需求、修改设计、超出范围、对外回复或额外授权，同样先不动工。执行 Agent 将评估交给督办者，由督办者以 `needs_user` 向所有者提请决策，等待批准。
 {{end}}
 <external_update>
-{"text":{{quote .Summary}}{{with .URL}},"url":{{quote .}}{{end}}{{with .InboxItem}},"inbox_item":{{quote .}}{{end}}{{with .EventID}},"event_id":{{quote .}}{{end}}}
+{"text":{{quote .Summary}}{{with .URL}},"url":{{quote .}}{{end}}{{with .URLs}},"urls":[{{range $i, $u := .}}{{if $i}},{{end}}{{quote $u}}{{end}}]{{end}}{{with .ReplyPreview}},"reply_preview":{{quote .}}{{end}}{{with .ThreadRootPreview}},"thread_root_preview":{{quote .}}{{end}}{{with .RecentContext}},"recent_context":[{{range $i, $c := .}}{{if $i}},{{end}}{{quote $c}}{{end}}]{{end}}{{with .InboxItem}},"inbox_item":{{quote .}}{{end}}{{with .EventID}},"event_id":{{quote .}}{{end}}}
 </external_update>{{if and .InboxItem .EventID}}
 To write back via inbox_suggest for this routed update, include item={{quote .InboxItem}} and event_id={{quote .EventID}}.{{end}}

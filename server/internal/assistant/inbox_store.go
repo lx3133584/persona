@@ -1,16 +1,17 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
-	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -125,6 +126,7 @@ func (s *Service) inboxReady(ctx context.Context) error {
 	b := &s.inbox
 	b.init()
 	if b.loaded.Load() {
+		s.recoverInbox(ctx)
 		return nil
 	}
 	b.loadMu.Lock()
@@ -252,250 +254,489 @@ func (s *Service) purgeInboxHistory(ctx context.Context, st inboxStore, now time
 	}
 }
 
-// saveInbox persists changed items and tells the hub (it tells the extensions and the apps). It returns the ids
-// whose rows could not be written (the in-memory state of those is the caller's to roll back: with saveInboxUndo).
+// inboxRowReader reads rows back after a failed save, by id; an id without a row has none.
+type inboxRowReader interface {
+	InboxItemsByID(ctx context.Context, ids []string) (map[string][]byte, error)
+}
+
+var _ inboxRowReader = (*db.DB)(nil)
+
+// inboxReadBack bounds reading rows back: saves wait meanwhile.
+const inboxReadBack = 3 * time.Second
+
+// readInboxRows reads what storage holds of ids now, false when it did not say.
+func (s *Service) readInboxRows(ctx context.Context, ids []string) (map[string][]byte, bool) {
+	st, ok := s.store().(inboxRowReader)
+	if !ok || len(ids) == 0 {
+		return nil, false
+	}
+	// The request may have ended (that is why its write failed); what became of the row still matters.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), inboxReadBack)
+	defer cancel()
+	rows, err := st.InboxItemsByID(ctx, ids)
+	if err != nil {
+		s.logf("inbox: read back %d items after a failed save: %v", len(ids), err)
+	}
+	return rows, err == nil
+}
+
+// confirmInbox asks again for the rows a failed save could not read back, and gives the items what they hold. It says
+// whether storage answered for any. Under b.saving.
+func (s *Service) confirmInbox(ctx context.Context) bool {
+	b := &s.inbox
+	ids := b.unread()
+	rows, ok := s.readInboxRows(ctx, ids)
+	if !ok {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, id := range ids {
+		b.confirm(id, rows[id])
+	}
+	return true
+}
+
+// recoverInbox has whoever reads the Inbox, or connects, ask again too: an item in doubt must not stay hidden, or as
+// last known, until something is saved or collected. A save under way asks by itself.
+func (s *Service) recoverInbox(ctx context.Context) {
+	b := &s.inbox
+	if len(b.unread()) == 0 || !b.saving.TryLock() {
+		return
+	}
+	confirmed := s.confirmInbox(ctx)
+	b.saving.Unlock()
+	if confirmed {
+		s.inboxChanged(ctx, nil)
+	}
+}
+
+// unread are the ids of the items in doubt.
+func (b *inboxBook) unread() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Collect(maps.Keys(b.doubt))
+}
+
+// inboxSave is one submission of Inbox changes to storage.
+type inboxSave struct {
+	items  []*InboxItem  // the rows to write and announce
+	silent []*InboxItem  // written, not announced
+	undo   []*inboxWrite // the changes it answers for: taken back when they cannot be stored
+	what   string        // names them in the log
+	// edit changes items under both locks, right before the rows are taken: no other save can store the change. It
+	// says what to write; private keeps b.mu until that write is decided, so nothing sees the change before.
+	edit    func() ([]*InboxItem, []*inboxWrite)
+	private bool
+	stage   func(*InboxItem) *InboxItem   // the row is a detached one (postToInbox)
+	project func(row *InboxItem)          // changes the row alone: memory takes the change once it is stored
+	filing  func(*InboxItem) *inboxFiling // the filing whose own save this is
+	done    func(failed map[string]bool, rows map[string][]byte)
+	// write stores the one row in a transaction of its own, nil when edit changed nothing.
+	write  func(*db.InboxRow) error
+	replay bool
+}
+
+// saveInbox persists changed items and tells the hub (it tells the extensions and the apps). It returns the ids whose
+// rows could not be written. Their changes stay in memory and wait for the items' next save: for a change whose effect
+// already left Persona. One that can be taken back is a write (saveWrites).
 func (s *Service) saveInbox(ctx context.Context, changed []*InboxItem) map[string]bool {
-	return s.saveInboxUndo(ctx, changed, nil)
+	return s.commitInbox(ctx, inboxSave{items: changed})
 }
 
-// saveInboxUndo is saveInbox with the rollback of what could not be written: undo runs with the failed ids, b.mu
-// held, before the next save may start. Undone after b.saving, a save queued behind the failed one (the store back
-// by then) would write the change first and the undo would leave memory behind the row until a restart (#4924).
-func (s *Service) saveInboxUndo(ctx context.Context, changed []*InboxItem, undo func(failed map[string]bool)) map[string]bool {
-	return s.saveInboxPrepared(ctx, changed, nil, undo)
+// inboxSavedRow is one item's row on its way to storage.
+type inboxSavedRow struct {
+	it      *InboxItem // the live item the row is of; a new post's candidate
+	row     db.InboxRow
+	carried []*inboxChange
+	events  []assistantwire.ExternalInboxEvent
+	cursor  string
 }
 
-// saveInboxPrepared can stage a detached row and publish its committed effects under mu before saving is released.
-// prepare runs under mu; finish runs there after the store answers, including when every row succeeded. Every change
-// of an item reaches the database here, so this is also where GET /api/v1/inbox forgets the changed items' kept bytes
-// (inbox_list_memo.go): first, before waiting for another save, so a GET meanwhile lists what memory holds; as the rows
-// are taken; and after finish, which may undo a change.
-func (s *Service) saveInboxPrepared(ctx context.Context, changed []*InboxItem, prepare func(*InboxItem) *InboxItem, finish func(map[string]bool)) map[string]bool {
-	return s.saveInboxRows(ctx, changed, nil, prepare, finish, nil, false)
-}
-
-func (s *Service) saveInboxRows(ctx context.Context, changed, silent []*InboxItem, prepare func(*InboxItem) *InboxItem, finish func(map[string]bool), merge map[string]InboxItem, replay bool) map[string]bool {
-	visible := len(changed)
-	changed = append(changed, silent...)
+// commitInbox is the only way an Inbox change reaches storage. Under b.saving it takes the rows (b.mu), writes them,
+// and then either settles in each item's ledger what its row carried or rebuilds the item from what storage holds
+// (inbox_rollback.go), before the next save may start. Every change passes here, so this is also where GET
+// /api/v1/inbox forgets the changed items' kept bytes (inbox_list_memo.go): first, before waiting for another save, so
+// a GET meanwhile lists what memory holds; as the rows are taken; and once the outcome is in.
+func (s *Service) commitInbox(ctx context.Context, c inboxSave) map[string]bool {
 	b := &s.inbox
 	source, post := ctx.Value(inboxPostConversation{}).([2]string)
-	if len(changed) == 0 {
+	changed, visible := append(slices.Clip(c.items), c.silent...), len(c.items)
+	if c.edit == nil && len(changed) == 0 {
 		return nil
 	}
 	b.mu.Lock()
 	b.forgetListed(changed)
 	b.mu.Unlock()
 	if !b.loaded.Load() { // not read yet: what is stored stays as it is (inboxReady)
-		if merge != nil {
-			b.saving.Unlock()
-		}
 		s.logf("inbox: %d changed items not saved: what is stored was not read", len(changed))
 		return nil
 	}
 	var told []assistantwire.InboxChangedItem
-	if merge == nil {
-		b.saving.Lock()
-	} // merge takes the save lock before changing any member
-	var rollback []db.InboxRow
+	b.saving.Lock()
+	unread := b.unread()
+	s.confirmInbox(ctx)
+	var st inboxStore
+	if c.write == nil {
+		st = s.inboxDB()
+	}
+	routing, _ := st.(externalInboxStore)
 	decisions := map[*InboxItem]<-chan struct{}{}
 	b.mu.Lock()
+	if c.edit != nil {
+		changed, c.undo = c.edit()
+		visible = len(changed)
+	}
 	b.forgetListed(changed)
 	rows := make([]db.InboxRow, 0, len(changed))
-	events := map[string][]assistantwire.ExternalInboxEvent{}
+	saved := map[string]*inboxSavedRow{}
+	failed := map[string]bool{}
+	journaled := map[string][]assistantwire.ExternalInboxEvent{}
 	now := time.Now()
 	for i, it := range changed {
-		if current := b.items[it.ID]; current != it {
-			if !post || prepare == nil || it.Source != inboxPostSource || it.Kind != inboxPostKind {
-				continue // generic saves still refuse forgotten/replaced rows; only a typed post stages a detached candidate
+		if b.items[it.ID] != it && !(post && c.stage != nil) {
+			// A forgotten or replaced row is not written; only a typed post stages a detached candidate.
+			if slices.Contains(unread, it.ID) && !b.inDoubt(it.ID) {
+				failed[it.ID] = true // storage had the item after all, and its row took this one's place (confirm)
 			}
+			continue
 		}
 		it.arrived(now)
-		row := it
-		if prepare != nil {
-			row = prepare(it)
-		} else {
-			row, _ = b.filingSnapshot(it, nil)
-		}
-		if post {
-			row.arrived(now) // the staged post, never the previously committed row
-		}
-		if i < visible && !it.externalChecking && len(it.externalMoves) != 0 {
-			events[it.ID] = slices.Clone(it.externalMoves)
-		}
+		row, x := b.inboxSaveRow(&c, it, now)
 		if done := b.closing.Decision(it); done != nil && row.DoneAt == it.DoneAt && row.MergedInto == it.MergedInto {
-			decisions[it] = done
+			decisions[it] = done // also of a row refused below: who waits for the closure must hear that it failed
 		}
-		if merge != nil {
-			prev := merge[it.ID]
-			raw, _ := json.Marshal(&prev)
-			rollback = append(rollback, db.InboxRow{ID: it.ID, Data: raw, UpdatedAt: prev.UpdatedAt, DoneAt: prev.DoneAt})
+		// Never encode a cursor whose collection is still being evaluated, or whose
+		// receipts this write cannot commit. In particular, a staged post can have
+		// copied a different live row; check both the input and the staged row.
+		journal := routing != nil && !post && !c.private && i < visible
+		if b.inDoubt(row.ID) {
+			failed[it.ID] = true // what storage holds is not known: this row must not overwrite it
+			continue
 		}
-		raw, _ := json.Marshal(row)
-		rows = append(rows, db.InboxRow{ID: row.ID, Data: raw, UpdatedAt: row.UpdatedAt, DoneAt: row.DoneAt})
+		if it.externalChecking || row.externalChecking || !journal && (len(it.externalMoves) != 0 || len(row.externalMoves) != 0) {
+			failed[it.ID] = true
+			continue
+		}
+		if journal && len(it.externalMoves) != 0 {
+			x.events, x.cursor = slices.Clone(it.externalMoves), row.Last
+			journaled[it.ID] = x.events
+		}
+		rows = append(rows, x.row)
+		saved[it.ID] = x
 		if i < min(visible, 50) { // a first round's hundreds: the plugin reads the inbox if it wants them all
 			told = append(told, assistantwire.InboxChangedItem{ID: it.ID, Source: it.Source, Kind: it.Kind, Title: it.Title})
 		}
 	}
-	b.mu.Unlock()
-	if len(rows) == 0 {
+	if len(rows) == 0 && len(failed) == 0 && c.write == nil {
+		b.mu.Unlock()
 		b.saving.Unlock()
 		return nil
 	}
-	var failed map[string]bool
-	var tracker *receiptConflictTracker
-	if st := s.inboxDB(); st != nil {
-		routing, _ := st.(externalInboxStore)
-		if routing != nil && len(events) != 0 {
-			tracker = &receiptConflictTracker{inner: routing}
-			failed = inboxreconcile.PutRows(ctx, st, tracker, source, post, s.logf, rollback, rows, events, now)
-		} else {
-			failed = inboxreconcile.PutRows(ctx, st, routing, source, post, s.logf, rollback, rows, events, now)
-		}
-		// R5-M6 / R6-M2: If any Layer-1 pre-registered row failed because another Inbox row or
-		// legacy forward already owns specific (external_ref, event_id) journal receipt(s), drop
-		// only the conflicted event key(s), strip Layer-1 pre-registration only if the pre-registered
-		// event itself conflicted (or no events remain), and atomically persist the row with any
-		// remaining unconflicted events.
-		if tracker != nil && len(tracker.conflicts) > 0 {
-			for _, it := range changed {
-				rec := tracker.conflicts[it.ID]
-				if !failed[it.ID] || rec == nil {
-					continue
-				}
-				origSent := events[it.ID]
-				remaining := slices.Clone(origSent)
-				for attempt := 0; attempt <= len(origSent); attempt++ {
-					var dropKeys map[string]bool
-					var dropEventIDs map[assistantwire.ExternalEventID]bool
-					if rec.wholeRow {
-						remaining = nil
-					} else {
-						dropKeys = rec.keys
-						dropEventIDs = rec.eventIDs
-						remaining = slices.DeleteFunc(remaining, func(e assistantwire.ExternalInboxEvent) bool {
-							return dropKeys[e.Key]
-						})
-					}
-					var rewritten db.InboxRow
-					b.mu.Lock()
-					stripPreReg := rec.wholeRow || len(remaining) == 0 ||
-						(it.ExternalRoute != nil && (it.ExternalRoute.EventID == "" || dropEventIDs[it.ExternalRoute.EventID]))
-					if stripPreReg {
-						if it.ExternalRoute != nil && it.ExternalRoute.Active && !hardRuleRouteDelivered(it.ExternalRoute, it.ExternalRoute.EventID) {
-							op := it.ExternalRoute.HandoffOp
-							it.ExternalRoute.Active = false
-							it.ExternalRoute.HandoffOp = ""
-							if op != "" {
-								it.Handoffs = slices.DeleteFunc(it.Handoffs, func(h InboxHandoff) bool {
-									return h.Op == op && !h.PendingSuggestion
-								})
-							}
-						}
-						if it.DoneBy == DoneByRouted && currentSuggestion(it) == nil {
-							it.DoneAt, it.DoneBy = nil, ""
-						}
-						if it.ExternalRouteOf == it.Last {
-							it.ExternalRouteOf = ""
-						}
-					}
-					// R7-M1 / R8-M1: If no unconflicted owner-evaluable event matching ExternalEvalPending's
-					// exact cursor remains for this row, clear ExternalEvalPending so it cannot stay stranded
-					// forever with no worker event capable of clearing it.
-					if it.ExternalEvalPending != "" && it.ExternalEvalPending == it.Last &&
-						(rec.wholeRow || !slices.ContainsFunc(remaining, func(e assistantwire.ExternalInboxEvent) bool {
-							return !e.WatchOnly && e.ManualTask == "" && e.Cursor == it.ExternalEvalPending
-						})) {
-						it.ExternalEvalPending = ""
-					}
-					if rec.wholeRow {
-						if len(origSent) > 0 {
-							it.externalMoves = slices.DeleteFunc(it.externalMoves, func(e assistantwire.ExternalInboxEvent) bool {
-								return slices.ContainsFunc(origSent, func(saved assistantwire.ExternalInboxEvent) bool { return e.Key == saved.Key })
-							})
-						}
-					} else if len(dropKeys) > 0 {
-						it.externalMoves = slices.DeleteFunc(it.externalMoves, func(e assistantwire.ExternalInboxEvent) bool {
-							return dropKeys[e.Key]
-						})
-					}
-					row := it
-					if b.filing[it.ID] != nil {
-						row, _ = b.filingSnapshot(it, nil)
-					}
-					raw, _ := json.Marshal(row)
-					rewritten = db.InboxRow{ID: row.ID, Data: raw, UpdatedAt: row.UpdatedAt, DoneAt: row.DoneAt}
-					b.mu.Unlock()
-
-					if len(remaining) == 0 {
-						if err := st.PutInboxItem(ctx, rewritten.ID, rewritten.Data, rewritten.UpdatedAt, rewritten.DoneAt); err == nil {
-							events[it.ID] = nil
-							delete(failed, it.ID)
-						} else {
-							s.logf("inbox: save %s after external receipt conflict: %v", rewritten.ID, err)
-						}
-						break
-					}
-					err := routing.SaveExternalInboxItems(ctx, []db.InboxRow{rewritten}, remaining, now)
-					if err == nil {
-						events[it.ID] = remaining
-						delete(failed, it.ID)
-						break
-					}
-					var nextConflict *externalsourcestore.ExternalReceiptConflictError
-					if !errors.As(err, &nextConflict) {
-						s.logf("inbox: save %s remaining external receipts after conflict: %v", rewritten.ID, err)
-						break
-					}
-					nextRec := &receiptConflictRecord{}
-					nextRec.add(nextConflict, it.ID)
-					if !nextRec.wholeRow && len(nextRec.keys) == 0 {
-						nextRec.wholeRow = true
-					}
-					rec = nextRec
-				}
-			}
-		}
-	}
-	var plans []inboxautoagent.HardBrakeTarget
-	released := false
-	if finish != nil || len(events) != 0 || len(decisions) != 0 {
-		b.mu.Lock()
-		if finish != nil {
-			finish(failed)
-			b.forgetListed(changed)
-		}
-		plans, released = b.closing.Commit(decisions, failed, &b.hardBrakes, func(it *InboxItem) (string, bool, bool, *time.Time) {
-			return it.ID, b.filing[it.ID] != nil, b.items[it.ID] == it && !it.open(), it.DoneAt
-		}, func(id string) bool { return b.items[id] == nil || b.items[id].open() })
-		for _, it := range changed {
-			if sent := events[it.ID]; len(sent) > 0 && !failed[it.ID] {
-				it.externalMoves = slices.DeleteFunc(it.externalMoves, func(e assistantwire.ExternalInboxEvent) bool {
-					return slices.ContainsFunc(sent, func(saved assistantwire.ExternalInboxEvent) bool { return e.Key == saved.Key })
-				})
-			}
-		}
+	if !c.private {
 		b.mu.Unlock()
 	}
+	var blocked *externalsourcestore.ExternalProjectionBlockedError
+	switch {
+	case c.private:
+		// One bounded write, all rows or none.
+		if len(failed) == 0 && st != nil && len(rows) != 0 {
+			writeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			failed = inboxreconcile.PutRows(writeCtx, st, nil, [2]string{}, false, s.logf, rowsBefore(c.undo), rows, nil, now)
+			cancel()
+		}
+		if len(failed) != 0 {
+			failed = idsOf(changed)
+		}
+	case c.write != nil:
+		// The external projection adds its row, if it changes one, to a transaction of its own.
+		var row *db.InboxRow
+		if len(rows) != 0 {
+			row = &rows[0]
+		}
+		if len(failed) != 0 {
+			break
+		}
+		if err := c.write(row); err != nil {
+			failed = idsOf(changed)
+			if errors.As(err, &blocked) {
+				failed[blocked.InboxID] = true // whether the projection changed it or not
+			}
+		}
+	case st != nil && len(rows) != 0:
+		conflicts := &receiptConflictTracker{inner: routing}
+		for id := range inboxreconcile.PutRows(ctx, st, conflicts, source, post, s.logf, nil, rows, journaled, now) {
+			failed[id] = true
+		}
+		for _, it := range changed {
+			if rec := conflicts.conflicts[it.ID]; failed[it.ID] && rec != nil && s.retryInboxReceiptConflict(ctx, st, routing, &c, it, saved[it.ID], rec, now) {
+				delete(failed, it.ID)
+			}
+		}
+	}
+	// What a failed write left is storage's to say: its answer may have been lost after the commit. A store that cannot
+	// be asked is taken at its word.
+	_, asks := s.store().(inboxRowReader)
+	held, read := s.readInboxRows(ctx, slices.Collect(maps.Keys(failed)))
+	for id := range failed {
+		x := saved[id]
+		if f := x.filing(&c); read && x != nil && bytes.Equal(held[id], x.row.Data) && (f == nil || !f.overtaken) &&
+			(len(x.events) == 0 || routing.SaveExternalInboxItems(ctx, []db.InboxRow{x.row}, x.events, now) == nil) {
+			delete(failed, id)
+		}
+	}
+	if !c.private {
+		b.mu.Lock()
+	}
+	if read {
+		for id := range failed {
+			b.confirm(id, held[id]) // refused above for the doubt about it, which this answer ends
+		}
+	}
+	if blocked != nil {
+		if it := b.items[blocked.InboxID]; it != nil {
+			if read {
+				b.ledger(it, itemState(it)).known = true // another manager changed the row: memory follows it
+			}
+			if len(changed) == 0 {
+				changed, visible = []*InboxItem{it}, 1
+			}
+		}
+	}
+	raws := map[string][]byte{}
+	for _, it := range changed {
+		x := saved[it.ID]
+		live := it
+		if x != nil {
+			live = x.it
+		}
+		ws := writesOf(c.undo, it)
+		switch {
+		case b.items[live.ID] != live && !post:
+			delete(b.ledgers, live)
+			continue
+		case !failed[it.ID] && x != nil:
+			raws[it.ID] = x.row.Data
+			if l := b.rowStored(live, x.row.Data, x.carried, c.filingOf(it)); c.project != nil {
+				b.rebuild(live, l) // the stored row, and what came since it was taken
+			}
+			for _, e := range x.events {
+				it.externalMoves = slices.DeleteFunc(it.externalMoves, func(m assistantwire.ExternalInboxEvent) bool { return m.Key == e.Key })
+			}
+		case b.items[live.ID] != live:
+			if x != nil && failed[it.ID] && asks && !read {
+				b.leaveInDoubt(it, x.row.Data) // a new post never in the Book, which storage may hold all the same
+			}
+		case failed[it.ID]:
+			if len(ws) != 0 && !slices.ContainsFunc(ws, func(w *inboxWrite) bool {
+				return b.ledgers[live].waits(w) || w.filing != nil && w.filing.overtaken
+			}) {
+				delete(failed, it.ID) // another save stored it already
+			} else if len(ws) != 0 {
+				s.logf("inbox: %s: %s could not be saved; it is undone", it.ID, c.what)
+			}
+			var tried []byte
+			if x != nil && asks {
+				tried = x.row.Data
+			}
+			b.takeBack(live, ws, held[it.ID], read, tried)
+		}
+		if !failed[it.ID] {
+			for _, w := range ws {
+				if w.paced != nil {
+					w.paced()
+				}
+			}
+		}
+	}
+	if c.done != nil {
+		c.done(failed, raws)
+	}
+	b.forgetListed(changed)
+	plans, released := b.closing.Commit(decisions, failed, &b.hardBrakes, func(it *InboxItem) (string, bool, bool, *time.Time) {
+		return it.ID, b.filingWaits(it), b.items[it.ID] == it && !it.open(), it.DoneAt
+	}, func(id string) bool { return b.items[id] == nil || b.items[id].open() })
+	b.mu.Unlock()
 	b.saving.Unlock()
 	if len(plans) > 0 {
 		go executeInboxHardBrakes(context.WithoutCancel(ctx), s, plans)
 	}
-	if released && !replay {
+	if released && !c.replay {
 		// A queue pass is global. Never propagate a request's guarded writer
 		// (possibly a failed successor filing) into unrelated delivery receipts.
 		s.handInbox(context.Background())
 	}
-	if len(failed) > 0 {
-		// What was not stored is not announced: the apps would otherwise drop items the database still holds open.
-		told = slices.DeleteFunc(told, func(i assistantwire.InboxChangedItem) bool { return failed[i.ID] })
-	}
+	// What was not stored is not announced: the apps would otherwise drop items the database still holds open.
+	told = slices.DeleteFunc(told, func(i assistantwire.InboxChangedItem) bool { return failed[i.ID] })
 	if visible > 0 {
 		s.inboxChanged(ctx, told)
 	}
-	if len(events) > 0 {
+	if len(journaled) > 0 {
 		s.wakeExternalInbox()
 	}
+	if len(failed) == 0 {
+		return nil
+	}
 	return failed
+}
+
+func (x *inboxSavedRow) filing(c *inboxSave) *inboxFiling {
+	if x == nil {
+		return nil
+	}
+	return c.filingOf(x.it)
+}
+
+func (c *inboxSave) filingOf(it *InboxItem) *inboxFiling {
+	if c.filing == nil {
+		return nil
+	}
+	return c.filing(it)
+}
+
+func writesOf(ws []*inboxWrite, it *InboxItem) []*inboxWrite {
+	return slices.DeleteFunc(slices.Clone(ws), func(w *inboxWrite) bool { return w.it != it })
+}
+
+func idsOf(items []*InboxItem) map[string]bool {
+	ids := make(map[string]bool, len(items))
+	for _, it := range items {
+		ids[it.ID] = true
+	}
+	return ids
+}
+
+// rowsBefore are the rows as they were before the writes, for a store that has no transaction to roll back.
+func rowsBefore(ws []*inboxWrite) []db.InboxRow {
+	out := make([]db.InboxRow, 0, len(ws))
+	for _, w := range ws {
+		var it InboxItem
+		if json.Unmarshal(w.prev, &it) == nil {
+			out = append(out, db.InboxRow{ID: it.ID, Data: w.prev, UpdatedAt: it.UpdatedAt, DoneAt: it.DoneAt})
+		}
+	}
+	return out
+}
+
+// inboxSaveRow is the row c writes for it, and what it carries. Under b.mu.
+func (b *inboxBook) inboxSaveRow(c *inboxSave, it *InboxItem, now time.Time) (*InboxItem, *inboxSavedRow) {
+	x := &inboxSavedRow{it: it}
+	var row *InboxItem
+	switch f := c.filingOf(it); {
+	case c.stage != nil:
+		row = c.stage(it)
+		row.arrived(now) // the staged post, never the previously committed row
+		if live := b.items[row.ID]; live != nil {
+			x.it = live
+			x.carried = slices.Clone(b.catchUp(live).changes) // the post is written over all of them, and opens the row again
+		}
+	case c.project != nil:
+		base, carried := b.encode(it, nil)
+		copy := *base
+		copy.Chain = slices.Clone(copy.Chain)
+		c.project(&copy)
+		row, x.carried = &copy, carried
+	case f != nil:
+		row, x.carried = b.encode(it, f)
+		row = b.prepareClosing(f, row)
+	default:
+		row, x.carried = b.encode(it, nil)
+	}
+	if l := b.ledgers[x.it]; l != nil {
+		l.seq = max(l.seq, row.ChainSeq)
+	}
+	raw, _ := json.Marshal(row)
+	x.row = db.InboxRow{ID: row.ID, Data: raw, UpdatedAt: row.UpdatedAt, DoneAt: row.DoneAt}
+	return row, x
+}
+
+// retryInboxReceiptConflict writes a row again without the receipts another route owns, and without what the row
+// claimed for them. The correction is a change like any other: it lies beneath the filings still waiting, and is taken
+// back with the rest when the row cannot be stored. Caller holds b.saving, not b.mu.
+func (s *Service) retryInboxReceiptConflict(ctx context.Context, st inboxStore, routing externalInboxStore, c *inboxSave, it *InboxItem,
+	x *inboxSavedRow, rec *receiptConflictRecord, now time.Time) bool {
+	b := &s.inbox
+	sent := x.events
+	remaining := slices.Clone(sent)
+	for len(remaining) != 0 && !rec.wholeRow {
+		// A receipt without an identified conflict may not be discarded. Every
+		// attempt must drop at least one known conflicting key, bounding retries.
+		count := len(remaining)
+		remaining = slices.DeleteFunc(remaining, func(e assistantwire.ExternalInboxEvent) bool { return rec.keys[e.Key] })
+		if len(remaining) == count {
+			return false
+		}
+		b.mu.Lock()
+		if b.items[it.ID] != it || it.externalChecking || it.Last != x.cursor ||
+			slices.ContainsFunc(it.externalMoves, func(e assistantwire.ExternalInboxEvent) bool {
+				return !slices.ContainsFunc(sent, func(old assistantwire.ExternalInboxEvent) bool { return e.Key == old.Key })
+			}) {
+			b.mu.Unlock()
+			return false // a newer cursor arrived; its own save carries its receipts
+		}
+		if w := b.amend(it, func(row *InboxItem) { rec.trimInboxRow(row, remaining) }); w != nil {
+			c.undo = append(c.undo, w)
+		}
+		_, next := b.inboxSaveRow(c, it, now)
+		b.mu.Unlock()
+		x.row, x.carried, x.events = next.row, next.carried, remaining
+
+		var err error
+		if len(remaining) == 0 {
+			err = st.PutInboxItem(ctx, x.row.ID, x.row.Data, x.row.UpdatedAt, x.row.DoneAt)
+		} else {
+			err = routing.SaveExternalInboxItems(ctx, []db.InboxRow{x.row}, remaining, now)
+		}
+		if err == nil {
+			x.events = sent // the row is stored and its receipts have an owner, this one or another
+			return true
+		}
+		var conflict *externalsourcestore.ExternalReceiptConflictError
+		if !errors.As(err, &conflict) {
+			s.logf("inbox: save %s after external receipt conflict: %v", it.ID, err)
+			return false
+		}
+		rec.add(conflict, it.ID)
+	}
+	return false
+}
+
+// trimInboxRow takes off the row what it claimed for the receipts it lost. It edits a detached candidate.
+func (r *receiptConflictRecord) trimInboxRow(row *InboxItem, remaining []assistantwire.ExternalInboxEvent) {
+	route := row.ExternalRoute
+	routeForCursor := route != nil && (route.Cursor == "" || route.Cursor == row.Last)
+	routeDelivered := routeForCursor && hardRuleRouteDelivered(route, route.EventID)
+	routeConflicted := !routeDelivered && (routeForCursor && (route.EventID == "" || r.eventIDs[route.EventID]) || !routeForCursor && len(remaining) == 0)
+	if routeConflicted {
+		if routeForCursor && route.Active {
+			copy := *route
+			op := copy.HandoffOp
+			copy.Active, copy.HandoffOp = false, ""
+			row.ExternalRoute = &copy
+			if op != "" {
+				row.Handoffs = slices.DeleteFunc(slices.Clone(row.Handoffs), func(h InboxHandoff) bool { return h.Op == op && !h.PendingSuggestion })
+			}
+		}
+		if row.DoneBy == DoneByRouted && currentSuggestion(row) == nil && !hardRuleRouteDelivered(route, "") {
+			row.DoneAt, row.DoneBy = nil, ""
+		}
+		if row.ExternalRouteOf == row.Last {
+			row.ExternalRouteOf = ""
+		}
+	}
+	if row.ExternalEvalPending != "" && row.ExternalEvalPending == row.Last &&
+		!slices.ContainsFunc(remaining, func(e assistantwire.ExternalInboxEvent) bool {
+			return !e.WatchOnly && e.ManualTask == "" && e.Cursor == row.ExternalEvalPending
+		}) {
+		row.ExternalEvalPending = ""
+	}
+}
+
+func sameInboxDoneAt(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Equal(*b)
 }
 
 func (s *Service) wakeExternalInbox() {

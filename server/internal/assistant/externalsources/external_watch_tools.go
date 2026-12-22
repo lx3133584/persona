@@ -45,21 +45,26 @@ func (c *Component) WatchTools(ctx context.Context, machine, session string) []p
 }
 
 type watchSourceInput struct {
-	Action          string                `json:"action"`
-	WatchID         w.ExternalWatchID     `json:"watch_id,omitempty"`
-	Title           string                `json:"title,omitempty"`
-	Ref             *w.ExternalRef        `json:"external_ref,omitempty"`
-	Kinds           []string              `json:"kinds,omitempty"`
-	Senders         []string              `json:"senders,omitempty"`
-	Keywords        []string              `json:"keywords,omitempty"`
-	Mentions        []string              `json:"mentions,omitempty"`
-	OnMatch         w.ExternalWatchAction `json:"on_match,omitempty"`
-	OneShot         bool                  `json:"one_shot,omitempty"`
-	Instruction     string                `json:"instruction,omitempty"`
-	NewConversation bool                  `json:"new_conversation,omitempty"`
-	Status          w.ExternalWatchStatus `json:"status,omitempty"`
-	UserRequested   bool                  `json:"user_requested,omitempty"`
-	AckText         string                `json:"ack_text,omitempty"`
+	Action          string                      `json:"action"`
+	WatchID         w.ExternalWatchID           `json:"watch_id,omitempty"`
+	Title           string                      `json:"title,omitempty"`
+	Ref             *w.ExternalRef              `json:"external_ref,omitempty"`
+	Kinds           []string                    `json:"kinds,omitempty"`
+	ChatKinds       []w.ExternalChatKind        `json:"chat_kinds,omitempty"`
+	AtMe            *w.ExternalBoolFlag         `json:"at_me,omitempty"`
+	Senders         []string                    `json:"senders,omitempty"`
+	Keywords        []string                    `json:"keywords,omitempty"`
+	ContentRegexes  []string                    `json:"content_regexes,omitempty"`
+	URLRegexes      []string                    `json:"url_regexes,omitempty"`
+	Mentions        []string                    `json:"mentions,omitempty"`
+	Exclude         *w.ExternalPreFilterExclude `json:"exclude,omitempty"`
+	OnMatch         w.ExternalWatchAction       `json:"on_match,omitempty"`
+	OneShot         bool                        `json:"one_shot,omitempty"`
+	Instruction     string                      `json:"instruction,omitempty"`
+	NewConversation bool                        `json:"new_conversation,omitempty"`
+	Status          w.ExternalWatchStatus       `json:"status,omitempty"`
+	UserRequested   bool                        `json:"user_requested,omitempty"`
+	AckText         string                      `json:"ack_text,omitempty"`
 }
 
 // RunWatchTool runs watch_source for call.
@@ -84,7 +89,7 @@ func (c *Component) RunWatchTool(ctx context.Context, call w.ToolCall, raw json.
 	}
 	switch in.Action {
 	case "list":
-		if in.WatchID != "" || in.Ref != nil || len(in.Kinds) != 0 || len(in.Senders) != 0 || len(in.Keywords) != 0 || len(in.Mentions) != 0 || in.OnMatch != "" || in.AckText != "" {
+		if in.WatchID != "" || in.Ref != nil || len(in.Kinds) != 0 || len(in.ChatKinds) != 0 || in.AtMe != nil || len(in.Senders) != 0 || len(in.Keywords) != 0 || len(in.ContentRegexes) != 0 || len(in.URLRegexes) != 0 || len(in.Mentions) != 0 || in.Exclude != nil || in.OnMatch != "" || in.AckText != "" {
 			return proto.TextResult("list accepts only an optional status filter", true)
 		}
 		var status w.ExternalWatchStatus
@@ -110,18 +115,39 @@ func (c *Component) RunWatchTool(ctx context.Context, call w.ToolCall, raw json.
 		if in.WatchID == "" {
 			return proto.TextResult("pause requires watch_id", true)
 		}
-		existing, found, err := store.ExternalWatch(ctx, in.WatchID)
+		changed := false
+		var (
+			saved w.ExternalWatch
+			err   error
+		)
+		if guarded, ok := store.(WatchGuardedMutationStore); ok {
+			saved, changed, err = guarded.SetExternalWatchStatusGuarded(ctx, in.WatchID, w.ExternalWatchPaused, time.Now().UTC(), externalsourcestore.ExternalWatchMutationCond{
+				CheckSpace:    true,
+				ExpectedSpace: space,
+			})
+		} else {
+			existing, found, readErr := store.ExternalWatch(ctx, in.WatchID)
+			if readErr != nil {
+				return proto.TextResult(readErr.Error(), true)
+			}
+			if !found || existing.Space != space {
+				return proto.TextResult(externalsourcestore.ErrWatchNotFound.Error(), true)
+			}
+			if existing.Status == w.ExternalWatchCompleted {
+				return proto.TextResult(externalsourcestore.ErrWatchAlreadyCompleted.Error(), true)
+			}
+			saved = existing
+			if existing.Status != w.ExternalWatchPaused {
+				saved, err = store.SetExternalWatchStatus(ctx, in.WatchID, w.ExternalWatchPaused, time.Now().UTC())
+				changed = err == nil
+			}
+		}
 		if err != nil {
 			return proto.TextResult(err.Error(), true)
 		}
-		if !found || existing.Space != space {
-			return proto.TextResult(externalsourcestore.ErrWatchNotFound.Error(), true)
+		if changed {
+			c.host.WatchesChanged(ctx)
 		}
-		saved, err := store.SetExternalWatchStatus(ctx, in.WatchID, w.ExternalWatchPaused, time.Now().UTC())
-		if err != nil {
-			return proto.TextResult(err.Error(), true)
-		}
-		c.host.WatchesChanged(ctx)
 		return watchToolJSONResult(map[string]any{"watch": saved})
 	case "resume":
 		text, err := c.resumeExternalWatchTool(ctx, call, store, space, in)
@@ -133,14 +159,23 @@ func (c *Component) RunWatchTool(ctx context.Context, call w.ToolCall, raw json.
 		if in.WatchID == "" {
 			return proto.TextResult("delete requires watch_id", true)
 		}
-		existing, found, err := store.ExternalWatch(ctx, in.WatchID)
+		var err error
+		if guarded, ok := store.(WatchGuardedMutationStore); ok {
+			err = guarded.DeleteExternalWatchGuarded(ctx, in.WatchID, externalsourcestore.ExternalWatchMutationCond{
+				CheckSpace:    true,
+				ExpectedSpace: space,
+			})
+		} else {
+			existing, found, readErr := store.ExternalWatch(ctx, in.WatchID)
+			if readErr != nil {
+				return proto.TextResult(readErr.Error(), true)
+			}
+			if !found || existing.Space != space {
+				return proto.TextResult(externalsourcestore.ErrWatchNotFound.Error(), true)
+			}
+			err = store.DeleteExternalWatch(ctx, in.WatchID)
+		}
 		if err != nil {
-			return proto.TextResult(err.Error(), true)
-		}
-		if !found || existing.Space != space {
-			return proto.TextResult(externalsourcestore.ErrWatchNotFound.Error(), true)
-		}
-		if err := store.DeleteExternalWatch(ctx, in.WatchID); err != nil {
 			return proto.TextResult(err.Error(), true)
 		}
 		c.host.WatchesChanged(ctx)
@@ -161,10 +196,15 @@ func (c *Component) createExternalWatchTool(ctx context.Context, call w.ToolCall
 		Title:       in.Title,
 		ExternalRef: *in.Ref,
 		PreFilter: w.ExternalPreFilter{
-			Kinds:    in.Kinds,
-			Senders:  in.Senders,
-			Keywords: in.Keywords,
-			Mentions: in.Mentions,
+			Kinds:          in.Kinds,
+			ChatKinds:      in.ChatKinds,
+			AtMe:           in.AtMe,
+			Senders:        in.Senders,
+			Keywords:       in.Keywords,
+			ContentRegexes: in.ContentRegexes,
+			URLRegexes:     in.URLRegexes,
+			Mentions:       in.Mentions,
+			Exclude:        in.Exclude,
 		},
 		OnMatch:         in.OnMatch,
 		OneShot:         in.OneShot,
@@ -194,7 +234,7 @@ func (c *Component) createExternalWatchTool(ctx context.Context, call w.ToolCall
 		return string(raw), err
 	}
 	autoReply := normalized.AckText != ""
-	summary := schedule.ExternalWatchApprovalSummary(l, false, inboxview.WatchSourceLabel(l, normalized.ExternalRef), normalized)
+	summary := schedule.ExternalWatchApprovalSummary(l, false, inboxview.WatchApprovalSourceLabel(l, normalized.ExternalRef), normalized)
 	if !autoReply {
 		if cardpolicy.InternalWatchEligible(c.host.InternalFleetAutonomyCallerOK(ctx, call.MachineID, call.SessionID), space, normalized.Space, string(normalized.OnMatch)) {
 			var out string
@@ -252,28 +292,54 @@ func (c *Component) resumeExternalWatchTool(ctx context.Context, call w.ToolCall
 	if !found || existing.Space != space {
 		return "", externalsourcestore.ErrWatchNotFound
 	}
+	expectedVersion := w.ExternalWatchConfigVersionOf(existing)
 	apply := func(ctx context.Context) (string, error) {
-		cur, ok, err := store.ExternalWatch(ctx, in.WatchID)
-		if err != nil {
-			return "", err
-		}
-		if !ok || cur.Space != space {
-			return "", approvalops.ErrStale
-		}
-		saved, err := store.SetExternalWatchStatus(ctx, in.WatchID, w.ExternalWatchActive, time.Now().UTC())
-		if err != nil {
-			if errors.Is(err, externalsourcestore.ErrWatchNotFound) {
+		changed := false
+		var (
+			saved w.ExternalWatch
+			err   error
+		)
+		if guarded, ok := store.(WatchGuardedMutationStore); ok {
+			saved, changed, err = guarded.SetExternalWatchStatusGuarded(ctx, in.WatchID, w.ExternalWatchActive, time.Now().UTC(), externalsourcestore.ExternalWatchMutationCond{
+				CheckSpace:            true,
+				ExpectedSpace:         space,
+				ExpectedConfigVersion: expectedVersion,
+			})
+			if err != nil {
+				if errors.Is(err, externalsourcestore.ErrWatchNotFound) || errors.Is(err, externalsourcestore.ErrWatchStale) {
+					return "", approvalops.ErrStale
+				}
+				return "", err
+			}
+		} else {
+			cur, ok, readErr := store.ExternalWatch(ctx, in.WatchID)
+			if readErr != nil {
+				return "", readErr
+			}
+			if !ok || cur.Space != space || w.ExternalWatchConfigVersionOf(cur) != expectedVersion {
 				return "", approvalops.ErrStale
 			}
-			return "", err
+			saved = cur
+			if cur.Status != w.ExternalWatchActive {
+				saved, err = store.SetExternalWatchStatus(ctx, in.WatchID, w.ExternalWatchActive, time.Now().UTC())
+				changed = err == nil
+			}
+			if err != nil {
+				if errors.Is(err, externalsourcestore.ErrWatchNotFound) || errors.Is(err, externalsourcestore.ErrWatchStale) {
+					return "", approvalops.ErrStale
+				}
+				return "", err
+			}
 		}
-		c.host.WatchesChanged(ctx)
+		if changed {
+			c.host.WatchesChanged(ctx)
+		}
 		raw, err := json.Marshal(map[string]any{"watch": saved})
 		return string(raw), err
 	}
 	autoReply := existing.AckText != ""
 	l := c.host.Lang(ctx)
-	summary := schedule.ExternalWatchApprovalSummary(l, true, inboxview.WatchSourceLabel(l, existing.ExternalRef), existing.ExternalWatchInput)
+	summary := schedule.ExternalWatchApprovalSummary(l, true, inboxview.WatchApprovalSourceLabel(l, existing.ExternalRef), existing.ExternalWatchInput)
 	if !autoReply {
 		if cardpolicy.InternalWatchEligible(c.host.InternalFleetAutonomyCallerOK(ctx, call.MachineID, call.SessionID), space, existing.Space, string(existing.OnMatch)) {
 			var out string

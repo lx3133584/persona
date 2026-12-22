@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/domainkit/defect"
 	"github.com/nwverse/persona/server/internal/domainkit/opt"
@@ -224,13 +226,70 @@ func (s SilentRoute) Wire() string { return s.silentRoute }
 
 // PreFilter holds the alternatives for each type of condition. The zero PreFilter is an empty filter.
 type PreFilter struct {
-	kinds     FilterTerms
-	chatKinds ChatKinds
-	atMe      opt.Option[AtMeFilter]
-	keywords  FilterTerms
-	mentions  FilterTerms
-	senders   FilterTerms
-	exclude   opt.Option[PreFilterExclude]
+	kinds          FilterTerms
+	chatKinds      ChatKinds
+	atMe           opt.Option[AtMeFilter]
+	keywords       FilterTerms
+	contentRegexes RegexPatterns
+	urlRegexes     RegexPatterns
+	mentions       FilterTerms
+	senders        FilterTerms
+	exclude        opt.Option[PreFilterExclude]
+}
+
+const (
+	maxRegexPatternBytes = 512
+	maxRegexPatterns     = 16
+)
+
+// RegexPattern is one validated RE2 regular expression for content or URL pre-filtering.
+// The zero RegexPattern is empty and cannot match.
+type RegexPattern struct{ regexPattern string }
+
+// ParseRegexPattern validates UTF-8, length bounds, and control characters for a regular expression pattern.
+// Adapters validate RE2 syntax before passing patterns across the wire boundary.
+func ParseRegexPattern(raw string) (out outcome.Of[RegexPattern, Fail]) {
+	text := strings.TrimSpace(raw)
+	if text == "" || !utf8.ValidString(text) || strings.ContainsFunc(text, unicode.IsControl) {
+		return out.Err(wrong("filter.regex.invalid", "preFilter.regex"))
+	}
+	if len(text) > maxRegexPatternBytes {
+		return out.Err(wrong("filter.regex.length", "preFilter.regexLength"))
+	}
+	return out.Ok(RegexPattern{regexPattern: text})
+}
+
+// Wire is the RE2 expression as the wire carries it. Adapters only.
+func (r RegexPattern) Wire() string { return r.regexPattern }
+
+// RegexPatterns is a bounded, deduplicated canonical set of RE2 patterns. The zero RegexPatterns is empty.
+type RegexPatterns struct{ regexPatterns []RegexPattern }
+
+// NewRegexPatterns bounds and canonicalizes a list of RE2 patterns.
+func NewRegexPatterns(patterns []RegexPattern) (out outcome.Of[RegexPatterns, Fail]) {
+	if len(patterns) > maxRegexPatterns {
+		return out.Err(wrong("filter.regex.limit", "preFilter.regexLimit"))
+	}
+	for _, p := range patterns {
+		if p == (RegexPattern{}) {
+			return out.Err(wrong("filter.regex.invalid", "preFilter.regex"))
+		}
+	}
+	patterns = slices.Clone(patterns)
+	slices.SortFunc(patterns, func(a, b RegexPattern) int { return cmp.Compare(a.regexPattern, b.regexPattern) })
+	return out.Ok(RegexPatterns{regexPatterns: slices.Compact(patterns)})
+}
+
+// RegexPatternsVisitor is told each pattern in canonical order.
+type RegexPatternsVisitor interface {
+	VisitRegexPattern(RegexPattern)
+}
+
+// Accept tells v each RE2 pattern in order.
+func (p RegexPatterns) Accept(v RegexPatternsVisitor) {
+	for _, item := range p.regexPatterns {
+		v.VisitRegexPattern(item)
+	}
 }
 
 // ChatKind identifies the shape of a chat thread for pre-filtering. The zero ChatKind is unset.
@@ -292,10 +351,12 @@ func (k ChatKinds) Accept(v ChatKindsVisitor) {
 
 // PreFilterExclude suppresses a rule when any configured exclusion predicate matches. The zero PreFilterExclude is an empty exclusion.
 type PreFilterExclude struct {
-	chatKinds ChatKinds
-	atMe      opt.Option[AtMeFilter]
-	senders   FilterTerms
-	keywords  FilterTerms
+	chatKinds      ChatKinds
+	atMe           opt.Option[AtMeFilter]
+	senders        FilterTerms
+	keywords       FilterTerms
+	contentRegexes RegexPatterns
+	urlRegexes     RegexPatterns
 }
 
 // NewPreFilterExclude constructs a validated exclusion block.
@@ -306,14 +367,22 @@ func NewPreFilterExclude(chatKinds ChatKinds, atMe opt.Option[AtMeFilter], sende
 	return out.Ok(PreFilterExclude{chatKinds: chatKinds, atMe: atMe, senders: senders, keywords: keywords})
 }
 
+// WithRegexes attaches validated RE2 exclusion patterns to a PreFilterExclude.
+func (e PreFilterExclude) WithRegexes(contentRegexes, urlRegexes RegexPatterns) PreFilterExclude {
+	e.contentRegexes, e.urlRegexes = contentRegexes, urlRegexes
+	return e
+}
+
 // PreFilterExcludeVisitor is told the exclusion predicates.
 type PreFilterExcludeVisitor interface {
 	VisitPreFilterExclude(chatKinds ChatKinds, atMe opt.Option[AtMeFilter], senders, keywords FilterTerms)
+	VisitPreFilterExcludeRegexes(contentRegexes, urlRegexes RegexPatterns)
 }
 
 // Accept tells v the exclusion predicates.
 func (e PreFilterExclude) Accept(v PreFilterExcludeVisitor) {
 	v.VisitPreFilterExclude(e.chatKinds, e.atMe, e.senders, e.keywords)
+	v.VisitPreFilterExcludeRegexes(e.contentRegexes, e.urlRegexes)
 }
 
 // NewPreFilter defines the conditions that may admit an item before routing.
@@ -330,16 +399,24 @@ func (f PreFilter) WithRuleFilters(chatKinds ChatKinds, atMe opt.Option[AtMeFilt
 	return out.Ok(f)
 }
 
-// PreFilterVisitor is told the filter's lists, @me predicate, and exclusion block.
+// WithRegexFilters attaches validated RE2 content and URL patterns to a PreFilter.
+func (f PreFilter) WithRegexFilters(contentRegexes, urlRegexes RegexPatterns) PreFilter {
+	f.contentRegexes, f.urlRegexes = contentRegexes, urlRegexes
+	return f
+}
+
+// PreFilterVisitor is told the filter's lists, @me predicate, RE2 patterns, and exclusion block.
 type PreFilterVisitor interface {
 	VisitPreFilter(kinds, keywords, mentions, senders FilterTerms)
 	VisitPreFilterRules(chatKinds ChatKinds, atMe opt.Option[AtMeFilter], exclude opt.Option[PreFilterExclude])
+	VisitPreFilterRegexes(contentRegexes, urlRegexes RegexPatterns)
 }
 
 // Accept tells v the filter's conditions.
 func (f PreFilter) Accept(v PreFilterVisitor) {
 	v.VisitPreFilter(f.kinds, f.keywords, f.mentions, f.senders)
 	v.VisitPreFilterRules(f.chatKinds, f.atMe, f.exclude)
+	v.VisitPreFilterRegexes(f.contentRegexes, f.urlRegexes)
 }
 
 // RulePriority orders competing Layer-1 hard rules (higher wins). The zero RulePriority is 0.

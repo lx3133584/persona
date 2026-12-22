@@ -3,6 +3,7 @@ package externalsourcestore
 import (
 	"context"
 	"errors"
+	"reflect"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -25,7 +26,9 @@ func New(database *db.DB) *Store { return &Store{database: database} }
 var errRetryExternalRefLock = errors.New("retry external source ref lock")
 
 func (s *Store) CreateExternalBinding(ctx context.Context, in assistantwire.ExternalBindingInput) (assistantwire.ExternalBinding, error) {
-	if in.TargetKind != assistantwire.ExternalTargetTodo || !hasV2PolicyFields(in.Policy) {
+	// Explicit bindings can inherit a hard rule from a scoped policy even when
+	// their own policy is classic. Their insertion must fence passive projections.
+	if in.TargetKind == assistantwire.ExternalTargetWatch {
 		return insertExternalBinding(ctx, s.database, in, "")
 	}
 	var out assistantwire.ExternalBinding
@@ -38,7 +41,15 @@ func (s *Store) CreateExternalBinding(ctx context.Context, in assistantwire.Exte
 		if err != nil {
 			return err
 		}
-		return syncTodoV2PolicyGuard(ctx, tx, in.ExternalRef)
+		if hasV3PolicyFields(in.Policy) {
+			if err := syncBindingV3OverlayTx(ctx, tx, out.ID, out.ExternalRef, out.Policy); err != nil {
+				return err
+			}
+		}
+		if in.TargetKind == assistantwire.ExternalTargetTodo && hasV2PolicyFields(in.Policy) {
+			return syncTodoV2PolicyGuard(ctx, tx, in.ExternalRef)
+		}
+		return nil
 	})
 	return out, err
 }
@@ -47,7 +58,7 @@ func (s *Store) CreateExternalBinding(ctx context.Context, in assistantwire.Exte
 func BindInboxTaskTx(ctx context.Context, tx pgx.Tx, in assistantwire.ExternalBindingInput) (assistantwire.ExternalBinding, error) {
 	var out assistantwire.ExternalBinding
 	out.ExternalBindingInput = in
-	if in.TargetKind == assistantwire.ExternalTargetTodo {
+	if in.TargetKind == assistantwire.ExternalTargetTodo || hasV3PolicyFields(in.Policy) {
 		if err := lockExternalSourceRefsTx(ctx, tx, in.ExternalRef); err != nil {
 			return out, err
 		}
@@ -74,9 +85,35 @@ func BindInboxTaskTx(ctx context.Context, tx pgx.Tx, in assistantwire.ExternalBi
 	if err != nil {
 		return out, bindingError(err)
 	}
-	out.Policy, err = decodeStoredPolicy(rawPolicy)
+	decoded, err := decodeStoredPolicy(rawPolicy)
 	if err != nil {
 		return out, err
+	}
+	if in.TargetKind != assistantwire.ExternalTargetWatch {
+		overlays, err := loadV3OverlayMapTx(ctx, tx, v3BindingsOverlayKey)
+		if err != nil {
+			return out, err
+		}
+		var overlayPtr *storedV3OverlayEntry
+		if e, ok := overlays[string(out.ID)]; ok && e.ExternalRef == out.ExternalRef {
+			overlayPtr = &e
+		}
+		out.Policy = recoverPolicyFromV3Overlay(rawPolicy, decoded, overlayPtr)
+		if hasV3PolicyFields(out.Policy) {
+			// Rewrite with canonical v3-compatible envelope so non-pre_filter fields in v2_policy stay accurate.
+			rewritten, encErr := encodeStoredPolicy(out.Policy)
+			if encErr != nil {
+				return out, encErr
+			}
+			if _, err := tx.Exec(ctx, `UPDATE assistant_external_bindings SET policy = $2::jsonb WHERE id = $1`, out.ID, rewritten); err != nil {
+				return out, err
+			}
+			if err := syncBindingV3OverlayTx(ctx, tx, out.ID, out.ExternalRef, out.Policy); err != nil {
+				return out, err
+			}
+		}
+	} else {
+		out.Policy = decoded
 	}
 	if in.TargetKind == assistantwire.ExternalTargetTodo {
 		if err := syncTodoV2PolicyGuard(ctx, tx, in.ExternalRef); err != nil {
@@ -105,6 +142,16 @@ func insertExternalBinding(ctx context.Context, w bindingWriter, in assistantwir
 }
 
 func (s *Store) UpdateExternalBinding(ctx context.Context, id assistantwire.ExternalBindingID, in assistantwire.ExternalBindingInput) (assistantwire.ExternalBinding, error) {
+	return s.updateExternalBindingWithMode(ctx, id, in, false)
+}
+
+// UpdateExternalBindingPreserveV3 updates a binding on behalf of an older client that does not
+// announce v3 regex support, preserving any existing Phase-2 RE2 regex predicates under the row lock.
+func (s *Store) UpdateExternalBindingPreserveV3(ctx context.Context, id assistantwire.ExternalBindingID, in assistantwire.ExternalBindingInput) (assistantwire.ExternalBinding, error) {
+	return s.updateExternalBindingWithMode(ctx, id, in, true)
+}
+
+func (s *Store) updateExternalBindingWithMode(ctx context.Context, id assistantwire.ExternalBindingID, in assistantwire.ExternalBindingInput, preserveV3 bool) (assistantwire.ExternalBinding, error) {
 	var out assistantwire.ExternalBinding
 	for attempt := 0; attempt < 4; attempt++ {
 		err := s.database.Transaction(ctx, func(tx pgx.Tx) error {
@@ -113,36 +160,57 @@ func (s *Store) UpdateExternalBinding(ctx context.Context, id assistantwire.Exte
 			if err := tx.QueryRow(ctx, `SELECT external_ref, target_kind FROM assistant_external_bindings WHERE id = $1`, id).Scan(&hintRef, &hintKind); err != nil {
 				return bindingError(err)
 			}
-			var refs []assistantwire.ExternalRef
-			if hintKind == assistantwire.ExternalTargetTodo {
-				refs = append(refs, hintRef)
-			}
-			if in.TargetKind == assistantwire.ExternalTargetTodo {
-				refs = append(refs, in.ExternalRef)
-			}
+			refs := []assistantwire.ExternalRef{hintRef, in.ExternalRef}
 			if err := lockExternalSourceRefsTx(ctx, tx, refs...); err != nil {
 				return err
 			}
 			var oldRef assistantwire.ExternalRef
 			var oldKind assistantwire.ExternalTargetKind
-			if err := tx.QueryRow(ctx, `SELECT id, external_ref, target_kind FROM assistant_external_bindings WHERE id = $1 FOR UPDATE`, id).Scan(&id, &oldRef, &oldKind); err != nil {
+			var oldRawPolicy []byte
+			if err := tx.QueryRow(ctx, `SELECT id, external_ref, target_kind, policy FROM assistant_external_bindings WHERE id = $1 FOR UPDATE`, id).Scan(&id, &oldRef, &oldKind, &oldRawPolicy); err != nil {
 				return bindingError(err)
 			}
-			if oldKind == assistantwire.ExternalTargetTodo && (hintKind != assistantwire.ExternalTargetTodo || oldRef != hintRef) {
+			if oldRef != hintRef {
 				return errRetryExternalRefLock
 			}
+			effectiveIn := in
+			if preserveV3 && oldKind != assistantwire.ExternalTargetWatch {
+				overlays, err := loadV3OverlayMapTx(ctx, tx, v3BindingsOverlayKey)
+				if err != nil {
+					return err
+				}
+				var overlayPtr *storedV3OverlayEntry
+				if e, ok := overlays[string(id)]; ok && e.ExternalRef == oldRef {
+					overlayPtr = &e
+				}
+				decodedOld, err := decodeStoredPolicy(oldRawPolicy)
+				if err != nil {
+					return err
+				}
+				existingPolicy := recoverPolicyFromV3Overlay(oldRawPolicy, decodedOld, overlayPtr)
+				effectiveIn.Policy = preserveV3PolicyFields(in.Policy, existingPolicy)
+			}
 			var err error
-			out, err = updateExternalBinding(ctx, tx, id, in)
+			out, err = updateExternalBinding(ctx, tx, id, effectiveIn)
 			if err != nil {
 				return err
+			}
+			if effectiveIn.TargetKind != assistantwire.ExternalTargetWatch {
+				if err := syncBindingV3OverlayTx(ctx, tx, out.ID, out.ExternalRef, out.Policy); err != nil {
+					return err
+				}
+			} else if oldKind != assistantwire.ExternalTargetWatch {
+				if err := deleteBindingV3OverlayTx(ctx, tx, out.ID); err != nil {
+					return err
+				}
 			}
 			if oldKind == assistantwire.ExternalTargetTodo {
 				if err := syncTodoV2PolicyGuard(ctx, tx, oldRef); err != nil {
 					return err
 				}
 			}
-			if in.TargetKind == assistantwire.ExternalTargetTodo && (oldKind != assistantwire.ExternalTargetTodo || in.ExternalRef != oldRef) {
-				if err := syncTodoV2PolicyGuard(ctx, tx, in.ExternalRef); err != nil {
+			if effectiveIn.TargetKind == assistantwire.ExternalTargetTodo && (oldKind != assistantwire.ExternalTargetTodo || effectiveIn.ExternalRef != oldRef) {
+				if err := syncTodoV2PolicyGuard(ctx, tx, effectiveIn.ExternalRef); err != nil {
 					return err
 				}
 			}
@@ -187,17 +255,15 @@ func (s *Store) DeleteExternalBinding(ctx context.Context, id assistantwire.Exte
 			if err := tx.QueryRow(ctx, `SELECT external_ref, target_kind FROM assistant_external_bindings WHERE id = $1`, id).Scan(&hintRef, &hintKind); err != nil {
 				return bindingError(err)
 			}
-			if hintKind == assistantwire.ExternalTargetTodo {
-				if err := lockExternalSourceRefsTx(ctx, tx, hintRef); err != nil {
-					return err
-				}
+			if err := lockExternalSourceRefsTx(ctx, tx, hintRef); err != nil {
+				return err
 			}
 			var curRef assistantwire.ExternalRef
 			var curKind assistantwire.ExternalTargetKind
 			if err := tx.QueryRow(ctx, `SELECT external_ref, target_kind FROM assistant_external_bindings WHERE id = $1 FOR UPDATE`, id).Scan(&curRef, &curKind); err != nil {
 				return bindingError(err)
 			}
-			if curKind == assistantwire.ExternalTargetTodo && (hintKind != assistantwire.ExternalTargetTodo || curRef != hintRef) {
+			if curRef != hintRef {
 				return errRetryExternalRefLock
 			}
 			return deleteExternalBinding(ctx, tx, id)
@@ -220,6 +286,11 @@ func deleteExternalBinding(ctx context.Context, tx pgx.Tx, id assistantwire.Exte
 		task, db.TaskLinkExternalBindingKind, db.TaskLinkBindingRefPrefix+string(id)); err != nil {
 		return err
 	}
+	if kind != assistantwire.ExternalTargetWatch {
+		if err := deleteBindingV3OverlayTx(ctx, tx, id); err != nil {
+			return err
+		}
+	}
 	if kind == assistantwire.ExternalTargetTodo {
 		return syncTodoV2PolicyGuard(ctx, tx, ref)
 	}
@@ -228,38 +299,46 @@ func deleteExternalBinding(ctx context.Context, tx pgx.Tx, id assistantwire.Exte
 
 // ChangeExternalBinding edits or removes exactly the binding shown for approval.
 func (s *Store) ChangeExternalBinding(ctx context.Context, before assistantwire.ExternalBinding, after *assistantwire.ExternalBindingInput) error {
-	encodedBefore, err := encodeStoredPolicy(before.Policy)
-	if err != nil {
-		return err
-	}
 	return s.database.Transaction(ctx, func(tx pgx.Tx) error {
-		var refs []assistantwire.ExternalRef
-		if before.TargetKind == assistantwire.ExternalTargetTodo {
-			refs = append(refs, before.ExternalRef)
-		}
-		if after != nil && after.TargetKind == assistantwire.ExternalTargetTodo {
+		refs := []assistantwire.ExternalRef{before.ExternalRef}
+		if after != nil {
 			refs = append(refs, after.ExternalRef)
 		}
 		if err := lockExternalSourceRefsTx(ctx, tx, refs...); err != nil {
 			return err
 		}
-		var id assistantwire.ExternalBindingID
-		err := tx.QueryRow(ctx, `
-			SELECT id FROM assistant_external_bindings
-			WHERE id = $1 AND external_ref = $2 AND target_kind = $3 AND target_id = $4
-			  AND (policy = $5::jsonb OR policy = $6 OR (policy ? 'v2_policy' AND policy->'v2_policy' = $6))
-			FOR UPDATE`, before.ID, before.ExternalRef, before.TargetKind, before.TargetID, encodedBefore, before.Policy).Scan(&id)
+		overlays, err := loadV3OverlayMapTx(ctx, tx, v3BindingsOverlayKey)
+		if err != nil {
+			return err
+		}
+		row := tx.QueryRow(ctx, `
+			SELECT id, external_ref, target_kind, target_id, policy
+			FROM assistant_external_bindings
+			WHERE id = $1
+			FOR UPDATE`, before.ID)
+		cur, err := scanBindingWithOverlay(row, overlays)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrChangeStale
 		}
 		if err != nil {
 			return err
 		}
-		if after == nil {
-			return deleteExternalBinding(ctx, tx, id)
+		if cur.ExternalRef != before.ExternalRef ||
+			cur.TargetKind != before.TargetKind ||
+			cur.TargetID != before.TargetID ||
+			!reflect.DeepEqual(cur.Policy, before.Policy) {
+			return ErrChangeStale
 		}
-		if _, err := updateExternalBinding(ctx, tx, id, *after); err != nil {
+		if after == nil {
+			return deleteExternalBinding(ctx, tx, cur.ID)
+		}
+		if _, err := updateExternalBinding(ctx, tx, cur.ID, *after); err != nil {
 			return err
+		}
+		if after.TargetKind != assistantwire.ExternalTargetWatch {
+			if err := syncBindingV3OverlayTx(ctx, tx, cur.ID, after.ExternalRef, after.Policy); err != nil {
+				return err
+			}
 		}
 		if before.TargetKind == assistantwire.ExternalTargetTodo {
 			if err := syncTodoV2PolicyGuard(ctx, tx, before.ExternalRef); err != nil {
@@ -295,7 +374,11 @@ func bindingError(err error) error {
 
 func (s *Store) ListExternalBindings(ctx context.Context, kind assistantwire.ExternalTargetKind, target assistantwire.ExternalTargetID, provider assistantwire.ExternalProvider, ref *assistantwire.ExternalRef) ([]assistantwire.ExternalBinding, error) {
 	list := []assistantwire.ExternalBinding{}
-	err := s.database.Transaction(ctx, func(tx pgx.Tx) error {
+	err := db.ReadSnapshot(ctx, s.database, func(tx pgx.Tx) error {
+		overlays, err := loadV3OverlayMapTx(ctx, tx, v3BindingsOverlayKey)
+		if err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, `
 			SELECT id, external_ref, target_kind, target_id, policy FROM assistant_external_bindings
 			WHERE ($1 = '' OR target_kind = $1) AND ($2 = '' OR target_id = $2)
@@ -306,7 +389,7 @@ func (s *Store) ListExternalBindings(ctx context.Context, kind assistantwire.Ext
 		}
 		defer rows.Close()
 		for rows.Next() {
-			b, err := scanBinding(rows)
+			b, err := scanBindingWithOverlay(rows, overlays)
 			if err != nil {
 				return err
 			}
@@ -317,13 +400,22 @@ func (s *Store) ListExternalBindings(ctx context.Context, kind assistantwire.Ext
 	return list, err
 }
 
-func scanBinding(row pgx.Row) (assistantwire.ExternalBinding, error) {
+func scanBindingWithOverlay(row pgx.Row, overlays map[string]storedV3OverlayEntry) (assistantwire.ExternalBinding, error) {
 	var b assistantwire.ExternalBinding
 	var rawPolicy []byte
 	if err := row.Scan(&b.ID, &b.ExternalRef, &b.TargetKind, &b.TargetID, &rawPolicy); err != nil {
 		return b, err
 	}
-	var err error
-	b.Policy, err = decodeStoredPolicy(rawPolicy)
-	return b, err
+	decoded, err := decodeStoredPolicy(rawPolicy)
+	if err != nil {
+		return b, err
+	}
+	if b.TargetKind != assistantwire.ExternalTargetWatch && len(overlays) > 0 {
+		if e, ok := overlays[string(b.ID)]; ok && e.ExternalRef == b.ExternalRef {
+			b.Policy = recoverPolicyFromV3Overlay(rawPolicy, decoded, &e)
+			return b, nil
+		}
+	}
+	b.Policy = decoded
+	return b, nil
 }

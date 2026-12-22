@@ -6,12 +6,14 @@ import (
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
+	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -233,7 +235,7 @@ func (c *Component) prepareExternalSourceChange(ctx context.Context, store exter
 		if len(policies) != 0 {
 			before = policies[0]
 		}
-		change.summary = i18n.T(l, "assistant-external_sources.set_policy", i18n.Args{"source": externalSourceLabel(row.ExternalRef)}) +
+		change.summary = i18n.T(l, "assistant-external_sources.set_policy", i18n.Args{"source": i18n.Verbatim(inboxview.WatchApprovalSourceLabel(l, row.ExternalRef))}) +
 			externalPolicyApprovalText(l, policy)
 		change.before = before
 		change.apply = func(ctx context.Context) (any, error) {
@@ -354,23 +356,6 @@ func (c *Component) checkExternalTarget(ctx context.Context, kind w.ExternalTarg
 	return nil
 }
 
-func externalSourceLabel(ref w.ExternalRef) string {
-	provider := string(ref.Provider)
-	switch ref.Provider {
-	case "lark":
-		provider = "Lark"
-	case "github":
-		provider = "GitHub"
-	}
-	parts := []string{provider}
-	for _, part := range []string{string(ref.Channel), string(ref.Container.ID), string(ref.Item.ID)} {
-		if part != "" {
-			parts = append(parts, textfmt.Clip(textfmt.OneLine(part), 128))
-		}
-	}
-	return strings.Join(parts, " / ")
-}
-
 func (c *Component) externalBindingLabel(ctx context.Context, binding w.ExternalBindingInput) string {
 	label := string(binding.TargetID)
 	if binding.TargetKind == w.ExternalTargetWatch {
@@ -386,7 +371,7 @@ func (c *Component) externalBindingLabel(ctx context.Context, binding w.External
 	} else if name, exists, loaded := c.host.Direction(ctx, label); loaded && exists && name != "" {
 		label = name
 	}
-	return externalSourceLabel(binding.ExternalRef) + " → " + textfmt.Clip(textfmt.OneLine(label), 120)
+	return inboxview.WatchApprovalSourceLabel(c.host.Lang(ctx), binding.ExternalRef) + " → " + textfmt.Clip(textfmt.OneLine(label), 120)
 }
 
 func externalPolicyApprovalText(l i18n.Lang, p w.ExternalPolicy) string {
@@ -442,8 +427,8 @@ func externalPolicyApprovalText(l i18n.Lang, p w.ExternalPolicy) string {
 	case p.PreFilter == nil:
 		parts = append(parts, i18n.T(l, prefix+"pre_filter_inherit"))
 	default:
-		if filterText := externalPreFilterSummary(p.PreFilter); filterText != "" {
-			parts = append(parts, i18n.T(l, prefix+"pre_filter", i18n.Args{"filter": filterText}))
+		if filterText := externalPreFilterSummary(l, p.PreFilter); filterText != "" {
+			parts = append(parts, i18n.T(l, prefix+"pre_filter", i18n.Args{"filter": i18n.Verbatim(filterText)}))
 		} else {
 			parts = append(parts, i18n.T(l, prefix+"pre_filter_clear"))
 		}
@@ -451,11 +436,24 @@ func externalPolicyApprovalText(l i18n.Lang, p w.ExternalPolicy) string {
 	return "\n\n" + strings.Join(parts, " ")
 }
 
-func externalPreFilterSummary(f *w.ExternalPreFilter) string {
+func externalPreFilterSummary(l i18n.Lang, f *w.ExternalPreFilter) string {
 	if f == nil {
 		return ""
 	}
 	var bits []string
+	appendRegexes := func(key string, terms []string) {
+		if len(terms) == 0 {
+			return
+		}
+		quoted := make([]string, len(terms))
+		for i, term := range terms {
+			quoted[i] = strconv.Quote(term)
+		}
+		label := i18n.T(l, "assistant-external_watches."+key, i18n.Args{"value": i18n.Verbatim(strings.Join(quoted, ", "))})
+		bits = append(bits, strings.TrimRight(label, ".。"))
+	}
+	appendRegexes("filter_content_regexes", f.ContentRegexes)
+	appendRegexes("filter_url_regexes", f.URLRegexes)
 	if len(f.Kinds) > 0 {
 		ks := make([]string, len(f.Kinds))
 		for i, k := range f.Kinds {
@@ -487,6 +485,8 @@ func externalPreFilterSummary(f *w.ExternalPreFilter) string {
 		bits = append(bits, "mentions="+strings.Join(ms, ","))
 	}
 	if f.Exclude != nil {
+		appendRegexes("exclude_content_regexes", f.Exclude.ContentRegexes)
+		appendRegexes("exclude_url_regexes", f.Exclude.URLRegexes)
 		var ex []string
 		if len(f.Exclude.ChatKinds) > 0 {
 			ks := make([]string, len(f.Exclude.ChatKinds))

@@ -8,6 +8,13 @@ const (
 	ExternalWatchesPauseRoute  = "POST " + ExternalWatchesPath + "/{id}/pause"
 	ExternalWatchesResumeRoute = "POST " + ExternalWatchesPath + "/{id}/resume"
 	ExternalWatchesDeleteRoute = "DELETE " + ExternalWatchesPath + "/{id}"
+
+	ExternalWatchRulesPath        = "/api/v1/assistant/external-watches"
+	ExternalWatchRulesListRoute   = "GET " + ExternalWatchRulesPath
+	ExternalWatchRulesCreateRoute = "POST " + ExternalWatchRulesPath
+	ExternalWatchRulesUpdateRoute = "PUT " + ExternalWatchRulesPath + "/{id}"
+	ExternalWatchRulesDeleteRoute = "DELETE " + ExternalWatchRulesPath + "/{id}"
+	ExternalWatchRulesDryRunRoute = "POST " + ExternalWatchRulesPath + "/dry-run"
 )
 
 func init() {
@@ -16,6 +23,11 @@ func init() {
 		ExternalWatchesPauseRoute,
 		ExternalWatchesResumeRoute,
 		ExternalWatchesDeleteRoute,
+		ExternalWatchRulesListRoute,
+		ExternalWatchRulesCreateRoute,
+		ExternalWatchRulesUpdateRoute,
+		ExternalWatchRulesDeleteRoute,
+		ExternalWatchRulesDryRunRoute,
 	)
 }
 

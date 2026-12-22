@@ -187,7 +187,7 @@ func (s *Service) postToInbox(ctx context.Context, machine, session string, a in
 	}
 	syncExtRuleVis(ctx, s)
 	writeCtx := context.WithValue(ctx, inboxPostConversation{}, [2]string{machine, session})
-	failed := s.saveInboxPrepared(writeCtx, []*InboxItem{it}, func(row *InboxItem) *InboxItem {
+	failed := s.commitInbox(writeCtx, inboxSave{items: []*InboxItem{it}, stage: func(row *InboxItem) *InboxItem {
 		// Saving is serialized before selecting the target, so concurrent posts
 		// still coalesce into the latest committed row for this conversation.
 		for _, current := range b.items {
@@ -207,7 +207,7 @@ func (s *Service) postToInbox(ctx context.Context, machine, session string, a in
 		}
 		apply(row)
 		return row
-	}, func(failed map[string]bool) {
+	}, done: func(failed map[string]bool, _ map[string][]byte) {
 		if failed[it.ID] {
 			return // nothing private entered the shared Book; there is nothing to roll back
 		}
@@ -243,9 +243,12 @@ func (s *Service) postToInbox(ctx context.Context, machine, session string, a in
 		} else {
 			return // a concurrent removal/replacement owns the live row now
 		}
+		if l := b.ledgers[live]; l != nil {
+			l.last = itemState(live) // the changes made meanwhile wait on the stored post
+		}
 		b.touched(it.ID)
 		published = true
-	})
+	}})
 	if failed[it.ID] || !published {
 		return inboxPosted{}, errInboxNotPersisted
 	}
@@ -263,7 +266,8 @@ func rebaseInboxBookkeeping(live, before, latest *InboxItem) {
 	if latest.externalChecking != before.externalChecking {
 		live.externalChecking = latest.externalChecking
 	}
-	// lastText and lastTextOf need nothing: a fill sets them and noteReceived drops them in one step under b.mu.
+	// lastText, lastTextOf, lastMentioned, lastReplyPreview, lastThreadRootPreview, lastURLs, and lastRecentContext
+	// need nothing: a fill sets them and noteReceived drops them in one step under b.mu.
 	if latest.replyClassifySerial != before.replyClassifySerial {
 		live.replyClassifySerial = latest.replyClassifySerial
 	}

@@ -83,9 +83,17 @@ type InboxThing struct {
 	// LastText is the newest message's full text, at most 4000 characters. Watch rules and source pre-filters look for
 	// their keywords and @ mentions in it, so a word past Preview's short line still matches; without it they use
 	// Preview. Preview stays what the Inbox row shows. Optional: an older hub ignores it.
-	LastText  string `json:"last_text,omitempty"`
-	Mentioned bool   `json:"mentioned,omitempty"`
-	Context   string `json:"context,omitempty"` // the thread as text, for triage, drafting and the AI twin
+	LastText string `json:"last_text,omitempty"`
+	// ReplyPreview is a concise single-line summary of the quoted message when the newest move replies to one.
+	ReplyPreview string `json:"reply_preview,omitempty"`
+	// ThreadRootPreview is a concise single-line summary of the thread or topic root message when applicable.
+	ThreadRootPreview string `json:"thread_root_preview,omitempty"`
+	// URLs holds normalized, deduplicated http(s) URLs extracted from the message body, rich text, quote, and context.
+	URLs []string `json:"urls,omitempty"`
+	// RecentContext holds concise summaries of up to two preceding messages in a direct conversation.
+	RecentContext []string `json:"recent_context,omitempty"`
+	Mentioned     bool     `json:"mentioned,omitempty"`
+	Context       string   `json:"context,omitempty"` // the thread as text, for triage, drafting and the AI twin
 	// At is when the newest move happened; Last marks it, and a different Last adds to the open item.
 	At   time.Time `json:"at,omitempty"`
 	Last string    `json:"last,omitempty"`

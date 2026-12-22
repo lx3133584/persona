@@ -793,6 +793,7 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 		shadowSnap = s.snapshotInboxShadowLocked(it, owner, nil, g.Version, text, authorization.instruction)
 	}
 	b.settle(w)
+	w.only = b.asLeft(w) // else: the tombstone below
 	b.mu.Unlock()
 	failed := s.saveWrites(ctx, []*inboxWrite{w}, "its on-demand reply suggestion")
 	if hook := s.inbox.onDemandDraftSaveHook; hook != nil {

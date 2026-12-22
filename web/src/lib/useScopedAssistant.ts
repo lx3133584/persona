@@ -139,7 +139,10 @@ export function bindScopedAssistant(scope: AssistantScope, { kind, id }: Assista
       detachReads(key);
       let result: T;
       try {
-        result = await (legacyRequest?.() ?? api<T>(path, { ...transport, ...mutation }));
+        const mergedHeaders = mutation.headers || headers
+          ? { ...mutation.headers, ...headers }
+          : undefined;
+        result = await (legacyRequest?.() ?? api<T>(path, { ...transport, ...mutation, headers: mergedHeaders }));
         verifyResponse();
       } catch (error) {
         assertCredential(owner);

@@ -1168,6 +1168,33 @@ func TestSaveExternalInboxItemsDetectsReceiptConflictForLayer1PreArchive(t *test
 	if err != nil || len(rawEval) != 0 {
 		t.Fatalf("R7-M1 rolled-back ExternalEvalPending row unexpectedly persisted: raw=%q err=%v", rawEval, err)
 	}
+
+	// 6. R8-M1: A completed WatchOnly event on an already-delivered DoneByRouted row must NOT
+	// trigger Layer-1 pre-registration conflict rollback.
+	evWatchOnly := assistantwire.ExternalInboxEvent{
+		Key:       "k_r8m1_watch_only",
+		Ref:       chat,
+		EventID:   "term:merged:r8m1",
+		Path:      []ref{chat, {Provider: "lark"}},
+		InboxID:   "ibx_r8m1_delivered",
+		Cursor:    "om_r8m1_1",
+		WatchOnly: true,
+	}
+	if err := d.SaveExternalInboxItems(ctx, nil, []assistantwire.ExternalInboxEvent{evWatchOnly}, now); err != nil {
+		t.Fatalf("seed R8-M1 watch-only receipt failed: %v", err)
+	}
+	if err := d.SaveExternalInboxProgress(ctx, evWatchOnly.Key, now, nil, true); err != nil {
+		t.Fatalf("complete R8-M1 watch-only receipt failed: %v", err)
+	}
+	rowDelivered := db.InboxRow{
+		ID:        "ibx_r8m1_delivered",
+		Data:      []byte(`{"id":"ibx_r8m1_delivered","done_by":"routed","external_route":{"active":false,"rule_id":"r1","delivered_op":"op_1"}}`),
+		UpdatedAt: now,
+		DoneAt:    &now,
+	}
+	if err := d.SaveExternalInboxItems(ctx, []db.InboxRow{rowDelivered}, []assistantwire.ExternalInboxEvent{evWatchOnly}, now); err != nil {
+		t.Fatalf("R8-M1 completed WatchOnly on delivered routed row unexpectedly failed: %v", err)
+	}
 }
 
 // TestV2BindingGuardConcurrentPolicyAndTodoBindingSerializes verifies R6-H2 against real Postgres 16:

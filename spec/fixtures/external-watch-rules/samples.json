@@ -1,0 +1,456 @@
+{
+  "cases": [
+    {
+      "name": "watch_rule_crud_and_dry_run_roundtrip",
+      "bindings_response": {
+        "bindings": [
+          {
+            "id": "binding_rule_example",
+            "target_kind": "direction",
+            "target_id": "review-direction",
+            "external_ref": {
+              "provider": "lark",
+              "channel": "default",
+              "container": {
+                "kind": "chat",
+                "id": "oc_example_group"
+              },
+              "item": {
+                "kind": "thread",
+                "id": "omt_example_thread"
+              }
+            },
+            "policy": {
+              "mode": "realtime",
+              "pre_filter": {
+                "content_regexes": [
+                  "review"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "policy_batch": {
+        "policies": [
+          {
+            "external_ref": {
+              "provider": "lark",
+              "channel": "default",
+              "container": {
+                "kind": "chat",
+                "id": "oc_example_group"
+              },
+              "item": {
+                "kind": "thread",
+                "id": "omt_example_thread"
+              }
+            },
+            "policy": {
+              "mode": "realtime",
+              "pre_filter": {
+                "content_regexes": [
+                  "review"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "effective_policy": {
+        "external_ref": {
+          "provider": "lark",
+          "channel": "default",
+          "container": {
+            "kind": "chat",
+            "id": "oc_example_group"
+          },
+          "item": {
+            "kind": "thread",
+            "id": "omt_example_thread"
+          }
+        },
+        "policy": {
+          "mode": "realtime",
+          "pre_filter": {
+            "content_regexes": [
+              "review"
+            ]
+          }
+        },
+        "provenance": {
+          "mode": {
+            "source": "container",
+            "external_ref": {
+              "provider": "lark",
+              "channel": "default",
+              "container": {
+                "kind": "chat",
+                "id": "oc_example_group"
+              },
+              "item": {
+                "kind": "thread",
+                "id": "omt_example_thread"
+              }
+            }
+          },
+          "action_role": {
+            "source": "container",
+            "external_ref": {
+              "provider": "lark",
+              "channel": "default",
+              "container": {
+                "kind": "chat",
+                "id": "oc_example_group"
+              },
+              "item": {
+                "kind": "thread",
+                "id": "omt_example_thread"
+              }
+            }
+          },
+          "new_item_policy": {
+            "source": "container",
+            "external_ref": {
+              "provider": "lark",
+              "channel": "default",
+              "container": {
+                "kind": "chat",
+                "id": "oc_example_group"
+              },
+              "item": {
+                "kind": "thread",
+                "id": "omt_example_thread"
+              }
+            }
+          },
+          "pre_filter": {
+            "source": "container",
+            "external_ref": {
+              "provider": "lark",
+              "channel": "default",
+              "container": {
+                "kind": "chat",
+                "id": "oc_example_group"
+              },
+              "item": {
+                "kind": "thread",
+                "id": "omt_example_thread"
+              }
+            }
+          }
+        }
+      },
+      "write_request": {
+        "title": "Code review links",
+        "external_ref": {
+          "provider": "lark",
+          "channel": "default",
+          "container": {
+            "kind": "chat",
+            "id": "oc_example_group"
+          },
+          "item": {
+            "kind": "thread",
+            "id": "omt_example_thread"
+          }
+        },
+        "pre_filter": {
+          "kinds": ["message"],
+          "chat_kinds": ["group", "thread"],
+          "at_me": true,
+          "senders": ["alice@example.com"],
+          "keywords": ["review"],
+          "content_regexes": ["(?i)merge\\s+request"],
+          "url_regexes": ["^https://git\\.example\\.com/.*/pull/[0-9]+$"],
+          "mentions": ["me"],
+          "exclude": {
+            "chat_kinds": ["direct"],
+            "at_me": false,
+            "senders": ["bot@example.com"],
+            "keywords": ["draft"],
+            "content_regexes": ["(?i)wip"],
+            "url_regexes": ["^https://git\\.example\\.com/sandbox/"]
+          }
+        },
+        "on_match": "wake",
+        "one_shot": false,
+        "instruction": "Summarize the pull request diff.",
+        "machine_id": "node-1",
+        "session_id": "sess-1",
+        "new_conversation": false,
+        "space": "engineering",
+        "status": "active",
+        "expected_config_version": "0123456789abcdef"
+      },
+      "list_response": {
+        "watches": [
+          {
+            "id": "watch_0123456789abcdef",
+            "title": "Code review links",
+            "external_ref": {
+              "provider": "lark",
+              "container": {
+                "kind": "chat",
+                "id": "oc_example_group"
+              }
+            },
+            "pre_filter": {
+              "content_regexes": ["(?i)merge\\s+request"],
+              "url_regexes": ["^https://git\\.example\\.com/.*/pull/[0-9]+$"]
+            },
+            "on_match": "wake",
+            "one_shot": false,
+            "instruction": "Summarize the pull request diff.",
+            "machine_id": "node-1",
+            "session_id": "sess-1",
+            "new_conversation": false,
+            "space": "engineering",
+            "status": "active",
+            "config_version": "0123456789abcdef",
+            "has_ack_text": false,
+            "trigger_count": 3,
+            "last_triggered_at": "2026-12-21T10:00:00Z",
+            "created_at": "2026-12-20T08:00:00Z",
+            "updated_at": "2026-12-21T10:00:00Z"
+          }
+        ],
+        "counts": {
+          "active": 1,
+          "paused": 0,
+          "completed": 0,
+          "total": 1
+        }
+      },
+      "rule_response": {
+        "watch": {
+          "id": "watch_0123456789abcdef",
+          "title": "Code review links",
+          "external_ref": {
+            "provider": "lark",
+            "container": {
+              "kind": "chat",
+              "id": "oc_example_group"
+            }
+          },
+          "pre_filter": {
+            "keywords": ["review"]
+          },
+          "on_match": "notify",
+          "status": "paused",
+          "config_version": "fedcba9876543210",
+          "created_at": "2026-12-20T08:00:00Z",
+          "updated_at": "2026-12-21T11:00:00Z"
+        }
+      },
+      "dry_run_request": {
+        "external_ref": {
+          "provider": "lark",
+          "container": {
+            "kind": "chat",
+            "id": "oc_example_group"
+          }
+        },
+        "title": "PR ready",
+        "summary": "Please review",
+        "body": "Please review https://git.example.com/org/repo/pull/42",
+        "reply_preview": "Bob: earlier comment",
+        "thread_root_preview": "Alice: release checklist",
+        "recent_context": ["Alice: kickoff"],
+        "url": "https://git.example.com/org/repo/pull/42",
+        "urls": ["https://git.example.com/org/repo/pull/42"],
+        "kind": "message",
+        "chat_kind": "group",
+        "at_me": true,
+        "senders": ["alice@example.com"],
+        "mentions": ["me"],
+        "candidate_binding": {
+          "external_ref": {
+            "provider": "lark",
+            "container": {
+              "kind": "chat",
+              "id": "oc_example_group"
+            }
+          },
+          "target_kind": "todo",
+          "target_id": "todo_example",
+          "policy": {
+            "mode": "realtime",
+            "digest_interval_minutes": 30,
+            "delivery_route": "auto",
+            "action_role": "owner",
+            "new_item_policy": "ask_owner",
+            "pre_filter": {
+              "url_regexes": ["^https://git\\.example\\.com/.*/pull/[0-9]+$"]
+            },
+            "silent_route": true,
+            "priority": 10,
+            "target_conversation": {
+              "machine_id": "node-1",
+              "session_id": "sess-1"
+            }
+          }
+        },
+        "candidate_watch": {
+          "title": "Paused draft",
+          "external_ref": {
+            "provider": "lark",
+            "container": {
+              "kind": "chat",
+              "id": "oc_example_group"
+            }
+          },
+          "pre_filter": {
+            "keywords": ["review"]
+          },
+          "on_match": "notify",
+          "status": "paused"
+        }
+      },
+      "dry_run_response": {
+        "matched_hard_rules": [
+          {
+            "rule_kind": "binding",
+            "binding_id": "bind_example",
+            "title": "Release review",
+            "external_ref": {
+              "provider": "lark",
+              "container": {
+                "kind": "chat",
+                "id": "oc_example_group"
+              }
+            },
+            "target_kind": "todo",
+            "target_id": "todo_example",
+            "target_conversation": {
+              "machine_id": "node-1",
+              "session_id": "sess-1"
+            },
+            "hard_rule": true,
+            "forward_mode": "realtime",
+            "action_role": "owner",
+            "priority": 10,
+            "silent_route": true,
+            "matched": true,
+            "winner": true,
+            "reason": "matched",
+            "candidate": true
+          }
+        ],
+        "matched_bindings": [
+          {
+            "rule_kind": "binding",
+            "binding_id": "bind_classic",
+            "title": "Team updates",
+            "external_ref": {
+              "provider": "lark",
+              "container": {
+                "kind": "chat",
+                "id": "oc_example_group"
+              }
+            },
+            "target_kind": "direction",
+            "target_id": "dir_example",
+            "hard_rule": false,
+            "forward_mode": "realtime",
+            "action_role": "fyi",
+            "matched": true,
+            "reason": "matched"
+          }
+        ],
+        "matched_scoped_policy": {
+          "rule_kind": "scoped_policy",
+          "external_ref": {
+            "provider": "lark",
+            "container": {
+              "kind": "chat",
+              "id": "oc_example_group"
+            }
+          },
+          "forward_mode": "realtime",
+          "action_role": "fyi",
+          "matched": true,
+          "reason": "matched"
+        },
+        "winner": {
+          "rule_kind": "binding",
+          "binding_id": "bind_example",
+          "title": "Release review",
+          "external_ref": {
+            "provider": "lark",
+            "container": {
+              "kind": "chat",
+              "id": "oc_example_group"
+            }
+          },
+          "target_kind": "todo",
+          "target_id": "todo_example",
+          "target_conversation": {
+            "machine_id": "node-1",
+            "session_id": "sess-1"
+          },
+          "hard_rule": true,
+          "forward_mode": "realtime",
+          "action_role": "owner",
+          "priority": 10,
+          "silent_route": true,
+          "matched": true,
+          "winner": true,
+          "reason": "matched",
+          "candidate": true
+        },
+        "silent_route": true,
+        "matched_watches": [
+          {
+            "rule_kind": "watch",
+            "watch_id": "watch_0123456789abcdef",
+            "title": "Code review links",
+            "external_ref": {
+              "provider": "lark",
+              "container": {
+                "kind": "chat",
+                "id": "oc_example_group"
+              }
+            },
+            "matched": true,
+            "reason": "matched"
+          }
+        ],
+        "evaluated": [
+          {
+            "rule_kind": "scoped_policy",
+            "external_ref": {
+              "provider": "lark",
+              "container": {
+                "kind": "chat",
+                "id": "oc_example_group"
+              }
+            },
+            "forward_mode": "realtime",
+            "action_role": "fyi",
+            "matched": true,
+            "reason": "matched"
+          },
+          {
+            "rule_kind": "watch",
+            "watch_id": "candidate_watch",
+            "title": "Paused draft",
+            "external_ref": {
+              "provider": "lark",
+              "container": {
+                "kind": "chat",
+                "id": "oc_example_group"
+              }
+            },
+            "matched": false,
+            "reason": "rule_inactive",
+            "candidate": true
+          }
+        ],
+        "simulation_notes": [
+          "Static single-event read-only simulation: skips Inbox visibility/mute/Noise gates, model triage, deduplication receipts, live agent availability, and delivery side effects."
+        ]
+      }
+    }
+  ]
+}

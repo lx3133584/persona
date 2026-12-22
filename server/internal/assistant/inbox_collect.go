@@ -57,6 +57,11 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 		}
 		b.epoch, b.seq = r.Epoch, r.Seq
 	}
+	if len(b.unread()) != 0 {
+		b.saving.Lock()
+		s.confirmInbox(ctx)
+		b.saving.Unlock()
+	}
 	cfg := s.inboxConfig(ctx)
 	recon := s.entityReconContext(ctx)
 	b.knowExtensions(cfg.Extensions)
@@ -196,8 +201,8 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 		}
 	}
 	b.applyRuledPolicies(changed)
-	b.settleRound()
-	ws := b.roundSaved(changed)
+	b.endRound()
+	ws := batch.saved(changed)
 	for _, it := range changed {
 		delete(batch.silent, it)
 	}
@@ -205,7 +210,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	for it := range batch.silent {
 		silent = append(silent, it)
 	}
-	ws = append(ws, b.roundSaved(silent)...)
+	ws = append(ws, batch.saved(silent)...)
 	var replayIDs []string
 	var replayMoves []inboxMove
 	for id := range batch.only {
@@ -214,9 +219,8 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 			replayMoves = append(replayMoves, inboxMove{id, it.Last})
 		}
 	}
-	b.batch = nil
 	b.mu.Unlock()
-	failed := s.saveInboxRows(ctx, changed, silent, nil, s.undoWrites(ws, "what the round changed"), nil, r.Replay)
+	failed := s.commitInbox(ctx, inboxSave{items: changed, silent: silent, undo: ws, what: "what the round changed", replay: r.Replay})
 	if r.Replay && len(failed) > 0 {
 		return fmt.Errorf("Inbox replay could not save %d item(s); inspect retained items before retrying", len(failed))
 	}
@@ -363,7 +367,7 @@ func (s *Service) ageOutInboxNoise(ctx context.Context, now time.Time) {
 	b.mu.Lock()
 	for _, id := range candidates {
 		it := b.items[id]
-		if linked[id] || it == nil || !it.noiseCanAgeOut(cutoff) || b.filing[id] != nil {
+		if linked[id] || it == nil || !it.noiseCanAgeOut(cutoff) || b.filingWaits(it) {
 			continue
 		}
 		w := b.beginFiling(it, now, inboxage.Reason)

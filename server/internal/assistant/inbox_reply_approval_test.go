@@ -343,7 +343,7 @@ func TestInboxReplyApprovalStaleUndoPreservesReplacement(t *testing.T) {
 			got, _ := json.Marshal(it)
 			if change == "replacement" && (string(got) != string(want) || it.ReplyApproval != nil) {
 				t.Errorf("failed stale cleanup restored an old receipt over a replacement:\nwant %s\n got %s", want, got)
-			} else if change == "unchanged" && (it.ReplyApproval != original || !it.Urgent ||
+			} else if change == "unchanged" && (it.ReplyApproval == nil || *it.ReplyApproval != *original || !it.Urgent ||
 				it.Reason != "Old reminder" || it.Suggestion.Note != "Original note") {
 				t.Error("the failed stale cleanup was not undone on its unchanged row")
 			}

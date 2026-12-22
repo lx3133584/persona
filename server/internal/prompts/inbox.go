@@ -693,12 +693,16 @@ func RenderExternalInboxTriage(language string) string {
 
 // ExternalInboxUpdate is one source update routed to its existing owner.
 type ExternalInboxUpdate struct {
-	Language  string
-	Event     string
-	Summary   string
-	URL       string
-	InboxItem string
-	EventID   string
+	Language          string
+	Event             string
+	Summary           string
+	URL               string
+	URLs              []string
+	ReplyPreview      string
+	ThreadRootPreview string
+	RecentContext     []string
+	InboxItem         string
+	EventID           string
 }
 
 func RenderExternalInboxUpdate(in ExternalInboxUpdate) string {
@@ -707,15 +711,19 @@ func RenderExternalInboxUpdate(in ExternalInboxUpdate) string {
 
 // ExternalWatchWake is a matched external source event waking a conversation.
 type ExternalWatchWake struct {
-	Language    string
-	Event       string
-	WatchTitle  string
-	Instruction string
-	Source      string
-	Sender      string
-	Title       string
-	Summary     string
-	URL         string
+	Language          string
+	Event             string
+	WatchTitle        string
+	Instruction       string
+	Source            string
+	Sender            string
+	Title             string
+	Summary           string
+	URL               string
+	URLs              []string
+	ReplyPreview      string
+	ThreadRootPreview string
+	RecentContext     []string
 }
 
 func RenderExternalWatchWake(in ExternalWatchWake) string {

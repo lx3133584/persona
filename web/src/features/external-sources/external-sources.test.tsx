@@ -48,8 +48,8 @@ const before = { ...getState() };
 const globals = globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT: boolean };
 globals.IS_REACT_ACT_ENVIRONMENT = true;
 
-function ManualReference({ onChange }: { onChange: (draft: ReferenceDraft) => void }) {
-  const [value, setValue] = useState(() => referenceDraft());
+function ManualReference({ onChange, initial }: { onChange: (draft: ReferenceDraft) => void; initial?: ExternalRef }) {
+  const [value, setValue] = useState(() => referenceDraft(initial));
   return (
     <div role="dialog">
       <ReferenceFields value={value} sources={[]} onChange={(next) => { setValue(next); onChange(next); }} />
@@ -221,6 +221,19 @@ describe("external sources in work and Inbox", () => {
     expect(referenceInput(drafts.at(-1)!)).toEqual({
       provider: "lark", channel: "2", container: { kind: "chat", id: "oc_new" },
     });
+  });
+
+  it.each(["Account or connection ID", "Source type", "Source ID"])("clears an item when %s changes", async (label) => {
+    const drafts: ReferenceDraft[] = [];
+    const initial = { provider: "mail", channel: "mail-1", container: { kind: "mailbox", id: "Inbox" }, item: { kind: "thread", id: "old-thread" } };
+    await render(<ManualReference initial={initial} onChange={(draft) => drafts.push(draft)} />);
+    await toggleAdvanced("reference");
+    expect(field<HTMLInputElement>("Item ID").value).toBe("old-thread");
+    await fill(label, label === "Source type" ? "label" : "New");
+    expect(field<HTMLInputElement>("Item ID").value).toBe("");
+    expect(referenceInput(drafts.at(-1)!)).toBeNull();
+    await fill("Item ID", "new-thread");
+    expect(referenceInput(drafts.at(-1)!)?.item?.id).toBe("new-thread");
   });
 
   it("opens a direction detail, confirms removal, and re-reads the binding list", async () => {

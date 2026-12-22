@@ -147,37 +147,6 @@ func RequestPass(ctx context.Context, again *atomic.Bool, handing *sync.Mutex, p
 	}()
 }
 
-// RestoreChain removes just the additions made by one failed filing, keeping
-// concurrent edits and the newest tail of a capped history.
-func RestoreChain[T any](prev, applied, live []T, limit int, id func(T) string) []T {
-	old := make(map[string]bool, len(prev))
-	for _, e := range prev {
-		old[id(e)] = true
-	}
-	added := map[string]bool{}
-	for _, e := range applied {
-		if !old[id(e)] {
-			added[id(e)] = true
-		}
-	}
-	current := map[string]T{}
-	for _, e := range live {
-		current[id(e)] = e
-	}
-	chain := slices.Clone(prev)
-	for i, e := range chain {
-		if c, ok := current[id(e)]; ok {
-			chain[i] = c
-		}
-	}
-	for _, e := range live {
-		if !old[id(e)] && !added[id(e)] {
-			chain = append(chain, e)
-		}
-	}
-	return chain[max(0, len(chain)-limit):]
-}
-
 // CopyRecord detaches the record itself. Callers also clone slices they mutate.
 func CopyRecord[T any](src *T) *T {
 	if src == nil {
@@ -207,7 +176,7 @@ func (c *Closures[T]) Commit(decisions map[T]<-chan struct{}, failed map[string]
 			continue
 		}
 		p := c.pending[item]
-		ok := closed && (!failed[id] || done != nil && p.filed == done)
+		ok := closed && (!failed[id] || done != nil && p.filed != nil && p.filed.Equal(*done))
 		if c.Finish(item, ok, queue) || p.held && p.filed != nil && !closed {
 			released = true
 		}

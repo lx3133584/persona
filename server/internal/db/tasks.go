@@ -466,6 +466,17 @@ func (d *DB) appendDraftFeed(ctx context.Context, f FeedRow, deduplicate bool) (
 	return inserted && err == nil, err
 }
 
+// InsertRoutedFeedOnceTx inserts a routed feed item under its stable delivery ID.
+func InsertRoutedFeedOnceTx(ctx context.Context, tx pgx.Tx, f FeedRow) (bool, error) {
+	if err := checkProjectionWriter(ctx, tx); err != nil {
+		return false, err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO assistant_feed (id, conversation, at, kind, ref, body)
+		VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (id) DO NOTHING`,
+		f.ID, f.Conversation, f.At, f.Kind, f.Ref, feedBody(f))
+	return tag.RowsAffected() != 0, err
+}
+
 func feedBody(f FeedRow) []byte {
 	if len(f.Body) == 0 {
 		return []byte("{}")

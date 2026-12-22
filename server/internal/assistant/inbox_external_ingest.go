@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -28,6 +29,8 @@ type externalInboxStore interface {
 	LoadExternalInboxItem(context.Context, assistantwire.ExternalInboxItemID) (json.RawMessage, error)
 	RecentExternalInboxOwners(context.Context, assistantwire.ExternalRef, string) ([]assistantwire.ExternalInboxDelivery, error)
 	SaveExternalInboxProgress(context.Context, string, time.Time, *assistantwire.ExternalInboxPlan, bool) error
+	DropExternalInboxEvent(context.Context, string, time.Time) error
+	CommitExternalProjection(context.Context, assistantwire.ExternalRoutingConfiguration, []db.FeedRow, *db.InboxRow, string, time.Time, *assistantwire.ExternalInboxPlan) ([]string, error)
 }
 
 func (s *Service) externalInboxDB() externalInboxStore {
@@ -48,8 +51,28 @@ func (it *InboxItem) layer1HardRouted() bool {
 	return it.Last != "" && it.ExternalRouteOf == it.Last && it.ExternalRoute != nil && it.ExternalRoute.Active
 }
 
+// hasPendingExternalCollectionLocked reports whether it (or any of its merged members)
+// holds unevaluated/unjournaled collection events or an active collection round write.
+// Caller must hold b.mu.
+func (b *inboxBook) hasPendingExternalCollectionLocked(it *InboxItem) bool {
+	if it == nil {
+		return false
+	}
+	if len(it.externalMoves) != 0 || it.externalChecking || (b.batch != nil && b.batch.writes[it.ID] != nil) {
+		return true
+	}
+	for _, ref := range it.MergedFrom {
+		if m := b.items[ref.ID]; m != nil && m.MergedInto == it.ID {
+			if len(m.externalMoves) != 0 || m.externalChecking || (b.batch != nil && b.batch.writes[m.ID] != nil) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (b *inboxBook) captureExternalInbox(it *InboxItem, sourceEvent []string) {
-	if !b.externalCapture || len(it.ExternalPath) == 0 || !it.open() || it.Read || it.Kind == "bot_handoff" {
+	if !b.externalCapture || len(it.ExternalPath) == 0 || !b.effectivelyOpenLocked(it) || it.Read || it.Kind == "bot_handoff" {
 		return
 	}
 	if captured := externalInboxEvents(it, inboxExternalUpdate(it), sourceEvent); len(captured) != 0 {
@@ -81,8 +104,18 @@ func inboxExternalUpdate(it *InboxItem) assistantwire.ExternalInboxEvent {
 		Payload: inboxEventBody(it),
 		Senders: []string{cleanExternalText(it.Sender, 256)},
 	}
-	if it.lastText != "" && it.lastTextOf == it.Last { // never an earlier message's text with a newer one's event
-		event.Body = it.lastText
+	if it.lastTextOf == it.Last { // never an earlier message's text or context with a newer one's event
+		if it.lastText != "" {
+			event.Body = it.lastText
+		}
+		event.ReplyPreview = it.lastReplyPreview
+		event.ThreadRootPreview = it.lastThreadRootPreview
+		if len(it.lastURLs) > 0 {
+			event.URLs = slices.Clone(it.lastURLs)
+		}
+		if len(it.lastRecentContext) > 0 {
+			event.RecentContext = slices.Clone(it.lastRecentContext)
+		}
 	}
 	if len(event.Path) > 0 {
 		event.Ref = event.Path[0]
@@ -192,11 +225,9 @@ func (b *inboxBook) backfillExternalPath(snap *InboxItem) {
 	}
 }
 
-const inboxLastTextMax = 4000 // InboxThing.LastText's limit in docs/protocol/connector-protocol.md
+const inboxLastTextMax = inboxcontext.ExternalBodyLimit
 
-func cleanExternalText(text string, limit int) string {
-	return clip(oneLine(strings.ReplaceAll(text, "\x00", "")), limit)
-}
+var cleanExternalText = inboxcontext.CleanExternalText
 
 func externalPathKey(path []assistantwire.ExternalRef) string {
 	if len(path) == 0 {
@@ -349,7 +380,9 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 					continue
 				}
 				if it.ExternalRoute != nil && it.ExternalRoute.Cursor != it.Last {
-					it.ExternalRoute.Active = false
+					routeCopy := *it.ExternalRoute
+					routeCopy.Active = false
+					it.ExternalRoute = &routeCopy
 				}
 				it.externalMoves, it.externalChecking, it.ExternalEvalPending = nil, false, ""
 			}
@@ -395,7 +428,7 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 		seenUnseen := map[assistantwire.ExternalRef]bool{}
 		b.mu.Lock()
 		for _, it := range changed {
-			if !it.externalChecking || !it.open() {
+			if !it.externalChecking || !b.effectivelyOpenLocked(it) {
 				continue
 			}
 			for _, ev := range it.externalMoves {
@@ -415,7 +448,7 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 		var probes []itemProbe
 		b.mu.Lock()
 		for _, it := range changed {
-			if !it.externalChecking || !it.open() {
+			if !it.externalChecking || !b.effectivelyOpenLocked(it) {
 				continue
 			}
 			dec := decisions[it]
@@ -529,8 +562,16 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 		var latestDec hardRuleEventDecision
 		hasLatest := false
 		hasUnevaluated := false
+		open := b.effectivelyOpenLocked(it)
+		pendingFiling := b.hasPendingFilingLocked(it)
 		kept := it.externalMoves[:0]
 		for _, event := range it.externalMoves {
+			if !open {
+				if !event.EntityState.IsTerminal() || !slices.ContainsFunc(event.Path, func(ref assistantwire.ExternalRef) bool { return watchedRefs[ref] }) {
+					continue
+				}
+				event.WatchOnly = true
+			}
 			inScoped := slices.ContainsFunc(event.Path, func(ref assistantwire.ExternalRef) bool { return scopedRefs[ref] })
 			inWatched := slices.ContainsFunc(event.Path, func(ref assistantwire.ExternalRef) bool { return watchedRefs[ref] })
 			ek := hardRuleEvalKey{ref: event.Ref, key: event.Key, cursor: event.Cursor}
@@ -558,6 +599,9 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 			event.WatchOnly = event.WatchOnly || !inScoped
 			kept = append(kept, event)
 		}
+		if it.VisibilityExcluded || b.mutedBy(it) != nil || isSelfAuthoredInboxItem(it, owner, nil) {
+			kept, hasUnevaluated = nil, false
+		}
 		it.externalMoves = kept
 		it.externalChecking = false
 		if hasUnevaluated {
@@ -571,23 +615,12 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 		// Deactivate any prior cursor's Layer-1 execution authority when the new cursor
 		// did not match an active hard rule (or has unevaluated newer events), preventing
 		// stale archiving or stale write-back.
-		if it.ExternalRoute != nil && it.ExternalRoute.Cursor != it.Last && (!hasLatest || !latestDec.matched || hasUnevaluated) {
-			it.ExternalRoute.Active = false
+		if it.ExternalRoute != nil && it.ExternalRoute.Cursor != it.Last && (!hasLatest || !latestDec.matched || hasUnevaluated || pendingFiling) {
+			routeCopy := *it.ExternalRoute
+			routeCopy.Active = false
+			it.ExternalRoute = &routeCopy
 		}
-		if len(it.externalMoves) == 0 {
-			continue
-		}
-		if it.VisibilityExcluded || b.mutedBy(it) != nil || isSelfAuthoredInboxItem(it, owner, nil) {
-			it.externalMoves = nil
-			continue
-		}
-		if !it.open() {
-			it.externalMoves = slices.DeleteFunc(it.externalMoves, func(e assistantwire.ExternalInboxEvent) bool {
-				return !e.EntityState.IsTerminal() || !slices.ContainsFunc(e.Path, func(ref assistantwire.ExternalRef) bool { return watchedRefs[ref] })
-			})
-			for i := range it.externalMoves {
-				it.externalMoves[i].WatchOnly = true
-			}
+		if len(it.externalMoves) == 0 || !open {
 			continue
 		}
 		if hasUnevaluated {
@@ -602,10 +635,19 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 			it.ExternalRouteOf = it.Last
 			if hasLatest && latestDec.matched && latestDec.cursor == it.Last {
 				allowOwner := latestDec.match.Owner && !b.policyPassiveForLayer1Locked(it)
-				applyHardRulePreRegistrationLocked(it, latestDec.match.Delivery, latestDec.eventID, latestDec.cursor, latestDec.op, allowOwner, now)
-				if latestDec.match.Delivery.SilentRoute && allowOwner && currentSuggestion(it) == nil {
-					b.file(it, now, DoneByRouted)
-					continue
+				if pendingFiling {
+					// Do not replace a filing's marker or handling. The worker
+					// will recheck the rule; meanwhile the receipt must remain
+					// conflict-checked against other routes for this cursor.
+					if allowOwner {
+						it.ExternalEvalPending = it.Last
+					}
+				} else {
+					applyHardRulePreRegistrationLocked(it, latestDec.match.Delivery, latestDec.eventID, latestDec.cursor, latestDec.op, allowOwner, now)
+					if latestDec.match.Delivery.SilentRoute && allowOwner && currentSuggestion(it) == nil {
+						b.file(it, now, DoneByRouted)
+						continue
+					}
 				}
 			}
 			if it.Tier == "" {
@@ -624,6 +666,8 @@ func cloneExternalInboxEvent(ev assistantwire.ExternalInboxEvent) assistantwire.
 	ev.Path = slices.Clone(ev.Path)
 	ev.Senders = slices.Clone(ev.Senders)
 	ev.Mentions = slices.Clone(ev.Mentions)
+	ev.URLs = slices.Clone(ev.URLs)
+	ev.RecentContext = slices.Clone(ev.RecentContext)
 	return ev
 }
 

@@ -135,10 +135,20 @@ func (b *inboxBook) chainAdd(it *InboxItem, e InboxChainEntry) {
 	if e.At.IsZero() {
 		e.At = time.Now().UTC()
 	}
+	it.Chain = append(it.Chain, b.numbered(it, e))
+	it.Chain = inboxcontext.TrimChain(it.Chain, chainMax, func(e InboxChainEntry) string { return e.Kind }, ChainConfirmed, ChainRejected, ChainInstructed)
+}
+
+// numbered is e as a new entry of the item's chain. It is the only place that gives out a number: after the item's own,
+// and after those of a row that is out or that storage may hold (inboxLedger.seq). An entry keeps its number for good:
+// storage, a reminder (InboxReplyApproval.ChainID) and the apps know it by that. Under b.mu.
+func (b *inboxBook) numbered(it *InboxItem, e InboxChainEntry) InboxChainEntry {
+	if l := b.ledgers[it]; l != nil {
+		it.ChainSeq = max(it.ChainSeq, l.seq)
+	}
 	it.ChainSeq++
 	e.ID = "c" + strconv.Itoa(it.ChainSeq)
-	it.Chain = append(it.Chain, e)
-	it.Chain = inboxcontext.TrimChain(it.Chain, chainMax, func(e InboxChainEntry) string { return e.Kind }, ChainConfirmed, ChainRejected, ChainInstructed)
+	return e
 }
 
 // synthesizedChain is what an item from before chains shows: received and triaged, from its fields.
@@ -239,7 +249,11 @@ func seenOf(it *InboxItem) inboxSeen {
 // batch's; else they are read from the item. Under b.mu.
 func (b *inboxBook) noteReceived(it *InboxItem, prev inboxSeen, messages []InboxChainMessage, sourceEvent ...string) {
 	// Only this message's event (captureExternalInbox, below) carries the full text; later ones match on the preview.
-	defer func() { it.lastText, it.lastTextOf, it.lastMentioned = "", "", false }()
+	defer func() {
+		it.lastText, it.lastTextOf, it.lastMentioned = "", "", false
+		it.lastReplyPreview, it.lastThreadRootPreview = "", ""
+		it.lastURLs, it.lastRecentContext = nil, nil
+	}()
 	if it.Last == prev.last && prev.last != "" {
 		return
 	}

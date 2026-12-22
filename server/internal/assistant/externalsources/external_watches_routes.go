@@ -2,6 +2,7 @@ package externalsources
 
 import (
 	"context"
+	jsonv2 "encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/url"
@@ -13,8 +14,10 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/kernel/seam"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -45,6 +48,43 @@ type WatchStore interface {
 	DeleteExternalWatch(context.Context, assistantwire.ExternalWatchID) error
 }
 
+// WatchCreateWithStatusStore extends WatchStore with atomic initial-status creation ('active' or 'paused')
+// so paused watch rules can never be observed active between transactions.
+type WatchCreateWithStatusStore interface {
+	CreateExternalWatchWithStatus(context.Context, assistantwire.ExternalWatchID, assistantwire.ExternalWatchInput, assistantwire.ExternalWatchStatus, time.Time) (assistantwire.ExternalWatch, error)
+}
+
+// WatchUpdateStore extends WatchStore with full-rule updates for PUT /api/v1/assistant/external-watches/{id}.
+type WatchUpdateStore interface {
+	UpdateExternalWatch(context.Context, assistantwire.ExternalWatchID, assistantwire.ExternalWatchUpdateSpec, time.Time) (assistantwire.ExternalWatch, error)
+}
+
+// WatchGuardedMutationStore extends WatchStore with row-locked precondition checks
+// (expected space, expected config_version, and legal status transitions) so concurrent
+// REST edits, space moves, or one-shot completions cannot be bypassed by TOCTOU races.
+type WatchGuardedMutationStore interface {
+	SetExternalWatchStatusGuarded(context.Context, assistantwire.ExternalWatchID, assistantwire.ExternalWatchStatus, time.Time, externalsourcestore.ExternalWatchMutationCond) (assistantwire.ExternalWatch, bool, error)
+	DeleteExternalWatchGuarded(context.Context, assistantwire.ExternalWatchID, externalsourcestore.ExternalWatchMutationCond) error
+}
+
+var (
+	_ WatchCreateWithStatusStore = (*externalsourcestore.Store)(nil)
+	_ WatchUpdateStore           = (*externalsourcestore.Store)(nil)
+	_ WatchGuardedMutationStore  = (*externalsourcestore.Store)(nil)
+	_ RoutingConfigStore         = (*externalsourcestore.Store)(nil)
+)
+
+// RoutingConfigStore reads the full routing snapshot for read-only dry-run evaluation.
+type RoutingConfigStore interface {
+	ExternalRoutingConfiguration(context.Context, []assistantwire.ExternalRef) (assistantwire.ExternalRoutingConfiguration, error)
+}
+
+// RoutingBriefHost lets dry-run reuse the assistant Service's exact production externalTargetBriefs
+// liveness check so completed to-dos and ended directions behave identically in dry-run and production.
+type RoutingBriefHost interface {
+	ExternalRoutingTargetLookup(context.Context, assistantwire.ExternalRoutingConfiguration) (func(assistantwire.ExternalInboxTarget) (title, scope, status string, open bool), error)
+}
+
 type externalWatchRoutes struct{ service *Component }
 
 // WatchRoutes is the watch routes, as the kernel's module.
@@ -71,6 +111,11 @@ func (x externalWatchRoutes) Register(k seam.Kernel) {
 	route(assistantwire.ExternalWatchesPauseRoute, x.pause)
 	route(assistantwire.ExternalWatchesResumeRoute, x.resume)
 	route(assistantwire.ExternalWatchesDeleteRoute, x.delete)
+	route(assistantwire.ExternalWatchRulesListRoute, x.listRules)
+	route(assistantwire.ExternalWatchRulesCreateRoute, x.createRule)
+	route(assistantwire.ExternalWatchRulesUpdateRoute, x.updateRule)
+	route(assistantwire.ExternalWatchRulesDeleteRoute, x.delete)
+	route(assistantwire.ExternalWatchRulesDryRunRoute, x.dryRun)
 }
 
 func (x externalWatchRoutes) list(rw http.ResponseWriter, r *http.Request, store WatchStore) {
@@ -126,28 +171,45 @@ func (x externalWatchRoutes) pause(rw http.ResponseWriter, r *http.Request, stor
 		return
 	}
 	ctx := r.Context()
-	existing, found, err := store.ExternalWatch(ctx, id)
-	if err != nil {
-		x.service.host.Logf("external watches read %s: %v", id, err)
-		writeExternalSourceError(rw, http.StatusServiceUnavailable, "external_watches_unavailable")
-		return
-	}
-	if !found {
-		writeExternalSourceError(rw, http.StatusNotFound, "watch_not_found")
-		return
-	}
-	if existing.Status == assistantwire.ExternalWatchCompleted {
-		writeExternalSourceError(rw, http.StatusConflict, "watch_already_completed")
-		return
-	}
-	saved := existing
-	if existing.Status != assistantwire.ExternalWatchPaused {
-		saved, err = store.SetExternalWatchStatus(ctx, id, assistantwire.ExternalWatchPaused, time.Now().UTC())
+	now := time.Now().UTC()
+	var (
+		saved assistantwire.ExternalWatch
+		err   error
+	)
+	if guarded, ok := store.(WatchGuardedMutationStore); ok {
+		var changed bool
+		saved, changed, err = guarded.SetExternalWatchStatusGuarded(ctx, id, assistantwire.ExternalWatchPaused, now, externalsourcestore.ExternalWatchMutationCond{})
 		if err != nil {
 			x.writeStoreError(rw, err)
 			return
 		}
-		x.service.host.WatchesChanged(ctx)
+		if changed {
+			x.service.host.WatchesChanged(ctx)
+		}
+	} else {
+		existing, found, err := store.ExternalWatch(ctx, id)
+		if err != nil {
+			x.service.host.Logf("external watches read %s: %v", id, err)
+			writeExternalSourceError(rw, http.StatusServiceUnavailable, "external_watches_unavailable")
+			return
+		}
+		if !found {
+			writeExternalSourceError(rw, http.StatusNotFound, "watch_not_found")
+			return
+		}
+		if existing.Status == assistantwire.ExternalWatchCompleted {
+			writeExternalSourceError(rw, http.StatusConflict, "watch_already_completed")
+			return
+		}
+		saved = existing
+		if existing.Status != assistantwire.ExternalWatchPaused {
+			saved, err = store.SetExternalWatchStatus(ctx, id, assistantwire.ExternalWatchPaused, now)
+			if err != nil {
+				x.writeStoreError(rw, err)
+				return
+			}
+			x.service.host.WatchesChanged(ctx)
+		}
 	}
 	rw.Header().Set("Cache-Control", "private, no-store")
 	apierr.WriteJSON(rw, assistantwire.ExternalWatchResponse{Watch: x.service.externalWatchView(ctx, x.service.host.RequestLang(r), saved)})
@@ -170,13 +232,19 @@ func (x externalWatchRoutes) resume(rw http.ResponseWriter, r *http.Request, sto
 		writeExternalSourceError(rw, http.StatusNotFound, "watch_not_found")
 		return
 	}
-	saved := existing
-	if existing.Status != assistantwire.ExternalWatchActive {
-		saved, err = store.SetExternalWatchStatus(ctx, id, assistantwire.ExternalWatchActive, time.Now().UTC())
-		if err != nil {
-			x.writeStoreError(rw, err)
-			return
-		}
+	guarded, ok := store.(WatchGuardedMutationStore)
+	if !ok {
+		writeExternalSourceError(rw, http.StatusServiceUnavailable, "external_watches_unavailable")
+		return
+	}
+	saved, changed, err := guarded.SetExternalWatchStatusGuarded(ctx, id, assistantwire.ExternalWatchActive, time.Now().UTC(), externalsourcestore.ExternalWatchMutationCond{
+		ExpectedConfigVersion: assistantwire.ExternalWatchConfigVersionOf(existing),
+	})
+	if err != nil {
+		x.writeStoreError(rw, err)
+		return
+	}
+	if changed {
 		x.service.host.WatchesChanged(ctx)
 	}
 	rw.Header().Set("Cache-Control", "private, no-store")
@@ -195,16 +263,332 @@ func (x externalWatchRoutes) delete(rw http.ResponseWriter, r *http.Request, sto
 		return
 	}
 	x.service.host.WatchesChanged(ctx)
+	x.service.notifySourcesChanged()
 	rw.WriteHeader(http.StatusNoContent)
 }
 
-func (x externalWatchRoutes) writeStoreError(rw http.ResponseWriter, err error) {
-	if errors.Is(err, externalsourcestore.ErrWatchNotFound) {
-		writeExternalSourceError(rw, http.StatusNotFound, "watch_not_found")
+func externalWatchRuleFromStored(w assistantwire.ExternalWatch) assistantwire.ExternalWatchRule {
+	return assistantwire.ExternalWatchToRuleWire(w)
+}
+
+func (x externalWatchRoutes) listRules(rw http.ResponseWriter, r *http.Request, store WatchStore) {
+	q := r.URL.Query()
+	var filterStatus assistantwire.ExternalWatchStatus
+	if raw := strings.TrimSpace(q.Get("status")); raw != "" {
+		parsed, err := externalbindingadapt.WatchStatus(assistantwire.ExternalWatchStatus(raw))
+		if err != nil {
+			writeExternalSourceError(rw, http.StatusBadRequest, "invalid_watch_status")
+			return
+		}
+		filterStatus = parsed
+	}
+	ctx := r.Context()
+	var all []assistantwire.ExternalWatch
+	var err error
+	if q.Has("space") {
+		all, err = store.ListExternalWatches(ctx, q.Get("space"), "")
+	} else {
+		all, err = store.ListAllExternalWatches(ctx, "")
+	}
+	if err != nil {
+		x.service.host.Logf("external watch rules list: %v", err)
+		writeExternalSourceError(rw, http.StatusServiceUnavailable, "external_watches_unavailable")
 		return
 	}
-	x.service.host.Logf("external watches: %v", err)
-	writeExternalSourceError(rw, http.StatusServiceUnavailable, "external_watches_unavailable")
+	var counts assistantwire.ExternalRuleWatchCounts
+	rules := make([]assistantwire.ExternalWatchRule, 0, len(all))
+	for _, watch := range all {
+		counts.Total++
+		switch watch.Status {
+		case assistantwire.ExternalWatchActive:
+			counts.Active++
+		case assistantwire.ExternalWatchPaused:
+			counts.Paused++
+		case assistantwire.ExternalWatchCompleted:
+			counts.Completed++
+		}
+		if filterStatus != "" && watch.Status != filterStatus {
+			continue
+		}
+		rules = append(rules, externalWatchRuleFromStored(watch))
+	}
+	rw.Header().Set("Cache-Control", "private, no-store")
+	apierr.WriteJSON(rw, assistantwire.ExternalWatchRuleListResponse{Watches: rules, Counts: counts})
+}
+
+func (x externalWatchRoutes) createRule(rw http.ResponseWriter, r *http.Request, store WatchStore) {
+	input, err := readExternalBody[assistantwire.ExternalWatchRuleWriteRequest](rw, r)
+	if err != nil {
+		return
+	}
+	normalized, err := externalbindingadapt.WatchRuleWrite(input, false)
+	if err != nil {
+		writeExternalSourceError(rw, http.StatusBadRequest, "invalid_external_watch")
+		return
+	}
+	ctx := r.Context()
+	if normalized.Title == "" {
+		normalized.Title = inboxview.WatchSourceLabel(x.service.host.RequestLang(r), normalized.ExternalRef)
+	}
+	id := assistantwire.ExternalWatchID("watch_" + randomHex(8))
+	now := time.Now().UTC()
+	watchIn := assistantwire.ExternalWatchInput{
+		Title:           normalized.Title,
+		ExternalRef:     normalized.ExternalRef,
+		PreFilter:       normalized.PreFilter,
+		OnMatch:         normalized.OnMatch,
+		OneShot:         normalized.OneShot,
+		Instruction:     normalized.Instruction,
+		MachineID:       normalized.MachineID,
+		SessionID:       normalized.SessionID,
+		NewConversation: normalized.NewConversation,
+		Space:           normalized.Space,
+	}
+	initialStatus := normalized.Status
+	if initialStatus == "" {
+		initialStatus = assistantwire.ExternalWatchActive
+	}
+	var saved assistantwire.ExternalWatch
+	if atomicCreator, ok := store.(WatchCreateWithStatusStore); ok {
+		saved, err = atomicCreator.CreateExternalWatchWithStatus(ctx, id, watchIn, initialStatus, now)
+	} else if initialStatus != assistantwire.ExternalWatchActive {
+		// Never fall back to create-active-then-pause across two transactions.
+		writeExternalSourceError(rw, http.StatusServiceUnavailable, "external_watches_unavailable")
+		return
+	} else {
+		saved, err = store.CreateExternalWatch(ctx, id, watchIn, now)
+	}
+	if err != nil {
+		x.writeStoreError(rw, err)
+		return
+	}
+	x.service.host.WatchesChanged(ctx)
+	x.service.notifySourcesChanged()
+	rw.Header().Set("Cache-Control", "private, no-store")
+	rw.Header().Set("Content-Type", "application/json; charset=utf-8")
+	rw.WriteHeader(http.StatusCreated)
+	_ = jsonv2.MarshalWrite(rw, assistantwire.ExternalWatchRuleResponse{Watch: externalWatchRuleFromStored(saved)})
+}
+
+func (x externalWatchRoutes) updateRule(rw http.ResponseWriter, r *http.Request, store WatchStore) {
+	id := assistantwire.ExternalWatchID(strings.TrimSpace(r.PathValue("id")))
+	if id == "" {
+		writeExternalSourceError(rw, http.StatusBadRequest, "invalid_watch_id")
+		return
+	}
+	updater, ok := store.(WatchUpdateStore)
+	if !ok {
+		writeExternalSourceError(rw, http.StatusServiceUnavailable, "external_watches_unavailable")
+		return
+	}
+	input, err := readExternalBody[assistantwire.ExternalWatchRuleWriteRequest](rw, r)
+	if err != nil {
+		return
+	}
+	normalized, err := externalbindingadapt.WatchRuleWrite(input, true)
+	if err != nil {
+		writeExternalSourceError(rw, http.StatusBadRequest, "invalid_external_watch")
+		return
+	}
+	if strings.TrimSpace(string(normalized.ExpectedConfigVersion)) == "" {
+		writeExternalSourceError(rw, http.StatusConflict, "external_watch_stale")
+		return
+	}
+	ctx := r.Context()
+	if normalized.Title == "" {
+		normalized.Title = inboxview.WatchSourceLabel(x.service.host.RequestLang(r), normalized.ExternalRef)
+	}
+	saved, err := updater.UpdateExternalWatch(ctx, id, normalized, time.Now().UTC())
+	if err != nil {
+		x.writeStoreError(rw, err)
+		return
+	}
+	x.service.host.WatchesChanged(ctx)
+	x.service.notifySourcesChanged()
+	rw.Header().Set("Cache-Control", "private, no-store")
+	apierr.WriteJSON(rw, assistantwire.ExternalWatchRuleResponse{Watch: externalWatchRuleFromStored(saved)})
+}
+
+func (x externalWatchRoutes) dryRun(rw http.ResponseWriter, r *http.Request, store WatchStore) {
+	req, err := readExternalBody[assistantwire.ExternalRuleDryRunRequest](rw, r)
+	if err != nil {
+		return
+	}
+	internalRef, err := assistantwire.ExternalRuleRefToInternal(req.ExternalRef)
+	if err != nil {
+		writeExternalSourceError(rw, http.StatusBadRequest, "invalid_external_ref")
+		return
+	}
+	path, err := externalbindingadapt.Path(internalRef)
+	if err != nil {
+		writeExternalSourceError(rw, http.StatusBadRequest, "invalid_external_ref")
+		return
+	}
+	var candBinding *assistantwire.ExternalBinding
+	if req.CandidateBinding != nil {
+		rawBinding, err := assistantwire.ExternalRuleBindingInputToInternal(*req.CandidateBinding)
+		if err != nil {
+			writeExternalSourceError(rw, http.StatusBadRequest, "invalid_external_binding")
+			return
+		}
+		normalized, err := externalbindingadapt.Binding(rawBinding)
+		if err != nil {
+			writeExternalSourceError(rw, http.StatusBadRequest, "invalid_external_binding")
+			return
+		}
+		candBinding = &assistantwire.ExternalBinding{
+			ID:                   assistantwire.ExternalBindingID("candidate_binding"),
+			ExternalBindingInput: normalized,
+		}
+	}
+	var candWatch *assistantwire.ExternalWatch
+	if req.CandidateWatch != nil {
+		normalized, err := externalbindingadapt.WatchRuleWrite(*req.CandidateWatch, true)
+		if err != nil {
+			writeExternalSourceError(rw, http.StatusBadRequest, "invalid_external_watch")
+			return
+		}
+		candStatus := normalized.Status
+		if candStatus == "" {
+			candStatus = assistantwire.ExternalWatchActive
+		}
+		candWatch = &assistantwire.ExternalWatch{
+			ID: assistantwire.ExternalWatchID("candidate_watch"),
+			ExternalWatchInput: assistantwire.ExternalWatchInput{
+				Title:           normalized.Title,
+				ExternalRef:     normalized.ExternalRef,
+				PreFilter:       normalized.PreFilter,
+				OnMatch:         normalized.OnMatch,
+				OneShot:         normalized.OneShot,
+				Instruction:     normalized.Instruction,
+				MachineID:       normalized.MachineID,
+				SessionID:       normalized.SessionID,
+				NewConversation: normalized.NewConversation,
+				Space:           normalized.Space,
+			},
+			Status: candStatus,
+		}
+	}
+	ctx := r.Context()
+	cfgStore, ok := store.(RoutingConfigStore)
+	if !ok {
+		cfgStore, ok = x.service.host.Store().(RoutingConfigStore)
+	}
+	var cfg assistantwire.ExternalRoutingConfiguration
+	if ok {
+		cfg, err = cfgStore.ExternalRoutingConfiguration(ctx, path)
+		if err != nil {
+			x.service.host.Logf("external watches dry-run config: %v", err)
+			writeExternalSourceError(rw, http.StatusServiceUnavailable, "external_watches_unavailable")
+			return
+		}
+	} else {
+		cfg.Lookup.Path = path
+		all, err := store.ListAllExternalWatches(ctx, assistantwire.ExternalWatchActive)
+		if err != nil {
+			x.service.host.Logf("external watches dry-run watches: %v", err)
+			writeExternalSourceError(rw, http.StatusServiceUnavailable, "external_watches_unavailable")
+			return
+		}
+		cfg.Watches = all
+	}
+	mentions := slices.Clone(req.Mentions)
+	if req.AtMe && !slices.Contains(mentions, assistantwire.ExternalMentionMe) {
+		mentions = append(mentions, assistantwire.ExternalMentionMe)
+	}
+	if assistantwire.ExternalChatKind(req.ChatKind) == assistantwire.ExternalChatDirect && !slices.Contains(mentions, assistantwire.ExternalMentionDirect) {
+		mentions = append(mentions, assistantwire.ExternalMentionDirect)
+	}
+	ev := assistantwire.ExternalInboxEvent{
+		Ref:               path[0],
+		Path:              path,
+		Title:             inboxcontext.CleanExternalText(req.Title, 120),
+		Summary:           inboxcontext.CleanExternalText(req.Summary, 600),
+		Body:              req.Body,
+		ReplyPreview:      req.ReplyPreview,
+		ThreadRootPreview: req.ThreadRootPreview,
+		RecentContext:     req.RecentContext,
+		URL:               taskapp.SourceURL(strings.TrimSpace(req.URL)),
+		URLs:              req.URLs,
+		Kind:              assistantwire.ExternalEventKind(inboxcontext.CleanExternalText(string(req.Kind), 64)),
+		ChatKind:          assistantwire.ExternalChatKind(req.ChatKind),
+		AtMe:              req.AtMe,
+		Senders:           slices.Clone(req.Senders),
+		Mentions:          mentions,
+	}
+	inboxcontext.CleanExternalContext(&ev)
+	for i := range ev.Senders {
+		ev.Senders[i] = inboxcontext.CleanExternalText(ev.Senders[i], 256)
+	}
+	var brief func(assistantwire.ExternalInboxTarget) (title, scope, status string, open bool)
+	if briefHost, ok := x.service.host.(RoutingBriefHost); ok {
+		briefCfg := cfg
+		matches := slices.Clone(cfg.Lookup.Matches)
+		for _, b := range cfg.Bindings {
+			if b.TargetKind != assistantwire.ExternalTargetWatch {
+				matches = append(matches, assistantwire.ExternalBindingMatch{
+					TargetKind: b.TargetKind,
+					TargetID:   b.TargetID,
+				})
+			}
+		}
+		if candBinding != nil {
+			matches = append(matches, assistantwire.ExternalBindingMatch{
+				TargetKind: candBinding.TargetKind,
+				TargetID:   candBinding.TargetID,
+			})
+		}
+		briefCfg.Lookup.Matches = matches
+		lookup, err := briefHost.ExternalRoutingTargetLookup(ctx, briefCfg)
+		if err != nil {
+			x.service.host.Logf("external watches dry-run briefs: %v", err)
+			writeExternalSourceError(rw, http.StatusServiceUnavailable, "external_watches_unavailable")
+			return
+		}
+		brief = lookup
+	} else {
+		brief = func(target assistantwire.ExternalInboxTarget) (title, scope, status string, open bool) {
+			switch target.Kind {
+			case assistantwire.ExternalTargetTodo:
+				title, ok := x.service.host.TodoTitle(string(target.ID))
+				return title, "", "open", ok
+			case assistantwire.ExternalTargetDirection:
+				name, exists, loaded := x.service.host.Direction(ctx, string(target.ID))
+				if !loaded || !exists {
+					return "", "", "", false
+				}
+				return name, "", "active", true
+			default:
+				return "", "", "", false
+			}
+		}
+	}
+	resp, err := taskapp.DryRunExternalRouting(ev, cfg, candBinding, candWatch, brief)
+	if err != nil {
+		x.service.host.Logf("external watches dry-run eval: %v", err)
+		writeExternalSourceError(rw, http.StatusBadRequest, "invalid_dry_run_request")
+		return
+	}
+	rw.Header().Set("Cache-Control", "private, no-store")
+	apierr.WriteJSON(rw, resp)
+}
+
+func (x externalWatchRoutes) writeStoreError(rw http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, externalsourcestore.ErrWatchNotFound):
+		writeExternalSourceError(rw, http.StatusNotFound, "watch_not_found")
+	case errors.Is(err, externalsourcestore.ErrWatchAlreadyCompleted):
+		writeExternalSourceError(rw, http.StatusConflict, "watch_already_completed")
+	case errors.Is(err, externalsourcestore.ErrWatchAckImmutable):
+		writeExternalSourceError(rw, http.StatusConflict, "external_watch_ack_requires_recreate")
+	case errors.Is(err, externalsourcestore.ErrWatchStale), errors.Is(err, externalsourcestore.ErrChangeStale):
+		writeExternalSourceError(rw, http.StatusConflict, "external_watch_stale")
+	case errors.Is(err, externalsourcestore.ErrWatchStatusInvalid):
+		writeExternalSourceError(rw, http.StatusBadRequest, "invalid_watch_status")
+	default:
+		x.service.host.Logf("external watches: %v", err)
+		writeExternalSourceError(rw, http.StatusServiceUnavailable, "external_watches_unavailable")
+	}
 }
 
 func (c *Component) externalWatchView(ctx context.Context, l i18n.Lang, watch assistantwire.ExternalWatch) assistantwire.ExternalWatchView {
@@ -227,7 +611,7 @@ func (c *Component) externalWatchView(ctx context.Context, l i18n.Lang, watch as
 		Keywords:        keywords,
 		Mentions:        mentions,
 		Kinds:           kinds,
-		MatchSummary:    externalWatchMatchSummary(l, sourceLabel, kinds, senders, keywords, mentions),
+		MatchSummary:    externalWatchMatchSummary(l, sourceLabel, watch.PreFilter, mentions),
 		OnMatch:         watch.OnMatch,
 		OnMatchLabel:    externalWatchActionLabel(l, watch.OnMatch),
 		Instruction:     strings.TrimSpace(watch.Instruction),
@@ -333,25 +717,58 @@ func externalWatchPlainSource(l i18n.Lang, ref assistantwire.ExternalRef) (label
 	return base, ""
 }
 
-func externalWatchMatchSummary(l i18n.Lang, sourceLabel string, kinds, senders, keywords, mentions []string) string {
+func externalWatchMatchSummary(l i18n.Lang, sourceLabel string, filter assistantwire.ExternalPreFilter, mentions []string) string {
 	const prefix = "assistant-external_watches."
 	parts := []string{sourceLabel}
 	hasFilter := false
-	if len(kinds) > 0 {
+	if len(filter.Kinds) > 0 {
 		hasFilter = true
-		parts = append(parts, i18n.T(l, prefix+"match_kinds", i18n.Args{"value": strings.Join(kinds, ", ")}))
+		parts = append(parts, i18n.T(l, prefix+"match_kinds", i18n.Args{"value": strings.Join(filter.Kinds, ", ")}))
 	}
-	if len(senders) > 0 {
+	if len(filter.ChatKinds) > 0 {
 		hasFilter = true
-		parts = append(parts, i18n.T(l, prefix+"match_from", i18n.Args{"value": strings.Join(senders, ", ")}))
+		chatKinds := make([]string, 0, len(filter.ChatKinds))
+		for _, ck := range filter.ChatKinds {
+			switch ck {
+			case assistantwire.ExternalChatDirect, assistantwire.ExternalChatGroup, assistantwire.ExternalChatThread, assistantwire.ExternalChatChannel, assistantwire.ExternalChatBot:
+				chatKinds = append(chatKinds, i18n.T(l, prefix+"chat_kind_"+string(ck)))
+			default:
+				chatKinds = append(chatKinds, string(ck))
+			}
+		}
+		parts = append(parts, i18n.T(l, prefix+"match_chat_kinds", i18n.Args{"value": strings.Join(chatKinds, ", ")}))
 	}
-	if len(keywords) > 0 {
+	if filter.AtMe != nil {
 		hasFilter = true
-		parts = append(parts, i18n.T(l, prefix+"match_keywords", i18n.Args{"value": strings.Join(keywords, ", ")}))
+		if bool(*filter.AtMe) {
+			parts = append(parts, i18n.T(l, prefix+"match_at_me_true"))
+		} else {
+			parts = append(parts, i18n.T(l, prefix+"match_at_me_false"))
+		}
+	}
+	if len(filter.Senders) > 0 {
+		hasFilter = true
+		parts = append(parts, i18n.T(l, prefix+"match_from", i18n.Args{"value": strings.Join(filter.Senders, ", ")}))
+	}
+	if len(filter.Keywords) > 0 {
+		hasFilter = true
+		parts = append(parts, i18n.T(l, prefix+"match_keywords", i18n.Args{"value": strings.Join(filter.Keywords, ", ")}))
+	}
+	if len(filter.ContentRegexes) > 0 {
+		hasFilter = true
+		parts = append(parts, i18n.T(l, prefix+"match_content_regexes", i18n.Args{"value": i18n.Verbatim(strings.Join(filter.ContentRegexes, ", "))}))
+	}
+	if len(filter.URLRegexes) > 0 {
+		hasFilter = true
+		parts = append(parts, i18n.T(l, prefix+"match_url_regexes", i18n.Args{"value": i18n.Verbatim(strings.Join(filter.URLRegexes, ", "))}))
 	}
 	if len(mentions) > 0 {
 		hasFilter = true
 		parts = append(parts, i18n.T(l, prefix+"match_mentions", i18n.Args{"value": strings.Join(mentions, ", ")}))
+	}
+	if filter.Exclude != nil {
+		hasFilter = true
+		parts = append(parts, i18n.T(l, prefix+"match_has_exclusions"))
 	}
 	if !hasFilter {
 		parts = append(parts, i18n.T(l, prefix+"match_any"))

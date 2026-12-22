@@ -67,6 +67,57 @@ func WatchInput(in assistantwire.ExternalWatchInput) (assistantwire.ExternalWatc
 	}, nil
 }
 
+// WatchRuleWrite validates and normalizes a REST create/update/dry-run request for /api/v1/assistant/external-watches.
+// When allowCompleted is false (create), status must be omitted, active, or paused.
+// When allowCompleted is true (update or dry-run candidate), status may also preserve completed.
+func WatchRuleWrite(in assistantwire.ExternalWatchRuleWriteRequest, allowCompleted bool) (assistantwire.ExternalWatchUpdateSpec, error) {
+	var zero assistantwire.ExternalWatchUpdateSpec
+	ref, err := assistantwire.ExternalRuleRefToInternal(in.ExternalRef)
+	if err != nil {
+		return zero, err
+	}
+	normalized, err := WatchInput(assistantwire.ExternalWatchInput{
+		Title:           in.Title,
+		ExternalRef:     ref,
+		PreFilter:       assistantwire.ExternalRulePreFilterToInternal(in.PreFilter),
+		OnMatch:         assistantwire.ExternalWatchAction(in.OnMatch),
+		OneShot:         in.OneShot,
+		Instruction:     in.Instruction,
+		MachineID:       assistantwire.ExternalWatchMachineID(in.MachineID),
+		SessionID:       assistantwire.ExternalWatchSessionID(in.SessionID),
+		NewConversation: in.NewConversation,
+		Space:           in.Space,
+	})
+	if err != nil {
+		return zero, err
+	}
+	var status assistantwire.ExternalWatchStatus
+	if in.Status != "" {
+		st, err := WatchStatus(assistantwire.ExternalWatchStatus(in.Status))
+		if err != nil {
+			return zero, err
+		}
+		if st == assistantwire.ExternalWatchCompleted && !allowCompleted {
+			return zero, errors.New("watch status can only be set to active or paused")
+		}
+		status = st
+	}
+	return assistantwire.ExternalWatchUpdateSpec{
+		Title:                 normalized.Title,
+		ExternalRef:           normalized.ExternalRef,
+		PreFilter:             normalized.PreFilter,
+		OnMatch:               normalized.OnMatch,
+		OneShot:               normalized.OneShot,
+		Instruction:           normalized.Instruction,
+		MachineID:             normalized.MachineID,
+		SessionID:             normalized.SessionID,
+		NewConversation:       normalized.NewConversation,
+		Space:                 normalized.Space,
+		Status:                status,
+		ExpectedConfigVersion: in.ExpectedConfigVersion,
+	}, nil
+}
+
 func watchAckText(raw string) (string, error) {
 	text, invalid := outcome.Unpack(externalbinding.ParseWatchAckText(raw))
 	if invalid == nil {

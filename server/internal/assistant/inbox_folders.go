@@ -337,10 +337,12 @@ func (s *Service) setInboxFolder(ctx context.Context, id string, folder *string)
 		return InboxItem{}, http.StatusNotFound, errNoInboxItem
 	}
 	w := beginWrite(it)
+	w.sets = []string{"folder", "folder_by"} // a later move, even a same-valued one, outlives this one
 	if folder != nil {
 		it.Folder, it.FolderBy = f, FolderByUser
 	} else {
 		it.Folder, it.FolderBy, it.FolderOf = "", "", ""
+		w.sets = append(w.sets, "folder_of")
 	}
 	b.settle(w)
 	b.mu.Unlock()

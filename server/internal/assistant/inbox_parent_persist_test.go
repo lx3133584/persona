@@ -5,6 +5,7 @@ package assistant
 import (
 	"encoding/json"
 	"net/http"
+	"sync"
 	"testing"
 	"time"
 )
@@ -144,6 +145,7 @@ func TestInboxBulkRollbackSkipsMovedItems(t *testing.T) {
 
 // A failed write must not rewind a newer state another request wrote on the same pointer while that request was
 // queued on b.saving — including two same-valued writes (two unlinks, two reopens), told apart by the generation.
+// A parent move is made only in its turn to be saved: until then the item keeps the one before it.
 func TestInboxFailedWriteKeepsConcurrentRequest(t *testing.T) {
 	dismissed := func(it *InboxItem) bool { return it.DoneBy == "dismissed" }
 	for _, tc := range []struct {
@@ -151,26 +153,27 @@ func TestInboxFailedWriteKeepsConcurrentRequest(t *testing.T) {
 		ids                                                                                   []string
 		seed                                                                                  func(h *inboxHub)
 		landed                                                                                func(*InboxItem) bool // nil: wait for generation 2 (same value twice)
+		queued                                                                                func(*InboxItem) bool // what the item still holds while the concurrent request waits its turn
 		bulk                                                                                  bool
 		check                                                                                 func(t *testing.T, h *inboxHub)
 	}{
 		{"parent", "b", "PUT", "/api/v1/inbox/b/parent", `{"kind":"inbox","id":"a"}`,
 			"PUT", "/api/v1/inbox/b/parent", `{"kind":"inbox","id":"c"}`, []string{"a", "b", "c"}, nil,
-			func(it *InboxItem) bool { return it.Parent != nil && it.Parent.ID == "c" }, false,
+			nil, func(it *InboxItem) bool { return it.Parent != nil && it.Parent.ID == "a" }, false,
 			func(t *testing.T, h *inboxHub) {
 				if p := h.Service.inbox.items["b"].Parent; p == nil || p.ID != "c" || storedParent(h.st, "b") != "c" {
 					t.Fatalf("parent c did not survive: memory=%+v row=%q", p, storedParent(h.st, "b"))
 				}
 			}},
 		{"done", "s", "POST", "/api/v1/inbox/s/done", `{"done":true}`,
-			"POST", "/api/v1/inbox/s/done", `{"done":true,"dismiss":true}`, []string{"s"}, nil, dismissed, false,
+			"POST", "/api/v1/inbox/s/done", `{"done":true,"dismiss":true}`, []string{"s"}, nil, dismissed, nil, false,
 			func(t *testing.T, h *inboxHub) {
 				if it := h.Service.inbox.items["s"]; it.open() || it.DoneBy != "dismissed" || h.st.done["s"] == nil {
 					t.Fatalf("the dismissed file did not survive: %+v", it)
 				}
 			}},
 		{"bulk", "b", "POST", "/api/v1/inbox/bulk", `{"action":"done","ids":["a","b"]}`,
-			"POST", "/api/v1/inbox/b/done", `{"done":true,"dismiss":true}`, []string{"a", "b"}, nil, dismissed, true,
+			"POST", "/api/v1/inbox/b/done", `{"done":true,"dismiss":true}`, []string{"a", "b"}, nil, dismissed, nil, true,
 			func(t *testing.T, h *inboxHub) {
 				for _, id := range []string{"a", "b"} {
 					if h.Service.inbox.items[id].open() || h.st.done[id] == nil {
@@ -186,7 +189,7 @@ func TestInboxFailedWriteKeepsConcurrentRequest(t *testing.T) {
 			func(h *inboxHub) {
 				h.Service.inbox.items["b"].Parent = &InboxParent{Kind: ParentInbox, ID: "a", By: ParentByUser}
 			},
-			nil, false, func(t *testing.T, h *inboxHub) {
+			nil, func(it *InboxItem) bool { return it.Parent == nil }, false, func(t *testing.T, h *inboxHub) {
 				if h.Service.inbox.items["b"].Parent != nil || storedParent(h.st, "b") != "" {
 					t.Fatalf("the unlink was rewound: memory=%+v row=%q", h.Service.inbox.items["b"].Parent, storedParent(h.st, "b"))
 				}
@@ -196,7 +199,7 @@ func TestInboxFailedWriteKeepsConcurrentRequest(t *testing.T) {
 			func(h *inboxHub) {
 				t0 := time.Time{}
 				h.Service.inbox.items["s"].DoneAt, h.Service.inbox.items["s"].DoneBy = &t0, "user"
-			}, nil, false, func(t *testing.T, h *inboxHub) {
+			}, nil, nil, false, func(t *testing.T, h *inboxHub) {
 				if !h.Service.inbox.items["s"].open() || h.st.done["s"] != nil {
 					t.Fatalf("the reopen was rewound: %+v", h.Service.inbox.items["s"])
 				}
@@ -212,14 +215,26 @@ func TestInboxFailedWriteKeepsConcurrentRequest(t *testing.T) {
 			second := make(chan int, 1)
 			st.failOnce = map[string]bool{tc.failID: true}
 			st.failHook = func(id string) {
+				turn := inboxOpCtx{Context: t.Context(), once: &sync.Once{}, entered: make(chan struct{})}
 				go func() {
-					code, _ := inboxCall(t, mux, tc.secondMethod, tc.secondPath, tc.secondBody)
+					code, _ := inboxCall(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						mux.ServeHTTP(w, r.WithContext(turn))
+					}), tc.secondMethod, tc.secondPath, tc.secondBody)
 					second <- code
 				}()
-				if tc.landed != nil {
+				if tc.queued == nil {
 					waitForItem(t, h, id, tc.landed)
-				} else {
-					waitForItem(t, h, id, nil)
+					return
+				}
+				select {
+				case <-turn.entered:
+				case <-time.After(5 * time.Second):
+					t.Error("the concurrent request never came to its turn")
+				}
+				h.Service.inbox.mu.Lock()
+				defer h.Service.inbox.mu.Unlock()
+				if it := h.Service.inbox.items[id]; !tc.queued(it) {
+					t.Errorf("a parent move that waits its turn is in memory already: %+v", it.Parent)
 				}
 			}
 			code, out := inboxCall(t, mux, tc.firstMethod, tc.firstPath, tc.firstBody)

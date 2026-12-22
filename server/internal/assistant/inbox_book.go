@@ -26,16 +26,17 @@ type inboxBook struct {
 	mu                    sync.Mutex
 	items                 map[string]*InboxItem
 	once                  sync.Once
-	loadMu                sync.Mutex              // one load at a time
-	loaded                atomic.Bool             // what the database keeps was read: until then nothing is taken or written
-	running               sync.Mutex              // one collection applied at a time
-	saving                sync.Mutex              // snapshots and writes in the same order
-	needsYouMu            sync.Mutex              // guards needsYou
-	needsYou              inboxTeller             // the "Needs you" count's teller (tellInboxNeedsYou)
-	scopes                inboxScopeCache         // the extensions' scopes and what each covers, as last read (inbox_scope.go)
-	mark                  map[string]uint64       // bumped on each user parent/done mutation of an id, under mu: a rollback's identity check
-	filing                map[string]*inboxFiling // pending filing ownership, independent of an unrelated parent change
-	epoch                 string                  // the hub's run and its last round applied (InboxRound.Epoch, Seq), under running
+	loadMu                sync.Mutex                  // one load at a time
+	loaded                atomic.Bool                 // what the database keeps was read: until then nothing is taken or written
+	running               sync.Mutex                  // one collection applied at a time
+	saving                sync.Mutex                  // snapshots and writes in the same order
+	needsYouMu            sync.Mutex                  // guards needsYou
+	needsYou              inboxTeller                 // the "Needs you" count's teller (tellInboxNeedsYou)
+	scopes                inboxScopeCache             // the extensions' scopes and what each covers, as last read (inbox_scope.go)
+	mark                  map[string]uint64           // bumped on each user parent/done mutation of an id, under mu: a rollback's identity check
+	ledgers               map[*InboxItem]*inboxLedger // what memory holds beyond each item's row, under mu (inbox_rollback.go)
+	doubt                 map[string]*inboxDoubt      // by item id: storage has not said what it holds of the item, under mu
+	epoch                 string                      // the hub's run and its last round applied (InboxRound.Epoch, Seq), under running
 	seq                   uint64
 	triaging              sync.Mutex          // one triage pass at a time (inbox_triage.go)
 	titling               sync.WaitGroup      // merged rows' titles being written (inbox_merge_title.go; tests wait for it)
@@ -44,10 +45,10 @@ type inboxBook struct {
 	passHook              func()              // tests: runs as each pass starts
 	waitHook              func()              // tests: replaces the poll sleep while suggestFrom waits for startup
 	workbenchDraftHook    func()              // tests: runs after Workbench generation and before its card item is reloaded
-	onDemandDraftSaveHook func()          // tests: runs after an on-demand draft save attempt, before its failure tombstone
-	hardRulePathMu        sync.Mutex      // guards hardRulePathState and hardRulePathGen
-	hardRulePathGen       uint64          // incremented on every external-source config mutation to reject stale backfill
-	hardRulePathState     map[string]bool // full external path key -> whether Layer-1 hard rules were observed on that path
+	onDemandDraftSaveHook func()              // tests: runs after an on-demand draft save attempt, before its failure tombstone
+	hardRulePathMu        sync.Mutex          // guards hardRulePathState and hardRulePathGen
+	hardRulePathGen       uint64              // incremented on every external-source config mutation to reject stale backfill
+	hardRulePathState     map[string]bool     // full external path key -> whether Layer-1 hard rules were observed on that path
 	translating           sync.Mutex          // one translation pass at a time (inboxtranslate_wire.go)
 	replies               sync.Map            // item id -> *inboxReply: replies to one item, one at a time (inbox_triage.go)
 	handingOff            sync.Map            // item id -> *sync.Mutex: hand-offs of one item, one at a time (inbox_handoff.go)
@@ -227,9 +228,9 @@ func (b *inboxBook) sourceName(source string) string {
 // hub. A delivery holding or waiting for the lock finds the item gone and stops (deliverNotes).
 func (b *inboxBook) drop(id string) {
 	b.closing.Finish(b.items[id], false, nil)
+	delete(b.ledgers, b.items[id])
 	delete(b.items, id)
 	b.listMemo.forget(id)
-	delete(b.filing, id)
 	delete(b.autoStarting, id)
 	b.draftAgentStarting.Drop(id)
 	b.replies.Delete(id)

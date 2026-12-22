@@ -6,14 +6,20 @@ import (
 	"errors"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/externalwatch"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
+
+type externalWatchVersionedClaimStore interface {
+	ClaimExternalWatchHitWithVersion(context.Context, w.ExternalWatchID, string, w.ExternalWatchConfigVersion, time.Time) (w.ExternalWatch, bool, error)
+}
 
 type externalWatchWakeMark struct {
 	machine     string
@@ -81,10 +87,55 @@ func (s *Service) ownerSubscribedExternalWatch(ctx context.Context, machine, ses
 	return err == nil && externalwatch.OwnerSubscribed(watch, exists, mark.watchID, mark.triggeredAt)
 }
 
+func (s *Service) claimExternalWatchMatched(
+	ctx context.Context,
+	store externalInboxStore,
+	now time.Time,
+	work w.ExternalInboxWork,
+	watch w.ExternalWatch,
+) (w.ExternalWatch, bool, error) {
+	versioned, hasVersioned := store.(externalWatchVersionedClaimStore)
+	cur := watch
+	for attempt := 0; attempt < 3; attempt++ {
+		expectedVersion := w.ExternalWatchConfigVersionOf(cur)
+		var claimedWatch w.ExternalWatch
+		var claimed bool
+		var err error
+		if hasVersioned {
+			claimedWatch, claimed, err = versioned.ClaimExternalWatchHitWithVersion(ctx, cur.ID, work.Key, expectedVersion, now)
+			if errors.Is(err, externalsourcestore.ErrWatchConfigChanged) {
+				// Rule changed between SelectExternalWatches and claim: re-evaluate strictly against the
+				// current persisted rule so we never deliver an old match under a newly edited rule.
+				if len(taskapp.SelectExternalWatches(work.ExternalInboxEvent, []w.ExternalWatch{claimedWatch})) == 0 {
+					return w.ExternalWatch{}, false, nil
+				}
+				cur = claimedWatch
+				continue
+			}
+		} else {
+			claimedWatch, claimed, err = store.ClaimExternalWatchHit(ctx, cur.ID, work.Key, now)
+			if err == nil && claimed {
+				// Fallback guard for non-versioned test stores: verify the claimed rule still matches.
+				liveCheck := claimedWatch
+				liveCheck.Status = w.ExternalWatchActive
+				if w.ExternalWatchConfigVersionOf(liveCheck) != expectedVersion &&
+					len(taskapp.SelectExternalWatches(work.ExternalInboxEvent, []w.ExternalWatch{liveCheck})) == 0 {
+					releaseCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+					_ = store.ReleaseExternalWatchHit(releaseCtx, claimedWatch.ID, work.Key, now)
+					cancel()
+					return w.ExternalWatch{}, false, nil
+				}
+			}
+		}
+		return claimedWatch, claimed, err
+	}
+	return w.ExternalWatch{}, false, externalsourcestore.ErrWatchConfigChanged
+}
+
 func (s *Service) deliverExternalWatches(ctx context.Context, store externalInboxStore, now time.Time, work w.ExternalInboxWork, watches []w.ExternalWatch) error {
 	var failures []error
 	for _, watch := range watches {
-		claimedWatch, claimed, err := store.ClaimExternalWatchHit(ctx, watch.ID, work.Key, now)
+		claimedWatch, claimed, err := s.claimExternalWatchMatched(ctx, store, now, work, watch)
 		if err != nil {
 			failures = append(failures, err)
 			continue
@@ -93,13 +144,21 @@ func (s *Service) deliverExternalWatches(ctx context.Context, store externalInbo
 			continue
 		}
 		s.broadcastWatchesChanged(ctx)
-		s.externalSources().AcknowledgeWatchMatch(ctx, claimedWatch, work, now)
+		deliveryWork := isolateLayer1ExternalWork(work, taskapp.WatchUsesV2OrV3Predicates(&claimedWatch.PreFilter))
+		if deliveryWork.UnattributedMetadata {
+			// Never leak unattributed batch-level Phase-2 context even to classic v1 watches.
+			deliveryWork.ReplyPreview = ""
+			deliveryWork.ThreadRootPreview = ""
+			deliveryWork.RecentContext = nil
+			deliveryWork.URLs = nil
+		}
+		s.externalSources().AcknowledgeWatchMatch(ctx, claimedWatch, deliveryWork, now)
 		var deliverErr error
 		switch claimedWatch.OnMatch {
 		case w.ExternalWatchActionNotify:
-			deliverErr = s.deliverExternalWatchNotify(ctx, claimedWatch, work, now)
+			deliverErr = s.deliverExternalWatchNotify(ctx, claimedWatch, deliveryWork, now)
 		case w.ExternalWatchActionWake:
-			deliverErr = s.deliverExternalWatchWake(ctx, claimedWatch, work, now)
+			deliverErr = s.deliverExternalWatchWake(ctx, claimedWatch, deliveryWork, now)
 		}
 		if deliverErr != nil {
 			failures = append(failures, deliverErr)
@@ -172,15 +231,19 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 	source := inboxview.WatchSourceLabel(l, work.Ref)
 	sender := inboxview.WatchSender(work.Senders)
 	message := prompts.ExternalWatchWake{
-		Language:    answerLanguage(s.hello(ctx).Locale),
-		Event:       work.Key,
-		WatchTitle:  watch.Title,
-		Instruction: watch.Instruction,
-		Source:      source,
-		Sender:      sender,
-		Title:       work.Title,
-		Summary:     work.Summary,
-		URL:         work.URL,
+		Language:          answerLanguage(s.hello(ctx).Locale),
+		Event:             work.Key,
+		WatchTitle:        watch.Title,
+		Instruction:       watch.Instruction,
+		Source:            source,
+		Sender:            sender,
+		Title:             work.Title,
+		Summary:           work.Summary,
+		URL:               work.URL,
+		URLs:              work.URLs,
+		ReplyPreview:      work.ReplyPreview,
+		ThreadRootPreview: work.ThreadRootPreview,
+		RecentContext:     work.RecentContext,
 	}
 	msgSource := &proto.MessageSource{
 		Kind:  proto.SourceFollowup,
@@ -190,14 +253,27 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 	if machine == "" {
 		machine = s.settings(ctx).MachineID
 	}
+	enriched := externalInboxEnrichedPayload(work.ExternalInboxEvent)
+	baseSummary := firstNonEmpty(work.Payload, work.Summary)
+	applyBudget := func(delivery prompts.ExternalWatchWake, budgeted string) prompts.ExternalWatchWake {
+		if budgeted == enriched {
+			delivery.Summary = baseSummary
+			return delivery
+		}
+		delivery.Summary = budgeted
+		delivery.URLs = nil
+		delivery.ReplyPreview = ""
+		delivery.ThreadRootPreview = ""
+		delivery.RecentContext = nil
+		return delivery
+	}
 	key := namedClientID("external watch wake\n" + string(watch.ID) + "\n" + work.Key)
 	if !watch.NewConversation && watch.SessionID != "" {
 		summary, err := s.budgetExternalInboxEvent(ctx, machine, string(watch.SessionID), key, "watch matched", work.ExternalInboxEvent)
 		if err != nil {
 			return err
 		}
-		delivery := message
-		delivery.Summary = summary
+		delivery := applyBudget(message, summary)
 		params := map[string]any{
 			"session_id":    string(watch.SessionID),
 			"text":          prompts.MessageSourceText(prompts.RenderExternalWatchWake(delivery), msgSource),
@@ -219,8 +295,7 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 	}
 	sess, err := s.startSystemEvent(ctx, machine, externalInboxSystemEvent(key, "watch matched", work.ExternalInboxEvent),
 		func(machine, body string) (proto.Session, error) {
-			delivery := message
-			delivery.Summary = body
+			delivery := applyBudget(message, body)
 			return s.startConversation(ctx, startParams{
 				Text:      prompts.RenderExternalWatchWake(delivery),
 				Source:    msgSource,

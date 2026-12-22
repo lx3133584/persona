@@ -3,7 +3,7 @@ import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { Button, Dialog, Loading, toast } from "../../ui/atoms";
 import { RowFailed } from "../../views/settings/SettingsParts";
-import { readExternalPolicy, saveExternalPolicy, type ExternalPolicy, type ExternalRef } from "./api";
+import { readExternalPolicy, saveExternalPolicy, useExternalRuleCapabilities, type ExternalPolicy, type ExternalRef } from "./api";
 import { CHANNEL_BASELINE, channelInput, emptyPolicyDraft, policyDraft, policyInput, refKey, type PolicyDraft } from "./draft";
 import { ExternalField, externalFieldClass, PolicyFields } from "./PolicyFields";
 import { ChannelRefFields, externalRefLabel } from "./ReferenceFields";
@@ -37,7 +37,8 @@ export function ChannelDefaultsDialog({ manager, provider: fixedProvider, channe
   const original = policyDraft(saved.data?.policy);
   const draft = editing?.scope === scope ? editing.draft : original;
   const setDraft = (next: PolicyDraft) => setEditing({ scope, draft: next });
-  const policy = policyInput(draft);
+  const capabilities = useExternalRuleCapabilities();
+  const policy = policyInput(draft, capabilities);
   const dirty = JSON.stringify(original) !== JSON.stringify(draft);
   const close = () => { if (!busy) onClose(); };
   const save = () => {
@@ -83,7 +84,7 @@ export function ChannelDefaultsDialog({ manager, provider: fixedProvider, channe
         {saved.error !== undefined && <RowFailed text={errorText(saved.error)} retry={t("todos.retry")} onRetry={saved.retry} />}
         {saved.data && (
           <div className="space-y-2 border-t border-line pt-3">
-            <PolicyFields value={draft} onChange={setDraft} baseline={CHANNEL_BASELINE} overrideSource="channel" disabled={busy} />
+            <PolicyFields value={draft} onChange={setDraft} baseline={CHANNEL_BASELINE} overrideSource="channel" disabled={busy} capabilities={capabilities} />
             {Object.keys(policy ?? {}).length > 0 && (
               <Button tone="quiet" className="min-h-11" disabled={busy} onClick={() => setDraft(emptyPolicyDraft)}>{t("external-sources.reset_defaults")}</Button>
             )}

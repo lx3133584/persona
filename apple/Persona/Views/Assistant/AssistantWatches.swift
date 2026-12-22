@@ -310,6 +310,55 @@ enum AssistantWatchText {
         return client
     }
 
+    func saveExternalWatchRule(
+        _ request: ExternalWatchRuleWriteRequest,
+        id: String?,
+        capabilities: ExternalSourceRuleCapabilities
+    ) async throws {
+        guard let api else {
+            throw APIError(status: 503, message: String(localized: "Not connected to the hub yet"))
+        }
+        if let id {
+            _ = try await api.updateExternalWatchRule(id, input: request, capabilities: capabilities)
+        } else {
+            _ = try await api.createExternalWatchRule(request, capabilities: capabilities)
+        }
+        await load()
+    }
+
+    func externalWatchRule(id: String) async throws -> ExternalWatchRule? {
+        guard let api else {
+            throw APIError(status: 503, message: String(localized: "Not connected to the hub yet"))
+        }
+        let list = try await api.externalWatchRules()
+        return list.watches.first { $0.id.rawValue == id }
+    }
+
+    /// Loads one structured watch rule for editing and reports network/server errors or concurrent deletion
+    /// via toast instead of silently swallowing failures.
+    func loadExternalWatchRule(id: String) async -> ExternalWatchRule? {
+        do {
+            if let rule = try await externalWatchRule(id: id) {
+                return rule
+            }
+            deps.toast(Toast(String(localized: "This watch rule was deleted. [External Rules]"), style: .error))
+            await load()
+            return nil
+        } catch {
+            guard !error.isCancellation else { return nil }
+            let text = error.shown ?? String(localized: "Can't reach the hub")
+            deps.toast(Toast(String(localized: "Couldn't load watch rule: \(text) [External Rules]"), style: .error))
+            return nil
+        }
+    }
+
+    func dryRunExternalRules(_ request: ExternalRuleDryRunRequest) async throws -> ExternalRuleDryRunResponse {
+        guard let api else {
+            throw APIError(status: 503, message: String(localized: "Not connected to the hub yet"))
+        }
+        return try await api.dryRunExternalRules(request)
+    }
+
     func load() async {
         guard let api else {
             failure = .unavailable(String(localized: "Not connected to the hub yet"))

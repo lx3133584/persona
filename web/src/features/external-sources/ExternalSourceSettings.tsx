@@ -10,6 +10,7 @@ import {
 import { ChannelDefaultsDialog, type ChannelChoice } from "./ChannelDefaultsDialog";
 import { ConnectedWorkGroup, useExternalBindingSummary } from "./ConnectedWorkGroup";
 import { channelInput, PROVIDERS, refKey } from "./draft";
+import { ExternalWatchRulesGroup } from "./ExternalWatchRulePanel";
 import { externalRefLabel, providerLabel } from "./ReferenceFields";
 
 export interface ExternalSourceSettingsProps {
@@ -76,6 +77,11 @@ export function ExternalSourceSettings({ manager, provider, channel, accounts, c
         title={copy?.flowsTitle}
         footer={copy?.flowsHint}
         hideEmpty={copy?.hideEmptyFlows}
+      />
+      <ExternalWatchRulesGroup
+        manager={manager}
+        provider={provider}
+        channel={channel}
       />
       {editing && (
         <ChannelDefaultsDialog

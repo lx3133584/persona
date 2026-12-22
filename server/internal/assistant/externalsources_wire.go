@@ -3,12 +3,14 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/externalsources"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -164,3 +166,136 @@ func (h externalSourcesHost) WaitPreparedCard(ctx context.Context, ix proto.Inte
 func (h externalSourcesHost) WatchesChanged(ctx context.Context) { h.s.broadcastWatchesChanged(ctx) }
 
 func (h externalSourcesHost) ExternalSourcesChanged() { h.s.inbox.invalidateHardRulePathState() }
+
+// ExternalRoutingTargetLookup evaluates the exact same target liveness criteria as production
+// Service.externalTargetBriefs (open non-ask to-dos and active non-ended directions) using strictly
+// read-only snapshots. Unlike ensureTodosLoaded / directionsLocked, it never runs migrations,
+// background sweeps, token syncs, or mutates in-memory service caches or Postgres rows.
+func (h externalSourcesHost) ExternalRoutingTargetLookup(ctx context.Context, config assistantwire.ExternalRoutingConfiguration) (func(assistantwire.ExternalInboxTarget) (title, scope, status string, open bool), error) {
+	raw, err := h.s.readOnlyExternalTargetBriefs(ctx, config)
+	if err != nil {
+		return nil, err
+	}
+	return func(target assistantwire.ExternalInboxTarget) (title, scope, status string, open bool) {
+		b, exists := raw[target]
+		return b.Title, b.Scope, b.Status, exists
+	}, nil
+}
+
+func (s *Service) readOnlyExternalTargetBriefs(ctx context.Context, config assistantwire.ExternalRoutingConfiguration) (map[externalTarget]externalCandidateBrief, error) {
+	out := map[externalTarget]externalCandidateBrief{}
+	needDirections := false
+	todoIDs := map[assistantwire.ExternalTargetID]struct{}{}
+	for _, m := range config.Lookup.Matches {
+		switch m.TargetKind {
+		case assistantwire.ExternalTargetTodo:
+			todoIDs[m.TargetID] = struct{}{}
+		case assistantwire.ExternalTargetDirection:
+			needDirections = true
+		}
+	}
+
+	if len(todoIDs) > 0 {
+		s.todos.mu.RLock()
+		todosLoaded := s.todos.loaded
+		memTodos := map[assistantwire.ExternalTargetID]Todo{}
+		for id := range todoIDs {
+			if t, ok := s.todos.todos[string(id)]; ok {
+				memTodos[id] = copyTodoLocked(t)
+			}
+		}
+		s.todos.mu.RUnlock()
+
+		var tdb todoStore
+		if !todosLoaded {
+			tdb = s.todoDB()
+		}
+		for id := range todoIDs {
+			var (
+				t  Todo
+				ok bool
+			)
+			if todosLoaded || tdb == nil {
+				t, ok = memTodos[id]
+			} else {
+				row, err := tdb.GetTodo(ctx, string(id))
+				if errors.Is(err, db.ErrTodoNotFound) {
+					continue
+				}
+				if err != nil {
+					return nil, err
+				}
+				if row != nil {
+					t = Todo{
+						ID:         row.ID,
+						Title:      row.Title,
+						Notes:      row.Notes,
+						DoneAt:     row.DoneAt,
+						StartError: row.StartError,
+						DoneBy:     row.DoneBy,
+						DoneReason: row.DoneReason,
+					}
+					t.setPlan(*row)
+					ok = true
+				} else if mem, exists := memTodos[id]; exists {
+					t, ok = mem, true
+				}
+			}
+			if ok && taskOpen(t) && !isAskTodo(t.ID) {
+				key := externalTarget{ID: id, Kind: assistantwire.ExternalTargetTodo}
+				out[key] = externalCandidateBrief{
+					externalTarget: key,
+					Title:          cleanExternalText(t.Title, 120),
+					Scope:          cleanExternalText(t.Notes, 180),
+					Status:         "open",
+				}
+			}
+		}
+	}
+
+	if !needDirections {
+		return out, nil
+	}
+
+	var dirSnap map[string]*direction
+	s.directions.mu.Lock()
+	dirsLoaded := s.directions.loaded
+	if dirsLoaded || s.store() == nil {
+		dirSnap = make(map[string]*direction, len(s.directions.m))
+		for k, v := range s.directions.m {
+			if v != nil {
+				cp := *v
+				dirSnap[k] = &cp
+			}
+		}
+	}
+	s.directions.mu.Unlock()
+
+	if !dirsLoaded && s.store() != nil {
+		var m map[string]*direction
+		if _, err := s.store().Setting(ctx, directionsKey, &m); err != nil {
+			return nil, err
+		}
+		dirSnap = m
+	}
+
+	for _, m := range config.Lookup.Matches {
+		if m.TargetKind != assistantwire.ExternalTargetDirection {
+			continue
+		}
+		key := externalTarget{ID: m.TargetID, Kind: m.TargetKind}
+		if d := dirSnap[string(m.TargetID)]; d != nil && d.EndedAt == nil {
+			title := directionName(d, "", d.Project)
+			if title == "" && d.Told != nil {
+				title = d.Told.Title
+			}
+			out[key] = externalCandidateBrief{
+				externalTarget: key,
+				Title:          cleanExternalText(title, 120),
+				Scope:          cleanExternalText(d.Notes, 180),
+				Status:         "active",
+			}
+		}
+	}
+	return out, nil
+}

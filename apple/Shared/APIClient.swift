@@ -970,6 +970,10 @@ nonisolated struct APIClient: Sendable {
         try JSON.decoder.decode(T.self, from: try await request("POST", path, body: body ?? [String: String](), timeout: timeout))
     }
 
+    func put<T: Decodable>(_ path: String, body: (any Encodable)? = nil, timeout: TimeInterval = 30, as: T.Type = T.self) async throws -> T {
+        try JSON.decoder.decode(T.self, from: try await request("PUT", path, body: body ?? [String: String](), timeout: timeout))
+    }
+
     @discardableResult
     func post(_ path: String, body: (any Encodable)? = nil, timeout: TimeInterval = 30, opID: UUID? = nil,
               extraHeaders: [String: String] = [:]) async throws -> Data {

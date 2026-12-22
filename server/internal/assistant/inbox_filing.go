@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
@@ -14,92 +13,96 @@ import (
 // Closing handling is staged separately: neither a delivery pass nor another save may see its stop note until the
 // row commits. A failed row therefore never changes the live suggestion, draft, pending notes or delivery count.
 type inboxFiling struct {
-	it            *InboxItem
-	previous      doneState
-	applied       doneState
+	*inboxWrite
 	close         bool
-	held          bool
 	last          string
 	now           time.Time
 	why           string
+	wasDone       bool      // the item was done before the request
+	mark          doneState // the marker the request left
 	staged        []byte
+	plain         []byte // the row's stored form before the staged closure
 	beforeClosure []byte
-	agent         *InboxAgent
 	handling      *InboxHandling
 	suggestion    *InboxSuggestion
-	told          int
 	reopened      *InboxItem
-	// A request can replace another request's optimistic marker while that row is still being written. If both
-	// fail, rollback must reach the state before either request, rather than restoring the first failed marker.
+	// The request whose optimistic marker this one replaced, while that row was still being written.
 	previousWrite *inboxFiling
-	settled       bool
-	prepared      bool
-	failed        bool
+	prepared      bool // its change was in the row its own save wrote
 	closed        bool
+	overtaken     bool // a newer request was stored first: there is nothing left of this one to store
 }
 
 type doneState struct {
-	DoneAt   *time.Time
-	DoneBy   string
-	chain    []InboxChainEntry
-	chainSeq int
-}
-
-func doneStateOf(it *InboxItem) doneState {
-	return doneState{it.DoneAt, it.DoneBy, slices.Clone(it.Chain), it.ChainSeq}
+	DoneAt *time.Time
+	DoneBy string
 }
 
 func (b *inboxBook) beginFiling(it *InboxItem, now time.Time, why string) *inboxFiling {
-	w := &inboxFiling{it: it, previous: doneStateOf(it), last: it.Last, held: inboxConversationRunning(it), now: now, why: why,
-		beforeClosure: closureState(it), agent: it.Agent, handling: it.Handling, suggestion: it.Suggestion}
-	if it.Agent != nil {
-		w.told = it.Agent.told
-	}
-	if pending := b.filing[it.ID]; pending != nil && b.holdsFiling(pending) {
-		w.previousWrite = pending
-	}
+	w := &inboxFiling{inboxWrite: beginWrite(it), last: it.Last, now: now, why: why, wasDone: it.DoneAt != nil,
+		beforeClosure: closureState(it), handling: it.Handling, suggestion: it.Suggestion}
+	w.filing, w.sets = w, []string{"done_at", "done_by"}
+	w.previousWrite = b.filingOf(it)
 	return w
 }
 
 func (b *inboxBook) settleFiling(w *inboxFiling) {
-	if b.filing == nil {
-		b.filing = map[string]*inboxFiling{}
-	}
 	if w.close && w.agent != nil {
 		b.closing.Begin(w.it, w.held)
 	}
-	w.applied = doneStateOf(w.it)
-	b.touched(w.it.ID)
-	b.filing[w.it.ID] = w
+	w.mark = doneState{w.it.DoneAt, w.it.DoneBy}
+	b.record(w.inboxWrite)
 }
 
-func (b *inboxBook) holdsFiling(w *inboxFiling) bool {
-	it := w.it
-	return b.items[it.ID] == it && b.filing[it.ID] == w && it.DoneAt == w.applied.DoneAt && it.DoneBy == w.applied.DoneBy
+// waitingFilings are the filing requests of the item no save has stored, oldest first. Under b.mu.
+func (b *inboxBook) waitingFilings(it *InboxItem) []*inboxFiling {
+	l := b.ledgers[it]
+	if l == nil {
+		return nil
+	}
+	var out []*inboxFiling
+	for _, c := range l.changes {
+		if c.by != nil && c.by.filing != nil {
+			out = append(out, c.by.filing)
+		}
+	}
+	return out
 }
 
-// filingSnapshot removes optimistic changes belonging to other pending requests. An unrelated save (such as a
-// delivery acknowledgement) must not make a filing durable before that request reaches its own write. A filing
-// writes its own marker/chain, leaving later requests queued; a newer committed request supersedes older ones.
-func (b *inboxBook) filingSnapshot(it *InboxItem, target *inboxFiling) (*InboxItem, bool) {
-	latest := b.filing[it.ID]
-	if latest == nil || !b.holdsFiling(latest) {
-		return it, false
+func (b *inboxBook) filingWaits(it *InboxItem) bool { return len(b.waitingFilings(it)) != 0 }
+
+// filingOf is the waiting request that owns the item's live done marker, nil when none does: something else moved the
+// marker since, or it is stored. Under b.mu.
+func (b *inboxBook) filingOf(it *InboxItem) *inboxFiling {
+	ws := b.waitingFilings(it)
+	if len(ws) == 0 || b.items[it.ID] != it {
+		return nil
 	}
-	c := *it
-	for w := latest; w != nil; w = w.previousWrite {
-		if w == target {
-			for p := w.previousWrite; p != nil && (!p.settled || p.failed); p = p.previousWrite {
-				restoreFiling(&c, p, false)
-			}
-			return &c, true
-		}
-		if w.settled && !w.failed {
-			break
-		}
-		restoreFiling(&c, w, true)
+	w := ws[len(ws)-1]
+	if !sameInboxDoneAt(it.DoneAt, w.mark.DoneAt) || it.DoneBy != w.mark.DoneBy {
+		return nil
 	}
-	return &c, false
+	return w
+}
+
+// hasPendingFilingLocked reports whether a request still owns the live
+// optimistic done marker. Callers hold b.mu.
+func (b *inboxBook) hasPendingFilingLocked(it *InboxItem) bool {
+	return it != nil && b.filingOf(it) != nil
+}
+
+// effectivelyOpenLocked lets collection keep work if either a pending reopen
+// or the last committed filing state leaves the item open. It does not publish
+// the optimistic marker.
+func (b *inboxBook) effectivelyOpenLocked(it *InboxItem) bool {
+	if it == nil {
+		return false
+	}
+	if it.open() || !b.hasPendingFilingLocked(it) {
+		return it.open()
+	}
+	row, _ := b.encode(it, nil)
+	return row.open()
 }
 
 // closureState excludes unrelated fields: a concurrent title or parent edit must not prevent a committed closure.
@@ -120,22 +123,23 @@ func closureState(it *InboxItem) []byte {
 	return raw
 }
 
-// prepareClosing detaches every record closeHandling mutates. The nested draft/notes are only read or detached by
-// closeHandling, so their existing aliases remain intact on the live item. Under mu.
-func (b *inboxBook) prepareClosing(w *inboxFiling) *InboxItem {
+// prepareClosing is the row of the filing's own save. It detaches every record closeHandling mutates. The nested
+// draft/notes are only read or detached by closeHandling, so their existing aliases remain intact on the live item.
+// Under mu.
+func (b *inboxBook) prepareClosing(w *inboxFiling, row *InboxItem) *InboxItem {
 	it := w.it
-	row, prepared := b.filingSnapshot(it, w)
-	w.prepared = prepared
-	if prepared && !w.close && w.previous.DoneAt != nil && w.previousWrite == nil && w.sameHandling(w.beforeClosure) {
+	w.prepared = b.ledgers[it].waits(w.inboxWrite)
+	if w.prepared && !w.close && w.wasDone && w.previousWrite == nil && w.sameHandling(w.beforeClosure) {
 		// A failed reopen must not consume the closure note or invalidate a live turn.
 		c := *row
+		w.plain = itemState(row)
 		c.detachTurn()
 		c.retireTurn(true)
 		w.staged = w.beforeClosure
 		w.reopened = &c
 		return &c
 	}
-	if !w.close || !prepared {
+	if !w.close || !w.prepared {
 		return row
 	}
 	if w.previousWrite != nil && w.previousWrite.closed && !it.handled() {
@@ -146,6 +150,7 @@ func (b *inboxBook) prepareClosing(w *inboxFiling) *InboxItem {
 		return row // handling changed while this filing was waiting for its save turn
 	}
 	w.staged = w.beforeClosure
+	w.plain = itemState(row)
 	c := *row
 	c.detachTurn()
 	b.closeHandling(&c, w.why, w.now)
@@ -157,106 +162,61 @@ func (w *inboxFiling) sameHandling(state []byte) bool {
 		(w.agent == nil || w.agent.told == w.told) && bytes.Equal(closureState(w.it), state)
 }
 
-// restoreFiling restores only this filing's done/chain edits. Keep entries and edits that arrived while storage was
-// out, including a newer chain sequence; reconstruct a capped chain from the previous entries and those kept now.
-func restoreFiling(it *InboxItem, w *inboxFiling, owned bool) {
-	prior := w
-	for prior.previousWrite != nil && prior.previousWrite.failed {
-		prior = prior.previousWrite
-	}
-	prev := prior.previous
-	// An intervening successful request can separate failed writers. Its captured previous chain still contains
-	// those older optimistic entries, so normalize it before restoring it; otherwise rollback resurrects them.
-	chain := InboxItem{Chain: prev.chain, ChainSeq: prev.chainSeq}
-	for p := prior.previousWrite; p != nil; p = p.previousWrite {
-		if p.failed {
-			restoreFilingChain(&chain, p, p.previous)
+// publishClosing gives the live item the closure its row was stored with (row), and says whether the conversation has
+// a stop note to be told. A concurrent handling update owns its next save: publish only on the same conversation; a
+// replaced agent or a new suggestion must not be stopped by this older row, and that update's change then starts from
+// the closed row. Under b.mu.
+func (b *inboxBook) publishClosing(w *inboxFiling, row []byte) bool {
+	it := w.it
+	if w.sameHandling(w.staged) {
+		if c := w.reopened; c == nil {
+			w.closed = true
+			return b.closeHandling(it, w.why, w.now)
+		} else if !b.filingWaits(it) && it.open() {
+			it.Agent, it.Handling, it.Suggestion = c.Agent, c.Handling, c.Suggestion
+			return false
 		}
 	}
-	prev.chain, prev.chainSeq = chain.Chain, chain.ChainSeq
-	if owned {
-		it.DoneAt, it.DoneBy = prev.DoneAt, prev.DoneBy
+	l := b.ledger(it, itemState(it))
+	l.row, l.known = row, true
+	if n := len(l.changes); n > 0 {
+		c := *l.changes[n-1]
+		c.from, _ = json.Marshal(inboxreconcile.Rebase(rowTree(c.from), rowTree(w.plain), rowTree(row)))
+		l.changes[n-1] = &c
+	} else {
+		l.last = row
+		l.step(nil, itemState(it))
 	}
-	restoreFilingChain(it, w, prev)
-}
-
-func restoreFilingChain(it *InboxItem, w *inboxFiling, prev doneState) {
-	it.Chain = inboxreconcile.RestoreChain(prev.chain, w.applied.chain, it.Chain, chainMax, func(e InboxChainEntry) string { return e.ID })
-	if it.ChainSeq == w.applied.chainSeq {
-		it.ChainSeq = prev.chainSeq
-	}
+	return false
 }
 
 func (s *Service) saveInboxFilings(ctx context.Context, ws []*inboxFiling) map[string]bool {
+	if len(ws) == 0 {
+		return nil
+	}
 	b := &s.inbox
-	items := make([]*InboxItem, 0, len(ws))
 	byID := make(map[string]*inboxFiling, len(ws))
+	c := inboxSave{what: "its filing"}
 	for _, w := range ws {
-		items = append(items, w.it)
+		c.items, c.undo = append(c.items, w.it), append(c.undo, w.inboxWrite)
 		byID[w.it.ID] = w
 	}
 	var tell []*InboxItem
-	failed := s.saveInboxPrepared(ctx, items, func(it *InboxItem) *InboxItem {
-		return b.prepareClosing(byID[it.ID])
-	}, func(failed map[string]bool) {
+	c.filing = func(it *InboxItem) *inboxFiling { return byID[it.ID] }
+	c.done = func(failed map[string]bool, rows map[string][]byte) {
 		for _, w := range ws {
-			pending := false
-			for p := b.filing[w.it.ID]; p != nil && (!p.settled || p.failed); p = p.previousWrite {
-				if p == w {
-					pending = true
-					break
-				}
-			}
-			w.settled, w.failed = true, failed[w.it.ID]
-			owned := b.holdsFiling(w)
-			if b.filing[w.it.ID] == w {
-				delete(b.filing, w.it.ID)
-			}
-			if b.items[w.it.ID] != w.it {
+			if failed[w.it.ID] || !w.prepared || b.items[w.it.ID] != w.it {
 				continue
 			}
-			if failed[w.it.ID] {
-				// A newer filing owns the done marker, but must not keep the failed request's chain entries.
-				if pending {
-					restoreFiling(w.it, w, owned)
-					if owned {
-						// Saves can reach storage out of mutation order. Rolling back the latest writer restores an
-						// older pending marker; keep its ownership so filters and later saves still see that chain.
-						for p := w.previousWrite; p != nil; p = p.previousWrite {
-							if p.failed {
-								continue
-							}
-							if !p.settled && w.it.DoneAt == p.applied.DoneAt && w.it.DoneBy == p.applied.DoneBy {
-								b.filing[w.it.ID] = p
-							}
-							break
-						}
-					}
-				}
-			} else if w.prepared {
-				if w.close {
-					b.closing.Filed(w.it, w.applied.DoneAt)
-				}
-				for p := w.previousWrite; p != nil && (!p.settled || p.failed); p = p.previousWrite {
-					restoreFiling(w.it, p, false)
-				}
+			if w.close {
+				b.closing.Filed(w.it, w.mark.DoneAt)
 			}
-			if !w.failed && w.prepared && w.staged != nil && w.sameHandling(w.staged) {
-				// A concurrent handling update owns its next save. Publish only the closure actually stored, on the
-				// same conversation; a replaced agent or a new suggestion must not be stopped by this older row.
-				if c := w.reopened; c != nil {
-					if owned {
-						w.it.Agent, w.it.Handling, w.it.Suggestion = c.Agent, c.Handling, c.Suggestion
-					}
-					continue
-				}
-				if b.closeHandling(w.it, w.why, w.now) {
-					tell = append(tell, w.it)
-				}
-				w.closed = true
+			if w.staged != nil && b.publishClosing(w, rows[w.it.ID]) {
+				tell = append(tell, w.it)
 			}
 		}
-	})
+	}
+	failed := s.commitInbox(ctx, c)
 	for _, it := range tell {
 		go func() {
 			b.lockAfterClosure(it)
@@ -264,5 +224,6 @@ func (s *Service) saveInboxFilings(ctx context.Context, ws []*inboxFiling) map[s
 			s.deliverNotes(context.WithoutCancel(ctx), it)
 		}()
 	}
+	s.wakeExternalInbox()
 	return failed
 }

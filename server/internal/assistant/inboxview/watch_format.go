@@ -2,6 +2,7 @@ package inboxview
 
 import (
 	"cmp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,20 @@ func WatchSourceLabel(l i18n.Lang, ref assistantwire.ExternalRef) string {
 	for _, part := range []string{string(ref.Channel), string(ref.Container.ID)} {
 		if part != "" {
 			parts = append(parts, textfmt.Clip(textfmt.OneLine(part), 64))
+		}
+	}
+	return strings.Join(parts, " · ")
+}
+
+// WatchApprovalSourceLabel shows the complete scope without clipping or conflating levels.
+func WatchApprovalSourceLabel(l i18n.Lang, ref assistantwire.ExternalRef) string {
+	parts := []string{WatchSourceLabel(l, assistantwire.ExternalRef{Provider: ref.Provider})}
+	if ref.Channel != "" {
+		parts = append(parts, strconv.Quote(string(ref.Channel)))
+	}
+	for _, node := range []assistantwire.ExternalRefNode{ref.Container, ref.Item} {
+		if node.ID != "" {
+			parts = append(parts, string(node.Kind)+" "+strconv.Quote(string(node.ID)))
 		}
 	}
 	return strings.Join(parts, " · ")

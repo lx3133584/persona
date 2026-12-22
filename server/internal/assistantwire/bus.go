@@ -182,6 +182,9 @@ const (
 	// CapabilityExternalSourceRulesV2 advertises support for Layer-1 deterministic hard-rule fields
 	// (silent_route, priority, target_conversation, pre_filter.chat_kinds/at_me/exclude) under strict JSON decoding.
 	CapabilityExternalSourceRulesV2 = "external_source_rules_v2"
+	// CapabilityExternalSourceRulesV3 advertises support for RE2 content_regexes/url_regexes pre-filters,
+	// /api/v1/assistant/external-watches CRUD, and read-only dry-run evaluation under strict JSON decoding.
+	CapabilityExternalSourceRulesV3 = "external_source_rules_v3"
 )
 
 // BusLanesHello is the hub's matching opt-in, returned only to a manager that offered lanes.

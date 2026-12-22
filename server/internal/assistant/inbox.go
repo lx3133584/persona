@@ -93,8 +93,8 @@ type InboxItem struct {
 	// ExternalPath names the source object and its parents in lookup order.
 	ExternalPath []assistantwire.ExternalRef `json:"external_path,omitempty"`
 	// ExternalRouteOf is the Inbox version which belongs to scoped routing.
-	ExternalAsked       string                            `json:"external_asked,omitempty"`
-	ExternalRouteOf     string                            `json:"external_route_of,omitempty"`
+	ExternalAsked   string `json:"external_asked,omitempty"`
+	ExternalRouteOf string `json:"external_route_of,omitempty"`
 	// ExternalEvalPending records it.Last when external routing config reads failed during ingest,
 	// persisted in the Inbox row JSON so classic auto-send and classic suggest stay closed for that
 	// cursor even across Manager restarts until authoritative evaluation succeeds (without blocking
@@ -103,10 +103,13 @@ type InboxItem struct {
 	ExternalRoute       *assistantwire.InboxExternalRoute `json:"external_route,omitempty"`
 	externalMoves       []assistantwire.ExternalInboxEvent
 	externalChecking    bool
-	// lastText is the newest message's full text (InboxThing.LastText, cleaned) for that message's external Inbox event,
-	// lastTextOf the Last it belongs to; noteReceived drops both, so they are never stored or listed.
-	lastText, lastTextOf string
-	lastMentioned        bool
+	// lastText and the accompanying per-message context fields (reply preview, thread root preview, extracted URLs,
+	// and DM recent context) hold transient cleaned values from connector.InboxThing for that message's external Inbox
+	// event; lastTextOf names the Last they belong to and noteReceived drops them, so they are never stored or listed.
+	lastText, lastTextOf                    string
+	lastMentioned                           bool
+	lastReplyPreview, lastThreadRootPreview string
+	lastURLs, lastRecentContext             []string
 	// Agent is the AI twin's work on the item: judged by model 2, handled and drafted by the agent (inbox_agent.go).
 	Agent *InboxAgent `json:"agent,omitempty"`
 	// TodoForward records deterministic PR/Issue auto-forwarding of this item to a bound open to-do (#12492, inbox_forward.go).

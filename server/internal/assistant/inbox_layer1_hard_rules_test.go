@@ -165,7 +165,7 @@ func (s *layer1TestStore) SaveExternalInboxItems(ctx context.Context, rows []db.
 	var conflicts []externalsourcestore.ExternalReceiptConflict
 	seenInbox := map[string]bool{}
 	for _, ev := range events {
-		if !preReg[string(ev.InboxID)] {
+		if ev.WatchOnly || !preReg[string(ev.InboxID)] {
 			continue
 		}
 		slot := layer1EventSlot(ev.Ref, ev.EventID)
@@ -334,6 +334,45 @@ func (s *layer1TestStore) LoadExternalInboxItem(_ context.Context, id w.External
 
 func (s *layer1TestStore) RecentExternalInboxOwners(context.Context, w.ExternalRef, string) ([]w.ExternalInboxDelivery, error) {
 	return nil, nil
+}
+
+func (s *layer1TestStore) CommitExternalProjection(ctx context.Context, _ w.ExternalRoutingConfiguration, feeds []db.FeedRow, inbox *db.InboxRow, key string, at time.Time, plan *w.ExternalInboxPlan) ([]string, error) {
+	if inbox != nil {
+		if err := s.PutInboxItem(ctx, inbox.ID, inbox.Data, inbox.UpdatedAt, inbox.DoneAt); err != nil {
+			return nil, err
+		}
+	}
+	var inserted []string
+	for _, feed := range feeds {
+		if have, err := s.FeedItem(ctx, feed.ID); err != nil {
+			return nil, err
+		} else if have != nil {
+			continue
+		}
+		if err := s.AppendFeed(ctx, feed); err != nil {
+			return nil, err
+		}
+		inserted = append(inserted, feed.ID)
+	}
+	return inserted, s.SaveExternalInboxProgress(ctx, key, at, plan, at.IsZero())
+}
+
+func (s *layer1TestStore) DropExternalInboxEvent(ctx context.Context, key string, now time.Time) error {
+	s.extMu.Lock()
+	var id w.ExternalInboxItemID
+	if rec := s.byKey[key]; rec != nil {
+		id = rec.work.InboxID
+	}
+	s.extMu.Unlock()
+	raw, err := s.LoadExternalInboxItem(ctx, id)
+	if err != nil {
+		return err
+	}
+	var row InboxItem
+	if json.Unmarshal(raw, &row) == nil && (row.open() || row.silentlyRouted()) {
+		return externalsourcestore.ErrExternalInboxItemOpen
+	}
+	return s.SaveExternalInboxProgress(ctx, key, now, nil, true)
 }
 
 func (s *layer1TestStore) SaveExternalInboxProgress(_ context.Context, key string, nextAt time.Time, plan *w.ExternalInboxPlan, completed bool) error {

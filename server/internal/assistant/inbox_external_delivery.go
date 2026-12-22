@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -104,17 +105,24 @@ func (s *Service) externalDirection(ctx context.Context, target externalTarget) 
 
 var errExternalOwnerReschedule = errors.New("external owner policy or recipient changed before transport")
 
+var errExternalCollectionPending = errors.New("external inbox projection is waiting for collection to journal new events")
+
 // isolateLayer1ExternalWork strips cross-event batch text and unattributed batch
-// sender/mention flags when delivering or projecting a Layer-1 hard-rule event
-// composed from a Meta-less multi-event batch (H7/M3). Classic watches and bindings
-// continue using the original work snapshot unchanged.
-func isolateLayer1ExternalWork(work w.ExternalInboxWork, isLayer1 bool) w.ExternalInboxWork {
-	if !isLayer1 || !work.UnattributedMetadata {
+// sender/mention/context fields when delivering or projecting a Layer-1 hard-rule event
+// OR a non-hard-rule v2/v3 predicate route composed from a Meta-less multi-event batch.
+// Classic v1-only watches and bindings continue using the original work snapshot unchanged.
+func isolateLayer1ExternalWork(work w.ExternalInboxWork, isolate bool) w.ExternalInboxWork {
+	if !isolate || !work.UnattributedMetadata {
 		return work
 	}
 	work.Senders = nil
 	work.Mentions = nil
 	work.AtMe = false
+	work.ReplyPreview = ""
+	work.ThreadRootPreview = ""
+	work.RecentContext = nil
+	work.URL = ""
+	work.URLs = nil
 	if work.UnattributedBody {
 		work.Body = ""
 		work.Summary = ""
@@ -125,6 +133,10 @@ func isolateLayer1ExternalWork(work w.ExternalInboxWork, isLayer1 bool) w.Extern
 		work.Payload = work.AttributedBody
 	}
 	return work
+}
+
+func deliveryRequiresUnattributedIsolation(d externalDelivery) bool {
+	return d.RuleID != "" || d.IsolateUnattributed
 }
 
 func (s *Service) reconcileInboxVisibilityExcluded(ctx context.Context, store externalInboxStore, inboxID w.ExternalInboxItemID, visCfg *w.InboxVisibilityConfig) (bool, error) {
@@ -193,7 +205,7 @@ func (s *Service) reconcileTriedExternalOwner(ctx context.Context, store externa
 		return errors.Join(cmp.Or(routeErr, visErr), store.SaveExternalInboxProgress(ctx, work.Key, at, &plan, false))
 	}
 	if !visExcluded {
-		projected := isolateLayer1ExternalWork(work, owner.RuleID != "")
+		projected := isolateLayer1ExternalWork(work, deliveryRequiresUnattributedIsolation(owner))
 		if at, recErr := s.inbox.pace.Route(work.Key, "deliver", s.recordExternalDelivery(ctx, projected, owner, true, !seen), now); recErr != nil {
 			return errors.Join(recErr, store.SaveExternalInboxProgress(ctx, work.Key, at, &plan, false))
 		}
@@ -212,7 +224,7 @@ func (s *Service) verifyExternalOwnerPreSend(ctx context.Context, store external
 	if err != nil {
 		return err
 	}
-	freshTier, err := s.externalInboxGate(ctx, store, work, freshCfg.Visibility)
+	freshTier, _, err := s.externalInboxGate(ctx, store, work, freshCfg.Visibility)
 	if err != nil {
 		return err
 	}
@@ -316,12 +328,67 @@ func (s *Service) deliverExternalPlan(ctx context.Context, store externalInboxSt
 			}
 		}
 	}
+	if !plan.Ask && !slices.ContainsFunc(plan.FYI, func(fyi externalDelivery) bool { return !fyi.Delivered }) {
+		return store.SaveExternalInboxProgress(ctx, ev.work.Key, when, plan, when.IsZero())
+	}
+	cfg, err := s.inboxConfigFresh(ctx)
+	if err != nil {
+		return retry(now, err)
+	}
+	tier, _, err := s.externalInboxGate(ctx, store, ev.work, cfg.Visibility)
+	if err != nil {
+		return retry(now, err)
+	}
+	if tier == TierNoise || tier == tierTerminalWatchOnly {
+		if externalWorkResolvesCursorEval(ev.work) {
+			if err := s.revokeUnattemptedHardRulePreArchive(ctx, string(ev.work.InboxID), ev.work.EventID, ev.work.Cursor); err != nil {
+				at, routeErr := s.inbox.pace.Route(ev.work.Key, "revoke", err, now)
+				return retry(at, cmp.Or(routeErr, err))
+			}
+		}
+		// The next sweep still owes terminal watches their usual pass.
+		return store.SaveExternalInboxProgress(ctx, ev.work.Key, now, plan, false)
+	}
+	if ev.work.ManualTask != "" {
+		// Manual forwards never run model triage and have no passive destinations.
+		return errors.New("manual external forward contains a passive plan")
+	}
+	snapshot, err := store.ExternalRoutingConfiguration(ctx, ev.work.Path)
+	if err != nil {
+		return retry(now, err)
+	}
+	selection, err := s.externalSelectionFromConfig(ctx, ev.work, snapshot)
+	if err != nil {
+		return retry(now, err)
+	}
+	savedPlan := *plan
+	savedPlan.FYI = slices.Clone(plan.FYI)
+	rollbackPlan := func() error {
+		if savedPlan.Owner != nil && (savedPlan.Owner.Tried || savedPlan.Owner.Delivered) {
+			// Keep the original owner receipt for reconciliation; only passive work is stale.
+			return store.SaveExternalInboxProgress(ctx, ev.work.Key, now, &savedPlan, false)
+		}
+		return store.SaveExternalInboxProgress(ctx, ev.work.Key, now, nil, false)
+	}
+	if plan.Owner != nil && !plan.Owner.Tried && !plan.Owner.Delivered && (tier == TierFYI || !selection.MatchesUntriedOwnerPlan(*plan.Owner)) {
+		return rollbackPlan()
+	}
+	if plan.Owner == nil && selection.HasHardRule() &&
+		(tier != TierFYI && selection.HardRuleOwner() || !selection.MatchesHardRuleFYIPlan(plan.FYI)) {
+		if externalWorkResolvesCursorEval(ev.work) && tier != TierFYI && selection.HardRuleOwner() {
+			if err := s.revokeUnattemptedHardRulePreArchiveForReschedule(ctx, string(ev.work.InboxID), ev.work.EventID, ev.work.Cursor); err != nil {
+				return retry(now, err)
+			}
+		}
+		return rollbackPlan()
+	}
+	var feeds []FeedItem
 	for i := range plan.FYI {
 		fyi := &plan.FYI[i]
 		if fyi.Delivered {
 			continue
 		}
-		at, allowed := ev.selection.DeliveryTime(*fyi, false)
+		at, allowed := selection.FYIDeliveryTime(fyi)
 		if !allowed {
 			continue
 		}
@@ -329,33 +396,63 @@ func (s *Service) deliverExternalPlan(ctx context.Context, store externalInboxSt
 			waitFor(at)
 			continue
 		}
-		if at, err := s.inbox.pace.Route(ev.work.Key, "deliver", s.recordExternalDelivery(ctx, isolateLayer1ExternalWork(ev.work, fyi.RuleID != ""), *fyi, false, false), now); err != nil {
-			return retry(at, err)
+		work := isolateLayer1ExternalWork(ev.work, deliveryRequiresUnattributedIsolation(*fyi))
+		conversation, id, key, fields := s.externalDeliveryFeed(ctx, work, *fyi, false, false)
+		if !s.isLeaderRef(conversation) {
+			raw, err := json.Marshal(fields)
+			if err != nil {
+				return retry(now, err)
+			}
+			feeds = append(feeds, FeedItem{ID: key, Conversation: conversation, At: time.Now().UTC(), Kind: feedRouted, Ref: id, Body: raw})
 		}
 		fyi.Delivered = true
 	}
-	if plan.Ask && !ev.selection.ReadyAt().IsZero() {
-		at := ev.selection.ReadyAt()
-		if at.After(now) {
+	var ask *w.ExternalInboxWork
+	if plan.Ask {
+		at := selection.ReadyAt()
+		switch {
+		case tier == TierFYI || selection.HasHardRule() || at.IsZero():
+			plan.Ask = false
+		case at.After(now):
 			waitFor(at)
-		} else if at, err := s.inbox.pace.Route(ev.work.Key, "deliver", s.offerExternalTodo(ctx, ev.work), now); err != nil {
-			return retry(at, err)
-		} else {
+		default:
+			isolated := isolateLayer1ExternalWork(ev.work, selection.UnmatchedIsolate())
+			ask = &isolated
 			plan.Ask = false
 		}
 	}
-	return store.SaveExternalInboxProgress(ctx, ev.work.Key, when, plan, when.IsZero())
+	inserted, err := s.commitExternalPassiveProjection(ctx, store, snapshot, feeds, ask, ev.work, when, plan)
+	for _, feed := range feeds {
+		if slices.Contains(inserted, feed.ID) {
+			s.broadcastFeedItem(ctx, feed.Conversation, feed)
+		}
+	}
+	if errors.Is(err, externalsourcestore.ErrExternalProjectionStale) {
+		if savedPlan.Owner == nil {
+			if externalWorkResolvesCursorEval(ev.work) {
+				if err := s.revokeUnattemptedHardRulePreArchiveForReschedule(ctx, string(ev.work.InboxID), ev.work.EventID, ev.work.Cursor); err != nil {
+					return errors.Join(err, store.SaveExternalInboxProgress(ctx, ev.work.Key, now, &savedPlan, false))
+				}
+			}
+			return store.SaveExternalInboxProgress(ctx, ev.work.Key, now, nil, false)
+		}
+		return store.SaveExternalInboxProgress(ctx, ev.work.Key, now, &savedPlan, false)
+	}
+	if at, routeErr := s.inbox.pace.Route(ev.work.Key, "deliver", err, now); routeErr != nil {
+		return errors.Join(routeErr, store.SaveExternalInboxProgress(ctx, ev.work.Key, at, &savedPlan, false))
+	}
+	return nil
 }
 
 func (s *Service) deliverExternalOwner(ctx context.Context, store externalInboxStore, work w.ExternalInboxWork, dest *externalDelivery, route w.ExternalDeliveryRoute, save func() error, now time.Time) error {
+	isolated := isolateLayer1ExternalWork(work, deliveryRequiresUnattributedIsolation(*dest))
 	if dest.AutoTodo {
-		if err := s.makeExternalTodo(ctx, work, *dest); err != nil {
+		if err := s.makeExternalTodo(ctx, isolated, *dest); err != nil {
 			return err
 		}
-		return s.recordExternalDelivery(ctx, work, *dest, true, false)
+		return s.recordExternalDelivery(ctx, isolated, *dest, true, false)
 	}
 
-	isolated := isolateLayer1ExternalWork(work, dest.RuleID != "")
 	deliveryKey := work.Key
 	if dest.RuleID != "" {
 		deliveryKey = externalRuleDeliveryOp(dest.RuleID, work.EventID)
@@ -394,14 +491,19 @@ func (s *Service) deliverExternalOwner(ctx context.Context, store externalInboxS
 		return s.recordExternalDelivery(ctx, isolated, *dest, true, false)
 	}
 	deliveryEvent := isolated.ExternalInboxEvent
+	enriched := externalInboxEnrichedPayload(deliveryEvent)
 	body, err := s.budgetExternalInboxEvent(ctx, dest.Machine, dest.Session, work.Key, "forwarded", deliveryEvent)
 	if err != nil {
 		return err
 	}
-	if body == firstNonEmpty(deliveryEvent.Payload, deliveryEvent.Summary) {
+	if body == enriched {
 		delivery := deliveryEvent
-		delivery.Summary = body
+		delivery.Summary = firstNonEmpty(deliveryEvent.Payload, deliveryEvent.Summary)
 		body = externalUpdateText(delivery)
+	} else {
+		// Spilled into expand_event (which retains all enriched context); strip extra template fields
+		// so the rendered prompt stays strictly within the 3 KiB eventExternalBytes budget.
+		deliveryEvent = clearExternalEnrichedContext(deliveryEvent)
 	}
 	text := s.renderExternalUpdateBody(ctx, deliveryEvent, body, dest.RuleID != "")
 	// H8: Final pre-send recheck after all blocking I/O (recipient resolution, handoff save,
@@ -477,6 +579,10 @@ func (s *Service) ensureHardRuleHandoffRegistered(ctx context.Context, itemID st
 	b := &s.inbox
 	b.mu.Lock()
 	it := b.items[itemID]
+	if it != nil && b.hasPendingFilingLocked(it) {
+		b.mu.Unlock()
+		return false, errExternalCollectionPending
+	}
 	if it == nil {
 		b.mu.Unlock()
 		return false, nil
@@ -565,9 +671,16 @@ func (s *Service) clearExternalEvalPending(ctx context.Context, itemID, cursor s
 	if itemID == "" || cursor == "" {
 		return nil
 	}
+	if err := s.inboxReady(ctx); err != nil {
+		return err
+	}
 	b := &s.inbox
 	b.mu.Lock()
 	it := b.items[itemID]
+	if it != nil && b.hasPendingFilingLocked(it) {
+		b.mu.Unlock()
+		return errExternalCollectionPending
+	}
 	if it == nil || it.ExternalEvalPending != cursor {
 		b.mu.Unlock()
 		return nil
@@ -576,7 +689,7 @@ func (s *Service) clearExternalEvalPending(ctx context.Context, itemID, cursor s
 	it.ExternalEvalPending = ""
 	b.settle(wr)
 	b.mu.Unlock()
-	if s.saveWrites(ctx, []*inboxWrite{wr}, "clearing external evaluation pending state")[it.ID] || wr.undone {
+	if s.saveWrites(ctx, []*inboxWrite{wr}, "clearing its evaluation guard")[it.ID] {
 		return errInboxNotPersisted
 	}
 	return nil
@@ -594,6 +707,10 @@ func (s *Service) syncHardRulePreArchiveForDigest(ctx context.Context, itemID st
 	b := &s.inbox
 	b.mu.Lock()
 	it := b.items[itemID]
+	if it != nil && b.hasPendingFilingLocked(it) {
+		b.mu.Unlock()
+		return errExternalCollectionPending
+	}
 	if it == nil || it.ExternalRoute == nil || (!it.ExternalRoute.Active && !(it.DoneBy == DoneByRouted && !it.open() && currentSuggestion(it) == nil)) {
 		b.mu.Unlock()
 		return nil
@@ -618,20 +735,22 @@ func (s *Service) syncHardRulePreArchiveForDigest(ctx context.Context, itemID st
 	}
 	wr := beginWrite(it)
 	reopened := false
+	routeCopy := *it.ExternalRoute
 	if needsDeactivate {
-		op := it.ExternalRoute.HandoffOp
-		it.ExternalRoute.Active = false
-		it.ExternalRoute.HandoffOp = ""
+		op := routeCopy.HandoffOp
+		routeCopy.Active = false
+		routeCopy.HandoffOp = ""
 		if op != "" {
-			it.Handoffs = slices.DeleteFunc(it.Handoffs, func(h InboxHandoff) bool {
+			it.Handoffs = slices.DeleteFunc(slices.Clone(it.Handoffs), func(h InboxHandoff) bool {
 				return h.Op == op && !h.PendingSuggestion
 			})
 		}
 	}
-	if !dest.SilentRoute && (!sameIdentity || !it.ExternalRoute.Active) && (cursor == "" || it.ExternalRouteOf == cursor) {
+	if !dest.SilentRoute && (!sameIdentity || !routeCopy.Active) && (cursor == "" || it.ExternalRouteOf == cursor) {
 		it.ExternalRouteOf = ""
 	}
-	it.ExternalRoute.SilentRoute = dest.SilentRoute
+	routeCopy.SilentRoute = dest.SilentRoute
+	it.ExternalRoute = &routeCopy
 	if needsReopen {
 		it.DoneAt, it.DoneBy = nil, ""
 		reopened = true
@@ -656,6 +775,10 @@ func (s *Service) reopenNonSilentHardRulePreArchive(ctx context.Context, itemID 
 	b := &s.inbox
 	b.mu.Lock()
 	it := b.items[itemID]
+	if it != nil && b.hasPendingFilingLocked(it) {
+		b.mu.Unlock()
+		return errExternalCollectionPending
+	}
 	if it == nil || it.DoneBy != DoneByRouted || currentSuggestion(it) != nil || it.ExternalRoute == nil {
 		b.mu.Unlock()
 		return nil
@@ -667,7 +790,9 @@ func (s *Service) reopenNonSilentHardRulePreArchive(ctx context.Context, itemID 
 		return nil
 	}
 	wr := beginWrite(it)
-	it.ExternalRoute.SilentRoute = false
+	routeCopy := *it.ExternalRoute
+	routeCopy.SilentRoute = false
+	it.ExternalRoute = &routeCopy
 	it.DoneAt, it.DoneBy = nil, ""
 	b.settle(wr)
 	b.mu.Unlock()
@@ -704,6 +829,10 @@ func (s *Service) revokeUnattemptedHardRulePreArchiveMode(ctx context.Context, i
 	b := &s.inbox
 	b.mu.Lock()
 	it := b.items[itemID]
+	if it != nil && b.hasPendingFilingLocked(it) {
+		b.mu.Unlock()
+		return errExternalCollectionPending
+	}
 	if it == nil {
 		b.mu.Unlock()
 		return nil
@@ -722,11 +851,13 @@ func (s *Service) revokeUnattemptedHardRulePreArchiveMode(ctx context.Context, i
 	wr := beginWrite(it)
 	reopened := false
 	if hasPendingRoute {
-		op := it.ExternalRoute.HandoffOp
-		it.ExternalRoute.Active = false
-		it.ExternalRoute.HandoffOp = ""
+		routeCopy := *it.ExternalRoute
+		op := routeCopy.HandoffOp
+		routeCopy.Active = false
+		routeCopy.HandoffOp = ""
+		it.ExternalRoute = &routeCopy
 		if op != "" {
-			it.Handoffs = slices.DeleteFunc(it.Handoffs, func(h InboxHandoff) bool {
+			it.Handoffs = slices.DeleteFunc(slices.Clone(it.Handoffs), func(h InboxHandoff) bool {
 				return h.Op == op && !h.PendingSuggestion
 			})
 		}
@@ -756,9 +887,25 @@ func (s *Service) revokeUnattemptedHardRulePreArchiveMode(ctx context.Context, i
 
 const maxHardRuleDeliveredOps = 64
 
+func applyHardRuleDeliveredOp(route *w.InboxExternalRoute, op string) *w.InboxExternalRoute {
+	copy := *route
+	ops := append(slices.Clone(copy.DeliveredOps), op)
+	if len(ops) > maxHardRuleDeliveredOps {
+		ops = ops[len(ops)-maxHardRuleDeliveredOps:]
+	}
+	copy.DeliveredOps = ops
+	if externalRuleDeliveryOp(copy.RuleID, copy.EventID) == op {
+		copy.DeliveredOp = op
+	}
+	return &copy
+}
+
 func (s *Service) markHardRuleDelivered(ctx context.Context, itemID, op string) error {
 	if itemID == "" || op == "" {
 		return nil
+	}
+	if err := s.inboxReady(ctx); err != nil {
+		return err
 	}
 	b := &s.inbox
 	b.mu.Lock()
@@ -768,17 +915,10 @@ func (s *Service) markHardRuleDelivered(ctx context.Context, itemID, op string) 
 		return nil
 	}
 	wr := beginWrite(it)
-	ops := append(slices.Clone(it.ExternalRoute.DeliveredOps), op)
-	if len(ops) > maxHardRuleDeliveredOps {
-		ops = ops[len(ops)-maxHardRuleDeliveredOps:]
-	}
-	it.ExternalRoute.DeliveredOps = ops
-	if externalRuleDeliveryOp(it.ExternalRoute.RuleID, it.ExternalRoute.EventID) == op {
-		it.ExternalRoute.DeliveredOp = op
-	}
+	it.ExternalRoute = applyHardRuleDeliveredOp(it.ExternalRoute, op)
 	b.settle(wr)
 	b.mu.Unlock()
-	if s.saveWrites(ctx, []*inboxWrite{wr}, "the Layer-1 hard-rule delivery receipt")[it.ID] || wr.undone {
+	if s.saveWrites(ctx, []*inboxWrite{wr}, "the Layer-1 hard-rule delivery receipt")[it.ID] {
 		return errInboxNotPersisted
 	}
 	return nil
@@ -843,8 +983,14 @@ func (s *Service) resolveExternalSupervisor(ctx context.Context, dest *externalD
 }
 
 func (s *Service) recordExternalDelivery(ctx context.Context, work w.ExternalInboxWork, dest externalDelivery, owner, uncertain bool) error {
-	id := string(dest.Target.ID)
-	conversation := id
+	conversation, id, key, fields := s.externalDeliveryFeed(ctx, work, dest, owner, uncertain)
+	_, err := s.appendFeedOnce(ctx, key, conversation, feedRouted, id, fields)
+	return err
+}
+
+func (s *Service) externalDeliveryFeed(ctx context.Context, work w.ExternalInboxWork, dest externalDelivery, owner, uncertain bool) (conversation, id, key string, fields map[string]string) {
+	id = string(dest.Target.ID)
+	conversation = id
 	if dest.Target.Kind == w.ExternalTargetTodo {
 		t, _ := s.todoNow(id)
 		conversation = t.Origin
@@ -856,15 +1002,14 @@ func (s *Service) recordExternalDelivery(ctx context.Context, work w.ExternalInb
 	if work.URL != "" {
 		text += "\n" + work.URL
 	}
-	fields := map[string]string{"text": text, "from": routedFromAssistant, "inbox_item": string(work.InboxID)}
+	fields = map[string]string{"text": text, "from": routedFromAssistant, "inbox_item": string(work.InboxID)}
 	if owner && uncertain {
 		fields["text"] = i18n.T(s.lang(ctx), "assistant-tasks.route_in_doubt") + "\n\n" + text
 	} else if dest.Method == "session" {
 		fields["machine_id"], fields["session_id"] = dest.Machine, dest.Session
 	}
-	key := namedClientID("external inbox activity\n" + work.Key + "\n" + string(dest.Target.Kind) + "\n" + id)
-	_, err := s.appendFeedOnce(ctx, key, conversation, feedRouted, id, fields)
-	return err
+	key = namedClientID("external inbox activity\n" + work.Key + "\n" + string(dest.Target.Kind) + "\n" + id)
+	return conversation, id, key, fields
 }
 
 func externalTodoTitle(work w.ExternalInboxWork) string {
@@ -909,47 +1054,97 @@ func (s *Service) makeExternalTodo(ctx context.Context, work w.ExternalInboxWork
 	return nil
 }
 
-func (s *Service) offerExternalTodo(ctx context.Context, work w.ExternalInboxWork) error {
+// commitExternalPassiveProjection publishes what an event tells without an owner: the feed entries, and on its Inbox
+// row either the to-do it asks about or its FYI grade. The row changes under the save lock and is written in the
+// transaction that writes the feed and completes the receipt; that transaction reads the stored row first, so a
+// filing and a projection have one order. Whichever way it fails, the row is what storage holds and the receipt is
+// still due.
+func (s *Service) commitExternalPassiveProjection(ctx context.Context, store externalInboxStore, snapshot w.ExternalRoutingConfiguration, feeds []FeedItem, ask *w.ExternalInboxWork, work w.ExternalInboxWork, when time.Time, plan *externalPlan) (inserted []string, err error) {
+	rows := make([]db.FeedRow, 0, len(feeds))
+	for _, feed := range feeds {
+		rows = append(rows, db.FeedRow{ID: feed.ID, Conversation: feed.Conversation, At: feed.At, Kind: feed.Kind, Ref: feed.Ref, Body: feed.Body})
+	}
 	b := &s.inbox
-	b.mu.Lock()
-	it := b.items[string(work.InboxID)]
-	if it == nil || !it.open() || it.ExternalAsked == work.Key || externalTodoTitle(work) == "" {
-		b.mu.Unlock()
-		return nil
+	staged := false
+	var change func(row *InboxItem)
+	err = errExternalCollectionPending // until the item was looked at: the Inbox may not be read yet
+	failed := s.commitInbox(ctx, inboxSave{what: "the external projection", edit: func() ([]*InboxItem, []*inboxWrite) {
+		it := b.items[string(work.InboxID)]
+		if change, err = b.externalProjectionLocked(it, ask, work, when.IsZero() && plan.Owner == nil && len(plan.FYI) > 0); change == nil {
+			return nil, nil
+		}
+		staged = true
+		return []*InboxItem{it}, nil
+	}, project: func(row *InboxItem) { change(row) }, write: func(inbox *db.InboxRow) error {
+		if err == nil {
+			ctx, cancel := context.WithTimeout(ctx, 10*time.Second) // the Inbox's other saves wait meanwhile
+			defer cancel()
+			inserted, err = store.CommitExternalProjection(ctx, snapshot, rows, inbox, work.Key, when, plan)
+		}
+		return err
+	}})
+	var blocked *externalsourcestore.ExternalProjectionBlockedError
+	switch {
+	case staged && len(failed) == 0:
+		return inserted, nil // storage has the row, so also what its transaction wrote, even when the answer was lost
+	case errors.As(err, &blocked) || err == nil && len(failed) != 0:
+		err = errors.Join(errExternalCollectionPending, err)
 	}
-	if currentSuggestion(it) != nil {
-		b.mu.Unlock()
-		return errors.New("external to-do confirmation is waiting for the current Inbox suggestion")
+	return inserted, err
+}
+
+// externalProjectionLocked is what a projection changes on its item's row, nil when it leaves the row as it is. An item
+// that memory does not hold, or knows to be changing or closed, keeps the projection waiting: the next sweep asks the
+// gate again, which reads it. What storage says is asked in the transaction (CommitExternalProjection). Under b.saving
+// and b.mu.
+func (b *inboxBook) externalProjectionLocked(it *InboxItem, ask *w.ExternalInboxWork, work w.ExternalInboxWork, fyi bool) (func(row *InboxItem), error) {
+	if work.InboxID == "" {
+		return nil, nil
 	}
-	w := beginWrite(it)
+	if it == nil || b.hasPendingExternalCollectionLocked(it) || b.hasPendingFilingLocked(it) || !it.open() && !it.silentlyRouted() ||
+		it.VisibilityExcluded || b.mutedBy(it) != nil || !slices.Equal(it.ExternalPath, work.Path) {
+		return nil, errExternalCollectionPending
+	}
+	switch {
+	case ask != nil && it.open() && it.ExternalAsked != ask.Key && externalTodoTitle(*ask) != "":
+		if currentSuggestion(it) != nil {
+			return nil, errors.New("external to-do confirmation is waiting for the current Inbox suggestion")
+		}
+		return func(row *InboxItem) { applyExternalTodoOffer(b, row, *ask, time.Now().UTC()) }, nil
+	case ask == nil && fyi && externalFYIClassifiable(it, work):
+		return func(row *InboxItem) { b.applyExternalClassification(row, TierFYI) }, nil
+	}
+	return nil, nil
+}
+
+func applyExternalTodoOffer(b *inboxBook, it *InboxItem, work w.ExternalInboxWork, now time.Time) {
 	it.SuggestSeq++
 	it.ExternalAsked, it.Tier = work.Key, TierAction
-	now := time.Now().UTC()
 	it.Suggestion = &InboxSuggestion{Version: it.SuggestSeq, Kind: SuggestTodo, Text: externalTodoTitle(work),
 		At: now, Note: work.Summary, SourceOf: work.Key}
 	b.chainAdd(it, InboxChainEntry{Kind: ChainHandling, At: now,
 		Text: i18n.T(b.userLang(), "assistant-inbox_chain.suggested_todo"), Detail: it.Suggestion.Text})
-	b.settle(w)
-	b.mu.Unlock()
-	if s.saveWrites(ctx, []*inboxWrite{w}, "the external to-do confirmation")[it.ID] {
-		return errInboxNotPersisted
-	}
-	return nil
+}
+
+func externalFYIClassifiable(it *InboxItem, work w.ExternalInboxWork) bool {
+	return !work.SharedCursor && it.open() && it.ExternalRouteOf == work.Cursor && it.Last == work.Cursor &&
+		!it.handled() && currentSuggestion(it) == nil
 }
 
 func (s *Service) classifyExternalInbox(ctx context.Context, work w.ExternalInboxWork, tier string) error {
 	b := &s.inbox
 	b.mu.Lock()
 	it := b.items[string(work.InboxID)]
-	if work.SharedCursor || it == nil || !it.open() || it.ExternalRouteOf != work.Cursor || it.Last != work.Cursor ||
-		it.handled() || currentSuggestion(it) != nil {
+	if it != nil && b.hasPendingFilingLocked(it) {
+		b.mu.Unlock()
+		return errExternalCollectionPending
+	}
+	if it == nil || !externalFYIClassifiable(it, work) {
 		b.mu.Unlock()
 		return nil
 	}
 	w := beginWrite(it)
-	it.Tier, it.TriagedAt, it.TriagedBy, it.TriageRev, it.Reason = tier, it.Last, "model", inboxTriageRev, ""
-	it.Urgent = it.Urgent && tier == TierAction
-	b.noteTriaged(it)
+	b.applyExternalClassification(it, tier)
 	b.settle(w)
 	b.mu.Unlock()
 	if s.saveWrites(ctx, []*inboxWrite{w}, "the external Inbox classification")[it.ID] {
@@ -958,13 +1153,27 @@ func (s *Service) classifyExternalInbox(ctx context.Context, work w.ExternalInbo
 	return nil
 }
 
+func (b *inboxBook) applyExternalClassification(it *InboxItem, tier string) {
+	it.Tier, it.TriagedAt, it.TriagedBy, it.TriageRev, it.Reason = tier, it.Last, "model", inboxTriageRev, ""
+	it.Urgent = it.Urgent && tier == TierAction
+	b.noteTriaged(it)
+}
+
 func (s *Service) renderExternalUpdate(ctx context.Context, work w.ExternalInboxEvent) string {
 	return s.renderExternalUpdateBody(ctx, work, externalUpdateText(work), false)
 }
 
 func (s *Service) renderExternalUpdateBody(ctx context.Context, work w.ExternalInboxEvent, body string, includeHardRuleMeta bool) string {
-	u := prompts.ExternalInboxUpdate{Language: answerLanguage(s.hello(ctx).Locale),
-		Event: work.Key, Summary: body, URL: work.URL}
+	u := prompts.ExternalInboxUpdate{
+		Language:          answerLanguage(s.hello(ctx).Locale),
+		Event:             work.Key,
+		Summary:           body,
+		URL:               work.URL,
+		URLs:              work.URLs,
+		ReplyPreview:      work.ReplyPreview,
+		ThreadRootPreview: work.ThreadRootPreview,
+		RecentContext:     work.RecentContext,
+	}
 	if includeHardRuleMeta {
 		u.InboxItem = string(work.InboxID)
 		u.EventID = string(work.EventID)
@@ -976,9 +1185,52 @@ func (s *Service) budgetExternalInboxEvent(ctx context.Context, machine, session
 	return s.budgetSystemEvent(ctx, machine, session, externalInboxSystemEvent(key, status, work))
 }
 
+// externalInboxEnrichedPayload combines the event body with any attached reply/thread previews,
+// recent DM context, and extracted URLs so the entire external text is accounted for under the
+// 3 KiB eventExternalBytes budget and retained verbatim in expand_event if spilled.
+// When none of the extra context fields are set, it returns firstNonEmpty(Payload, Summary) unchanged.
+func externalInboxEnrichedPayload(work w.ExternalInboxEvent) string {
+	base := firstNonEmpty(work.Payload, work.Summary)
+	if work.ReplyPreview == "" && work.ThreadRootPreview == "" && len(work.RecentContext) == 0 && len(work.URLs) == 0 {
+		return base
+	}
+	var b strings.Builder
+	if base != "" {
+		b.WriteString(base)
+	}
+	appendLine := func(prefix, value string) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(prefix)
+		b.WriteString(value)
+	}
+	appendLine("Quoted reply: ", work.ReplyPreview)
+	appendLine("Thread root: ", work.ThreadRootPreview)
+	for _, line := range work.RecentContext {
+		appendLine("Recent message: ", line)
+	}
+	for _, u := range work.URLs {
+		appendLine("URL: ", u)
+	}
+	return b.String()
+}
+
+func clearExternalEnrichedContext(work w.ExternalInboxEvent) w.ExternalInboxEvent {
+	work.ReplyPreview = ""
+	work.ThreadRootPreview = ""
+	work.RecentContext = nil
+	work.URLs = nil
+	return work
+}
+
 func externalInboxSystemEvent(key, status string, work w.ExternalInboxEvent) systemEvent {
 	return systemEvent{
 		budget: eventExternalBytes, key: key, title: work.Title, source: string(work.Ref.Provider), status: status,
-		link: work.URL, payload: firstNonEmpty(work.Payload, work.Summary),
+		link: work.URL, payload: externalInboxEnrichedPayload(work),
 	}
 }

@@ -10,6 +10,12 @@ const (
 	ExternalBindingsPath = "/api/v1/assistant/external-source-bindings"
 	ExternalPoliciesPath = "/api/v1/assistant/external-source-policies"
 
+	// ExternalRulesVersionHeader announces the external-source rule schema generation understood
+	// by the client on PUT/POST requests ("2" for Layer-1 v2, "3" for Phase-2 RE2 regex v3).
+	// Clients omitting it are treated as older clients so their partial pre_filter writes never
+	// silently strip higher-version regex predicates they cannot display or edit.
+	ExternalRulesVersionHeader = "X-Persona-External-Rules-Version"
+
 	ExternalBindingsListRoute      = "GET " + ExternalBindingsPath
 	ExternalBindingsCreateRoute    = "POST " + ExternalBindingsPath
 	ExternalBindingsUpdateRoute    = "PUT " + ExternalBindingsPath + "/{id}"
@@ -173,20 +179,24 @@ type ExternalPolicy struct {
 // ExternalPreFilterExclude suppresses a rule when any configured exclusion
 // predicate matches the incoming external event.
 type ExternalPreFilterExclude struct {
-	ChatKinds []ExternalChatKind `json:"chat_kinds,omitempty"`
-	AtMe      *ExternalBoolFlag  `json:"at_me,omitempty"`
-	Senders   []string           `json:"senders,omitempty"`
-	Keywords  []string           `json:"keywords,omitempty"`
+	ChatKinds      []ExternalChatKind `json:"chat_kinds,omitempty"`
+	AtMe           *ExternalBoolFlag  `json:"at_me,omitempty"`
+	Senders        []string           `json:"senders,omitempty"`
+	Keywords       []string           `json:"keywords,omitempty"`
+	ContentRegexes []string           `json:"content_regexes,omitempty"`
+	URLRegexes     []string           `json:"url_regexes,omitempty"`
 }
 
 type ExternalPreFilter struct {
-	Kinds     []string                  `json:"kinds,omitempty"`
-	ChatKinds []ExternalChatKind        `json:"chat_kinds,omitempty"`
-	AtMe      *ExternalBoolFlag         `json:"at_me,omitempty"`
-	Keywords  []string                  `json:"keywords,omitempty"`
-	Mentions  []string                  `json:"mentions,omitempty"`
-	Senders   []string                  `json:"senders,omitempty"`
-	Exclude   *ExternalPreFilterExclude `json:"exclude,omitempty"`
+	Kinds          []string                  `json:"kinds,omitempty"`
+	ChatKinds      []ExternalChatKind        `json:"chat_kinds,omitempty"`
+	AtMe           *ExternalBoolFlag         `json:"at_me,omitempty"`
+	Keywords       []string                  `json:"keywords,omitempty"`
+	ContentRegexes []string                  `json:"content_regexes,omitempty"`
+	URLRegexes     []string                  `json:"url_regexes,omitempty"`
+	Mentions       []string                  `json:"mentions,omitempty"`
+	Senders        []string                  `json:"senders,omitempty"`
+	Exclude        *ExternalPreFilterExclude `json:"exclude,omitempty"`
 }
 
 const (
@@ -340,25 +350,29 @@ type ExternalEventKind string
 
 // ExternalInboxEvent is the durable routing input for one observed source event.
 type ExternalInboxEvent struct {
-	Key          string              `json:"key"`
-	Ref          ExternalRef         `json:"ref"`
-	EventID      ExternalEventID     `json:"event_id"`
-	Path         []ExternalRef       `json:"path"`
-	InboxID      ExternalInboxItemID `json:"inbox_id"`
-	Cursor       string              `json:"cursor"`
-	Title        string              `json:"title"`
-	Summary      string              `json:"summary"`
-	Kind         ExternalEventKind   `json:"kind,omitempty"`
-	ChatKind     ExternalChatKind    `json:"chat_kind,omitempty"`
-	AtMe         bool                `json:"at_me,omitempty"`
-	Senders      []string            `json:"senders,omitempty"`
-	Mentions     []string            `json:"mentions,omitempty"`
-	URL          string              `json:"url,omitempty"`
-	Signal       ExternalInboxSignal `json:"signal,omitempty"`
-	EntityState  ExternalEntityState `json:"entity_state,omitempty"`
-	ManualTask   TaskID              `json:"manual_task,omitempty"`
-	WatchOnly    bool                `json:"watch_only,omitempty"`
-	SharedCursor bool                `json:"shared_cursor,omitempty"`
+	Key               string              `json:"key"`
+	Ref               ExternalRef         `json:"ref"`
+	EventID           ExternalEventID     `json:"event_id"`
+	Path              []ExternalRef       `json:"path"`
+	InboxID           ExternalInboxItemID `json:"inbox_id"`
+	Cursor            string              `json:"cursor"`
+	Title             string              `json:"title"`
+	Summary           string              `json:"summary"`
+	Kind              ExternalEventKind   `json:"kind,omitempty"`
+	ChatKind          ExternalChatKind    `json:"chat_kind,omitempty"`
+	AtMe              bool                `json:"at_me,omitempty"`
+	Senders           []string            `json:"senders,omitempty"`
+	Mentions          []string            `json:"mentions,omitempty"`
+	URL               string              `json:"url,omitempty"`
+	URLs              []string            `json:"urls,omitempty"`
+	ReplyPreview      string              `json:"reply_preview,omitempty"`
+	ThreadRootPreview string              `json:"thread_root_preview,omitempty"`
+	RecentContext     []string            `json:"recent_context,omitempty"`
+	Signal            ExternalInboxSignal `json:"signal,omitempty"`
+	EntityState       ExternalEntityState `json:"entity_state,omitempty"`
+	ManualTask        TaskID              `json:"manual_task,omitempty"`
+	WatchOnly         bool                `json:"watch_only,omitempty"`
+	SharedCursor      bool                `json:"shared_cursor,omitempty"`
 	// UnattributedMetadata marks events composed from a Meta-less multi-event batch whose
 	// batch-level sender and mention flags cannot be attributed to this split event alone.
 	// Layer-1 hard-rule pre-filters requiring sender or mention facts fail closed on such events.
@@ -389,18 +403,19 @@ type ExternalInboxTarget struct {
 
 // ExternalInboxDelivery pins a routing decision and, once resolved, its recipient.
 type ExternalInboxDelivery struct {
-	Target        ExternalInboxTarget `json:"target"`
-	Scope         ExternalInboxTarget `json:"scope"` // authorizing target, including a created to-do's direction
-	RuleID        ExternalBindingID   `json:"rule_id,omitempty"`
-	SilentRoute   bool                `json:"silent_route,omitempty"`
-	TargetMachine string              `json:"target_machine,omitempty"`
-	TargetSession string              `json:"target_session,omitempty"`
-	AutoTodo      bool                `json:"auto_todo,omitempty"`
-	Method        string              `json:"method,omitempty"`
-	Machine       string              `json:"machine,omitempty"`
-	Session       string              `json:"session,omitempty"`
-	Tried         bool                `json:"tried,omitempty"`
-	Delivered     bool                `json:"delivered,omitempty"`
+	Target              ExternalInboxTarget `json:"target"`
+	Scope               ExternalInboxTarget `json:"scope"` // authorizing target, including a created to-do's direction
+	RuleID              ExternalBindingID   `json:"rule_id,omitempty"`
+	SilentRoute         bool                `json:"silent_route,omitempty"`
+	IsolateUnattributed bool                `json:"isolate_unattributed,omitempty"`
+	TargetMachine       string              `json:"target_machine,omitempty"`
+	TargetSession       string              `json:"target_session,omitempty"`
+	AutoTodo            bool                `json:"auto_todo,omitempty"`
+	Method              string              `json:"method,omitempty"`
+	Machine             string              `json:"machine,omitempty"`
+	Session             string              `json:"session,omitempty"`
+	Tried               bool                `json:"tried,omitempty"`
+	Delivered           bool                `json:"delivered,omitempty"`
 }
 
 // InboxExternalRoute records Layer-1 deterministic routing metadata on an

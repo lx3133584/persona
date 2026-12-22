@@ -2,8 +2,10 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
@@ -83,58 +85,86 @@ func (b *inboxBook) offerParent(it *InboxItem, p *InboxParent) {
 }
 
 // parentFits says whether item id may hang under the item parent: not itself or one of its own descendants, and
-// with its ancestors within maxParentDepth. Under b.mu.
+// with its ancestors within maxParentDepth. A descendant that only a change on its way has taken off the line is one
+// still: it is back when that change fails. Under b.mu.
 func (b *inboxBook) parentFits(id, parent string) error {
-	return inboxcontext.CheckParentFits(id, parent, maxParentDepth, func(cur string) (string, string, bool) {
+	if err := inboxcontext.CheckParentFits(id, parent, maxParentDepth, func(cur string) (string, string, bool) {
 		if up := b.items[cur]; up != nil && up.Parent != nil {
 			return up.Parent.Kind, up.Parent.ID, true
 		}
 		return "", "", false
-	}, errParentCycle, errParentDeep)
+	}, errParentCycle, errParentDeep); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	var under func(cur string) bool
+	under = func(cur string) bool {
+		if cur == id || seen[cur] {
+			return cur == id
+		}
+		seen[cur] = true
+		if up := b.items[cur]; up != nil && up.Parent != nil && up.Parent.Kind == ParentInbox && under(up.Parent.ID) {
+			return true
+		}
+		return slices.ContainsFunc(b.rowForms(cur), func(form []byte) bool {
+			var row InboxItem
+			return json.Unmarshal(form, &row) == nil && row.Parent != nil && row.Parent.Kind == ParentInbox && under(row.Parent.ID)
+		})
+	}
+	if under(parent) {
+		return errParentCycle
+	}
+	return nil
 }
 
-// setInboxParent is the user's PUT on an item's parent: p, or nil to take it off.
+// setInboxParent is the user's PUT on an item's parent: p, or nil to take it off. The move is checked and made in its
+// turn to be saved, when what became of the moves before it is known: two that each fit alone, one taking an item off
+// the other and one hanging the other under it, make a cycle when the first then fails.
 func (s *Service) setInboxParent(ctx context.Context, id string, p *InboxParent) (InboxItem, int, error) {
 	b := &s.inbox
-	b.mu.Lock()
-	it, ok := b.items[id]
-	if !ok {
-		b.mu.Unlock()
-		return InboxItem{}, http.StatusNotFound, errNoInboxItem
-	}
+	var out InboxItem
+	var parent *InboxParent
 	if p != nil {
-		if err := checkParentRef(p.Kind, p.ID); err != nil {
-			b.mu.Unlock()
-			return InboxItem{}, http.StatusBadRequest, err
-		}
-		if p.Kind == ParentInbox {
-			if _, ok := b.items[p.ID]; !ok {
-				b.mu.Unlock()
-				return InboxItem{}, http.StatusNotFound, errNoInboxItem
-			}
-			if err := b.parentFits(id, p.ID); err != nil {
-				b.mu.Unlock()
-				return InboxItem{}, http.StatusConflict, err
-			}
-		}
-		p = &InboxParent{Kind: p.Kind, ID: p.ID, By: ParentByUser}
+		parent = &InboxParent{Kind: p.Kind, ID: p.ID, By: ParentByUser}
 	}
-	// Keep the old parent so a failed write puts it back: the answer must not say moved while the row did not.
-	prevParent := it.Parent
-	it.Parent = p
-	gen := b.touched(id)
-	out := it.listed()
-	b.mu.Unlock()
-	failed := s.saveInboxUndo(ctx, []*InboxItem{it}, func(failed map[string]bool) {
-		// Restore only when no concurrent move (even a same-valued unlink) landed; otherwise leave it.
-		if failed[id] && b.items[id] == it && b.mark[id] == gen && it.Parent == p {
-			it.Parent = prevParent
+	code, err := http.StatusNotFound, errNoInboxItem
+	fits := func() (int, error) {
+		if p == nil {
+			return http.StatusOK, nil
 		}
-	})
-	if failed[id] {
+		if err := checkParentRef(p.Kind, p.ID); err != nil {
+			return http.StatusBadRequest, err
+		}
+		if p.Kind != ParentInbox {
+			return http.StatusOK, nil
+		}
+		if b.items[p.ID] == nil {
+			return http.StatusNotFound, errNoInboxItem
+		}
+		if err := b.parentFits(id, p.ID); err != nil {
+			return http.StatusConflict, err
+		}
+		return http.StatusOK, nil
+	}
+	failed := s.commitInbox(ctx, inboxSave{what: "its parent", edit: func() ([]*InboxItem, []*inboxWrite) {
+		it := b.items[id]
+		if it == nil {
+			return nil, nil
+		}
+		if code, err = fits(); err != nil {
+			return nil, nil
+		}
+		w := beginWrite(it)
+		w.sets = []string{"parent"}
+		it.Parent = parent
+		b.settle(w)
+		out = it.listed()
+		return []*InboxItem{it}, []*inboxWrite{w}
+	}})
+	if failed[id] { // the answer must not say moved while the row did not
 		return InboxItem{}, http.StatusInternalServerError, errInboxNotPersisted
 	}
-	return out, http.StatusOK, nil
+	return out, code, err
 }
 
 // InboxTree is a node's line: its ancestors (nearest first; the last may be a todo's or a session's reference with no

@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"reflect"
 	"slices"
 	"time"
 
@@ -28,20 +29,12 @@ func (s *Store) ExternalInboxCaptureRefs(ctx context.Context, refs []assistantwi
 			SELECT ref,
 			       (EXISTS (SELECT 1 FROM assistant_external_bindings
 			                WHERE external_ref = ref AND target_kind <> 'watch'
-			                  AND ((policy ? 'v2_policy' AND ((policy->'v2_policy') ? 'mode'
-			                        OR (policy->'v2_policy'->'silent_route') = 'true'::jsonb
-			                        OR (policy->'v2_policy') ? 'target_conversation'))
-			                       OR (NOT (policy ? 'v2_policy') AND (policy ? 'mode'
-			                        OR (policy->'silent_route') = 'true'::jsonb
-			                        OR policy ? 'target_conversation'))))
+			                  AND (SELECT p ? 'mode' OR (p->'silent_route') = 'true'::jsonb OR p ? 'target_conversation'
+			                       FROM (VALUES (`+authoritativeStoredPolicySQL+`)) AS eff(p)))
 			        OR EXISTS (SELECT 1 FROM assistant_external_source_policies
 			                   WHERE external_ref = ref
-			                     AND ((policy ? 'v2_policy' AND ((policy->'v2_policy') ? 'mode'
-			                           OR (policy->'v2_policy'->'silent_route') = 'true'::jsonb
-			                           OR (policy->'v2_policy') ? 'target_conversation'))
-			                          OR (NOT (policy ? 'v2_policy') AND (policy ? 'mode'
-			                           OR (policy->'silent_route') = 'true'::jsonb
-			                           OR policy ? 'target_conversation'))))) AS has_scoped,
+			                     AND (SELECT p ? 'mode' OR (p->'silent_route') = 'true'::jsonb OR p ? 'target_conversation'
+			                          FROM (VALUES (`+authoritativeStoredPolicySQL+`)) AS eff(p)))) AS has_scoped,
 			       EXISTS (SELECT 1 FROM assistant_external_watches WHERE external_ref = ref AND status = 'active') AS has_watch
 			FROM jsonb_array_elements($1::jsonb) AS path(ref)`, refs)
 		if err != nil {
@@ -54,6 +47,7 @@ func (s *Store) ExternalInboxCaptureRefs(ctx context.Context, refs []assistantwi
 			if err := rows.Scan(&ref, &hasScoped, &hasWatch); err != nil {
 				return err
 			}
+
 			if hasScoped {
 				scoped = append(scoped, ref)
 			}
@@ -66,42 +60,157 @@ func (s *Store) ExternalInboxCaptureRefs(ctx context.Context, refs []assistantwi
 	return scoped, watched, err
 }
 
-func (s *Store) ExternalRoutingConfiguration(ctx context.Context, path []assistantwire.ExternalRef) (assistantwire.ExternalRoutingConfiguration, error) {
-	out := assistantwire.ExternalRoutingConfiguration{Lookup: assistantwire.ExternalBindingLookup{Path: path}}
+func (s *Store) ExternalRoutingConfiguration(ctx context.Context, path []assistantwire.ExternalRef) (out assistantwire.ExternalRoutingConfiguration, err error) {
 	if len(path) == 0 {
 		return out, errors.New("external routing path is empty")
 	}
-	err := db.ReadSnapshot(ctx, s.database, func(tx pgx.Tx) error {
-		var err error
-		out.Lookup.Matches, err = lookupMatches(ctx, tx, path)
-		if err != nil {
-			return err
+	err = db.ReadSnapshot(ctx, s.database, func(tx pgx.Tx) error {
+		out, err = externalRoutingConfigurationTx(ctx, tx, path)
+		if err == nil {
+			out.Watches, err = activeWatchesForPath(ctx, tx, path)
 		}
-		out.Policies, err = scopedPolicies(ctx, tx, path)
-		if err != nil {
-			return err
-		}
-		rows, err := tx.Query(ctx, `
-			SELECT id, external_ref, target_kind, target_id, policy FROM assistant_external_bindings
-			WHERE external_ref IN (SELECT value FROM jsonb_array_elements($1::jsonb))`, path)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			row, err := scanBinding(rows)
-			if err != nil {
-				return err
-			}
-			out.Bindings = append(out.Bindings, row)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		out.Watches, err = activeWatchesForPath(ctx, tx, path)
 		return err
 	})
 	return out, err
+}
+
+func externalRoutingConfigurationTx(ctx context.Context, tx pgx.Tx, path []assistantwire.ExternalRef) (out assistantwire.ExternalRoutingConfiguration, err error) {
+	out.Lookup.Path = path
+	out.Lookup.Matches, err = lookupMatches(ctx, tx, path)
+	if err != nil {
+		return out, err
+	}
+	out.Policies, err = scopedPolicies(ctx, tx, path)
+	if err != nil {
+		return out, err
+	}
+	bindingOverlays, err := loadV3OverlayMapTx(ctx, tx, v3BindingsOverlayKey)
+	if err != nil {
+		return out, err
+	}
+	rows, err := tx.Query(ctx, `
+		SELECT id, external_ref, target_kind, target_id, policy FROM assistant_external_bindings
+		WHERE external_ref IN (SELECT value FROM jsonb_array_elements($1::jsonb)) ORDER BY id`, path)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		row, err := scanBindingWithOverlay(rows, bindingOverlays)
+		if err != nil {
+			return out, err
+		}
+		out.Bindings = append(out.Bindings, row)
+	}
+	return out, rows.Err()
+}
+
+// ErrExternalProjectionStale means a rule changed after deciding a passive projection.
+var ErrExternalProjectionStale = errors.New("external routing changed before passive projection")
+
+// CommitExternalProjection orders the rule check and the projection against policy and binding writes, and against
+// every save of the Inbox row.
+// Both use the same external-ref locks; no pool re-entry or notifications occur inside the transaction.
+func (s *Store) CommitExternalProjection(ctx context.Context, before assistantwire.ExternalRoutingConfiguration, feeds []db.FeedRow, inbox *db.InboxRow, key string, when time.Time, plan *assistantwire.ExternalInboxPlan) (inserted []string, err error) {
+	err = s.database.Transaction(ctx, func(tx pgx.Tx) error {
+		if err := lockExternalSourceRefsTx(ctx, tx, before.Lookup.Path...); err != nil {
+			return err
+		}
+		if err := lockProjectedInboxTx(ctx, tx, key, before.Lookup.Path); err != nil {
+			return err
+		}
+		live, err := externalRoutingConfigurationTx(ctx, tx, before.Lookup.Path)
+		if err != nil {
+			return err
+		}
+		before.Watches = nil // Watch delivery has its own version guard and does not authorize these writes.
+		if !reflect.DeepEqual(live, before) {
+			return ErrExternalProjectionStale
+		}
+		if inbox != nil {
+			if err := db.WriteInboxItems(ctx, tx, []db.InboxRow{*inbox}); err != nil {
+				return err
+			}
+		}
+		updated, err := saveExternalInboxProgressTx(ctx, tx, key, when, plan, when.IsZero())
+		if err != nil {
+			return err
+		}
+		if !updated {
+			return errors.New("external inbox receipt is no longer pending")
+		}
+		for _, feed := range feeds {
+			fresh, err := db.InsertRoutedFeedOnceTx(ctx, tx, feed)
+			if err != nil {
+				return err
+			}
+			if fresh {
+				inserted = append(inserted, feed.ID)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return inserted, nil
+}
+
+// ExternalProjectionBlockedError says the receipt's Inbox row, as stored, does not take a projection.
+type ExternalProjectionBlockedError struct{ InboxID string }
+
+func (e *ExternalProjectionBlockedError) Error() string {
+	return "external inbox projection: its Inbox row is gone, closed or moved"
+}
+
+// receiptInboxRow is what the routing of a receipt asks of its Inbox row.
+type receiptInboxRow struct {
+	DoneAt             *time.Time                  `json:"done_at"`
+	DoneBy             string                      `json:"done_by"`
+	MergedInto         string                      `json:"merged_into"`
+	VisibilityExcluded bool                        `json:"visibility_excluded"`
+	ExternalPath       []assistantwire.ExternalRef `json:"external_path"`
+}
+
+// closed: "routed" is not, a hard rule filed it quietly and its deliveries go on.
+func (r *receiptInboxRow) closed() bool {
+	return r.DoneAt != nil && r.DoneBy != "routed" || r.MergedInto != ""
+}
+
+// lockReceiptInboxTx locks the Inbox row a receipt belongs to, nil when it is not there. The row is locked before the
+// receipt and the feed, as every save of a row with its receipts does. No id: the receipt is gone or names none (a
+// completed one's input is cleared).
+func lockReceiptInboxTx(ctx context.Context, tx pgx.Tx, key string) (id string, row *receiptInboxRow, err error) {
+	err = tx.QueryRow(ctx, `SELECT COALESCE(input->>'inbox_id', '') FROM assistant_external_inbox_events WHERE id = $1`, key).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, nil
+	}
+	if err != nil || id == "" {
+		return "", nil, err
+	}
+	var raw []byte
+	err = tx.QueryRow(ctx, `SELECT data FROM inbox_items WHERE id = $1 FOR UPDATE`, id).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return id, nil, nil
+	}
+	if err != nil {
+		return id, nil, err
+	}
+	row = &receiptInboxRow{}
+	return id, row, json.Unmarshal(raw, row)
+}
+
+// lockProjectedInboxTx locks the Inbox row a receipt belongs to and checks that it still takes a projection: a filing
+// commits either before this (nothing is projected) or after the projection. A row that is not there takes none.
+func lockProjectedInboxTx(ctx context.Context, tx pgx.Tx, key string, path []assistantwire.ExternalRef) error {
+	id, row, err := lockReceiptInboxTx(ctx, tx, key)
+	if err != nil || id == "" {
+		return err // without an id, saving the receipt's progress refuses it
+	}
+	if row == nil || row.closed() || row.VisibilityExcluded || !slices.Equal(row.ExternalPath, path) {
+		return &ExternalProjectionBlockedError{id}
+	}
+	return nil
 }
 
 // ExternalReceiptConflict identifies a specific (inbox_id, event_key, event_id) receipt
@@ -175,7 +284,7 @@ func (s *Store) SaveExternalInboxItems(ctx context.Context, rows []db.InboxRow, 
 				return err
 			}
 			inboxID := string(event.InboxID)
-			if tag.RowsAffected() != 0 || !preReg[inboxID] {
+			if tag.RowsAffected() != 0 || event.WatchOnly || !preReg[inboxID] {
 				continue
 			}
 			var existingInboxID, existingCursor, legacyClaim string
@@ -349,18 +458,43 @@ func (s *Store) RecentExternalInboxOwners(ctx context.Context, ref assistantwire
 // SaveExternalInboxProgress persists decisions, retries, and terminal receipts.
 func (s *Store) SaveExternalInboxProgress(ctx context.Context, key string, when time.Time, plan *assistantwire.ExternalInboxPlan, complete bool) error {
 	return s.database.Transaction(ctx, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, `
-			UPDATE assistant_external_inbox_events
-			SET ready_at = $2, completed = $4,
-			    plan = CASE WHEN $4 THEN jsonb_strip_nulls(jsonb_build_object('owner', $3::jsonb->'owner')) ELSE $3::jsonb END,
-			    input = CASE
-			        WHEN NOT $4 THEN input
-			        WHEN input ? 'legacy_forward_claim' THEN jsonb_build_object('legacy_forward_claim', input->'legacy_forward_claim')
-			        ELSE '{}'::jsonb
-			    END
-			WHERE id = $1 AND NOT completed`, key, when, plan, complete)
+		_, err := saveExternalInboxProgressTx(ctx, tx, key, when, plan, complete)
 		return err
 	})
+}
+
+// ErrExternalInboxItemOpen: storage holds a receipt's Inbox item open, so its update is still owed.
+var ErrExternalInboxItemOpen = errors.New("external inbox receipt: its Inbox row is not closed")
+
+// DropExternalInboxEvent completes a receipt that goes nowhere because its Inbox item is closed. The row is locked and
+// asked first, as a projection does: a closure that is still on its way may fail, and the receipt is then the only one
+// to bring the update back. A row that is gone was deleted after its receipt was stored with it.
+func (s *Store) DropExternalInboxEvent(ctx context.Context, key string, now time.Time) error {
+	return s.database.Transaction(ctx, func(tx pgx.Tx) error {
+		_, row, err := lockReceiptInboxTx(ctx, tx, key)
+		if err != nil {
+			return err
+		}
+		if row != nil && !row.closed() {
+			return ErrExternalInboxItemOpen
+		}
+		_, err = saveExternalInboxProgressTx(ctx, tx, key, now, nil, true)
+		return err
+	})
+}
+
+func saveExternalInboxProgressTx(ctx context.Context, tx pgx.Tx, key string, when time.Time, plan *assistantwire.ExternalInboxPlan, complete bool) (bool, error) {
+	tag, err := tx.Exec(ctx, `
+		UPDATE assistant_external_inbox_events
+		SET ready_at = $2, completed = $4,
+		    plan = CASE WHEN $4 THEN jsonb_strip_nulls(jsonb_build_object('owner', $3::jsonb->'owner')) ELSE $3::jsonb END,
+		    input = CASE
+		        WHEN NOT $4 THEN input
+		        WHEN input ? 'legacy_forward_claim' THEN jsonb_build_object('legacy_forward_claim', input->'legacy_forward_claim')
+		        ELSE '{}'::jsonb
+		    END
+		WHERE id = $1 AND NOT completed`, key, when, plan, complete)
+	return tag.RowsAffected() != 0, err
 }
 
 // LoadExternalInboxItem reads the Inbox row of a receipt discovered by a manager

@@ -6,9 +6,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	w "github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connector"
 )
 
 func mergeItems(h *inboxHub) {
@@ -399,4 +404,176 @@ func TestMergedRowTitle(t *testing.T) {
 			t.Fatalf("after undo and a late answer: %q %q", sv.Title, sv.MergeTitle)
 		}
 	})
+}
+
+// Stop collection after it advances the live cursor but before routing evaluates the new event.
+// All writes and the routing configuration reads still use PostgreSQL.
+type pauseExternalCaptureStore struct {
+	*repositorystore.Store
+	ctx           context.Context
+	ready, resume chan struct{}
+}
+
+func (s *pauseExternalCaptureStore) ExternalInboxCaptureRefs(ctx context.Context, refs []w.ExternalRef) ([]w.ExternalRef, []w.ExternalRef, error) {
+	if ctx == s.ctx {
+		close(s.ready)
+		<-s.resume
+	}
+	return s.Store.ExternalInboxCaptureRefs(ctx, refs)
+}
+
+func TestPhase2InboxGroupChangeBeforeExternalCollectionPG(t *testing.T) {
+	for _, op := range []string{"merge", "undo"} {
+		t.Run(op, func(t *testing.T) {
+			f := newExternalRoutingFixture(t)
+			ctx := t.Context()
+			target := f.todo(t, "todo_group_cursor", "")
+			f.bind(t, externalPushRef(), target, externalRealtime())
+			triage := func(_ context.Context, input externalTriageInput) ([]externalVerdict, error) {
+				out := make([]externalVerdict, len(input.Summaries))
+				for i := range out {
+					out[i] = externalVerdict{Disposition: "fyi", FYI: []externalTarget{target}}
+				}
+				return out, nil
+			}
+			f.Service.inbox.externalTriage = triage
+			base := time.Now().UTC().Add(-10 * time.Minute)
+			push := func(thread, cursor, summary string, at time.Time) connector.InboxThing {
+				thing := externalPush(thread, cursor, summary)
+				thing.Context, thing.At = "", at
+				return thing
+			}
+			a := push("group-cursor", "first", "initial survivor", base)
+			b := push("group-member", "member-first", "initial member", base.Add(-time.Minute))
+			now := f.collect(t, w.InboxSource{ID: "push", Things: []connector.InboxThing{a, b}})
+			f.sweep(t, now)
+			aID, bID := connectorInboxItemID("push", a.Thread, a.Last), connectorInboxItemID("push", b.Thread, b.Last)
+			targets := []inboxBulkTarget{{ID: aID}, {ID: bID}}
+			if op == "undo" {
+				if reply, err := f.Service.mergeInbox(ctx, targets, now); err != nil || reply.Item.ID != aID {
+					t.Fatalf("prepare Undo: survivor=%s, err=%v", reply.Item.ID, err)
+				}
+				f.Service.inbox.titling.Wait()
+			}
+
+			collectionCtx, cancel := context.WithCancel(ctx)
+			defer cancel()
+			groupGate := &pauseExternalCollectionSave{Context: ctx, ready: make(chan struct{}), resume: make(chan struct{})}
+			changeDone := make(chan error, 1)
+			go func() {
+				if op == "undo" {
+					_, err := f.Service.unmergeInbox(groupGate, aID, now)
+					changeDone <- err
+				} else {
+					_, err := f.Service.mergeInbox(groupGate, targets, now)
+					changeDone <- err
+				}
+			}()
+			groupResumed := false
+			releaseGroup := func() {
+				if !groupResumed {
+					close(groupGate.resume)
+					groupResumed = true
+				}
+			}
+			defer releaseGroup()
+			select {
+			case <-groupGate.ready:
+			case err := <-changeDone:
+				t.Fatalf("group change did not reach its save boundary: %v", err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("group change did not reach its save boundary")
+			}
+
+			second := push(a.Thread, "second", "new collection event", base.Add(time.Minute))
+			round := w.InboxRound{Sources: []w.InboxSource{{ID: "push", Things: []connector.InboxThing{second}}}}
+			collectionGate := &pauseExternalCollectionSave{Context: collectionCtx, ready: make(chan struct{}), resume: make(chan struct{})}
+			captureGate := &pauseExternalCaptureStore{Store: f.store, ctx: collectionCtx, ready: make(chan struct{}), resume: make(chan struct{})}
+			var collectCtx context.Context = collectionGate
+			ready, resume := collectionGate.ready, collectionGate.resume
+			if op == "undo" {
+				collectCtx = collectionCtx
+				ready, resume = captureGate.ready, captureGate.resume
+				f.Service.setStore(func() Store { return captureGate })
+			}
+			collected := make(chan error, 1)
+			go func() { collected <- f.Service.InboxCollected(collectCtx, round) }()
+			abort := func() { cancel(); releaseGroup(); close(resume); <-collected }
+			defer func() {
+				if abort != nil {
+					abort()
+				}
+			}()
+			select {
+			case <-ready:
+			case err := <-collected:
+				abort = nil
+				t.Fatalf("collection did not reach its pause: %v", err)
+			case <-time.After(10 * time.Second):
+				t.Fatal("collection did not reach its pause")
+			}
+			// Release the group save while E2 is still blocked from committing.
+			releaseGroup()
+			changeErr := <-changeDone
+			f.Service.inbox.titling.Wait()
+			read := func(id string) InboxItem {
+				t.Helper()
+				raw, err := f.store.LoadExternalInboxItem(ctx, w.ExternalInboxItemID(id))
+				var item InboxItem
+				if err != nil || json.Unmarshal(raw, &item) != nil {
+					t.Fatalf("read saved row %s: %s, %v", id, raw, err)
+				}
+				return item
+			}
+			workAt := now.Add(time.Hour)
+			work, err := f.store.ReadyExternalInboxEvents(ctx, workAt, 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			saved := read(aID)
+			journaled := slices.ContainsFunc(work, func(e w.ExternalInboxWork) bool { return e.Cursor == "second" })
+			if saved.Last != "first" && (saved.Last != "second" || !journaled) {
+				t.Errorf("persisted cursor without its receipt: cursor=%q journaled=%t group_error=%v", saved.Last, journaled, changeErr)
+			}
+			if changeErr != nil {
+				wantGrouped := op == "undo"
+				member := read(bID)
+				book := &f.Service.inbox
+				book.mu.Lock()
+				grouped := len(book.items[aID].MergedFrom) != 0
+				linked := book.items[bID].MergedInto == aID
+				book.mu.Unlock()
+				if grouped != wantGrouped || linked != wantGrouped || (len(saved.MergedFrom) != 0) != wantGrouped || (member.MergedInto == aID) != wantGrouped {
+					t.Error("rejected group change altered membership in memory or in PostgreSQL")
+				}
+			}
+
+			// Discard the first Manager's live book and its uncommitted collection.
+			abort()
+			abort = nil
+			next := New(Options{Hub: f.hub, Store: func() Store { return f.store }, Logf: testLogf(t)})
+			next.inbox.externalTriage = triage
+			for range 2 {
+				if err := next.InboxCollected(ctx, round); err != nil {
+					t.Fatal(err)
+				}
+				if err := next.sweepExternalInbox(ctx, workAt); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var deliveries int
+			for _, row := range f.feed(t, target) {
+				var body map[string]string
+				if err := json.Unmarshal(row.Body, &body); err != nil {
+					t.Fatal(err)
+				}
+				if body["text"] == "Update group-cursor\nnew collection event" {
+					deliveries++
+				}
+			}
+			if deliveries != 1 {
+				t.Errorf("restart and replay delivered E2 %d times, want 1", deliveries)
+			}
+		})
+	}
 }

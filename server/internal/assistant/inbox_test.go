@@ -712,10 +712,10 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 	})
 }
 
-// restore gives back the stored form and keeps the agent and handling records the item had (code holding them, like
-// deliverNotes, still finds them), with the in-memory note count of before.
-func TestInboxWriteRestoreKeepsRecords(t *testing.T) {
-	h, _ := newBulkFailHub(t)
+// A change taken back leaves the agent and handling records the item had (code holding them, like deliverNotes, still
+// finds them), with the in-memory note count of before.
+func TestInboxWriteTakenBackKeepsRecords(t *testing.T) {
+	h, st := newBulkFailHub(t)
 	it := handlingItem(h, "a")
 	agent, handling := it.Agent, it.Handling
 	h.Service.inbox.mu.Lock()
@@ -723,22 +723,22 @@ func TestInboxWriteRestoreKeepsRecords(t *testing.T) {
 	h.Service.inbox.tell(it, inboxNote{Name: "new_messages", Context: "x"}, true, time.Now())
 	h.Service.inbox.failHandling(it, "timeout", time.Now())
 	h.Service.inbox.settle(w)
-	held := h.Service.inbox.holds(w)
-	h.Service.inbox.restore(w)
 	h.Service.inbox.mu.Unlock()
-	if !held || it.Agent != agent || it.Handling != handling || it.Handling.State != HandlingLooking || len(it.Agent.Pending) != 0 || it.Agent.told != 0 {
-		t.Fatalf("restore: held=%v agent %+v handling %+v", held, it.Agent, it.Handling)
+	st.failAll = true
+	failed := h.Service.saveWrites(t.Context(), []*inboxWrite{w}, "its handling")
+	if !failed["a"] || !w.undone || it.Agent != agent || it.Handling != handling || it.Handling.State != HandlingLooking || len(it.Agent.Pending) != 0 || it.Agent.told != 0 {
+		t.Fatalf("taken back: failed=%v undone=%v agent %+v handling %+v", failed, w.undone, it.Agent, it.Handling)
 	}
-	// Something else moved it since: it is not the change's to undo.
+	// Something else changed it since: that is not the change's to undo.
 	h.Service.inbox.mu.Lock()
 	w = beginWrite(it)
-	it.Recap = "a"
+	it.Recap, it.Title = "a", "changed"
 	h.Service.inbox.settle(w)
 	it.Recap = "b"
-	held = h.Service.inbox.holds(w)
 	h.Service.inbox.mu.Unlock()
-	if held {
-		t.Fatal("a moved item still holds the change")
+	title := it.Title
+	if h.Service.saveWrites(t.Context(), []*inboxWrite{w}, "its recap"); it.Recap != "b" || it.Title == title {
+		t.Fatalf("taken back over a later change: recap %q title %q", it.Recap, it.Title)
 	}
 }
 

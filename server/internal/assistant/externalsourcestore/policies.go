@@ -3,9 +3,9 @@ package externalsourcestore
 import (
 	"context"
 	"errors"
+	"reflect"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -78,99 +78,129 @@ func syncTodoV2PolicyGuard(ctx context.Context, tx pgx.Tx, ref assistantwire.Ext
 	return err
 }
 
-const notEmptyGuardSQL = `NOT (COALESCE((policy->>'v2_binding_guard')::boolean, false) AND COALESCE(policy->'v2_policy', '{}'::jsonb) = '{}'::jsonb)`
+const authoritativeStoredPolicySQL = `CASE
+	WHEN policy ? 'v2_policy' THEN policy->'v2_policy'
+	WHEN policy ? 'v3_policy' THEN policy->'v3_policy'
+	ELSE policy
+END`
+
+func readEffectiveScopedPolicyForUpdateTx(ctx context.Context, tx pgx.Tx, ref assistantwire.ExternalRef) (policy assistantwire.ExternalPolicy, rowExists bool, err error) {
+	overlays, err := loadV3OverlayMapTx(ctx, tx, v3PoliciesOverlayKey)
+	if err != nil {
+		return assistantwire.ExternalPolicy{}, false, err
+	}
+	var overlayPtr *storedV3OverlayEntry
+	if e, ok := overlays[canonicalRefOverlayKey(ref)]; ok {
+		overlayPtr = &e
+	}
+	var raw []byte
+	err = tx.QueryRow(ctx, `SELECT policy FROM assistant_external_source_policies WHERE external_ref = $1 FOR UPDATE`, ref).Scan(&raw)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return assistantwire.ExternalPolicy{}, false, nil
+	}
+	if err != nil {
+		return assistantwire.ExternalPolicy{}, false, err
+	}
+	if isEmptyV2BindingGuard(raw) {
+		return assistantwire.ExternalPolicy{}, true, nil
+	}
+	decoded, err := decodeStoredPolicy(raw)
+	if err != nil {
+		return assistantwire.ExternalPolicy{}, true, err
+	}
+	return recoverPolicyFromV3Overlay(raw, decoded, overlayPtr), true, nil
+}
+
+func writeScopedPolicyTx(ctx context.Context, tx pgx.Tx, ref assistantwire.ExternalRef, policy assistantwire.ExternalPolicy, guard bool) error {
+	if policy == (assistantwire.ExternalPolicy{}) && !guard {
+		if _, err := tx.Exec(ctx, `DELETE FROM assistant_external_source_policies WHERE external_ref = $1`, ref); err != nil {
+			return err
+		}
+		return syncPolicyV3OverlayTx(ctx, tx, ref, assistantwire.ExternalPolicy{})
+	}
+	encoded, err := encodeStoredPolicyGuarded(policy, guard)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO assistant_external_source_policies (external_ref, policy) VALUES ($1, $2::jsonb)
+		ON CONFLICT (external_ref) DO UPDATE SET policy = EXCLUDED.policy`, ref, encoded); err != nil {
+		return err
+	}
+	return syncPolicyV3OverlayTx(ctx, tx, ref, policy)
+}
 
 // PutExternalSourcePolicy replaces a node's overrides. An empty policy restores inheritance.
 func (s *Store) PutExternalSourcePolicy(ctx context.Context, p assistantwire.ExternalScopedPolicy) error {
+	return s.putExternalSourcePolicy(ctx, p, false)
+}
+
+// PutExternalSourcePolicyPreserveV3 replaces a node's overrides on behalf of an older client
+// that does not announce v3 regex support, preserving any existing Phase-2 RE2 regex predicates
+// under the ref lock so older UI edits cannot silently clear regex rules.
+func (s *Store) PutExternalSourcePolicyPreserveV3(ctx context.Context, p assistantwire.ExternalScopedPolicy) (assistantwire.ExternalScopedPolicy, error) {
+	out := p
+	err := s.database.Transaction(ctx, func(tx pgx.Tx) error {
+		if err := lockExternalSourceRefsTx(ctx, tx, p.ExternalRef); err != nil {
+			return err
+		}
+		current, _, err := readEffectiveScopedPolicyForUpdateTx(ctx, tx, p.ExternalRef)
+		if err != nil {
+			return err
+		}
+		out.Policy = preserveV3PolicyFields(p.Policy, current)
+		guard, err := hasV2TodoBindingOnRef(ctx, tx, p.ExternalRef)
+		if err != nil {
+			return err
+		}
+		return writeScopedPolicyTx(ctx, tx, p.ExternalRef, out.Policy, guard)
+	})
+	return out, err
+}
+
+func (s *Store) putExternalSourcePolicy(ctx context.Context, p assistantwire.ExternalScopedPolicy, preserveV3 bool) error {
 	return s.database.Transaction(ctx, func(tx pgx.Tx) error {
 		if err := lockExternalSourceRefsTx(ctx, tx, p.ExternalRef); err != nil {
 			return err
+		}
+		policy := p.Policy
+		if preserveV3 {
+			current, _, err := readEffectiveScopedPolicyForUpdateTx(ctx, tx, p.ExternalRef)
+			if err != nil {
+				return err
+			}
+			policy = preserveV3PolicyFields(policy, current)
 		}
 		guard, err := hasV2TodoBindingOnRef(ctx, tx, p.ExternalRef)
 		if err != nil {
 			return err
 		}
-		if p.Policy == (assistantwire.ExternalPolicy{}) && !guard {
-			_, err := tx.Exec(ctx, `DELETE FROM assistant_external_source_policies WHERE external_ref = $1`, p.ExternalRef)
-			return err
-		}
-		encoded, err := encodeStoredPolicyGuarded(p.Policy, guard)
-		if err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `
-			INSERT INTO assistant_external_source_policies (external_ref, policy) VALUES ($1, $2::jsonb)
-			ON CONFLICT (external_ref) DO UPDATE SET policy = EXCLUDED.policy`, p.ExternalRef, encoded)
-		return err
+		return writeScopedPolicyTx(ctx, tx, p.ExternalRef, policy, guard)
 	})
 }
 
 // ChangeExternalSourcePolicy replaces the saved overrides only if they still match the approved before-image.
 // An empty before policy denotes inheritance, and an empty after policy restores it.
 func (s *Store) ChangeExternalSourcePolicy(ctx context.Context, p assistantwire.ExternalScopedPolicy, before assistantwire.ExternalPolicy) error {
-	encodedBefore, err := encodeStoredPolicy(before)
-	if err != nil {
-		return err
-	}
 	return s.database.Transaction(ctx, func(tx pgx.Tx) error {
 		if err := lockExternalSourceRefsTx(ctx, tx, p.ExternalRef); err != nil {
 			return err
+		}
+		current, _, err := readEffectiveScopedPolicyForUpdateTx(ctx, tx, p.ExternalRef)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(current, before) {
+			return ErrChangeStale
+		}
+		if reflect.DeepEqual(p.Policy, before) {
+			return nil
 		}
 		guard, err := hasV2TodoBindingOnRef(ctx, tx, p.ExternalRef)
 		if err != nil {
 			return err
 		}
-		encodedAfter, err := encodeStoredPolicyGuarded(p.Policy, guard)
-		if err != nil {
-			return err
-		}
-		var tag pgconn.CommandTag
-		switch {
-		case before == (assistantwire.ExternalPolicy{}):
-			var raw []byte
-			err := tx.QueryRow(ctx, `SELECT policy FROM assistant_external_source_policies WHERE external_ref = $1 FOR UPDATE`, p.ExternalRef).Scan(&raw)
-			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-				return err
-			}
-			rowExists := !errors.Is(err, pgx.ErrNoRows)
-			if rowExists && !isEmptyV2BindingGuard(raw) {
-				return ErrChangeStale
-			}
-			if p.Policy == before {
-				return nil
-			}
-			if rowExists {
-				tag, err = tx.Exec(ctx, `UPDATE assistant_external_source_policies SET policy = $2::jsonb WHERE external_ref = $1`, p.ExternalRef, encodedAfter)
-			} else {
-				tag, err = tx.Exec(ctx, `
-					INSERT INTO assistant_external_source_policies (external_ref, policy) VALUES ($1, $2::jsonb)
-					ON CONFLICT (external_ref) DO NOTHING`, p.ExternalRef, encodedAfter)
-			}
-		case p.Policy == (assistantwire.ExternalPolicy{}):
-			if guard {
-				tag, err = tx.Exec(ctx, `
-					UPDATE assistant_external_source_policies SET policy = $4::jsonb
-					WHERE external_ref = $1 AND `+notEmptyGuardSQL+`
-					  AND (policy = $2::jsonb OR policy = $3 OR (policy ? 'v2_policy' AND policy->'v2_policy' = $3))`,
-					p.ExternalRef, encodedBefore, before, encodedAfter)
-			} else {
-				tag, err = tx.Exec(ctx, `
-					DELETE FROM assistant_external_source_policies
-					WHERE external_ref = $1 AND `+notEmptyGuardSQL+`
-					  AND (policy = $2::jsonb OR policy = $3 OR (policy ? 'v2_policy' AND policy->'v2_policy' = $3))`,
-					p.ExternalRef, encodedBefore, before)
-			}
-		default:
-			tag, err = tx.Exec(ctx, `
-				UPDATE assistant_external_source_policies SET policy = $4::jsonb
-				WHERE external_ref = $1 AND `+notEmptyGuardSQL+`
-				  AND (policy = $2::jsonb OR policy = $3 OR (policy ? 'v2_policy' AND policy->'v2_policy' = $3))`,
-				p.ExternalRef, encodedBefore, before, encodedAfter)
-		}
-		if err == nil && tag.RowsAffected() == 0 {
-			return ErrChangeStale
-		}
-		return err
+		return writeScopedPolicyTx(ctx, tx, p.ExternalRef, p.Policy, guard)
 	})
 }
 
@@ -180,8 +210,12 @@ func (s *Store) ExternalSourcePolicies(ctx context.Context, path []assistantwire
 	var binding *assistantwire.ExternalBinding
 	err := db.ReadSnapshot(ctx, s.database, func(tx pgx.Tx) error {
 		if id != "" {
+			bindingOverlays, err := loadV3OverlayMapTx(ctx, tx, v3BindingsOverlayKey)
+			if err != nil {
+				return err
+			}
 			row := tx.QueryRow(ctx, `SELECT id, external_ref, target_kind, target_id, policy FROM assistant_external_bindings WHERE id = $1`, id)
-			b, err := scanBinding(row)
+			b, err := scanBindingWithOverlay(row, bindingOverlays)
 			if err != nil {
 				return bindingError(err)
 			}
@@ -195,9 +229,13 @@ func (s *Store) ExternalSourcePolicies(ctx context.Context, path []assistantwire
 }
 
 func scopedPolicies(ctx context.Context, tx pgx.Tx, path []assistantwire.ExternalRef) ([]assistantwire.ExternalScopedPolicy, error) {
+	overlays, err := loadV3OverlayMapTx(ctx, tx, v3PoliciesOverlayKey)
+	if err != nil {
+		return nil, err
+	}
 	rows, err := tx.Query(ctx, `
 		SELECT external_ref, policy FROM assistant_external_source_policies
-		WHERE external_ref IN (SELECT value FROM jsonb_array_elements($1::jsonb))`, path)
+		WHERE external_ref IN (SELECT value FROM jsonb_array_elements($1::jsonb)) ORDER BY external_ref`, path)
 	if err != nil {
 		return nil, err
 	}
@@ -209,14 +247,24 @@ func scopedPolicies(ctx context.Context, tx pgx.Tx, path []assistantwire.Externa
 		if err := rows.Scan(&p.ExternalRef, &rawPolicy); err != nil {
 			return nil, err
 		}
+		key := canonicalRefOverlayKey(p.ExternalRef)
+		var overlayPtr *storedV3OverlayEntry
+		if e, ok := overlays[key]; ok {
+			overlayPtr = &e
+		}
 		if isEmptyV2BindingGuard(rawPolicy) {
 			continue
 		}
-		p.Policy, err = decodeStoredPolicy(rawPolicy)
+		decoded, err := decodeStoredPolicy(rawPolicy)
 		if err != nil {
 			return nil, err
 		}
+		p.Policy = recoverPolicyFromV3Overlay(rawPolicy, decoded, overlayPtr)
 		list = append(list, p)
 	}
-	return list, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	return list, nil
 }

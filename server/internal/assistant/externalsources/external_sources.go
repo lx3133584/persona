@@ -2,12 +2,15 @@ package externalsources
 
 import (
 	"context"
+	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
@@ -32,6 +35,15 @@ type SourceStore interface {
 	ExternalSourcePolicies(context.Context, []assistantwire.ExternalRef, assistantwire.ExternalBindingID) ([]assistantwire.ExternalScopedPolicy, *assistantwire.ExternalBinding, error)
 	PutExternalSourcePolicy(context.Context, assistantwire.ExternalScopedPolicy) error
 }
+
+// SourcePreserveV3Store is optionally implemented by SourceStore backends to preserve existing
+// v3 regex fields when a pre-v3 client submits an update that omits unknown v3 keys.
+type SourcePreserveV3Store interface {
+	PutExternalSourcePolicyPreserveV3(context.Context, assistantwire.ExternalScopedPolicy) (assistantwire.ExternalScopedPolicy, error)
+	UpdateExternalBindingPreserveV3(context.Context, assistantwire.ExternalBindingID, assistantwire.ExternalBindingInput) (assistantwire.ExternalBinding, error)
+}
+
+var _ SourcePreserveV3Store = (*externalsourcestore.Store)(nil)
 
 type sourcesChangedObserver interface {
 	ExternalSourcesChanged()
@@ -119,12 +131,21 @@ func (x externalSourceRoutes) list(w http.ResponseWriter, r *http.Request, store
 		x.storeError(w, err)
 		return
 	}
-	apierr.WriteJSON(w, assistantwire.ExternalBindingList{Bindings: bindings})
+	out := assistantwire.ExternalRuleBindingList{Bindings: make([]assistantwire.ExternalRuleBindingRow, 0, len(bindings))}
+	for _, binding := range bindings {
+		out.Bindings = append(out.Bindings, assistantwire.ExternalBindingToRuleWire(binding))
+	}
+	apierr.WriteJSON(w, out)
 }
 
 func (x externalSourceRoutes) saveBinding(w http.ResponseWriter, r *http.Request, store SourceStore) {
-	input, err := readExternalBody[assistantwire.ExternalBindingInput](w, r)
+	wireInput, rawBody, err := readExternalBodyRaw[assistantwire.ExternalRuleBindingInput](w, r)
 	if err != nil {
+		return
+	}
+	input, err := assistantwire.ExternalRuleBindingInputToInternal(wireInput)
+	if err != nil {
+		writeExternalSourceError(w, http.StatusBadRequest, "invalid_external_binding")
 		return
 	}
 	in, err := externalbindingadapt.Binding(input)
@@ -146,13 +167,18 @@ func (x externalSourceRoutes) saveBinding(w http.ResponseWriter, r *http.Request
 	}
 	id := assistantwire.ExternalBindingID(r.PathValue("id"))
 	if id != "" {
-		saved, err := store.UpdateExternalBinding(ctx, id, in)
+		var saved assistantwire.ExternalBinding
+		if preserveStore, ok := store.(SourcePreserveV3Store); ok && !isV3AwareExternalRulesRequest(r, rawBody, true) {
+			saved, err = preserveStore.UpdateExternalBindingPreserveV3(ctx, id, in)
+		} else {
+			saved, err = store.UpdateExternalBinding(ctx, id, in)
+		}
 		if err != nil {
 			x.storeError(w, err)
 			return
 		}
 		x.service.notifySourcesChanged()
-		apierr.WriteJSON(w, saved)
+		apierr.WriteJSON(w, assistantwire.ExternalBindingToRuleWire(saved))
 		return
 	}
 	saved, err := store.CreateExternalBinding(ctx, in)
@@ -163,7 +189,7 @@ func (x externalSourceRoutes) saveBinding(w http.ResponseWriter, r *http.Request
 	x.service.notifySourcesChanged()
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusCreated)
-	_ = jsonv2.MarshalWrite(w, saved)
+	_ = jsonv2.MarshalWrite(w, assistantwire.ExternalBindingToRuleWire(saved))
 }
 
 // DirectionExists says whether direction id exists: in the direction book, or named a leader in the saved settings
@@ -331,7 +357,7 @@ func (x externalSourceRoutes) readPolicy(w http.ResponseWriter, r *http.Request,
 	if len(policies) != 0 {
 		saved = policies[0]
 	}
-	apierr.WriteJSON(w, saved)
+	apierr.WriteJSON(w, saved.RuleWire())
 }
 
 const externalPolicyBatchMaxRefs = 100
@@ -368,9 +394,9 @@ func (x externalSourceRoutes) batchReadPolicies(w http.ResponseWriter, r *http.R
 	for _, row := range saved {
 		byRef[row.ExternalRef] = row.Policy
 	}
-	out := assistantwire.ExternalPolicyBatchReadResponse{Policies: make([]assistantwire.ExternalScopedPolicy, 0, len(refs))}
+	out := assistantwire.ExternalRulePolicyBatch{Policies: make([]assistantwire.ExternalRuleScopedPolicy, 0, len(refs))}
 	for _, ref := range refs {
-		out.Policies = append(out.Policies, assistantwire.ExternalScopedPolicy{ExternalRef: ref, Policy: byRef[ref]})
+		out.Policies = append(out.Policies, (assistantwire.ExternalScopedPolicy{ExternalRef: ref, Policy: byRef[ref]}).RuleWire())
 	}
 	apierr.WriteJSON(w, out)
 }
@@ -380,22 +406,30 @@ func (x externalSourceRoutes) writePolicy(w http.ResponseWriter, r *http.Request
 	if err != nil {
 		return
 	}
-	body, err := readExternalBody[assistantwire.ExternalPolicy](w, r)
+	wireBody, rawBody, err := readExternalBodyRaw[assistantwire.ExternalRulePolicy](w, r)
 	if err != nil {
 		return
 	}
+	body := assistantwire.ExternalRulePolicyToInternal(wireBody)
 	policy, err := externalbindingadapt.Policy(body)
 	if err != nil {
 		writeExternalSourceError(w, http.StatusBadRequest, "invalid_external_policy")
 		return
 	}
 	row := assistantwire.ExternalScopedPolicy{ExternalRef: path[0], Policy: policy}
-	if err := store.PutExternalSourcePolicy(r.Context(), row); err != nil {
+	if preserveStore, ok := store.(SourcePreserveV3Store); ok && !isV3AwareExternalRulesRequest(r, rawBody, false) {
+		saved, err := preserveStore.PutExternalSourcePolicyPreserveV3(r.Context(), row)
+		if err != nil {
+			x.storeError(w, err)
+			return
+		}
+		row = saved
+	} else if err := store.PutExternalSourcePolicy(r.Context(), row); err != nil {
 		x.storeError(w, err)
 		return
 	}
 	x.service.notifySourcesChanged()
-	apierr.WriteJSON(w, row)
+	apierr.WriteJSON(w, row.RuleWire())
 }
 
 func (x externalSourceRoutes) resolve(w http.ResponseWriter, r *http.Request, store SourceStore) {
@@ -409,7 +443,7 @@ func (x externalSourceRoutes) resolve(w http.ResponseWriter, r *http.Request, st
 		x.storeError(w, err)
 		return
 	}
-	apierr.WriteJSON(w, resolved)
+	apierr.WriteJSON(w, resolved.RuleWire())
 }
 
 func resolveExternalSourcePolicy(ctx context.Context, store SourceStore, path []assistantwire.ExternalRef, id assistantwire.ExternalBindingID) (assistantwire.ExternalEffectivePolicy, []assistantwire.ExternalScopedPolicy, error) {
@@ -439,17 +473,82 @@ func requestExternalPath(w http.ResponseWriter, r *http.Request) ([]assistantwir
 }
 
 func readExternalBody[T any](w http.ResponseWriter, r *http.Request) (T, error) {
+	val, _, err := readExternalBodyRaw[T](w, r)
+	return val, err
+}
+
+func readExternalBodyRaw[T any](w http.ResponseWriter, r *http.Request) (T, []byte, error) {
+	var zero T
+	raw, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 64<<10))
+	if err != nil {
+		reqbody.WriteErr(w, err, i18n.Err("http-status.bad_request"))
+		return zero, nil, err
+	}
 	var in *T
-	err := jsonv2.UnmarshalRead(http.MaxBytesReader(w, r.Body, 64<<10), &in, jsonv2.RejectUnknownMembers(true))
+	err = jsonv2.Unmarshal(raw, &in, jsonv2.RejectUnknownMembers(true))
 	if err == nil && in != nil {
-		return *in, nil
+		return *in, raw, nil
 	}
 	if err == nil {
 		err = errors.New("expected a JSON object")
 	}
 	reqbody.WriteErr(w, err, i18n.Err("http-status.bad_request"))
-	var zero T
-	return zero, err
+	return zero, nil, err
+}
+
+// isV3AwareExternalRulesRequest reports whether the caller explicitly understands Phase-2 v3
+// pre_filter regex fields (either via X-Persona-External-Rules-Version >= 3 or by explicitly
+// including content_regexes/url_regexes keys in the payload). Older clients (e.g. N-1 web UI
+// draft.ts rebuilding pre_filter without unknown keys) omit both, so the server preserves any
+// existing v3 regex predicates on update rather than silently clearing them.
+func isV3AwareExternalRulesRequest(r *http.Request, raw []byte, isBinding bool) bool {
+	if rawVer := strings.TrimSpace(r.Header.Get(assistantwire.ExternalRulesVersionHeader)); rawVer != "" {
+		if ver, err := strconv.Atoi(rawVer); err == nil && ver >= 3 {
+			return true
+		}
+	}
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil {
+		return false
+	}
+	policyObj := obj
+	if isBinding {
+		rawPolicy, ok := obj["policy"]
+		if !ok {
+			return false
+		}
+		var nested map[string]json.RawMessage
+		if json.Unmarshal(rawPolicy, &nested) != nil {
+			return false
+		}
+		policyObj = nested
+	}
+	rawPF, ok := policyObj["pre_filter"]
+	if !ok {
+		return false
+	}
+	var pf map[string]json.RawMessage
+	if json.Unmarshal(rawPF, &pf) != nil {
+		return false
+	}
+	if _, ok := pf["content_regexes"]; ok {
+		return true
+	}
+	if _, ok := pf["url_regexes"]; ok {
+		return true
+	}
+	if rawEx, ok := pf["exclude"]; ok {
+		var ex map[string]json.RawMessage
+		if json.Unmarshal(rawEx, &ex) == nil {
+			if _, ok := ex["content_regexes"]; ok {
+				return true
+			}
+			if _, ok := ex["url_regexes"]; ok {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (x externalSourceRoutes) storeError(w http.ResponseWriter, err error) {

@@ -27,6 +27,7 @@ import {
 import type { ChannelChoice } from "../../../features/external-sources/ChannelDefaultsDialog";
 import { ConnectedWorkGroup, useExternalBindingSummary } from "../../../features/external-sources/ConnectedWorkGroup";
 import { channelInput, refKey } from "../../../features/external-sources/draft";
+import { ExternalWatchRulesGroup } from "../../../features/external-sources/ExternalWatchRulePanel";
 import { PolicySummaryGroup } from "../../../features/external-sources/PolicySummaryRow";
 import { externalRefLabel, providerLabel } from "../../../features/external-sources/ReferenceFields";
 import { Loading } from "../../../ui/atoms";
@@ -322,6 +323,7 @@ function ScopedIntegrationsFlow({
                 summary={summary}
                 separateFinishedSection
               />
+              <ExternalWatchRulesGroup manager={client.managerId} />
             </section>
           )}
 

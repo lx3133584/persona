@@ -120,6 +120,14 @@ func (f *fakeExternalWatchInboxStore) SaveExternalInboxProgress(context.Context,
 	return nil
 }
 
+func (*fakeExternalWatchInboxStore) DropExternalInboxEvent(context.Context, string, time.Time) error {
+	return nil
+}
+
+func (*fakeExternalWatchInboxStore) CommitExternalProjection(context.Context, w.ExternalRoutingConfiguration, []db.FeedRow, *db.InboxRow, string, time.Time, *w.ExternalInboxPlan) ([]string, error) {
+	return nil, errors.New("watch test does not project scoped deliveries")
+}
+
 type failingNotifyHub struct {
 	Hub         Hub
 	mu          sync.Mutex

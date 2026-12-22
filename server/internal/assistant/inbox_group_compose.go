@@ -17,7 +17,11 @@ import (
 func (s *Service) composeEvent(connectorID string, t connector.InboxThing, a connector.GroupAppend) connector.InboxThing {
 	thing := t
 	thing.Group, thing.Meta = nil, nil
-	thing.LastText, thing.Mentioned = "", false // the batch's newest message may be another event's (group.new has no order): match the preview
+	// The batch's newest message, mentions, quoted/thread previews, recent DM context, and
+	// batch-level URLs may belong to another event in the same Meta-less group batch.
+	thing.LastText, thing.Mentioned = "", false
+	thing.ReplyPreview, thing.ThreadRootPreview = "", ""
+	thing.URLs, thing.RecentContext = nil, nil
 	if a.Event == "" {
 		thing.ID = connectorID + ":" + t.Thread + "#" + a.Messages[0]
 		thing.Context = inboxview.EventText(t.Context, t.Group.New, a.Messages, true)

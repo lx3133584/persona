@@ -3942,6 +3942,15 @@ delivery stays tied to its original recipient and is recorded in the work activi
   from GitHub can have different provider event IDs. Both routing paths must run on a manager with this
   compatibility support for the shared receipt check to apply.
 
+- **Regex rules and manager rollback.** An older manager that understands structured source rules but not regex
+  predicates reads unchanged regex rules as non-matching. Classic rules on the same source still work. Do not edit
+  regex-backed source policies or bindings on the old manager while routing is active: old writers can replace the
+  compatibility filter and begin routing on the classic fields alone. For rollback, leave those rules untouched or
+  stop routing for the affected sources before editing them. On return to a regex-aware manager, an unchanged
+  compatibility filter restores the original filter. An edited row keeps its classic field values and restores the
+  regex predicates the old manager could not represent. A deleted scoped policy is not restored, and an old binding
+  moved to another source does not carry a regex overlay from its previous source.
+
 ## Organization runtime snapshot (#11774)
 
 `GET /api/v1/assistant/organization/snapshot` is an Assistant read for the owner. It assembles the existing direction records, to-do SOP, task supervision, the session lists behind `agents_list`, admission counts and transcript-recorded model observations. It does not read report cards, work-log prose, digest text or a model's summary as runtime evidence, and it does not invoke a model. Client rendering is separate; the shared synthetic cases are in `spec/fixtures/organization-snapshot/`.

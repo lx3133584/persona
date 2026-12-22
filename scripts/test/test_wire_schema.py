@@ -431,12 +431,27 @@ def ui_placements():
         yield "UIPlacementPatch", f"{case['name']}.input.patch", case["input"]["patch"]
 
 
+def external_watch_rules():
+    """(definition, sample) of every external-watches CRUD and dry-run contract sample."""
+    for c in cases("external-watch-rules/samples.json"):
+        where = f"external-watch-rules/samples.json {c['name']}"
+        yield "ExternalWatchRuleWriteRequest", f"{where}.write_request", c["write_request"]
+        yield "ExternalRuleBindingList", f"{where}.bindings_response", c["bindings_response"]
+        yield "ExternalRulePolicyBatch", f"{where}.policy_batch", c["policy_batch"]
+        yield "ExternalRuleEffectivePolicy", f"{where}.effective_policy", c["effective_policy"]
+        yield "ExternalWatchRuleListResponse", f"{where}.list_response", c["list_response"]
+        yield "ExternalWatchRuleResponse", f"{where}.rule_response", c["rule_response"]
+        yield "ExternalRuleDryRunRequest", f"{where}.dry_run_request", c["dry_run_request"]
+        yield "ExternalRuleDryRunResponse", f"{where}.dry_run_response", c["dry_run_response"]
+
+
 SAMPLES = {"agent-engine-switch.schema.json": agent_engine_switch,
            "capabilities-catalog.schema.json": capabilities_catalogs,
            "card-actions.schema.json": card_actions,
            "card-links.schema.json": card_links,
            "criterion-evidence.schema.json": criterion_evidence,
            "device-prefs.schema.json": device_pref_frames,
+           "external-watch-rules.schema.json": external_watch_rules,
            "extension-notifications.schema.json": extension_notifications,
            "extension-schedules.schema.json": extension_schedules,
            "agent-view.schema.json": agent_views, "collab.schema.json": collab_values, "conversation-tray.schema.json": conversation_trays,

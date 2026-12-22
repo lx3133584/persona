@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
+	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -112,9 +114,9 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 			continue
 		}
 		ready := externalInboxReady{work: ev}
-		tier, err := s.externalInboxGate(ctx, store, ev, cfg.Visibility)
+		tier, closed, err := s.externalInboxGate(ctx, store, ev, cfg.Visibility)
 		if err != nil {
-			failures = append(failures, err)
+			failures = append(failures, s.externalEventWaits(ctx, store, ev, err, now))
 			continue
 		}
 		// Manual one-shot forwards (ManualTask != "") and watch-only events do not perform
@@ -129,7 +131,7 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 					continue
 				}
 			}
-			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.Key, now, nil, true))
+			failures = append(failures, dropExternalEvent(ctx, store, ev, closed, now))
 			continue
 		}
 		watchOnly := ev.WatchOnly || tier == tierTerminalWatchOnly
@@ -168,7 +170,8 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 					continue
 				}
 			}
-			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.Key, now, nil, true))
+			// A watch event is over once its watches were told; another one still owed its owner an update.
+			failures = append(failures, dropExternalEvent(ctx, store, ev, closed && !ev.WatchOnly, now))
 			continue
 		}
 		if taskapp.ResumeExternalPlan(ev.Plan) {
@@ -177,7 +180,11 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 			// plans are reconciled above before gating.
 			staleUntriedOwner := ev.Plan.Owner != nil && !ev.Plan.Owner.Tried && !ev.Plan.Owner.Delivered &&
 				!selection.MatchesUntriedOwnerPlan(*ev.Plan.Owner)
-			if !staleUntriedOwner {
+			// Rebuild a feed-only plan if it predates a hard rule or no longer has the right role.
+			// Do not reopen an owner attempt whose receipt must be reconciled in place.
+			staleHardRuleFYI := ev.Plan.Owner == nil && selection.HasHardRule() &&
+				(tier != TierFYI && selection.HardRuleOwner() || !selection.MatchesHardRuleFYIPlan(ev.Plan.FYI))
+			if !staleUntriedOwner && !staleHardRuleFYI {
 				ready.plan = *ev.Plan
 				if tier == TierFYI {
 					if canResolveCursorEval && ready.plan.Owner != nil && !ready.plan.Owner.Tried && !ready.plan.Owner.Delivered {
@@ -312,6 +319,10 @@ func (s *Service) externalSelection(ctx context.Context, store externalInboxStor
 	if err != nil {
 		return externalSelection{}, err
 	}
+	return s.externalSelectionFromConfig(ctx, work, config)
+}
+
+func (s *Service) externalSelectionFromConfig(ctx context.Context, work w.ExternalInboxWork, config w.ExternalRoutingConfiguration) (externalSelection, error) {
 	if len(config.Bindings) == 0 && len(config.Policies) == 0 && len(config.Watches) == 0 {
 		return externalSelection{}, nil
 	}
@@ -369,84 +380,126 @@ func (s *Service) externalTargetBriefs(ctx context.Context, config w.ExternalRou
 	return out, nil
 }
 
-func (s *Service) externalInboxGate(ctx context.Context, store externalInboxStore, work w.ExternalInboxWork, cfg *w.InboxVisibilityConfig) (string, error) {
+// dropExternalEvent completes a receipt that goes nowhere. When that is because its item is closed, storage has to say
+// so too; until it does the receipt waits, and the next sweep asks the gate again.
+func dropExternalEvent(ctx context.Context, store externalInboxStore, work w.ExternalInboxWork, closed bool, now time.Time) error {
+	if !closed {
+		return store.SaveExternalInboxProgress(ctx, work.Key, now, nil, true)
+	}
+	err := store.DropExternalInboxEvent(ctx, work.Key, now)
+	if errors.Is(err, externalsourcestore.ErrExternalInboxItemOpen) {
+		err = errors.Join(errExternalCollectionPending, err)
+	}
+	return err
+}
+
+// errExternalRowOwed is a wait for an item's row that no save on its way will end: the last one failed, or nobody knows
+// what storage holds.
+var errExternalRowOwed = fmt.Errorf("%w: its item's row is not stored as it is", errExternalCollectionPending)
+
+// externalEventWaits keeps a receipt the gate could not judge. What a save on its way decides, the next sweep can tell.
+// A row that is owed can take long: its receipt is looked at later and later, with its plan, so that the ones behind it
+// get their turn.
+func (s *Service) externalEventWaits(ctx context.Context, store externalInboxStore, work w.ExternalInboxWork, err error, now time.Time) error {
+	if !errors.Is(err, errExternalRowOwed) {
+		return err
+	}
+	retry, err := s.inbox.pace.Route(work.Key, "gate", err, now)
+	return errors.Join(err, store.SaveExternalInboxProgress(ctx, work.Key, retry, work.Plan, false))
+}
+
+// externalInboxGate says which tier an event has now. closed: it goes nowhere, or only to watches, because its item is
+// closed or gone, not because of what the owner set for it.
+func (s *Service) externalInboxGate(ctx context.Context, store externalInboxStore, work w.ExternalInboxWork, cfg *w.InboxVisibilityConfig) (tier string, closed bool, err error) {
 	b := &s.inbox
 	id := string(work.InboxID)
 	b.mu.Lock()
 	it := b.items[id]
-	if it == nil {
+	if it == nil && !b.inDoubt(id) {
 		b.mu.Unlock()
 		raw, err := store.LoadExternalInboxItem(ctx, work.InboxID)
 		if err != nil || len(raw) == 0 {
-			return TierNoise, err
+			return TierNoise, true, err
 		}
 		var row InboxItem
 		if err := json.Unmarshal(raw, &row); err != nil {
-			return TierNoise, err
+			return TierNoise, true, err
 		}
 		b.mu.Lock()
 		it = b.items[id]
-		if it == nil {
+		if it == nil && !b.inDoubt(id) {
 			b.stored(&row)
 			b.publishItem(id, &row)
 			it = &row
 		}
 	}
 	defer b.mu.Unlock()
+	if b.inDoubt(id) {
+		return "", false, errExternalRowOwed
+	}
 	manual := work.ManualTask != ""
 	if it.VisibilityExcluded ||
 		!s.inboxVisibilityProviderAllowed(cfg, it.Source) || inboxVisibilityWithMembersExcludedLocked(b, it, cfg) {
-		return TierNoise, nil
+		return TierNoise, false, nil
 	}
 	if manual { // The owner explicitly asked to forward the selected snapshot.
-		return TierAction, nil
+		return TierAction, false, nil
 	}
 	if !slices.Equal(it.ExternalPath, work.Path) || b.mutedBy(it) != nil {
-		return TierNoise, nil
+		return TierNoise, false, nil
+	}
+	if b.hasPendingFilingLocked(it) {
+		return "", false, errExternalCollectionPending
 	}
 	if !it.open() {
 		if it.silentlyRouted() {
 			// Respect explicit owner Noise/FYI policy ceilings before admitting silent Layer-1 work.
 			if p := b.policyOf(it); p != nil && (p.Tier == TierNoise || p.Tier == TierFYI) {
 				if p.Tier == TierNoise && work.EntityState.IsTerminal() {
-					return tierTerminalWatchOnly, nil
+					return tierTerminalWatchOnly, false, nil
 				}
-				return p.Tier, nil
+				return p.Tier, false, nil
 			}
-			return TierAction, nil
+			return TierAction, false, nil
+		}
+		if b.closureWaits(it) {
+			if b.ledgers[it].owed {
+				return "", false, errExternalRowOwed
+			}
+			return "", false, errExternalCollectionPending
 		}
 		if work.EntityState.IsTerminal() {
-			return tierTerminalWatchOnly, nil
+			return tierTerminalWatchOnly, true, nil
 		}
-		return TierNoise, nil
+		return TierNoise, true, nil
 	}
 	if work.WatchOnly { // Standalone watches apply the owner's own filter, with no task follow-up.
-		return "", nil
+		return "", false, nil
 	}
 	// A configured noise/FYI policy holds even before the worker's model pass.
 	if p := b.policyOf(it); p != nil && (p.Tier == TierNoise || p.Tier == TierFYI) {
 		if p.Tier == TierNoise && work.EntityState.IsTerminal() {
-			return tierTerminalWatchOnly, nil
+			return tierTerminalWatchOnly, false, nil
 		}
-		return p.Tier, nil
+		return p.Tier, false, nil
 	}
 	if it.Last == work.Cursor && it.TriagedAt == work.Cursor && it.Tier == TierNoise {
 		if work.EntityState.IsTerminal() {
-			return tierTerminalWatchOnly, nil
+			return tierTerminalWatchOnly, false, nil
 		}
-		return TierNoise, nil
+		return TierNoise, false, nil
 	}
 	// The legacy reservation stamped the cursor with no triage revision. Grouping fallbacks
 	// also stamp it, but their structural tier does not authorize a human update.
 	if it.Last == work.Cursor && it.TriagedAt == work.Cursor && it.TriageRev > 0 && (it.Group == nil || it.TriagedBy == "model") {
 		if it.Tier == TierFYI || it.Tier == TierAction && !taskapp.HumanConversationRef(work.Ref, it.Kind) {
-			return it.Tier, nil
+			return it.Tier, false, nil
 		}
 	}
 	if work.Signal == w.ExternalInboxSignalAction {
-		return TierAction, nil
+		return TierAction, false, nil
 	}
-	return "", nil
+	return "", false, nil
 }
 
 func externalBriefs(selection externalSelection) []externalCandidateBrief {
@@ -494,9 +547,9 @@ func (s *Service) triageExternalInboxBatch(ctx context.Context, store externalIn
 	var failures []error
 	for i, ev := range group {
 		_, _ = s.inbox.pace.Route(ev.work.Key, "triage", nil, now) // answered: a later triage failure starts again from the least wait
-		tier, err := s.externalInboxGate(ctx, store, ev.work, cfg.Visibility)
+		tier, closed, err := s.externalInboxGate(ctx, store, ev.work, cfg.Visibility)
 		if err != nil {
-			failures = append(failures, err)
+			failures = append(failures, s.externalEventWaits(ctx, store, ev.work, err, now))
 			continue
 		}
 		if tier == TierNoise {
@@ -507,7 +560,7 @@ func (s *Service) triageExternalInboxBatch(ctx context.Context, store externalIn
 					continue
 				}
 			}
-			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.work.Key, now, nil, true))
+			failures = append(failures, dropExternalEvent(ctx, store, ev.work, closed, now))
 			continue
 		}
 		if tier == tierTerminalWatchOnly {
@@ -531,18 +584,36 @@ func (s *Service) triageExternalInboxBatch(ctx context.Context, store externalIn
 					continue
 				}
 			}
-			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.work.Key, now, nil, true))
+			failures = append(failures, dropExternalEvent(ctx, store, ev.work, closed, now))
 			continue
 		}
-		plan, err := externalPlanFromVerdict(ev.work, ev.selection, verdicts[i])
+		// Policy and visibility can change while the model is answering.
+		priorSelection := ev.selection
+		ev.selection, err = s.externalSelection(ctx, store, ev.work)
+		if err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		if ev.selection.HasHardRule() {
+			// An authoritative rule was installed while the model was answering. Let the
+			// next sweep run the hard-rule path, including its schedule and archive checks.
+			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.work.Key, now, nil, false))
+			continue
+		}
+		plan, err := externalPlanFromVerdict(ev.work, priorSelection, verdicts[i])
 		if retry, err := s.inbox.pace.Route(ev.work.Key, "plan", err, now); err != nil {
 			failures = append(failures, err, store.SaveExternalInboxProgress(ctx, ev.work.Key, retry, nil, false))
 			continue
 		}
-		// Policy and visibility can change while the model is answering.
-		ev.selection, err = s.externalSelection(ctx, store, ev.work)
-		if err != nil {
-			failures = append(failures, err)
+		if plan.Owner != nil && !ev.selection.MatchesUntriedOwnerPlan(*plan.Owner) ||
+			plan.Owner == nil && len(plan.FYI) > 0 && len(ev.selection.Candidates()) > 0 &&
+				!slices.ContainsFunc(plan.FYI, func(fyi externalDelivery) bool {
+					_, allowed := ev.selection.FYIDeliveryTime(&fyi)
+					return allowed
+				}) {
+			// The model chose from an obsolete candidate set. Do not classify the cursor
+			// or consume its receipt before the live candidates have been evaluated.
+			failures = append(failures, store.SaveExternalInboxProgress(ctx, ev.work.Key, now, nil, false))
 			continue
 		}
 		switch {
@@ -555,9 +626,12 @@ func (s *Service) triageExternalInboxBatch(ctx context.Context, store externalIn
 		default:
 			tier = TierFYI
 		}
-		if err := s.classifyExternalInbox(ctx, ev.work, tier); err != nil {
-			failures = append(failures, err)
-			continue
+		// The guarded passive projection commits its model FYI verdict with the feed.
+		if plan.Owner != nil || len(plan.FYI) == 0 || plan.Ask {
+			if err := s.classifyExternalInbox(ctx, ev.work, tier); err != nil {
+				failures = append(failures, err)
+				continue
+			}
 		}
 		if (tier == TierAction || ev.work.EntityState.IsTerminal()) && len(ev.selection.Watches()) > 0 {
 			if retry, err := s.inbox.pace.Route(ev.work.Key, "action watch", s.deliverExternalWatches(ctx, store, now, ev.work, ev.selection.Watches()), now); err != nil {

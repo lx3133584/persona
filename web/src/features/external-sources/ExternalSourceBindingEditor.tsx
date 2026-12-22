@@ -8,6 +8,7 @@ import { Button, Dialog, Loading, toast } from "../../ui/atoms";
 import { RowFailed } from "../../views/settings/SettingsParts";
 import {
   effectiveExternalPolicy, lookupExternalBindings, readExternalDirections, saveExternalBinding,
+  useExternalRuleCapabilities,
   type ExternalBinding, type ExternalRef, type ExternalTarget, type TargetKind,
 } from "./api";
 import { policyDraft, policyInput, referenceDraft, referenceInput, refKey } from "./draft";
@@ -88,7 +89,8 @@ export function ExternalSourceBindingEditor({ manager, binding, target, source, 
   );
   const duplicate = matches?.some((match) => match.source === "explicit" && match.binding_id !== binding?.id);
   const projected = matches?.some((match) => match.source === "repository_link");
-  const savedPolicy = policyInput(policy);
+  const capabilities = useExternalRuleCapabilities();
+  const savedPolicy = policyInput(policy, capabilities);
   const canSave = !busy && savedPolicy && targetId && checkedRef && !duplicate;
   const close = () => { if (!busy) onClose(); };
 
@@ -139,7 +141,7 @@ export function ExternalSourceBindingEditor({ manager, binding, target, source, 
               : (kind === "direction" ? directions.loading : !todosLoaded) && <Loading />}
         </fieldset>
         <div className="border-t border-line pt-3">
-          <PolicyFields value={policy} onChange={setPolicy} baseline={inherited} overrideSource="binding" disabled={busy} />
+          <PolicyFields value={policy} onChange={setPolicy} baseline={inherited} overrideSource="binding" disabled={busy} capabilities={capabilities} />
           {preview.loading && <Loading />}
           {preview.error !== undefined && <RowFailed text={errorText(preview.error)} retry={t("todos.retry")} onRetry={preview.retry} />}
         </div>

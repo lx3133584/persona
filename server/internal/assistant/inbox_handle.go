@@ -599,7 +599,7 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 		return
 	}
 	a, nowCheck := it.Agent, time.Now()
-	if b.filing[it.ID] != nil && b.holdsFiling(b.filing[it.ID]) {
+	if b.hasPendingFilingLocked(it) {
 		b.mu.Unlock()
 		return
 	}
@@ -663,8 +663,8 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 	b.mu.Lock()
 	// A successful delivery can still acknowledge its notes during an optimistic
 	// filing. A committed closure, replacement or newer turn owns all other state.
-	filing := b.filing[it.ID]
-	pending := filing != nil && filing.close && b.holdsFiling(filing) && err == nil
+	filing := b.filingOf(it)
+	pending := filing != nil && filing.close && err == nil
 	current := turn != "" && a.ProcessingTurn == turn && (it.open() || pending)
 	if b.items[it.ID] == it && it.Agent == a && a.SessionID == sid && (current || turn == "" && !it.open()) {
 		switch {
@@ -1030,7 +1030,7 @@ func inboxDraftContext(ctx context.Context, s *Service, snap inboxcontext.ItemSn
 // (docs/assistant/unified-entry.md): the conversation is told that task's progress, and its reply suggestion puts a card
 // in the task's conversation. Since phase 1 every Needs you event goes to the manager whatever the judge says of
 // handling it; a model that fails leaves the event unlinked. w is the item's write not saved yet (nil: none): the link
-// joins that write while the item still holds it (a concurrent move keeps the write from being undone over it).
+// joins that write.
 func (s *Service) linkTaskFor(ctx context.Context, it *InboxItem, tasks []prompts.InboxTask, w *inboxWrite) bool {
 	b := &s.inbox
 	b.mu.Lock()
@@ -1083,9 +1083,9 @@ func (s *Service) linkTaskFor(ctx context.Context, it *InboxItem, tasks []prompt
 	}
 	b.listMemo.forget(it.ID)
 	if preserved {
-		held := w != nil && b.holds(w)
+		b.catchUp(it)
 		it.Agent.TodoID, it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = id, "", false
-		if held {
+		if w != nil {
 			b.settle(w)
 		}
 	}

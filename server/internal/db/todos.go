@@ -1274,11 +1274,147 @@ func todoBindingRefsTx(ctx context.Context, tx pgx.Tx, todoID string) ([]assista
 	return refs, rows.Err()
 }
 
+func todoBindingIDsTx(ctx context.Context, tx pgx.Tx, todoID string) ([]string, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT id
+		FROM assistant_external_bindings
+		WHERE target_kind = 'todo' AND target_id = $1`, todoID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
+func policyHasV3Fields(p assistantwire.ExternalPolicy) bool {
+	if p.PreFilter == nil {
+		return false
+	}
+	if len(p.PreFilter.ContentRegexes) > 0 || len(p.PreFilter.URLRegexes) > 0 {
+		return true
+	}
+	return p.PreFilter.Exclude != nil && (len(p.PreFilter.Exclude.ContentRegexes) > 0 || len(p.PreFilter.Exclude.URLRegexes) > 0)
+}
+
 func policyHasV2Fields(p assistantwire.ExternalPolicy) bool {
+	if policyHasV3Fields(p) {
+		return true
+	}
 	if p.SilentRoute != nil || p.Priority != nil || p.TargetConversation != nil {
 		return true
 	}
 	return p.PreFilter != nil && (len(p.PreFilter.ChatKinds) > 0 || p.PreFilter.AtMe != nil || p.PreFilter.Exclude != nil)
+}
+
+func decodePolicyForCascadeCleanup(rawPolicy []byte) (v2Guard bool, p assistantwire.ExternalPolicy, ok bool) {
+	var env struct {
+		V2BindingGuard bool                          `json:"v2_binding_guard"`
+		V2Policy       json.RawMessage               `json:"v2_policy"`
+		V3Policy       *assistantwire.ExternalPolicy `json:"v3_policy"`
+	}
+	if json.Unmarshal(rawPolicy, &env) != nil || !env.V2BindingGuard {
+		return false, p, false
+	}
+	if len(env.V2Policy) > 0 {
+		var inner struct {
+			V3Policy *assistantwire.ExternalPolicy `json:"v3_policy"`
+		}
+		if json.Unmarshal(env.V2Policy, &inner) == nil && inner.V3Policy != nil {
+			return true, *inner.V3Policy, true
+		}
+	}
+	if env.V3Policy != nil {
+		return true, *env.V3Policy, true
+	}
+	if len(env.V2Policy) == 0 {
+		return true, assistantwire.ExternalPolicy{}, true
+	}
+	var v2 assistantwire.ExternalPolicy
+	if json.Unmarshal(env.V2Policy, &v2) != nil {
+		return false, p, false
+	}
+	return true, v2, true
+}
+
+func encodePolicyForCascadeCleanup(p assistantwire.ExternalPolicy, v2Guard bool) ([]byte, error) {
+	needsV3 := policyHasV3Fields(p)
+	needsV2 := needsV3 || v2Guard || policyHasV2Fields(p)
+	if !needsV2 {
+		return json.Marshal(p)
+	}
+	cp := p
+	var v2Raw json.RawMessage
+	var err error
+	if needsV3 {
+		failClosed := &assistantwire.ExternalPreFilter{
+			Kinds:    []string{"__persona_v3_only__"},
+			Senders:  []string{"__persona_v3_only__"},
+			Keywords: []string{"__persona_v3_only__"},
+			AtMe:     assistantwire.ExternalBool(true),
+			Exclude: &assistantwire.ExternalPreFilterExclude{
+				AtMe: assistantwire.ExternalBool(true),
+			},
+		}
+		v2Raw, err = json.Marshal(struct {
+			Mode                  *assistantwire.ExternalForwardMode   `json:"mode,omitempty"`
+			DigestIntervalMinutes *int                                 `json:"digest_interval_minutes,omitempty"`
+			DeliveryRoute         *assistantwire.ExternalDeliveryRoute `json:"delivery_route,omitempty"`
+			ActionRole            *assistantwire.ExternalActionRole    `json:"action_role,omitempty"`
+			NewItemPolicy         *assistantwire.ExternalNewItemPolicy `json:"new_item_policy,omitempty"`
+			PreFilter             *assistantwire.ExternalPreFilter     `json:"pre_filter,omitempty"`
+			SilentRoute           *assistantwire.ExternalBoolFlag      `json:"silent_route,omitempty"`
+			Priority              *int                                 `json:"priority,omitempty"`
+			TargetConversation    *assistantwire.ExternalRouteTarget   `json:"target_conversation,omitempty"`
+			V3Policy              *assistantwire.ExternalPolicy        `json:"v3_policy,omitempty"`
+		}{
+			Mode:                  p.Mode,
+			DigestIntervalMinutes: p.DigestIntervalMinutes,
+			DeliveryRoute:         p.DeliveryRoute,
+			ActionRole:            p.ActionRole,
+			NewItemPolicy:         p.NewItemPolicy,
+			PreFilter:             failClosed,
+			SilentRoute:           p.SilentRoute,
+			Priority:              p.Priority,
+			TargetConversation:    p.TargetConversation,
+			V3Policy:              &cp,
+		})
+	} else {
+		v2Raw, err = json.Marshal(cp)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Mode                  assistantwire.ExternalForwardMode   `json:"mode"`
+		DigestIntervalMinutes int                                 `json:"digest_interval_minutes"`
+		DeliveryRoute         assistantwire.ExternalDeliveryRoute `json:"delivery_route"`
+		ActionRole            assistantwire.ExternalActionRole    `json:"action_role"`
+		NewItemPolicy         assistantwire.ExternalNewItemPolicy `json:"new_item_policy"`
+		PreFilter             struct {
+			Kinds []string `json:"kinds"`
+		} `json:"pre_filter"`
+		V2Policy       json.RawMessage `json:"v2_policy,omitempty"`
+		V2BindingGuard bool            `json:"v2_binding_guard,omitempty"`
+	}{
+		Mode:                  "v2_only",
+		DigestIntervalMinutes: -1,
+		DeliveryRoute:         "v2_only",
+		ActionRole:            "v2_only",
+		NewItemPolicy:         "v2_only",
+		PreFilter: struct {
+			Kinds []string `json:"kinds"`
+		}{Kinds: []string{""}},
+		V2Policy:       v2Raw,
+		V2BindingGuard: v2Guard,
+	})
 }
 
 func cleanupTodoV2PolicyGuardAfterCascadeTx(ctx context.Context, tx pgx.Tx, ref assistantwire.ExternalRef) error {
@@ -1301,26 +1437,30 @@ func cleanupTodoV2PolicyGuardAfterCascadeTx(ctx context.Context, tx pgx.Tx, ref 
 	if err != nil {
 		return err
 	}
-	var env struct {
-		V2BindingGuard bool                          `json:"v2_binding_guard"`
-		V2Policy       *assistantwire.ExternalPolicy `json:"v2_policy"`
-	}
-	if json.Unmarshal(rawPolicy, &env) != nil || !env.V2BindingGuard {
+	v2Guard, decoded, ok := decodePolicyForCascadeCleanup(rawPolicy)
+	if !ok || !v2Guard {
 		return nil
 	}
-	if env.V2Policy == nil || *env.V2Policy == (assistantwire.ExternalPolicy{}) {
+	if decoded == (assistantwire.ExternalPolicy{}) {
 		_, err = tx.Exec(ctx, `DELETE FROM assistant_external_source_policies WHERE external_ref = $1`, ref)
 		return err
 	}
-	if !policyHasV2Fields(*env.V2Policy) {
-		encoded, encErr := json.Marshal(*env.V2Policy)
-		if encErr != nil {
-			return encErr
-		}
-		_, err = tx.Exec(ctx, `UPDATE assistant_external_source_policies SET policy = $2::jsonb WHERE external_ref = $1`, ref, encoded)
-		return err
+	encoded, encErr := encodePolicyForCascadeCleanup(decoded, false)
+	if encErr != nil {
+		return encErr
 	}
-	_, err = tx.Exec(ctx, `UPDATE assistant_external_source_policies SET policy = policy - 'v2_binding_guard' WHERE external_ref = $1`, ref)
+	_, err = tx.Exec(ctx, `UPDATE assistant_external_source_policies SET policy = $2::jsonb WHERE external_ref = $1`, ref, encoded)
+	return err
+}
+
+func cleanupCascadeV3BindingOverlaysTx(ctx context.Context, tx pgx.Tx, bindingIDs []string) error {
+	if len(bindingIDs) == 0 {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `
+		UPDATE settings
+		SET value = value - $1::text[], updated_at = now()
+		WHERE key = 'assistant.external_rules.v3_bindings' AND jsonb_typeof(value) = 'object'`, bindingIDs)
 	return err
 }
 
@@ -1365,6 +1505,10 @@ func (d *DB) DeleteTodo(ctx context.Context, id string) error {
 					return errRetryExternalRefLock
 				}
 			}
+			bindingIDs, err := todoBindingIDsTx(ctx, tx, id)
+			if err != nil {
+				return err
+			}
 			var deleted bool
 			err = tx.QueryRow(ctx, `WITH removed AS (DELETE FROM todos WHERE id = $1 RETURNING id, require_accepted_after),
 				remembered AS (INSERT INTO deleted_request_gates (id) SELECT id FROM removed WHERE require_accepted_after ON CONFLICT DO NOTHING)
@@ -1374,6 +1518,9 @@ func (d *DB) DeleteTodo(ctx context.Context, id string) error {
 			}
 			if !deleted {
 				return ErrTodoNotFound
+			}
+			if err := cleanupCascadeV3BindingOverlaysTx(ctx, tx, bindingIDs); err != nil {
+				return err
 			}
 			for _, ref := range actualRefs {
 				if err := cleanupTodoV2PolicyGuardAfterCascadeTx(ctx, tx, ref); err != nil {

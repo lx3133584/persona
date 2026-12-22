@@ -151,6 +151,22 @@ func (d *DB) DoneInboxItemsByID(ctx context.Context, ids []string) ([][]byte, er
 	return pgx.CollectRows(rows, pgx.RowTo[[]byte])
 }
 
+// InboxItemsByID returns what the rows of ids hold, open or done; an id with no row has none.
+func (d *DB) InboxItemsByID(ctx context.Context, ids []string) (map[string][]byte, error) {
+	rows, err := d.pool.Query(ctx, `SELECT id, data FROM inbox_items WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]byte{}
+	var id string
+	var data []byte
+	_, err = pgx.ForEachRow(rows, []any{&id, &data}, func() error {
+		out[id], data = data, nil
+		return nil
+	})
+	return out, err
+}
+
 // InboxDoneQuery is one page of the done items (DoneInboxItems).
 type InboxDoneQuery struct {
 	// Before and BeforeID are where the page starts: the items done before Before, or at Before with an id below

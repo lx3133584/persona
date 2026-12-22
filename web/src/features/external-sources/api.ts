@@ -1,8 +1,99 @@
 // Wire types for the external source bindings and policies endpoints.
 import { ApiError, credentialOwner, enc, onCredentialChange } from "../../lib/api";
 import type { LeaderInfo } from "../../lib/direction-names";
+import {
+  externalRuleChannelID,
+  externalRuleMachineID,
+  externalRuleRefID,
+  externalRuleSessionID,
+  externalWatchConfigVersion,
+  type ExternalDryRunRuleKind,
+  type ExternalFilterReason,
+  type ExternalRuleActionRole,
+  type ExternalRuleChatKind,
+  type ExternalRuleDeliveryRoute,
+  type ExternalRuleDryRunMatch,
+  type ExternalRuleDryRunRequest,
+  type ExternalRuleDryRunResponse,
+  type ExternalRuleForwardMode,
+  type ExternalRuleNewItemPolicy,
+  type ExternalRulePolicy,
+  type ExternalRuleScopedPolicy,
+  type ExternalRulePolicySource,
+  type ExternalRulePolicyOrigin,
+  type ExternalRulePolicyBatch,
+  type ExternalRuleEffectivePolicy,
+  type ExternalRuleBindingRow,
+  type ExternalRulePreFilter,
+  type ExternalRulePreFilterExclude,
+  type ExternalRuleRef,
+  type ExternalRuleTargetConversation,
+  type ExternalRuleWatchCounts,
+  type ExternalWatchConfigVersion,
+  type ExternalWatchRule,
+  type ExternalWatchRuleAction,
+  type ExternalWatchRuleListResponse,
+  type ExternalWatchRuleResponse,
+  type ExternalWatchRuleStatus,
+  type ExternalWatchRuleWriteRequest,
+} from "../../lib/external-watch-rules-wire";
 import { bindScopedAssistant, ownedAssistant } from "../../lib/scoped-assistant-api";
-import { onHubEvent } from "../../lib/store";
+import { getState, onHubEvent, useStore } from "../../lib/store";
+
+export {
+  externalRuleChannelID,
+  externalRuleMachineID,
+  externalRuleRefID,
+  externalRuleSessionID,
+  externalWatchConfigVersion,
+};
+export type ActionRole = ExternalRuleActionRole;
+export type ExternalChatKind = ExternalRuleChatKind;
+export type DeliveryRoute = ExternalRuleDeliveryRoute;
+export type ForwardMode = ExternalRuleForwardMode;
+export type NewItemPolicy = ExternalRuleNewItemPolicy;
+export type ExternalPolicy = ExternalRulePolicy;
+export type PreFilter = ExternalRulePreFilter;
+export type PreFilterExclude = ExternalRulePreFilterExclude;
+export type ExternalRouteTarget = ExternalRuleTargetConversation;
+
+export type {
+  ExternalDryRunRuleKind,
+  ExternalFilterReason,
+  ExternalRuleDryRunMatch,
+  ExternalRuleDryRunRequest,
+  ExternalRuleDryRunResponse,
+  ExternalRulePreFilter,
+  ExternalRuleRef,
+  ExternalRuleWatchCounts as ExternalWatchRuleCounts,
+  ExternalWatchConfigVersion,
+  ExternalWatchRule,
+  ExternalWatchRuleAction,
+  ExternalWatchRuleListResponse,
+  ExternalWatchRuleResponse,
+  ExternalWatchRuleStatus,
+  ExternalWatchRuleWriteRequest,
+};
+
+export const CAP_EXTERNAL_SOURCE_RULES_V2 = "external_source_rules_v2";
+export const CAP_EXTERNAL_SOURCE_RULES_V3 = "external_source_rules_v3";
+export const EXTERNAL_RULES_VERSION_HEADER = "X-Persona-External-Rules-Version";
+
+export interface ExternalRuleCapabilities {
+  rulesV2: boolean;
+  rulesV3: boolean;
+}
+
+export function externalRuleCapabilitiesFromFeatures(features: readonly string[]): ExternalRuleCapabilities {
+  const rulesV3 = features.includes(CAP_EXTERNAL_SOURCE_RULES_V3);
+  const rulesV2 = rulesV3 || features.includes(CAP_EXTERNAL_SOURCE_RULES_V2);
+  return { rulesV2, rulesV3 };
+}
+
+export function useExternalRuleCapabilities(): ExternalRuleCapabilities {
+  const features = useStore((s) => s.features);
+  return externalRuleCapabilitiesFromFeatures(features);
+}
 
 export interface ExternalNode {
   kind: string;
@@ -18,19 +109,16 @@ export interface ExternalRef {
 
 export type TargetKind = "direction" | "todo";
 export type ExternalTargetStatus = "open" | "completed" | "cancelled";
-export type ForwardMode = "off" | "realtime" | "digest" | "on_demand";
-export type ActionRole = "owner" | "fyi";
-export type NewItemPolicy = "ask_owner" | "auto_todo";
 export type PreFilterField = "kinds" | "keywords" | "mentions" | "senders";
-export type PreFilter = Partial<Record<PreFilterField, string[]>>;
 
-export interface ExternalPolicy {
-  mode?: ForwardMode;
-  digest_interval_minutes?: number;
-  delivery_route?: "auto" | "agent_if_live" | "supervisor_first";
-  action_role?: ActionRole;
-  new_item_policy?: NewItemPolicy;
-  pre_filter?: PreFilter;
+/** Converts a UI external reference into the schema-generated wire reference type. */
+export function toExternalRuleRef(ref: ExternalRef): ExternalRuleRef {
+  return {
+    provider: ref.provider,
+    channel: ref.channel ? externalRuleChannelID(ref.channel) : undefined,
+    container: ref.container ? { kind: ref.container.kind, id: externalRuleRefID(ref.container.id) } : undefined,
+    item: ref.item ? { kind: ref.item.kind, id: externalRuleRefID(ref.item.id) } : undefined,
+  };
 }
 
 export interface ExternalTarget {
@@ -38,14 +126,8 @@ export interface ExternalTarget {
   target_id: string;
 }
 
-export interface BindingInput extends ExternalTarget {
-  external_ref: ExternalRef;
-  policy: ExternalPolicy;
-}
-
-export interface ExternalBinding extends BindingInput {
-  id: string;
-}
+export type BindingInput = Omit<ExternalRuleBindingRow, "id" | "external_ref" | "target_kind" | "target_id"> & { external_ref: ExternalRef; target_kind: TargetKind; target_id: string };
+export type ExternalBinding = BindingInput & { id: string };
 
 export type BindingMatch = ExternalTarget & {
   external_ref: ExternalRef;
@@ -90,35 +172,26 @@ export interface NormalizedBindingSummary {
 
 type LookupMatch = BindingMatch | (ExternalTarget & { external_ref: ExternalRef; source: "lark_topic" });
 
-export type PolicySource = "default" | "channel" | "container" | "item" | "binding";
-export interface PolicyOrigin {
-  source: PolicySource;
+export type PolicySource = ExternalRulePolicySource;
+export type PolicyOrigin = Omit<ExternalRulePolicyOrigin, "external_ref" | "binding_id"> & {
   external_ref?: ExternalRef;
   binding_id?: string;
-}
+};
 
 export interface PolicyBaseline {
   policy: ExternalPolicy;
   provenance: Partial<Record<keyof ExternalPolicy, PolicyOrigin>>;
 }
 
-export interface EffectivePolicy extends PolicyBaseline {
-  external_ref: ExternalRef;
-}
-
-export interface ExternalScopedPolicy {
-  external_ref: ExternalRef;
-  policy: ExternalPolicy;
-}
-
-export interface ExternalPolicyBatchReadResponse {
-  policies: ExternalScopedPolicy[];
-}
+export type EffectivePolicy = Omit<ExternalRuleEffectivePolicy, "external_ref" | "provenance"> & PolicyBaseline & { external_ref: ExternalRef };
+export type ExternalScopedPolicy = Omit<ExternalRuleScopedPolicy, "external_ref"> & { external_ref: ExternalRef };
+export type ExternalPolicyBatchReadResponse = Omit<ExternalRulePolicyBatch, "policies"> & { policies: ExternalScopedPolicy[] };
 
 export const EXTERNAL_POLICY_BATCH_MAX = 100;
 
 const BINDINGS = "/assistant/external-source-bindings";
 const POLICIES = "/assistant/external-source-policies";
+const WATCH_RULES = "/assistant/external-watches";
 
 const batchPolicyUnsupportedSessions = new Set<string>();
 onCredentialChange(() => batchPolicyUnsupportedSessions.clear());
@@ -144,7 +217,7 @@ function externalRefCanonicalKey(ref: ExternalRef): string {
   ]);
 }
 
-function externalClient(manager: string, family: "bindings" | "policies" | "policies-batch" | "directions") {
+function externalClient(manager: string, family: "bindings" | "policies" | "policies-batch" | "directions" | "watches") {
   return bindScopedAssistant(ownedAssistant(manager), { kind: "external-sources", id: family });
 }
 
@@ -183,8 +256,11 @@ export function listExternalBindings(
 
 export function saveExternalBinding(manager: string, input: BindingInput, id?: string) {
   const client = externalClient(manager, "bindings");
+  const capabilities = externalRuleCapabilitiesFromFeatures(getState().features);
   return client.request<ExternalBinding>(id ? `${BINDINGS}/${enc(id)}` : BINDINGS, {
-    method: id ? "PUT" : "POST", json: input,
+    method: id ? "PUT" : "POST",
+    json: input,
+    headers: capabilities.rulesV3 ? { [EXTERNAL_RULES_VERSION_HEADER]: "3" } : undefined,
   });
 }
 
@@ -443,8 +519,11 @@ export async function readExternalPoliciesBatch(
 
 export function saveExternalPolicy(manager: string, ref: ExternalRef, policy: ExternalPolicy) {
   const client = externalClient(manager, "policies");
+  const capabilities = externalRuleCapabilitiesFromFeatures(getState().features);
   return client.request<ExternalScopedPolicy>(withQuery(POLICIES, { external_ref: JSON.stringify(ref) }), {
-    method: "PUT", json: policy,
+    method: "PUT",
+    json: policy,
+    headers: capabilities.rulesV3 ? { [EXTERNAL_RULES_VERSION_HEADER]: "3" } : undefined,
   });
 }
 
@@ -459,4 +538,40 @@ export async function readExternalDirections(manager: string, signal?: AbortSign
   const client = externalClient(manager, "directions");
   const result = await client.read<{ leaders: LeaderInfo[] }>("/assistant/leaders", { signal });
   return result.leaders ?? [];
+}
+
+export function listExternalWatchRules(
+  manager: string,
+  filter?: { status?: ExternalWatchRuleStatus; space?: string },
+  signal?: AbortSignal,
+) {
+  const client = externalClient(manager, "watches");
+  return client.read<ExternalWatchRuleListResponse>(withQuery(WATCH_RULES, {
+    status: filter?.status,
+    space: filter?.space,
+  }), { signal });
+}
+
+export function createExternalWatchRule(manager: string, input: ExternalWatchRuleWriteRequest) {
+  const client = externalClient(manager, "watches");
+  return client.request<ExternalWatchRuleResponse>(WATCH_RULES, { method: "POST", json: input });
+}
+
+export function updateExternalWatchRule(manager: string, id: string, input: ExternalWatchRuleWriteRequest) {
+  const client = externalClient(manager, "watches");
+  return client.request<ExternalWatchRuleResponse>(`${WATCH_RULES}/${enc(id)}`, { method: "PUT", json: input });
+}
+
+export function deleteExternalWatchRule(manager: string, id: string) {
+  const client = externalClient(manager, "watches");
+  return client.request<void>(`${WATCH_RULES}/${enc(id)}`, { method: "DELETE" });
+}
+
+export function dryRunExternalRules(manager: string, input: ExternalRuleDryRunRequest, signal?: AbortSignal) {
+  const client = externalClient(manager, "watches");
+  return client.request<ExternalRuleDryRunResponse>(`${WATCH_RULES}/dry-run`, {
+    method: "POST",
+    json: input,
+    signal,
+  });
 }

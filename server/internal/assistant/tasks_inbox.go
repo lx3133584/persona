@@ -2,7 +2,9 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,7 +81,20 @@ func (s *Service) checkPlannedInbox(ctx context.Context, conversation string, t 
 	return b.checkTaskInbox(conversation, t)
 }
 
-// linkPlannedInbox also says whether a failed save left a newer item write still referring to this task.
+// mayNameTask says whether an item names a task, or may come to: nobody knows while the item is in doubt, and a change
+// that waits for its save can still be stored, or come back when the one after it fails. Under b.mu.
+func (b *inboxBook) mayNameTask(id, task string) bool {
+	it := b.items[id]
+	if b.inDoubt(id) || it != nil && it.Agent != nil && it.Agent.TodoID == task {
+		return true
+	}
+	return slices.ContainsFunc(b.rowForms(id), func(form []byte) bool {
+		var row InboxItem
+		return json.Unmarshal(form, &row) == nil && row.Agent != nil && row.Agent.TodoID == task
+	})
+}
+
+// linkPlannedInbox also says whether the task has to stay although its link failed: the item still names it, or may.
 func (s *Service) linkPlannedInbox(ctx context.Context, conversation string, t PlanTask, todo Todo) (keep bool, err error) {
 	if t.InboxItem == "" {
 		return false, nil
@@ -129,6 +144,7 @@ func (s *Service) linkPlannedInbox(ctx context.Context, conversation string, t P
 		it.Agent.TaskMatchOf, it.Agent.TaskMatchHigh = "", false
 		related = b.linkSoftInboxRelated(t, it)
 		b.settle(w)
+		w.only = b.asLeft(w) // else the task stays with the item (keep)
 	}
 	b.mu.Unlock()
 	failed := false
@@ -139,8 +155,11 @@ func (s *Service) linkPlannedInbox(ctx context.Context, conversation string, t P
 	}
 	if err == nil && failed {
 		b.mu.Lock()
-		it := b.items[t.InboxItem]
-		keep = it != nil && it.Agent != nil && it.Agent.TodoID == todo.ID
+		if t.ReuseTodo == "" {
+			keep = b.mayNameTask(t.InboxItem, todo.ID)
+		} else if it := b.items[t.InboxItem]; it != nil && it.Agent != nil {
+			keep = it.Agent.TodoID == todo.ID // a task that was there before is not deleted: unless named, it gets its own source back
+		}
 		b.mu.Unlock()
 		if keep {
 			return true, errInboxNotPersisted

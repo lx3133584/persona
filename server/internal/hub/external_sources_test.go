@@ -94,6 +94,11 @@ func TestExternalWatchesRoutesRequireFullCredentialsAndRelayToSelectedManager(t 
 		assistantwire.ExternalWatchesPauseRoute,
 		assistantwire.ExternalWatchesResumeRoute,
 		assistantwire.ExternalWatchesDeleteRoute,
+		assistantwire.ExternalWatchRulesListRoute,
+		assistantwire.ExternalWatchRulesCreateRoute,
+		assistantwire.ExternalWatchRulesUpdateRoute,
+		assistantwire.ExternalWatchRulesDeleteRoute,
+		assistantwire.ExternalWatchRulesDryRunRoute,
 	} {
 		if !slices.Contains(registered, pattern) {
 			t.Errorf("%s is not relayed", pattern)
@@ -135,6 +140,11 @@ func TestExternalWatchesRoutesRequireFullCredentialsAndRelayToSelectedManager(t 
 		{http.MethodPost, assistantwire.ExternalWatchesPath + "/watch_1/pause", "", http.StatusOK},
 		{http.MethodPost, assistantwire.ExternalWatchesPath + "/watch_1/resume", "", http.StatusOK},
 		{http.MethodDelete, assistantwire.ExternalWatchesPath + "/watch_1", "", http.StatusNoContent},
+		{http.MethodGet, assistantwire.ExternalWatchRulesPath, "status=active", http.StatusOK},
+		{http.MethodPost, assistantwire.ExternalWatchRulesPath, "", http.StatusOK},
+		{http.MethodPut, assistantwire.ExternalWatchRulesPath + "/watch_1", "", http.StatusOK},
+		{http.MethodDelete, assistantwire.ExternalWatchRulesPath + "/watch_1", "", http.StatusNoContent},
+		{http.MethodPost, assistantwire.ExternalWatchRulesPath + "/dry-run", "", http.StatusOK},
 	} {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
 			req, err := http.NewRequestWithContext(t.Context(), tc.method, srv.URL+tc.path, nil)

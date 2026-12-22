@@ -1,4 +1,5 @@
 import BeautifulUI
+import PersonaWire
 import SwiftUI
 
 /// Settings › Assistant › Watching for You (and Scheduled Tasks' link to it, #21594): each watch in plain words (what it
@@ -9,6 +10,13 @@ struct AssistantWatchesView: View {
     @State private var page = AssistantWatchesModel()
     /// The watch whose delete is being confirmed.
     @State private var confirming: AssistantWatch?
+    @State private var showingEditor = false
+    @State private var editingRule: ExternalWatchRule?
+    @State private var showingDryRun = false
+
+    private var ruleCapabilities: ExternalSourceRuleCapabilities {
+        ExternalSourceRuleCapabilities(features: model.hubFeatures)
+    }
 
     var body: some View {
         List {
@@ -53,6 +61,33 @@ struct AssistantWatchesView: View {
         .animation(Theme.Motion.layout, value: page.watches)
         .themedPage()
         .pageTitle(String(localized: "Watching for You"))
+        .toolbar {
+            if ruleCapabilities.rulesV3 {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button {
+                        showingDryRun = true
+                    } label: {
+                        Label(String(localized: "Test rules [External Rules]"), systemImage: Theme.Icon.run)
+                    }
+                    Button {
+                        editingRule = nil
+                        showingEditor = true
+                    } label: {
+                        Label(String(localized: "Add watch rule [External Rules]"), systemImage: Theme.Icon.add)
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showingEditor) {
+            ExternalWatchRuleEditorSheet(capabilities: ruleCapabilities, existing: editingRule) { req, id in
+                try await page.saveExternalWatchRule(req, id: id, capabilities: ruleCapabilities)
+            }
+        }
+        .sheet(isPresented: $showingDryRun) {
+            ExternalRuleDryRunSheet { req in
+                try await page.dryRunExternalRules(req)
+            }
+        }
         .task { await load() }
         .refreshable { await page.load() }
         // Another assistant is current and the page is still up (in Settings): its watches are read instead.
@@ -86,6 +121,18 @@ struct AssistantWatchesView: View {
                 .tint(Theme.danger)
         }
         .contextMenu {
+            if ruleCapabilities.rulesV3 {
+                Button {
+                    Task {
+                        if let rule = await page.loadExternalWatchRule(id: watch.id) {
+                            editingRule = rule
+                            showingEditor = true
+                        }
+                    }
+                } label: {
+                    Label(String(localized: "Edit watch rule [External Rules]"), systemImage: Theme.Icon.compose)
+                }
+            }
             Button { Task { await page.setWatching(watch, on: !watch.isActive) } } label: {
                 Label(AssistantWatchRow.switchWord(watch), systemImage: watch.isActive ? Theme.Icon.pause : Theme.Icon.resume)
             }

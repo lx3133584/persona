@@ -13,4 +13,10 @@ Title: {{.}}{{end}}{{else}}来源：{{.Source}}{{with .Sender}}
 
 {{.}}{{end}}{{with .URL}}
 
-{{.}}{{end}}
+{{.}}{{end}}{{with .ReplyPreview}}
+{{if eq $.Language "日本語"}}引用元：{{.}}{{else if $.Language}}Quoted reply: {{.}}{{else}}引用消息：{{.}}{{end}}{{end}}{{with .ThreadRootPreview}}
+{{if eq $.Language "日本語"}}スレッド開始：{{.}}{{else if $.Language}}Thread root: {{.}}{{else}}话题根消息：{{.}}{{end}}{{end}}{{with .RecentContext}}
+{{if eq $.Language "日本語"}}直前の文脈：{{else if $.Language}}Recent context:{{else}}近期上下文：{{end}}{{range .}}
+- {{.}}{{end}}{{end}}{{with .URLs}}
+{{if eq $.Language "日本語"}}抽出されたリンク：{{else if $.Language}}Extracted links:{{else}}提取链接：{{end}}{{range .}}
+- {{.}}{{end}}{{end}}

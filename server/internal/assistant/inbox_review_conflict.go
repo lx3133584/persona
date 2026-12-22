@@ -103,11 +103,9 @@ func (s *Service) publishSyntheticInbox(ctx context.Context, source, kind, ident
 	// this finishes, externalChecking deliberately excludes legacy forwarding.
 	s.prepareExternalInbox(ctx, changed)
 	b.mu.Lock()
-	b.settleRound()
-	writes := b.roundSaved(changed)
-	b.batch = nil
+	writes := b.endRound().saved(changed)
 	b.mu.Unlock()
-	if failed := s.saveInboxUndo(ctx, changed, s.undoWrites(writes, "synthetic Inbox item")); len(failed) != 0 {
+	if failed := s.commitInbox(ctx, inboxSave{items: changed, undo: writes, what: "synthetic Inbox item"}); len(failed) != 0 {
 		return false, fmt.Errorf("synthetic Inbox item could not be saved")
 	}
 	s.observeCriterionInboxEvents(ctx, changed)

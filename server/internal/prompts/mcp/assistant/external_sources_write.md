@@ -151,6 +151,18 @@ Change Inbox source routing after owner approval. create_binding takes external_
                 "type": "string"
               }
             },
+            "content_regexes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "url_regexes": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
             "mentions": {
               "type": "array",
               "items": {
@@ -183,6 +195,18 @@ Change Inbox source routing after owner approval. create_binding takes external_
                   "type": "boolean"
                 },
                 "keywords": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "content_regexes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "url_regexes": {
                   "type": "array",
                   "items": {
                     "type": "string"

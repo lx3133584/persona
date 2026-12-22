@@ -86,6 +86,20 @@
         },
         "description": "Match events whose title or text contains any of these keywords."
       },
+      "content_regexes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Match events whose title, message text, quoted reply, thread root, or recent direct-chat context matches any of these RE2 regular expressions (up to 16 patterns, 512 bytes each)."
+      },
+      "url_regexes": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Match events whose primary or extracted URLs match any of these RE2 regular expressions (up to 16 patterns, 512 bytes each)."
+      },
       "mentions": {
         "type": "array",
         "items": {
@@ -99,6 +113,71 @@
           "type": "string"
         },
         "description": "Match events whose structured source kind equals any of these exactly, case-insensitively (for example review_requested, comment, mention). Empty or omitted matches every kind."
+      },
+      "chat_kinds": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "direct",
+            "group",
+            "thread",
+            "channel",
+            "bot"
+          ]
+        },
+        "description": "Match only these chat shapes (direct, group, thread, channel, or bot)."
+      },
+      "at_me": {
+        "type": "boolean",
+        "description": "When set, require the owner to be directly @-mentioned (true) or not directly @-mentioned (false)."
+      },
+      "exclude": {
+        "type": "object",
+        "description": "Optional exclusion predicates evaluated before positive filters; matching any exclusion skips the event.",
+        "properties": {
+          "chat_kinds": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "direct",
+                "group",
+                "thread",
+                "channel",
+                "bot"
+              ]
+            }
+          },
+          "at_me": {
+            "type": "boolean"
+          },
+          "senders": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "content_regexes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "url_regexes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "additionalProperties": false
       },
       "on_match": {
         "type": "string",

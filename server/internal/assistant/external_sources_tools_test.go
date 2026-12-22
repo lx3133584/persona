@@ -29,6 +29,7 @@ func TestGoldenExternalWatchTool(t *testing.T) {
 
 func TestExternalSourceToolsRequireMainConversationAndOwnerApproval(t *testing.T) {
 	s, store := externalSourceHTTPFixture(t)
+	s.hub.(*fakeHub).hello.Locale = "en"
 	ctx := t.Context()
 	setSettings(t, s, func(cfg *Settings) {
 		cfg.Main = "main"

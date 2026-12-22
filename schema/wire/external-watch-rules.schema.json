@@ -1,0 +1,475 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "external-watch-rules.schema.json",
+  "title": "External watch rules and dry-run routing",
+  "description": "Wire contract for /api/v1/assistant/external-watches CRUD and pure read-only routing dry-run evaluation (external_source_rules_v3). Outbound replies remain governed by existing confirmation flows.",
+  "x-out": {
+    "go": "server/internal/assistantwire/external_watch_rules_gen.go",
+    "swift": "apple/Packages/PersonaWire/Sources/PersonaWire/ExternalWatchRulesWire.swift",
+    "ts": "web/src/lib/external-watch-rules-wire.ts"
+  },
+  "x-guard": ["kotlin", "arkts", "rust"],
+  "x-decode": "strict",
+  "$defs": {
+    "ExternalRuleWatchID": {
+      "type": "string",
+      "x-id": "ExternalRuleWatchID",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Identifier of a deterministic external watch rule."
+    },
+    "ExternalRuleBindingID": {
+      "type": "string",
+      "x-id": "ExternalRuleBindingID",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "Identifier of an external source binding."
+    },
+    "ExternalRuleTargetID": {
+      "type": "string",
+      "x-id": "ExternalRuleTargetID",
+      "minLength": 1,
+      "maxLength": 256,
+      "description": "Identifier of a bound direction, to-do, or watch target."
+    },
+    "ExternalRuleChannelID": {
+      "type": "string",
+      "x-id": "ExternalRuleChannelID",
+      "maxLength": 256,
+      "description": "Provider account or connection identifier."
+    },
+    "ExternalRuleRefID": {
+      "type": "string",
+      "x-id": "ExternalRuleRefID",
+      "minLength": 1,
+      "maxLength": 512,
+      "description": "Identifier of a container or item node inside an external source."
+    },
+    "ExternalRuleMachineID": {
+      "type": "string",
+      "x-id": "ExternalRuleMachineID",
+      "maxLength": 128,
+      "description": "Target computer identifier for waking a conversation."
+    },
+    "ExternalRuleSessionID": {
+      "type": "string",
+      "x-id": "ExternalRuleSessionID",
+      "maxLength": 128,
+      "description": "Target conversation session identifier for waking a conversation."
+    },
+    "ExternalWatchConfigVersion": {
+      "type": "string",
+      "x-id": "ExternalWatchConfigVersion",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Opaque optimistic-concurrency version derived from a watch rule's persisted configuration and status."
+    },
+    "ExternalRuleProvider": {
+      "type": "string",
+      "x-text": "ExternalRuleProvider",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "External source provider slug (e.g. lark, github, mail, subscription)."
+    },
+    "ExternalRuleRefKind": {
+      "type": "string",
+      "x-text": "ExternalRuleRefKind",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Kind of a container or item node inside an external source (e.g. chat, repository, mailbox, thread)."
+    },
+    "ExternalRuleEventKind": {
+      "type": "string",
+      "x-text": "ExternalRuleEventKind",
+      "maxLength": 64,
+      "description": "Structured event kind reported by an external source."
+    },
+    "ExternalRuleTriBool": {
+      "type": "boolean",
+      "x-tristate": "ExternalRuleTriBool",
+      "description": "Optional boolean wire flag that distinguishes unset/inherit from explicit false."
+    },
+    "ExternalWatchRuleAction": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["notify", "wake"],
+      "description": "Action executed when a deterministic watch rule matches."
+    },
+    "ExternalWatchRuleStatus": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["active", "paused", "completed"],
+      "description": "Lifecycle status of a deterministic watch rule."
+    },
+    "ExternalRuleChatKind": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["direct", "group", "thread", "channel", "bot"],
+      "description": "Normalized conversation shape for chat-oriented external sources."
+    },
+    "ExternalRuleForwardMode": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["off", "realtime", "digest", "on_demand"],
+      "description": "Forwarding cadence of an external source policy."
+    },
+    "ExternalRuleActionRole": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["fyi", "owner"],
+      "description": "Whether matched updates are informational or routed to an owner."
+    },
+    "ExternalRuleNewItemPolicy": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["ask_owner", "auto_todo"],
+      "description": "How unmatched new external items are handled."
+    },
+    "ExternalRuleDeliveryRoute": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["auto", "supervisor_first", "agent_if_live"],
+      "description": "Delivery transport selected for a matched external binding."
+    },
+    "ExternalRuleTargetKind": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["direction", "todo", "watch"],
+      "description": "Target category of an external source binding."
+    },
+    "ExternalDryRunRuleKind": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": ["binding", "scoped_policy", "watch"],
+      "description": "Distinguishes bindings, unmatched scoped policies, and deterministic watch rules in dry-run results."
+    },
+    "ExternalFilterReason": {
+      "type": "string",
+      "x-enum": "closed",
+      "x-unknown": "count",
+      "enum": [
+        "matched",
+        "excluded_chat_kind",
+        "excluded_at_me",
+        "excluded_sender",
+        "excluded_keyword",
+        "excluded_content_regex",
+        "excluded_url_regex",
+        "kind_mismatch",
+        "chat_kind_mismatch",
+        "at_me_mismatch",
+        "sender_mismatch",
+        "mention_mismatch",
+        "keyword_mismatch",
+        "content_regex_mismatch",
+        "url_regex_mismatch",
+        "unattributed_metadata",
+        "unattributed_body",
+        "mode_not_immediate",
+        "no_target_conversation",
+        "rule_inactive"
+      ],
+      "description": "Reason a rule matched or was filtered out during dry-run evaluation."
+    },
+    "ExternalRuleRefNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "id"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/ExternalRuleRefKind"},
+        "id": {"$ref": "#/$defs/ExternalRuleRefID"}
+      }
+    },
+    "ExternalRuleRef": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider"],
+      "properties": {
+        "provider": {"$ref": "#/$defs/ExternalRuleProvider"},
+        "channel": {"$ref": "#/$defs/ExternalRuleChannelID"},
+        "container": {"$ref": "#/$defs/ExternalRuleRefNode"},
+        "item": {"$ref": "#/$defs/ExternalRuleRefNode"}
+      }
+    },
+    "ExternalRulePreFilterExclude": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "chat_kinds": {"type": "array", "items": {"$ref": "#/$defs/ExternalRuleChatKind"}},
+        "at_me": {"$ref": "#/$defs/ExternalRuleTriBool"},
+        "senders": {"type": "array", "items": {"type": "string"}},
+        "keywords": {"type": "array", "items": {"type": "string"}},
+        "content_regexes": {"type": "array", "items": {"type": "string"}},
+        "url_regexes": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "ExternalRulePreFilter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kinds": {"type": "array", "items": {"type": "string"}},
+        "chat_kinds": {"type": "array", "items": {"$ref": "#/$defs/ExternalRuleChatKind"}},
+        "at_me": {"$ref": "#/$defs/ExternalRuleTriBool"},
+        "senders": {"type": "array", "items": {"type": "string"}},
+        "keywords": {"type": "array", "items": {"type": "string"}},
+        "content_regexes": {"type": "array", "items": {"type": "string"}},
+        "url_regexes": {"type": "array", "items": {"type": "string"}},
+        "mentions": {"type": "array", "items": {"type": "string"}},
+        "exclude": {"$ref": "#/$defs/ExternalRulePreFilterExclude"}
+      }
+    },
+    "ExternalRuleTargetConversation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["machine_id", "session_id"],
+      "properties": {
+        "machine_id": {"$ref": "#/$defs/ExternalRuleMachineID"},
+        "session_id": {"$ref": "#/$defs/ExternalRuleSessionID"}
+      }
+    },
+    "ExternalRulePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {"$ref": "#/$defs/ExternalRuleForwardMode", "x-go-pointer": true},
+        "digest_interval_minutes": {"type": "integer", "x-go-pointer": true},
+        "delivery_route": {"$ref": "#/$defs/ExternalRuleDeliveryRoute", "x-go-pointer": true},
+        "action_role": {"$ref": "#/$defs/ExternalRuleActionRole", "x-go-pointer": true},
+        "new_item_policy": {"$ref": "#/$defs/ExternalRuleNewItemPolicy", "x-go-pointer": true},
+        "pre_filter": {"$ref": "#/$defs/ExternalRulePreFilter"},
+        "silent_route": {"$ref": "#/$defs/ExternalRuleTriBool"},
+        "priority": {"type": "integer", "x-go-pointer": true},
+        "target_conversation": {"$ref": "#/$defs/ExternalRuleTargetConversation"}
+      }
+    },
+    "ExternalRuleBindingInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["external_ref", "target_kind", "target_id"],
+      "properties": {
+        "external_ref": {"$ref": "#/$defs/ExternalRuleRef"},
+        "target_kind": {"$ref": "#/$defs/ExternalRuleTargetKind"},
+        "target_id": {"$ref": "#/$defs/ExternalRuleTargetID"},
+        "policy": {"$ref": "#/$defs/ExternalRulePolicy"}
+      }
+    },
+    "ExternalRuleBindingRow": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "external_ref", "target_kind", "target_id", "policy"],
+      "properties": {
+        "id": {"$ref": "#/$defs/ExternalRuleBindingID"},
+        "external_ref": {"$ref": "#/$defs/ExternalRuleRef"},
+        "target_kind": {"$ref": "#/$defs/ExternalRuleTargetKind"},
+        "target_id": {"$ref": "#/$defs/ExternalRuleTargetID"},
+        "policy": {"$ref": "#/$defs/ExternalRulePolicy"}
+      }
+    },
+    "ExternalRuleBindingList": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["bindings"],
+      "properties": {"bindings": {"type": "array", "items": {"$ref": "#/$defs/ExternalRuleBindingRow"}}}
+    },
+    "ExternalRuleScopedPolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["external_ref", "policy"],
+      "properties": {
+        "external_ref": {"$ref": "#/$defs/ExternalRuleRef"},
+        "policy": {"$ref": "#/$defs/ExternalRulePolicy"}
+      }
+    },
+    "ExternalRulePolicyBatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["policies"],
+      "properties": {"policies": {"type": "array", "items": {"$ref": "#/$defs/ExternalRuleScopedPolicy"}}}
+    },
+    "ExternalRulePolicyOrigin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source"],
+      "properties": {
+        "source": {"$ref": "#/$defs/ExternalRulePolicySource"},
+        "external_ref": {"$ref": "#/$defs/ExternalRuleRef"},
+        "binding_id": {"$ref": "#/$defs/ExternalRuleBindingID"}
+      }
+    },
+    "ExternalRulePolicySource": {
+      "type": "string", "enum": ["default", "channel", "container", "item", "binding"], "x-enum": "closed"
+    },
+    "ExternalRulePolicyProvenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "action_role", "new_item_policy", "pre_filter"],
+      "properties": {
+        "mode": {"$ref": "#/$defs/ExternalRulePolicyOrigin"},
+        "action_role": {"$ref": "#/$defs/ExternalRulePolicyOrigin"},
+        "new_item_policy": {"$ref": "#/$defs/ExternalRulePolicyOrigin"},
+        "pre_filter": {"$ref": "#/$defs/ExternalRulePolicyOrigin"},
+        "digest_interval_minutes": {"$ref": "#/$defs/ExternalRulePolicyOrigin"},
+        "delivery_route": {"$ref": "#/$defs/ExternalRulePolicyOrigin"},
+        "silent_route": {"$ref": "#/$defs/ExternalRulePolicyOrigin"},
+        "priority": {"$ref": "#/$defs/ExternalRulePolicyOrigin"},
+        "target_conversation": {"$ref": "#/$defs/ExternalRulePolicyOrigin"}
+      }
+    },
+    "ExternalRuleEffectivePolicy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["external_ref", "policy", "provenance"],
+      "properties": {
+        "external_ref": {"$ref": "#/$defs/ExternalRuleRef"},
+        "policy": {"$ref": "#/$defs/ExternalRulePolicy"},
+        "provenance": {"$ref": "#/$defs/ExternalRulePolicyProvenance"}
+      }
+    },
+    "ExternalRuleWatchCounts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["active", "paused", "completed", "total"],
+      "properties": {
+        "active": {"type": "integer"},
+        "paused": {"type": "integer"},
+        "completed": {"type": "integer"},
+        "total": {"type": "integer"}
+      }
+    },
+    "ExternalWatchRuleWriteRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["external_ref", "pre_filter", "on_match"],
+      "description": "Creates or updates a deterministic external watch rule via POST/PUT /api/v1/assistant/external-watches.",
+      "properties": {
+        "title": {"type": "string"},
+        "external_ref": {"$ref": "#/$defs/ExternalRuleRef"},
+        "pre_filter": {"$ref": "#/$defs/ExternalRulePreFilter"},
+        "on_match": {"$ref": "#/$defs/ExternalWatchRuleAction"},
+        "one_shot": {"type": "boolean"},
+        "instruction": {"type": "string"},
+        "machine_id": {"$ref": "#/$defs/ExternalRuleMachineID"},
+        "session_id": {"$ref": "#/$defs/ExternalRuleSessionID"},
+        "new_conversation": {"type": "boolean"},
+        "space": {"type": "string"},
+        "status": {"$ref": "#/$defs/ExternalWatchRuleStatus"},
+        "expected_config_version": {"$ref": "#/$defs/ExternalWatchConfigVersion"}
+      }
+    },
+    "ExternalWatchRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "external_ref", "pre_filter", "on_match", "status", "config_version", "created_at", "updated_at"],
+      "description": "Persisted structured watch rule returned by /api/v1/assistant/external-watches.",
+      "properties": {
+        "id": {"$ref": "#/$defs/ExternalRuleWatchID"},
+        "title": {"type": "string"},
+        "external_ref": {"$ref": "#/$defs/ExternalRuleRef"},
+        "pre_filter": {"$ref": "#/$defs/ExternalRulePreFilter"},
+        "on_match": {"$ref": "#/$defs/ExternalWatchRuleAction"},
+        "one_shot": {"type": "boolean"},
+        "instruction": {"type": "string"},
+        "machine_id": {"$ref": "#/$defs/ExternalRuleMachineID"},
+        "session_id": {"$ref": "#/$defs/ExternalRuleSessionID"},
+        "new_conversation": {"type": "boolean"},
+        "space": {"type": "string"},
+        "status": {"$ref": "#/$defs/ExternalWatchRuleStatus"},
+        "config_version": {"$ref": "#/$defs/ExternalWatchConfigVersion"},
+        "has_ack_text": {"type": "boolean"},
+        "trigger_count": {"type": "integer"},
+        "last_triggered_at": {"type": "string", "format": "date-time"},
+        "created_at": {"type": "string", "format": "date-time"},
+        "updated_at": {"type": "string", "format": "date-time"}
+      }
+    },
+    "ExternalWatchRuleListResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["watches", "counts"],
+      "properties": {
+        "watches": {"type": "array", "items": {"$ref": "#/$defs/ExternalWatchRule"}},
+        "counts": {"$ref": "#/$defs/ExternalRuleWatchCounts"}
+      }
+    },
+    "ExternalWatchRuleResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["watch"],
+      "properties": {
+        "watch": {"$ref": "#/$defs/ExternalWatchRule"}
+      }
+    },
+    "ExternalRuleDryRunRequest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["external_ref"],
+      "description": "Evaluates a synthetic external event against saved and optional unsaved candidate rules with zero side effects.",
+      "properties": {
+        "external_ref": {"$ref": "#/$defs/ExternalRuleRef"},
+        "title": {"type": "string"},
+        "summary": {"type": "string"},
+        "body": {"type": "string"},
+        "reply_preview": {"type": "string"},
+        "thread_root_preview": {"type": "string"},
+        "recent_context": {"type": "array", "items": {"type": "string"}},
+        "url": {"type": "string"},
+        "urls": {"type": "array", "items": {"type": "string"}, "x-go-name": "URLs"},
+        "kind": {"$ref": "#/$defs/ExternalRuleEventKind"},
+        "chat_kind": {"$ref": "#/$defs/ExternalRuleChatKind"},
+        "at_me": {"type": "boolean"},
+        "senders": {"type": "array", "items": {"type": "string"}},
+        "mentions": {"type": "array", "items": {"type": "string"}},
+        "candidate_binding": {"$ref": "#/$defs/ExternalRuleBindingInput"},
+        "candidate_watch": {"$ref": "#/$defs/ExternalWatchRuleWriteRequest"}
+      }
+    },
+    "ExternalRuleDryRunMatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["rule_kind", "external_ref", "matched", "reason"],
+      "properties": {
+        "rule_kind": {"$ref": "#/$defs/ExternalDryRunRuleKind"},
+        "binding_id": {"$ref": "#/$defs/ExternalRuleBindingID"},
+        "watch_id": {"$ref": "#/$defs/ExternalRuleWatchID"},
+        "title": {"type": "string"},
+        "external_ref": {"$ref": "#/$defs/ExternalRuleRef"},
+        "target_kind": {"$ref": "#/$defs/ExternalRuleTargetKind"},
+        "target_id": {"$ref": "#/$defs/ExternalRuleTargetID"},
+        "target_conversation": {"$ref": "#/$defs/ExternalRuleTargetConversation"},
+        "hard_rule": {"type": "boolean"},
+        "forward_mode": {"$ref": "#/$defs/ExternalRuleForwardMode"},
+        "action_role": {"$ref": "#/$defs/ExternalRuleActionRole"},
+        "priority": {"type": "integer"},
+        "silent_route": {"type": "boolean"},
+        "matched": {"type": "boolean"},
+        "winner": {"type": "boolean"},
+        "reason": {"$ref": "#/$defs/ExternalFilterReason"},
+        "candidate": {"type": "boolean"}
+      }
+    },
+    "ExternalRuleDryRunResponse": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["matched_hard_rules", "silent_route", "matched_watches", "evaluated"],
+      "properties": {
+        "matched_hard_rules": {"type": "array", "items": {"$ref": "#/$defs/ExternalRuleDryRunMatch"}},
+        "matched_bindings": {"type": "array", "items": {"$ref": "#/$defs/ExternalRuleDryRunMatch"}},
+        "matched_scoped_policy": {"$ref": "#/$defs/ExternalRuleDryRunMatch"},
+        "winner": {"$ref": "#/$defs/ExternalRuleDryRunMatch"},
+        "silent_route": {"type": "boolean"},
+        "matched_watches": {"type": "array", "items": {"$ref": "#/$defs/ExternalRuleDryRunMatch"}},
+        "evaluated": {"type": "array", "items": {"$ref": "#/$defs/ExternalRuleDryRunMatch"}},
+        "simulation_notes": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  }
+}

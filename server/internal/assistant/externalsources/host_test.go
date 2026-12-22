@@ -198,7 +198,7 @@ func TestWatchViewNamesDirectMessagesInPlainWords(t *testing.T) {
 	if label != "direct messages" {
 		t.Fatalf("English label %q", label)
 	}
-	if summary := externalWatchMatchSummary(en, "Lark chat", nil, nil, nil, formatWatchMentions(en, []string{"me", "dm"})); summary != "Lark chat · Mentions @me, direct messages" {
+	if summary := externalWatchMatchSummary(en, "Lark chat", assistantwire.ExternalPreFilter{}, formatWatchMentions(en, []string{"me", "dm"})); summary != "Lark chat · Mentions @me, direct messages" {
 		t.Fatalf("match summary %q", summary)
 	}
 	for _, l := range []i18n.Lang{"zh-Hans", "ja"} {

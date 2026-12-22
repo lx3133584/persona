@@ -78,6 +78,7 @@ extensions.call:{id} /api/v1/extensions/{id}/
 -                    DELETE /api/v1/assistant/conversations/{id}/undelivered/{msg}
 -                    DELETE /api/v1/assistant/directions/offers/{id}
 -                    DELETE /api/v1/assistant/external-source-bindings/{id}
+-                    DELETE /api/v1/assistant/external-watches/{id}
 -                    DELETE /api/v1/assistant/followups/{id}
 -                    DELETE /api/v1/assistant/health/intake/{id}
 -                    DELETE /api/v1/assistant/live-calls/{id}
@@ -285,6 +286,7 @@ agents.read          GET /api/v1/assistant/extensions/aggregate-cursor
 -                    GET /api/v1/assistant/external-source-bindings/summary
 -                    GET /api/v1/assistant/external-source-policies
 -                    GET /api/v1/assistant/external-source-policies/effective
+-                    GET /api/v1/assistant/external-watches
 -                    GET /api/v1/assistant/feishu/notices
 -                    GET /api/v1/assistant/followups
 -                    GET /api/v1/assistant/handoff-latency
@@ -878,6 +880,8 @@ leaders.write        POST /api/v1/assistant/directions/{id}/progress
 -                    POST /api/v1/assistant/entries/{id}/wrong
 -                    POST /api/v1/assistant/external-source-bindings
 -                    POST /api/v1/assistant/external-source-policies/batch
+-                    POST /api/v1/assistant/external-watches
+-                    POST /api/v1/assistant/external-watches/dry-run
 -                    POST /api/v1/assistant/feed/{id}/dismiss
 -                    POST /api/v1/assistant/feed/{id}/undo-dismiss
 -                    POST /api/v1/assistant/feishu/notices/action
@@ -1392,6 +1396,7 @@ assistant.dispatch_policy PUT /api/v1/assistant/dispatch-policy
 -                    PUT /api/v1/assistant/extension-trust/{id}
 -                    PUT /api/v1/assistant/external-source-bindings/{id}
 -                    PUT /api/v1/assistant/external-source-policies
+-                    PUT /api/v1/assistant/external-watches/{id}
 -                    PUT /api/v1/assistant/feishu/companions
 -                    PUT /api/v1/assistant/health/archive/settings
 -                    PUT /api/v1/assistant/health/items

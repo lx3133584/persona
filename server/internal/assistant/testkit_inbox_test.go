@@ -696,6 +696,18 @@ func (s *inboxMemStore) PutInboxItem(_ context.Context, id string, data []byte, 
 	return nil
 }
 
+func (s *inboxMemStore) InboxItemsByID(_ context.Context, ids []string) (map[string][]byte, error) {
+	s.imu.Lock()
+	defer s.imu.Unlock()
+	out := map[string][]byte{}
+	for _, id := range ids {
+		if raw := s.rows[id]; raw != nil {
+			out[id] = raw
+		}
+	}
+	return out, nil
+}
+
 func (s *inboxMemStore) InboxItems(_ context.Context, doneSince time.Time, each func(raw []byte) error) error {
 	s.imu.Lock()
 	if s.fail != nil {

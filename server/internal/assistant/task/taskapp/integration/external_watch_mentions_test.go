@@ -92,6 +92,14 @@ func (*watchEventStore) SaveExternalInboxProgress(context.Context, string, time.
 	return nil
 }
 
+func (*watchEventStore) DropExternalInboxEvent(context.Context, string, time.Time) error {
+	return nil
+}
+
+func (*watchEventStore) CommitExternalProjection(context.Context, w.ExternalRoutingConfiguration, []db.FeedRow, *db.InboxRow, string, time.Time, *w.ExternalInboxPlan) ([]string, error) {
+	return nil, nil
+}
+
 func TestExternalWatchMatchesConnectorOwnerMentionsAndDirectChats(t *testing.T) {
 	st := &watchEventStore{memPersonalInboxStore: newMemPersonalInboxStore(t)}
 	svc := assistant.New(assistant.Options{Hub: inboxHub{}, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})

@@ -122,8 +122,13 @@ export function ReferenceFields({ value, onChange, sources, disabled }: {
     provider, channel: value.channel, container: value.container.id ? value.container : undefined, item: value.item.id ? value.item : undefined,
   }));
   const changeChannel = (next: string, channel: string) => {
-    if (providerOf(next) === provider) onChange({ ...value, provider: next, channel });
-    else onChange({ ...referenceDraft({ provider: providerOf(next) }), provider: next, scope: value.scope });
+    if (providerOf(next) !== provider) {
+      onChange({ ...referenceDraft({ provider: providerOf(next) }), provider: next, scope: value.scope });
+    } else if (channel.trim() !== value.channel.trim()) {
+      onChange({ ...value, provider: next, channel, container: { ...value.container, id: "" }, item: { ...value.item, id: "" } });
+    } else {
+      onChange({ ...value, provider: next, channel });
+    }
   };
   const scopes = [
     { key: "channel", label: t("external-sources.scope_channel") },
@@ -148,7 +153,10 @@ export function ReferenceFields({ value, onChange, sources, disabled }: {
           <select className={externalFieldClass} value={value.scope} onChange={(e) => {
             const scope = e.target.value as ReferenceScope;
             if (scope !== "channel") setShowDetails(true);
-            onChange({ ...value, scope });
+            onChange({ ...value, scope,
+              container: scope === "channel" ? { ...value.container, id: "" } : value.container,
+              item: scope === "item" ? value.item : { ...value.item, id: "" },
+            });
           }}>
             {scopes.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
           </select>
@@ -166,7 +174,11 @@ export function ReferenceFields({ value, onChange, sources, disabled }: {
             {current && <ChannelRefFields provider={value.provider} channel={value.channel} onChange={changeChannel} />}
             {value.scope !== "channel" && (
               <NodeFields scope="container" node={value.container} kinds={containerKinds(provider)} optional={provider === "mail" && value.scope === "item"}
-                onChange={(container) => onChange({ ...value, container })} />
+                onChange={(container) => {
+                  const changed = container.kind.trim().toLowerCase() !== value.container.kind.trim().toLowerCase()
+                    || container.id.trim() !== value.container.id.trim();
+                  onChange({ ...value, container, item: changed ? { ...value.item, id: "" } : value.item });
+                }} />
             )}
             {value.scope === "item" && <NodeFields scope="item" node={value.item} kinds={itemKinds(provider)} onChange={(item) => onChange({ ...value, item })} />}
           </Disclosure>

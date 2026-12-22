@@ -12,12 +12,13 @@ import (
 )
 
 // Under inboxBook.mu, publishItem covers membership and replacement. Mutations forget
-// the item at touched, at saveInboxPrepared (before waiting, on capture and after rollback),
+// the item at touched, at commitInbox (before waiting, on capture and once the outcome is in),
 // and before intervening calls (chainAdd, putEvent, startInboxAgents). All invalidate both
 // the row bytes and the ordered list, including a list still encoding outside the lock.
 func (b *inboxBook) publishItem(id string, it *InboxItem) {
 	if prev := b.items[id]; prev != nil && prev != it {
 		b.closing.Finish(prev, false, nil)
+		delete(b.ledgers, prev)
 	}
 	b.items[id] = it
 	b.listMemo.forget(id)
@@ -32,7 +33,7 @@ func (m *inboxListMemo) forget(id string) {
 const inboxListMemoOn = true
 
 // inboxMemoVerify is set by the package's tests (TestMain): every list also encodes each kept item again and notes a
-// difference (inboxMemoStale), so a change of an item that forgets nothing (touched, chainAdd, saveInboxPrepared)
+// difference (inboxMemoStale), so a change of an item that forgets nothing (touched, chainAdd, commitInbox)
 // fails the run.
 var inboxMemoVerify bool
 

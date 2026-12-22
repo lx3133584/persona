@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -61,6 +62,39 @@ func OwnerTextRequestsWatchResume(text, watchID, watchTitle string) bool {
 	return false
 }
 
+func formatWatchApprovalChatKinds(l i18n.Lang, kinds []w.ExternalChatKind) string {
+	const prefix = "assistant-external_watches."
+	labels := make([]string, 0, len(kinds))
+	for _, kind := range kinds {
+		switch kind {
+		case w.ExternalChatDirect, w.ExternalChatGroup, w.ExternalChatThread, w.ExternalChatChannel, w.ExternalChatBot:
+			labels = append(labels, i18n.T(l, prefix+"chat_kind_"+string(kind)))
+		default:
+			labels = append(labels, string(kind))
+		}
+	}
+	return strings.Join(labels, ", ")
+}
+
+func formatWatchApprovalMentions(l i18n.Lang, raw []string) string {
+	mentions := make([]string, 0, len(raw))
+	for _, term := range raw {
+		if label, ok := inboxview.WatchMentionDirectMessagesLabel(l, term); ok {
+			term = label
+		}
+		mentions = append(mentions, term)
+	}
+	return strings.Join(mentions, ", ")
+}
+
+func formatWatchApprovalRegexes(terms []string) i18n.Verbatim {
+	quoted := make([]string, len(terms))
+	for i, term := range terms {
+		quoted[i] = strconv.Quote(term)
+	}
+	return i18n.Verbatim(strings.Join(quoted, ", "))
+}
+
 // ExternalWatchApprovalSummary formats the approval card and audit summary for creating or resuming a watch rule.
 func ExternalWatchApprovalSummary(l i18n.Lang, resume bool, source string, spec w.ExternalWatchInput) string {
 	const prefix = "assistant-external_watches."
@@ -72,21 +106,54 @@ func ExternalWatchApprovalSummary(l i18n.Lang, resume bool, source string, spec 
 	if len(spec.PreFilter.Kinds) > 0 {
 		parts = append(parts, i18n.T(l, prefix+"filter_kinds", i18n.Args{"value": strings.Join(spec.PreFilter.Kinds, ", ")}))
 	}
+	if len(spec.PreFilter.ChatKinds) > 0 {
+		parts = append(parts, i18n.T(l, prefix+"filter_chat_kinds", i18n.Args{"value": formatWatchApprovalChatKinds(l, spec.PreFilter.ChatKinds)}))
+	}
+	if spec.PreFilter.AtMe != nil {
+		if bool(*spec.PreFilter.AtMe) {
+			parts = append(parts, i18n.T(l, prefix+"filter_at_me_true"))
+		} else {
+			parts = append(parts, i18n.T(l, prefix+"filter_at_me_false"))
+		}
+	}
 	if len(spec.PreFilter.Senders) > 0 {
 		parts = append(parts, i18n.T(l, prefix+"filter_senders", i18n.Args{"value": strings.Join(spec.PreFilter.Senders, ", ")}))
 	}
 	if len(spec.PreFilter.Keywords) > 0 {
 		parts = append(parts, i18n.T(l, prefix+"filter_keywords", i18n.Args{"value": strings.Join(spec.PreFilter.Keywords, ", ")}))
 	}
+	if len(spec.PreFilter.ContentRegexes) > 0 {
+		parts = append(parts, i18n.T(l, prefix+"filter_content_regexes", i18n.Args{"value": formatWatchApprovalRegexes(spec.PreFilter.ContentRegexes)}))
+	}
+	if len(spec.PreFilter.URLRegexes) > 0 {
+		parts = append(parts, i18n.T(l, prefix+"filter_url_regexes", i18n.Args{"value": formatWatchApprovalRegexes(spec.PreFilter.URLRegexes)}))
+	}
 	if len(spec.PreFilter.Mentions) > 0 {
-		mentions := make([]string, 0, len(spec.PreFilter.Mentions))
-		for _, term := range spec.PreFilter.Mentions {
-			if label, ok := inboxview.WatchMentionDirectMessagesLabel(l, term); ok {
-				term = label
-			}
-			mentions = append(mentions, term)
+		parts = append(parts, i18n.T(l, prefix+"filter_mentions", i18n.Args{"value": formatWatchApprovalMentions(l, spec.PreFilter.Mentions)}))
+	}
+	if ex := spec.PreFilter.Exclude; ex != nil {
+		if len(ex.ChatKinds) > 0 {
+			parts = append(parts, i18n.T(l, prefix+"exclude_chat_kinds", i18n.Args{"value": formatWatchApprovalChatKinds(l, ex.ChatKinds)}))
 		}
-		parts = append(parts, i18n.T(l, prefix+"filter_mentions", i18n.Args{"value": strings.Join(mentions, ", ")}))
+		if ex.AtMe != nil {
+			if bool(*ex.AtMe) {
+				parts = append(parts, i18n.T(l, prefix+"exclude_at_me_true"))
+			} else {
+				parts = append(parts, i18n.T(l, prefix+"exclude_at_me_false"))
+			}
+		}
+		if len(ex.Senders) > 0 {
+			parts = append(parts, i18n.T(l, prefix+"exclude_senders", i18n.Args{"value": strings.Join(ex.Senders, ", ")}))
+		}
+		if len(ex.Keywords) > 0 {
+			parts = append(parts, i18n.T(l, prefix+"exclude_keywords", i18n.Args{"value": strings.Join(ex.Keywords, ", ")}))
+		}
+		if len(ex.ContentRegexes) > 0 {
+			parts = append(parts, i18n.T(l, prefix+"exclude_content_regexes", i18n.Args{"value": formatWatchApprovalRegexes(ex.ContentRegexes)}))
+		}
+		if len(ex.URLRegexes) > 0 {
+			parts = append(parts, i18n.T(l, prefix+"exclude_url_regexes", i18n.Args{"value": formatWatchApprovalRegexes(ex.URLRegexes)}))
+		}
 	}
 	if spec.OnMatch == w.ExternalWatchActionWake {
 		parts = append(parts, i18n.T(l, prefix+"on_match_wake"))

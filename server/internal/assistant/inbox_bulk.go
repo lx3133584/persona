@@ -75,17 +75,10 @@ func (b *inboxBook) matchesBulkFilter(it *InboxItem, f *inboxBulkFilter) bool {
 	if it.open() {
 		return true
 	}
-	latest := b.filing[it.ID]
-	if latest == nil || !b.holdsFiling(latest) {
+	if !b.hasPendingFilingLocked(it) {
 		return false
 	}
-	for w := latest; w != nil && (!w.settled || w.failed); w = w.previousWrite {
-		if !w.settled && w.applied.DoneAt == nil {
-			return true
-		}
-	}
-	committed, _ := b.filingSnapshot(it, nil)
-	return committed.open()
+	return slices.ContainsFunc(b.waitingFilings(it), func(w *inboxFiling) bool { return w.mark.DoneAt == nil }) || b.effectivelyOpenLocked(it)
 }
 
 // setInboxDoneBulk files (done) or brings back (!done) the targets in one go: setInboxBulk without a filter.
@@ -148,11 +141,10 @@ func (s *Service) setInboxBulkTodos(ctx context.Context, action string, targets 
 		}
 		seen[t.ID] = true
 		it, ok := b.items[t.ID]
-		pending := b.filing[t.ID]
 		switch {
 		case !ok:
 			res.Skipped = append(res.Skipped, inboxBulkSkip{t.ID, bulkSkipMissing})
-		case pending != nil && b.holdsFiling(pending):
+		case b.hasPendingFilingLocked(it):
 			// Its optimistic marker may still roll back. Only a committed state can be acknowledged unchanged.
 			res.Failed = append(res.Failed, t.ID)
 		case len(undoArchive) > 0 && (t.Version != inboxVersion(it) || undoArchive[0][t.ID] != taskInboxArchive(it, todoOf[t.ID])):
@@ -322,7 +314,7 @@ func (s *Service) FileTaskInbox(ctx context.Context, task assistantwire.TaskID, 
 		b.mu.Lock()
 		for _, t := range targets {
 			if it := b.items[t.ID]; it != nil && t.Version == inboxVersion(it) && !slices.Contains(res.Failed, t.ID) {
-				if id := taskInboxArchive(it, string(task)); id != "" && b.filing[t.ID] == nil {
+				if id := taskInboxArchive(it, string(task)); id != "" && !b.filingWaits(it) {
 					u.Items = append(u.Items, assistantwire.TaskInboxArchive{
 						TaskInboxSelection: assistantwire.TaskInboxSelection{ID: assistantwire.ExternalInboxItemID(t.ID), Version: assistantwire.TaskInboxVersion(t.Version)},
 						ArchiveID:          assistantwire.TaskInboxArchiveID(id)})
@@ -453,7 +445,7 @@ func (h inboxReconcileHost) snapshotLocked(b *inboxBook, it *InboxItem, vis *ass
 		followNext, explicitTask = it.Follow.Next, it.Follow.TargetKind == assistantwire.FollowTargetTask
 	}
 	snap := inboxreconcile.NewItemSnapshot(it.open(), inboxVisibilityWithMembersExcludedLocked(b, it, vis), it.MergedInto != "",
-		it.externallyRouted(), b.filing[it.ID] != nil && b.holdsFiling(b.filing[it.ID]), inboxVersion(it), it.UpdatedAt, it.DoneBy).
+		it.externallyRouted(), b.hasPendingFilingLocked(it), inboxVersion(it), it.UpdatedAt, it.DoneBy).
 		WithWorkflow(inFlight, currentSuggestion(it) != nil, it.OwnerResponse != nil && it.OwnerResponse.Position != "").
 		WithReply(itemOffers(it).CanReply == assistantwire.InboxOfferedTrue, it.Kind, it.Source, it.Tier,
 			it.Lark != nil && it.Lark.AtMe, it.RepliedOf != "" && it.RepliedOf == it.Last || ownSend(it, ""),

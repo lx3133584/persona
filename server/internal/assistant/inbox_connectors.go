@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -290,8 +291,10 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 			continue
 		}
 		itemID := connectorInboxItemID(id, t.Thread, t.Last)
-		if b.has(itemID) {
-			continue // this move started an item already (one handled since): adding it again would replace that item
+		if b.has(itemID) || b.inDoubt(itemID) {
+			// This move started an item already (one handled since), or may have: adding it again would replace that
+			// item. The source hands the move in again, once storage has said which.
+			continue
 		}
 		it := &InboxItem{ID: itemID, Source: id, Account: id, AccountName: name, StartedAt: t.At, Count: inboxview.MoveCount(t)}
 		fillConnectorItem(it, t)
@@ -455,10 +458,21 @@ func (b *inboxBook) settleThing(open *InboxItem, t connector.InboxThing, now tim
 	return true
 }
 
+func setTransientExternalContext(it *InboxItem, t connector.InboxThing) {
+	fields := assistantwire.ExternalInboxEvent{
+		Body: t.LastText, ReplyPreview: t.ReplyPreview, ThreadRootPreview: t.ThreadRootPreview,
+		URLs: t.URLs, RecentContext: t.RecentContext,
+	}
+	inboxcontext.CleanExternalContext(&fields)
+	it.lastText, it.lastTextOf, it.lastMentioned = fields.Body, t.Last, t.Mentioned
+	it.lastReplyPreview, it.lastThreadRootPreview = fields.ReplyPreview, fields.ThreadRootPreview
+	it.lastURLs, it.lastRecentContext = fields.URLs, fields.RecentContext
+}
+
 func fillConnectorItem(it *InboxItem, t connector.InboxThing) {
 	it.Kind, it.Title, it.Sender, it.Preview, it.Context = t.Kind, t.Title, t.Sender, t.Preview, t.Context
 	it.UpdatedAt, it.Last, it.LastAlias, it.Rules = t.At, t.Last, "", t.Rules
-	it.lastText, it.lastTextOf, it.lastMentioned = cleanExternalText(t.LastText, inboxLastTextMax), t.Last, t.Mentioned
+	setTransientExternalContext(it, t)
 	// A connector may use the existing document block while it is still a
 	// generic connector source (lark-cli does this for read-only comments). The
 	// generic connector block remains present for source/thread bookkeeping, but

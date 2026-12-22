@@ -419,9 +419,9 @@ func (s *Service) persistReplyReservation(ctx context.Context, it *InboxItem, a 
 		return false
 	}
 	committed := false
-	s.saveInboxPrepared(ctx, []*InboxItem{it}, nil, func(failed map[string]bool) {
+	s.commitInbox(ctx, inboxSave{items: []*InboxItem{it}, done: func(failed map[string]bool, _ map[string][]byte) {
 		committed = !failed[it.ID] && s.inbox.items[it.ID] == it && suggestionAttempt(it, a.Version) == a && a.active && a.Status == suggestionSending
-	})
+	}})
 	return committed
 }
 

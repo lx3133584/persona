@@ -12,7 +12,7 @@ import {
   type ExternalRef,
 } from "./api";
 import { ChannelDefaultsDialog, type ChannelChoice } from "./ChannelDefaultsDialog";
-import { FILTER_FIELDS, refKey } from "./draft";
+import { hasPreFilterContent, refKey } from "./draft";
 import { policyOptionLabel } from "./PolicyFields";
 import { externalRefLabel } from "./ReferenceFields";
 import { useExternalRead } from "./useExternalRead";
@@ -32,9 +32,10 @@ export function formatPolicySummary(policy?: ExternalPolicy): string {
   }
   if (policy.action_role) parts.push(policyOptionLabel(policy.action_role));
   if (policy.new_item_policy) parts.push(policyOptionLabel(policy.new_item_policy));
+  if (policy.silent_route) parts.push(t("external-sources.silent_route_on"));
+  if (policy.target_conversation?.session_id) parts.push(t("external-sources.summary_direct_route"));
   if (policy.pre_filter !== undefined) {
-    const hasTerms = FILTER_FIELDS.some((field) => (policy.pre_filter?.[field]?.length ?? 0) > 0);
-    parts.push(hasTerms ? t("external-sources.summary_custom_filter") : t("external-sources.no_filter"));
+    parts.push(hasPreFilterContent(policy.pre_filter) ? t("external-sources.summary_custom_filter") : t("external-sources.no_filter"));
   }
   return parts.length > 0 ? parts.join(" · ") : t("external-sources.summary_inherit_default");
 }

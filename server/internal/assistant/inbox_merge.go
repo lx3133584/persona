@@ -1,11 +1,9 @@
 package assistant
 
 import (
-	"bytes"
 	"context"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -106,19 +104,16 @@ func (b *inboxBook) mergeReleaseMembers(items []*InboxItem, now time.Time, sv *I
 		}
 		sv.Urgent = sv.Urgent || it.Urgent
 	}
-	// The members' chain entries join the survivor's by time; "Merged from N rows" comes last.
+	// The members' chain entries join the survivor's by time, numbered as new ones of it; "Merged from N rows" comes last.
 	if len(sv.Chain) == 0 {
 		sv.Chain = synthesizedChain(b.userLang(), sv)
 		sv.ChainSeq = len(sv.Chain)
 	}
-	all := append(slices.Clone(sv.Chain), entries...)
-	slices.SortStableFunc(all, func(x, y InboxChainEntry) int { return x.At.Compare(y.At) })
-	sv.Chain = nil
-	for _, e := range all {
-		sv.ChainSeq++
-		e.ID = "c" + strconv.Itoa(sv.ChainSeq)
-		sv.Chain = append(sv.Chain, e)
+	sv.Chain = slices.Clone(sv.Chain)
+	for _, e := range entries {
+		sv.Chain = append(sv.Chain, b.numbered(sv, e))
 	}
+	slices.SortStableFunc(sv.Chain, func(x, y InboxChainEntry) int { return x.At.Compare(y.At) })
 	if n := len(sv.Chain); n > chainMax {
 		sv.Chain = slices.Clone(sv.Chain[n-chainMax:])
 	}
@@ -213,6 +208,7 @@ func (b *inboxBook) unmerge(sv *InboxItem, now time.Time) []*InboxItem {
 		if m == nil || m.MergedInto != sv.ID {
 			continue
 		}
+		m.detachTurn()
 		m.retireTurn(true)
 		m.MergedInto = ""
 		restoreMergeTitle(m) // a row that was itself a merged row's survivor: its own title comes back too
@@ -339,66 +335,44 @@ func (s *Service) mergeInbox(ctx context.Context, targets []inboxBulkTarget, now
 		}
 		visCfg = fullCfg.Visibility
 	}
-	b.saving.Lock()
-	b.mu.Lock()
-	var items []*InboxItem
-	seen := map[string]bool{}
-	for _, t := range targets {
-		if seen[t.ID] {
-			continue
+	var sv *InboxItem
+	var took []*InboxItem
+	failed := s.commitInbox(ctx, inboxSave{what: "the merge", private: true, edit: func() ([]*InboxItem, []*inboxWrite) {
+		var items []*InboxItem
+		seen := map[string]bool{}
+		for _, t := range targets {
+			if seen[t.ID] {
+				continue
+			}
+			seen[t.ID] = true
+			it, ok := b.items[t.ID]
+			switch {
+			case !ok:
+				out.Skipped = append(out.Skipped, inboxBulkSkip{t.ID, bulkSkipMissing})
+			case extVis && !inboxVisibilityWithMembersAllowedLocked(b, it, visCfg, allowed):
+				out.Skipped = append(out.Skipped, inboxBulkSkip{t.ID, bulkSkipMissing})
+			case !extVis && inboxVisibilityWithMembersExcludedLocked(b, it, visCfg):
+				out.Skipped = append(out.Skipped, inboxBulkSkip{t.ID, bulkSkipChanged})
+			case !it.open() || it.MergedInto != "" || b.hasPendingGroupFilingLocked(it):
+				out.Skipped = append(out.Skipped, inboxBulkSkip{t.ID, bulkSkipChanged})
+			case b.hasPendingExternalCollectionLocked(it):
+				out.Skipped = append(out.Skipped, inboxBulkSkip{t.ID, bulkSkipChanged})
+			case t.Version != "" && t.Version != inboxVersion(it):
+				out.Skipped = append(out.Skipped, inboxBulkSkip{t.ID, bulkSkipChanged})
+			default:
+				items = append(items, it)
+			}
 		}
-		seen[t.ID] = true
-		it, ok := b.items[t.ID]
-		switch {
-		case !ok:
-			out.Skipped = append(out.Skipped, inboxBulkSkip{t.ID, bulkSkipMissing})
-		case extVis && !inboxVisibilityWithMembersAllowedLocked(b, it, visCfg, allowed):
-			out.Skipped = append(out.Skipped, inboxBulkSkip{t.ID, bulkSkipMissing})
-		case !extVis && inboxVisibilityWithMembersExcludedLocked(b, it, visCfg):
-			out.Skipped = append(out.Skipped, inboxBulkSkip{t.ID, bulkSkipChanged})
-		case !it.open() || it.MergedInto != "" || b.filing[t.ID] != nil && b.holdsFiling(b.filing[t.ID]):
-			out.Skipped = append(out.Skipped, inboxBulkSkip{t.ID, bulkSkipChanged})
-		case t.Version != "" && t.Version != inboxVersion(it):
-			out.Skipped = append(out.Skipped, inboxBulkSkip{t.ID, bulkSkipChanged})
-		default:
-			items = append(items, it)
+		if len(items) < 2 {
+			return nil, nil
 		}
-	}
-	if len(items) < 2 {
-		b.mu.Unlock()
-		b.saving.Unlock()
+		ws := b.beginGroups(items)
+		sv, took = b.merge(items, now)
+		return b.settleGroups(append([]*InboxItem{sv}, took...), ws)
+	}})
+	if sv == nil {
 		return out, errMergeNone
 	}
-	before := map[string]InboxItem{}
-	for _, it := range items {
-		before[it.ID] = *it
-		it.MergedFrom = slices.Clone(it.MergedFrom)
-		it.Chain = slices.Clone(it.Chain)
-		for _, ref := range it.MergedFrom {
-			if m := b.items[ref.ID]; m != nil {
-				before[m.ID] = *m
-			}
-		}
-	}
-	sv, took := b.merge(items, now)
-	changed := append([]*InboxItem{sv}, took...)
-	applied := map[string][]byte{}
-	for _, it := range changed {
-		applied[it.ID] = itemState(it)
-	}
-	b.forgetListed(changed)
-	b.mu.Unlock()
-	failed := s.saveInboxRows(ctx, changed, nil, nil, func(failed map[string]bool) {
-		if len(failed) == 0 {
-			return
-		}
-		for _, it := range changed { // all or none: a merge half written would lose rows from the list
-			if b.items[it.ID] == it && bytes.Equal(itemState(it), applied[it.ID]) {
-				*it = before[it.ID]
-			}
-		}
-		b.forgetListed(changed)
-	}, before, false)
 	if len(failed) > 0 {
 		return out, errMergeFailed
 	}
@@ -420,16 +394,28 @@ var (
 
 func (s *Service) unmergeInbox(ctx context.Context, id string, now time.Time) ([]InboxItem, error) {
 	b := &s.inbox
-	b.mu.Lock()
-	sv := b.items[id]
-	if sv == nil || len(sv.MergedFrom) == 0 {
-		b.mu.Unlock()
-		return nil, errNoInboxItem
+	var changed []*InboxItem
+	var rejected error
+	failed := s.commitInbox(ctx, inboxSave{what: "undoing the merge", private: true, edit: func() ([]*InboxItem, []*inboxWrite) {
+		sv := b.items[id]
+		if sv == nil || len(sv.MergedFrom) == 0 {
+			rejected = errNoInboxItem
+			return nil, nil
+		}
+		if b.hasPendingExternalCollectionLocked(sv) || b.hasPendingGroupFilingLocked(sv) {
+			rejected = errInboxNotPersisted
+			return nil, nil
+		}
+		ws := b.beginGroups([]*InboxItem{sv})
+		changed = b.unmerge(sv, now)
+		return b.settleGroups(changed, ws)
+	}})
+	if rejected != nil {
+		return nil, rejected
 	}
-	changed := b.unmerge(sv, now)
-	b.forgetListed(changed)
-	b.mu.Unlock()
-	s.saveInbox(ctx, changed)
+	if len(failed) > 0 || len(changed) == 0 {
+		return nil, errInboxNotPersisted
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	out := make([]InboxItem, 0, len(changed))
@@ -437,6 +423,48 @@ func (s *Service) unmergeInbox(ctx context.Context, id string, now time.Time) ([
 		out = append(out, it.listed())
 	}
 	return out, nil
+}
+
+// Neither group direction can return or alter an affected row while its
+// filing is pending. A survivor's existing members may be moved as well.
+func (b *inboxBook) hasPendingGroupFilingLocked(it *InboxItem) bool {
+	if it == nil {
+		return false
+	}
+	if b.hasPendingFilingLocked(it) {
+		return true
+	}
+	for _, ref := range it.MergedFrom {
+		if member := b.items[ref.ID]; member != nil && member.MergedInto == it.ID && b.hasPendingFilingLocked(member) {
+			return true
+		}
+	}
+	return false
+}
+
+// beginGroups is beginWrite for the items and their members. Under b.mu.
+func (b *inboxBook) beginGroups(items []*InboxItem) map[*InboxItem]*inboxWrite {
+	ws := make(map[*InboxItem]*inboxWrite, len(items))
+	for _, it := range items {
+		ws[it] = beginWrite(it)
+		for _, ref := range it.MergedFrom {
+			if member := b.items[ref.ID]; member != nil && member.MergedInto == it.ID {
+				ws[member] = beginWrite(member)
+			}
+		}
+	}
+	return ws
+}
+
+// settleGroups records the writes of the items the merge changed; it staged what their closing takes itself
+// (mergeMember).
+func (b *inboxBook) settleGroups(changed []*InboxItem, ws map[*InboxItem]*inboxWrite) ([]*InboxItem, []*inboxWrite) {
+	out := make([]*inboxWrite, 0, len(changed))
+	for _, it := range changed {
+		b.record(ws[it])
+		out = append(out, ws[it])
+	}
+	return changed, out
 }
 
 func (s *Service) inboxMergeRoutes() {

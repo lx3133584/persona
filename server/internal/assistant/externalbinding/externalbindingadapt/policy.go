@@ -2,6 +2,8 @@ package externalbindingadapt
 
 import (
 	"errors"
+	"fmt"
+	"regexp"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding"
@@ -122,6 +124,14 @@ func filterFromWire(in assistantwire.ExternalPreFilter) (externalbinding.PreFilt
 	if err != nil {
 		return zero, err
 	}
+	contentRegexes, err := regexPatternsFromWire(in.ContentRegexes)
+	if err != nil {
+		return zero, err
+	}
+	urlRegexes, err := regexPatternsFromWire(in.URLRegexes)
+	if err != nil {
+		return zero, err
+	}
 	mentions, err := filterTerms(in.Mentions, false)
 	if err != nil {
 		return zero, err
@@ -148,13 +158,41 @@ func filterFromWire(in assistantwire.ExternalPreFilter) (externalbinding.PreFilt
 		if err != nil {
 			return zero, err
 		}
+		exContentRegexes, err := regexPatternsFromWire(in.Exclude.ContentRegexes)
+		if err != nil {
+			return zero, err
+		}
+		exURLRegexes, err := regexPatternsFromWire(in.Exclude.URLRegexes)
+		if err != nil {
+			return zero, err
+		}
 		ex, err := unpack(externalbinding.NewPreFilterExclude(exChatKinds, exAtMe, exSenders, exKeywords))
 		if err != nil {
 			return zero, err
 		}
-		exclude = opt.Some(ex)
+		exclude = opt.Some(ex.WithRegexes(exContentRegexes, exURLRegexes))
 	}
-	return unpack(externalbinding.NewPreFilter(kinds, keywords, mentions, senders).WithRuleFilters(chatKinds, atMe, exclude))
+	pf, err := unpack(externalbinding.NewPreFilter(kinds, keywords, mentions, senders).WithRuleFilters(chatKinds, atMe, exclude))
+	if err != nil {
+		return zero, err
+	}
+	return pf.WithRegexFilters(contentRegexes, urlRegexes), nil
+}
+
+func regexPatternsFromWire(raw []string) (externalbinding.RegexPatterns, error) {
+	var zero externalbinding.RegexPatterns
+	parsed := make([]externalbinding.RegexPattern, 0, len(raw))
+	for _, item := range raw {
+		rp, err := unpack(externalbinding.ParseRegexPattern(item))
+		if err != nil {
+			return zero, err
+		}
+		if _, err := regexp.Compile(rp.Wire()); err != nil {
+			return zero, fmt.Errorf("invalid external source preFilter.regex: %w", err)
+		}
+		parsed = append(parsed, rp)
+	}
+	return unpack(externalbinding.NewRegexPatterns(parsed))
 }
 
 func chatKindsFromWire(raw []assistantwire.ExternalChatKind) (externalbinding.ChatKinds, error) {
@@ -257,6 +295,14 @@ func (r *chatKindsReader) VisitChatKind(kind externalbinding.ChatKind) {
 	r.kinds = append(r.kinds, assistantwire.ExternalChatKind(kind.Wire()))
 }
 
+type regexPatternsReader struct {
+	patterns []string
+}
+
+func (r *regexPatternsReader) VisitRegexPattern(p externalbinding.RegexPattern) {
+	r.patterns = append(r.patterns, p.Wire())
+}
+
 type excludeReader struct {
 	exclude assistantwire.ExternalPreFilterExclude
 }
@@ -275,6 +321,14 @@ func (r *excludeReader) VisitPreFilterExclude(chatKinds externalbinding.ChatKind
 		Senders:  s.terms,
 		Keywords: k.terms,
 	}
+}
+
+func (r *excludeReader) VisitPreFilterExcludeRegexes(contentRegexes, urlRegexes externalbinding.RegexPatterns) {
+	var cr, ur regexPatternsReader
+	contentRegexes.Accept(&cr)
+	urlRegexes.Accept(&ur)
+	r.exclude.ContentRegexes = cr.patterns
+	r.exclude.URLRegexes = ur.patterns
 }
 
 func excludeWire(e externalbinding.PreFilterExclude) assistantwire.ExternalPreFilterExclude {
@@ -304,6 +358,14 @@ func (r *filterReader) VisitPreFilterRules(chatKinds externalbinding.ChatKinds, 
 		return assistantwire.ExternalBoolFlag(v.Wire() == "true")
 	})
 	r.filter.Exclude = wireOption(exclude, excludeWire)
+}
+
+func (r *filterReader) VisitPreFilterRegexes(contentRegexes, urlRegexes externalbinding.RegexPatterns) {
+	var cr, ur regexPatternsReader
+	contentRegexes.Accept(&cr)
+	urlRegexes.Accept(&ur)
+	r.filter.ContentRegexes = cr.patterns
+	r.filter.URLRegexes = ur.patterns
 }
 
 func filterWire(f externalbinding.PreFilter) assistantwire.ExternalPreFilter {

@@ -1351,7 +1351,7 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 		b.mu.Lock()
 		out := it.listed()
 		b.mu.Unlock()
-		s.markCardsSent(ctx, id, now, text, true)
+		draftsOf(s).MarkSent(ctx, id, now, text, true)
 		settleInboxSpawnedTodos(ctx, s, id, inboxcontext.TriggerReplied)
 		return out, nil
 	}
@@ -1398,7 +1398,7 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 		s.tellSoon(ctx, it)
 	}
 	// The item's cards in the assistant's conversations show it sent, wherever it was sent from.
-	s.markCardsSent(ctx, id, now, text, true)
+	draftsOf(s).MarkSent(ctx, id, now, text, true)
 	settleInboxSpawnedTodos(ctx, s, id, inboxcontext.TriggerReplied)
 	return out, nil
 }

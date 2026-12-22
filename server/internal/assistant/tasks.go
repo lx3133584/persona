@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/topicprogress"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchcap"
 	"github.com/nwverse/persona/server/internal/assistant/duphints"
+	"github.com/nwverse/persona/server/internal/assistant/feed/replydraft"
 	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -923,13 +924,15 @@ func (s *Service) appendFeedItem(ctx context.Context, id string, once bool, conv
 	}
 	if st := s.store(); st == nil {
 		s.tasks.mu.Lock()
-		if kind == feedMessage && s.duplicateDismissedDraft(it) {
-			s.tasks.mu.Unlock()
-			return FeedItem{}, true, nil
-		}
 		if once && slices.ContainsFunc(s.tasks.feed[conversation], func(have FeedItem) bool { return have.ID == id }) {
 			s.tasks.mu.Unlock()
 			return FeedItem{}, false, nil
+		}
+		if kind == feedMessage {
+			if hidden, err := replydraft.Fence(s.tasks.feed, it); hidden || err != nil {
+				s.tasks.mu.Unlock()
+				return FeedItem{}, true, err
+			}
 		}
 		s.tasks.feed[conversation] = append(s.tasks.feed[conversation], it)
 		s.tasks.mu.Unlock()
@@ -942,7 +945,7 @@ func (s *Service) appendFeedItem(ctx context.Context, id string, once bool, conv
 			}
 		}
 		row := db.FeedRow{ID: it.ID, Conversation: conversation, At: it.At, Kind: kind, Ref: ref, Body: it.Body}
-		if ds, ok := st.(draftFeedStore); kind == feedMessage && ok {
+		if ds, ok := st.(replydraft.CardStore); kind == feedMessage && ok {
 			inserted, err := ds.AppendDraftFeed(ctx, row)
 			if err != nil || !inserted {
 				return FeedItem{}, true, err
@@ -1024,10 +1027,9 @@ func (s *Service) rawFeed(ctx context.Context, conversation string, since time.T
 	if st := s.store(); st == nil {
 		s.tasks.mu.Lock()
 		for _, it := range s.tasks.feed[conversation] {
-			at, changed := cardSentAt(it), cardChangedAt(it)
 			plan := s.tasks.plans[it.Ref]
 			if it.At.After(since) || it.Kind == feedPlan && plan != nil && plan.UpdatedAt.After(since) ||
-				it.Kind == feedMessage && (at != nil && at.After(since) || changed != nil && changed.After(since)) {
+				replydraft.ChangedSince(it, since) {
 				items = append(items, it)
 			}
 		}
@@ -1466,7 +1468,7 @@ func (s *Service) listTaskPlans(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) taskRoutes() {
-	s.draftDecisionRoutes()
+	draftsOf(s).Routes(s.handle)
 	s.doneCheckRoute()
 	s.taskTerminalRoute()
 	planproposal.New(planProposalHost{s, s, s}).Routes()

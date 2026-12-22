@@ -701,6 +701,7 @@ func (s *Service) actOnHandedSuggestion(ctx context.Context, it *InboxItem, g *I
 		words := strings.TrimSpace(*in.Text)
 		b.chainAdd(it, instructedEntry(l, words, now))
 		instruction := it.Chain[len(it.Chain)-1]
+		instruction.saidOn("", it.ReplyInstruction)
 		it.ReplyInstruction = &instruction
 		note = &inboxNote{Name: prompts.NoteInstructed, Text: words}
 	case g.Handback:

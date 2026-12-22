@@ -208,3 +208,105 @@ func TestFeedDraftDecisionRollbackAndNewProgress(t *testing.T) {
 		t.Fatalf("stale Undo audit: %+v %v", list, err)
 	}
 }
+
+// A draft turned down with a reason is put away with dismissed_at alone: its rewrite answers the same message at the
+// same progress and is a new card. With a dismissal_id, as Don't handle writes, it would be dropped.
+func TestFeedDraftRejectedLetsTheRewriteIn(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	card, decision := draftRows(t, d)
+	var body map[string]any
+	_ = json.Unmarshal(dismissedBody(t, card, decision.ID, decision.CreatedAt), &body)
+	delete(body, "dismissal_id")
+	body["reject_reason"] = "Say which release has the fix."
+	raw, _ := json.Marshal(body)
+	if ok, err := d.ApplyFeedDecision(ctx, card, raw, decision, decision.CreatedAt); err != nil || !ok {
+		t.Fatalf("reject: %v %v", ok, err)
+	}
+	rewrite := card
+	rewrite.ID, rewrite.At = "repeated-card", decision.CreatedAt.Add(time.Minute)
+	rewrite.Body = json.RawMessage(`{"todo_id":"draft-task","draft":"The fix ships in the next release.","progress_version":"progress-1","message_version":"message-1"}`)
+	if ok, err := d.AppendDraftFeed(ctx, rewrite); err != nil || !ok {
+		t.Fatalf("the rewrite was dropped: %v %v", ok, err)
+	}
+	// Its reply went out: the card turned down before it was not what was sent.
+	sent, err := d.MarkFeedSent(ctx, "message", card.Ref, rewrite.At.Add(time.Minute), json.RawMessage(`{"sent_at":"2026-01-01T00:00:00Z"}`))
+	if err != nil || len(sent) != 1 || sent[0].ID != rewrite.ID {
+		t.Fatalf("marked sent: %+v %v, want only the rewrite", sent, err)
+	}
+}
+
+// Two drafts of one message at one progress, the older one dismissed: the rewrite of the newer one, which names it, is
+// a new card whichever of the two decisions was stored first or whether the rejection is stored at all yet. Any other
+// draft at that progress stays suppressed. One rejection has one rewrite, whatever was dismissed: a second draft naming
+// the card is told that it came.
+func TestFeedDraftRewriteBesideADismissedOlderDraft(t *testing.T) {
+	d := open(t)
+	ctx := context.Background()
+	older, decision := draftRows(t, d)
+	t.Cleanup(func() {
+		cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		if _, err := d.pool.Exec(cleanup, `DELETE FROM assistant_feed WHERE ref IN ('synthetic-item', 'other-item')`); err != nil {
+			t.Error(err)
+		}
+	})
+	came := false // whether the last card added was told that the rewrite is there
+	add := func(id string, after time.Duration, ref, rewriteOf string) bool {
+		t.Helper()
+		body := map[string]string{"todo_id": "draft-task", "draft": id, "progress_version": "progress-1", "message_version": "message-1"}
+		if rewriteOf != "" {
+			body["rewrite_of"] = rewriteOf
+		}
+		raw, _ := json.Marshal(body)
+		in, err := d.AppendDraftFeed(ctx, FeedRow{ID: id, Conversation: older.Conversation, Kind: "message", Ref: ref, At: older.At.Add(after), Body: raw})
+		if err != nil && !errors.Is(err, ErrFeedRewriteCame) {
+			t.Fatal(err)
+		}
+		came = err != nil
+		return in
+	}
+	dismiss := func(id string, decision TodoDecisionRow) {
+		t.Helper()
+		card, err := d.FeedItem(ctx, id)
+		if err != nil || card == nil {
+			t.Fatalf("read %s: %v", id, err)
+		}
+		if ok, err := d.ApplyFeedDecision(ctx, *card, dismissedBody(t, *card, decision.ID, decision.CreatedAt), decision, decision.CreatedAt); err != nil || !ok {
+			t.Fatalf("dismiss %s: %v %v", id, ok, err)
+		}
+	}
+	if !add("newer-card", time.Second, older.Ref, "") || !add("newest-card", 1500*time.Millisecond, older.Ref, "") {
+		t.Fatal("the newer draft was dropped")
+	}
+	if !add("open-rewrite", 1600*time.Millisecond, older.Ref, "newest-card") || add("open-second", 1700*time.Millisecond, older.Ref, "newest-card") || !came {
+		t.Fatal("with nothing dismissed, one rejection has not exactly one rewrite")
+	}
+	if !add("other-item-rewrite", 1800*time.Millisecond, "other-item", "newest-card") {
+		t.Fatal("another item's card was taken for the rewrite")
+	}
+	newest := decision
+	newest.ID, newest.SourceMessage = "newest-decision", "draft:newest-card:1"
+	dismiss("newest-card", newest)
+	dismiss(older.ID, decision)
+	if add("unasked-card", 2*time.Second, older.Ref, "") {
+		t.Fatal("a draft nobody asked for came though its progress was dismissed")
+	}
+	if add("wrong-card", 2*time.Second, older.Ref, "no-such-card") || came {
+		t.Fatal("a draft that names no card came though its progress was dismissed")
+	}
+	if !add("rewrite-card", 3*time.Second, older.Ref, "newer-card") {
+		t.Fatal("the rewrite of the newer draft was dropped for the dismissal of another")
+	}
+	if add("second-rewrite", 3500*time.Millisecond, older.Ref, "newer-card") || !came {
+		t.Fatal("a second draft came for one rejection while the first waits")
+	}
+	decision.ID, decision.SourceMessage = "rewrite-decision", "draft:rewrite-card:1"
+	dismiss("rewrite-card", decision)
+	if add("repeated-rewrite", 4*time.Second, older.Ref, "newer-card") || !came {
+		t.Fatal("a draft came again after the rewrite was dismissed")
+	}
+	if !add("other-item-card", 5*time.Second, "other-item", "") {
+		t.Fatal("another item's draft was dropped")
+	}
+}

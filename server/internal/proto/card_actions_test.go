@@ -14,6 +14,7 @@ type cardCase struct {
 	Input struct {
 		Shape       string          `json:"shape"`
 		Interaction json.RawMessage `json:"interaction"`
+		Direction   string          `json:"direction"`
 	} `json:"input"`
 	Expected json.RawMessage `json:"expected"`
 }
@@ -56,7 +57,7 @@ func TestTheCardsActionsAsTheTableSays(t *testing.T) {
 				t.Errorf("%s: read back and written again, the card's JSON changes:\n%s\n%s", c.Name, out, again)
 			}
 		case "reply_draft":
-			card = ReplyDraftCard()
+			card = ReplyDraftCard(c.Input.Direction)
 		case "write_back":
 			card = WriteBackCard()
 		default:

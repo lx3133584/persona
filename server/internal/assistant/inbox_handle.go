@@ -51,6 +51,10 @@ type inboxNote struct {
 	// Pending is persisted but never listed, so this is durable internal bookkeeping rather than client wire state.
 	Deferred bool `json:"deferred,omitempty"`
 	Retry    bool `json:"retry,omitempty"` // held while the retry waits for its linked Agent
+	// Card is the message card whose draft the owner turned down with these words (inbox_drafts.go).
+	Card string `json:"card,omitempty"`
+	// Source is what a note of new messages tells, for the card of the reply its turn writes (inbox_drafts.go).
+	Source draftSource `json:"source,omitzero"`
 }
 
 func renderNote(n inboxNote, owner string) string {
@@ -457,7 +461,7 @@ func (b *inboxBook) escalateWithPolicyAndDebounce(since, now time.Time, policy r
 		}
 		a.Of, a.Task, a.Reason, a.TurnRetries = it.Last, it.Summary, it.Reason, 0
 		b.flushInboxWakes(it, now)
-		note := inboxNote{Name: prompts.NoteNewMessages, Context: it.Context}
+		note := newMessagesNote(it)
 		hasUserPending := slices.ContainsFunc(a.Pending, func(n inboxNote) bool { return !n.Deferred && n.Name != prompts.NoteNewMessages })
 		deadline, coalesced := time.Time{}, false
 		a.Pending, deadline, coalesced = inboxautoagent.PlanChatMessageNote(a.Pending, note,
@@ -639,6 +643,8 @@ func (s *Service) deliverNotes(ctx context.Context, it *InboxItem) {
 	if it.open() {
 		turn = rand.Text()
 		a.ProcessingTurn = turn
+		a.reads(notes)
+		it.hears(turn, notes)
 	}
 	b.mu.Unlock()
 	// A failed quarantine write can roll an item back to its former pending notes and session ids. Reauthorize the

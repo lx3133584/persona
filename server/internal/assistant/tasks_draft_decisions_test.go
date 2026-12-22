@@ -3,11 +3,8 @@
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 
@@ -157,58 +154,55 @@ func TestMessageDraftDismissAfterAgentProgressWithoutNewCard(t *testing.T) {
 	}
 }
 
-func TestMessageDraftDismissOlderCardKeepsNewerPending(t *testing.T) {
-	h, rc, _ := cardHub(t)
-	setDraftProgress(h, 1, "Verification started.")
-	draft(t, h, "The first verification is in progress.")
-	old := cards(t, h, time.Time{})[0]
-	setDraftProgress(h, 2, "Verification passed.")
-	draft(t, h, "Verification passed. Ready for review.")
-	before := cards(t, h, time.Time{})
-	if len(before) != 2 {
-		t.Fatalf("drafts: %+v", before)
-	}
-	code, out := draftAction(t, h, old, "dismiss", map[string]string{"draft": cardBody(t, old).Draft})
-	if code != 200 {
-		t.Fatalf("dismiss exact older card: %d %v", code, out)
-	}
-	after := cards(t, h, time.Time{})
-	if len(after) != 2 || cardBody(t, after[0]).DismissalID == "" || string(after[1].Body) != string(before[1].Body) {
-		t.Fatalf("older dismissal affected the newer card: %+v", after)
-	}
-	if code, _ := draftAction(t, h, old, "undo-dismiss", map[string]string{"dismissal_id": out["dismissal_id"].(string)}); code != 409 {
-		t.Fatalf("Undo over a newer card: %d", code)
-	}
-	if len(rc.got) != 0 || onlyTodo(h.Service).DoneAt != nil {
-		t.Fatal("older dismissal sent or completed the task")
+// The item moves on between the two looks a rejection takes, the card's and the suggestion's: the reason is refused by
+// what the item is when it would be told, and nothing of it is left behind.
+func TestMessageDraftRejectWhileItsItemMovesOn(t *testing.T) {
+	for name, move := range map[string]func(*InboxItem){
+		"a newer message":                     func(it *InboxItem) { it.Last = "m2" },
+		"another draft that came and went":    func(it *InboxItem) { it.SuggestSeq++; it.Suggestion = nil },
+		"its own draft, for another message":  func(it *InboxItem) { it.Suggestion.SourceOf = "another" },
+		"another draft with the same wording": func(it *InboxItem) { it.SuggestSeq++; it.Suggestion.Version = it.SuggestSeq },
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _, it := cardHub(t)
+			draft(t, h, "The fix is in progress.")
+			card := cards(t, h, time.Time{})[0]
+			b, moved := &h.Service.inbox, false
+			h.in.mu.Lock()
+			h.in.configHook = func() { // the settings are read after the card, before the item is taken
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				if !moved {
+					moved = true
+					move(it)
+				}
+			}
+			h.in.mu.Unlock()
+			h.enableTwin()
+			code, out := suggestionCall(t, h, card.Ref, `{"action":"instruct","text":"Too vague.","card":"`+card.ID+`"}`)
+			if !moved || code != http.StatusConflict || out["code"] != "task_draft_stale" {
+				t.Fatalf("reject (moved on: %v): %d %v", moved, code, out)
+			}
+			got := cardBody(t, cards(t, h, time.Time{})[0])
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			if it.ReplyInstruction != nil || len(it.Agent.Pending) != 0 || got.DismissedAt != nil {
+				t.Fatalf("a refused reason left something: %+v, %+v, %+v", it.ReplyInstruction, it.Agent.Pending, got)
+			}
+		})
 	}
 }
 
-func TestMessageDraftDecisionValidation(t *testing.T) {
-	h, _, _ := cardHub(t)
-	draft(t, h, "A synthetic pending reply.")
-	card := cards(t, h, time.Time{})[0]
-	for _, tc := range []struct {
-		id, action, body string
-		want             int
-	}{
-		{card.ID, "dismiss", `{}`, 400},
-		{card.ID, "undo-dismiss", `{}`, 400},
-		{"missing", "dismiss", `{"draft":"A synthetic pending reply."}`, 404},
-	} {
-		if code, _ := inboxCall(t, h.Service, "POST", "/api/v1/assistant/feed/"+tc.id+"/"+tc.action, tc.body); code != tc.want {
-			t.Fatalf("%+v: %d", tc, code)
-		}
+// Of two replies handed in one after the other, the one that stands is the rewrite the owner waits for.
+func TestMessageDraftRewriteIsTheCurrentSuggestion(t *testing.T) {
+	h := draftHost{s: &Service{}}
+	h.s.inbox.items = map[string]*InboxItem{"i": {ReplyInstruction: &InboxChainEntry{Card: "c"}, Suggestion: &InboxSuggestion{Version: 2}}}
+	if h.RewriteAwaited("i", "c", 1) || !h.RewriteAwaited("i", "c", 2) || h.RewriteAwaited("i", "other", 2) {
+		t.Fatal("the rewrite is not told by the current suggestion and its card")
 	}
-	r := httptest.NewRequest("POST", "/api/v1/assistant/feed/"+card.ID+"/dismiss", strings.NewReader(`{"draft":"A synthetic pending reply."}`))
-	r.Header.Set(RoleHeader, "readonly")
-	w := httptest.NewRecorder()
-	h.Service.ServeHTTP(w, r)
-	if w.Code != 403 {
-		t.Fatalf("readonly: %d", w.Code)
-	}
-	// The exact card is still pending, not rewritten by an invalid request.
-	if got, err := h.Service.feedItem(context.Background(), card.ID); err != nil || cardDismissalID(*got) != "" {
-		t.Fatalf("invalid request mutated card: %+v %v", got, err)
+	it, notes := h.s.inbox.items["i"], []inboxNote{{Card: "c"}}
+	it.hears("turn", notes)
+	if it.unheard("turn"); !it.reasonIn(notes) {
+		t.Fatal("a turn that never started counts as told")
 	}
 }

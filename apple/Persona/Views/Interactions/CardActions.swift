@@ -10,7 +10,8 @@ import PersonaWire
 /// Where each one is drawn is the app's (the decided table in `spec/fixtures/card-actions/README.md`): a question's
 /// Skip in its ⋯ and its hand back in its header, the other cards' hand back under their body; a task decision's Later
 /// and Don't handle only in the Needs You tray, under **Put it aside** in its ⋯, and Ask in main chat under **Answer
-/// another way**; a reply draft's and a write-back's in their ⋯, under **Put it aside** too (#24536).
+/// another way**; a reply draft's and a write-back's in their ⋯, under **Put it aside** too (#24536), a draft's Reject
+/// with a reason and its questions under **Answer another way**.
 nonisolated enum CardActions {
     /// One action as drawn: `disabled` drawn but not usable, for a reason the hub knows (a decision with no review round
     /// to dismiss). The app's own reasons (a request under way) apply on top.
@@ -103,14 +104,28 @@ nonisolated enum CardActions {
 
     // MARK: Reply drafts
 
-    /// A waiting reply draft's Later and Don't handle, in its ⋯.
+    /// A waiting reply draft's secondary actions, in its ⋯.
     struct ReplyDraft: Equatable, Sendable {
         var later: Drawn?
         var dismiss: Drawn?
+        /// Reject with a reason: the draft is written again, as a new card.
+        var reject: Drawn?
+        /// Ask what this is about, in the main chat; the draft keeps waiting.
+        var askInMain: Drawn?
+        /// The same in the direction (leader) conversation the task belongs to: its session id.
+        var askInDirection: String?
+
+        var hasAside: Bool { later != nil || dismiss != nil }
+        var hasAnotherWay: Bool { reject != nil || askInMain != nil || askInDirection != nil }
     }
 
+    /// A hub before the last three offers none of them, so the app's own rules have only the first two.
     static func replyDraft(_ card: PendingCard?) -> ReplyDraft {
         guard let actions = declared(card) else { return ReplyDraft(later: Drawn(), dismiss: Drawn()) }
-        return ReplyDraft(later: find(.later, in: actions), dismiss: find(.dismiss, in: actions))
+        let direction = actions.first { $0.key == .askInDirection && $0.disabled != true }?.target?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return ReplyDraft(later: find(.later, in: actions), dismiss: find(.dismiss, in: actions),
+                          reject: find(.reject, in: actions), askInMain: find(.askInMain, in: actions),
+                          askInDirection: direction?.isEmpty == false ? direction : nil)
     }
 }

@@ -915,8 +915,13 @@ struct AnsweredLine: View {
 struct MessageCard: View {
     var item: FeedItem
     var itemID: String
+    /// Asking about the draft opened a chat (the Needs You tray closes).
+    var openedChat: (() -> Void)? = nil
     @State private var editing = false
     @State private var text = ""
+    /// Reject with a reason is open in place of the buttons.
+    @State private var rejecting = false
+    @State private var reason = ""
     @State private var senderState = OutboundSenderSelectionState()
     @Environment(\.chatPin) private var pin
     private var store: TasksStore { .shared }
@@ -927,6 +932,8 @@ struct MessageCard: View {
         let card = store.messageCard(item)
         let state = store.messageState(card, itemID: itemID)
         let filed = state == .filed || state == .dismissed
+        // Turned down with a reason: its draft is being written again, as a new card.
+        let rejected = state == .dismissed ? card.rejectReason : nil
         // Terminal sent/dismissed/filed message cards never subscribe to InboxStore.items or OutboundSendersCache (P5).
         let eligibleSenders = state == .open && (
             store.inboxItem(for: itemID, conversation: card.conversation)
@@ -944,11 +951,13 @@ struct MessageCard: View {
                 Text([item.sender, item.chat].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · "))
                     .font(Theme.Font.captionStrong).foregroundStyle(.secondary).lineLimit(1)
             }
-            Text(item.text ?? "")
-                .font(Theme.Font.body)
-                .lineLimit(4)
-                .padding(.leading, Theme.Space.m)
-                .overlay(alignment: .leading) { Capsule().fill(Theme.loop).frame(width: Theme.Size.bar) }
+            if let text = item.text, !text.isEmpty {
+                Text(text)
+                    .font(Theme.Font.body)
+                    .lineLimit(4)
+                    .padding(.leading, Theme.Space.m)
+                    .overlay(alignment: .leading) { Capsule().fill(Theme.loop).frame(width: Theme.Size.bar) }
+            }
             if let id = item.todoID, let todo = store.todo(id) {
                 let state = store.state(todo)
                 Button { store.detailTask = id } label: {
@@ -968,7 +977,7 @@ struct MessageCard: View {
                 .buttonStyle(.plain)
             }
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Label(heading(state), systemImage: icon(state))
+                Label(heading(state, rejected: rejected != nil), systemImage: icon(state))
                     .font(Theme.Font.captionStrong)
                     .foregroundStyle(tint(state))
                     .lineLimit(1)
@@ -990,7 +999,7 @@ struct MessageCard: View {
             .background(filed ? Theme.Fill.well : tint(state).opacity(0.12), in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
             .accessibilityIdentifier("messageCard.reply")
             if filed {
-                Text("Already dealt with, so this reply wasn't sent.")
+                Text(rejected.map { String(localized: "Your reason: \($0)") } ?? String(localized: "Already dealt with, so this reply wasn't sent."))
                     .font(Theme.Font.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("messageCard.filed")
             }
@@ -999,16 +1008,22 @@ struct MessageCard: View {
                     senderState.select($0)
                 }
             }
-            if state == .open {
-                // Send, Edit and the ⋯ with Later and Don't handle (#24224, as the web's), on one row while they fit.
-                let aside = CardActions.replyDraft(card.pendingCard)
+            if state == .open, rejecting {
+                DraftRejectField(reason: $reason, busy: store.busyMessages.contains(card.id)) {
+                    toggleInPlace(pin, pinKey, animation: Theme.Motion.state, closing: true) { rejecting = false }
+                } send: {
+                    Task { await store.rejectMessage(card, reason: reason) }
+                }
+            } else if state == .open {
+                // Send, Edit and the ⋯ with the rest (#24224, as the web's), on one row while they fit.
+                let secondary = CardActions.replyDraft(card.pendingCard)
                 ViewThatFits(in: .horizontal) {
                     HStack(spacing: Theme.Space.s) {
-                        sendButton(card, eligibleSenders: eligibleSenders); editButton(card); more(card, aside)
+                        sendButton(card, eligibleSenders: eligibleSenders); editButton(card); more(card, secondary)
                     }
                     VStack(spacing: Theme.Space.s) {
                         sendButton(card, eligibleSenders: eligibleSenders)
-                        HStack(spacing: Theme.Space.s) { editButton(card); more(card, aside) }
+                        HStack(spacing: Theme.Space.s) { editButton(card); more(card, secondary) }
                     }
                 }
                 .disabled(store.busyMessages.contains(card.id))
@@ -1068,26 +1083,63 @@ struct MessageCard: View {
         .accessibilityIdentifier("messageCard.edit")
     }
 
-    /// Later and Don't handle, as the hub declares them (`CardActions.replyDraft`), in the card's ⋯ under **Put It
-    /// Aside**, as a task decision's are (#24536).
-    @ViewBuilder private func more(_ card: FeedItem, _ aside: CardActions.ReplyDraft) -> some View {
-        if aside.later != nil || aside.dismiss != nil {
+    /// The rest, as the hub declares it (`CardActions.replyDraft`), in the card's ⋯ grouped as a task decision's (#24536):
+    /// Later and Don't handle under **Put It Aside**, then Reject with a Reason and the questions under **Answer Another
+    /// Way**.
+    @ViewBuilder private func more(_ card: FeedItem, _ secondary: CardActions.ReplyDraft) -> some View {
+        if secondary.hasAside || secondary.hasAnotherWay {
             CardMoreMenu(id: "messageCard.more") {
-                Section(String(localized: "Put It Aside")) {
-                    if aside.later != nil {
-                        Button { withAnimation(Theme.Motion.state) { store.later(card.id) } } label: { Text("Later [Task Views 9d2ca2]") }
+                if secondary.hasAside {
+                    Section(String(localized: "Put It Aside")) {
+                        if secondary.later != nil {
+                            Button { withAnimation(Theme.Motion.state) { store.later(card.id) } } label: { Text("Later [Task Views 9d2ca2]") }
+                        }
+                        if let dismiss = secondary.dismiss {
+                            Button { Task { await store.dismissMessage(card) } } label: { Text("Do not handle [Task Draft]") }
+                                .disabled(dismiss.disabled)
+                        }
                     }
-                    if let dismiss = aside.dismiss {
-                        Button { Task { await store.dismissMessage(card) } } label: { Text("Do not handle [Task Draft]") }
-                            .disabled(dismiss.disabled)
-                    }
+                }
+                if secondary.hasAnotherWay {
+                    Section(String(localized: "Answer Another Way")) { anotherWay(card, secondary) }
                 }
             }
         }
     }
 
-    private func heading(_ state: TasksStore.MessageState) -> String {
-        switch state {
+    @ViewBuilder private func anotherWay(_ card: FeedItem, _ secondary: CardActions.ReplyDraft) -> some View {
+        if let reject = secondary.reject {
+            Button {
+                toggleInPlace(pin, pinKey, animation: Theme.Motion.state, closing: false) { editing = false; rejecting = true }
+            } label: {
+                Text("Reject with a Reason")
+                Text("Say what's wrong and the AI writes it again")
+            }
+            .disabled(reject.disabled)
+        }
+        if let ask = secondary.askInMain {
+            Button { self.ask(card) } label: {
+                Text("Ask What This Is About")
+                Text("Takes the message, the draft and the task to the main chat. The draft stays here.")
+            }
+            .disabled(ask.disabled)
+        }
+        if let direction = secondary.askInDirection {
+            Button { ask(card, direction: direction) } label: {
+                Text("Ask in the Direction Chat")
+                Text("Takes the message, the draft and the task to the direction chat that owns this task")
+            }
+        }
+    }
+
+    private func ask(_ card: FeedItem, direction: String? = nil) {
+        let draft = text.isEmpty ? (card.draft ?? "") : text
+        if AskAboutDraft.open(card, draft: draft, todo: card.todoID.flatMap { store.todo($0) }, direction: direction) { openedChat?() }
+    }
+
+    private func heading(_ state: TasksStore.MessageState, rejected: Bool) -> String {
+        if rejected { return String(localized: "Sent back for a rewrite") }
+        return switch state {
         case .open: String(localized: "Reply drafted from the task's progress")
         case .sent: String(localized: "Replied as you")
         case .filed: String(localized: "Handled elsewhere, draft not sent")

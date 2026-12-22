@@ -2859,6 +2859,12 @@ remains eligible; Undo cannot overwrite it. Web uses `Button` with
 with the existing 48 dp button token and stacks the entire group at large text sizes or narrow widths, primary first.
 A message card in Persona's conversation on iOS and Android's Glass style adds **Edit** beside Send: the drafted reply
 reads as text until Edit opens it for typing, and **Done** closes it (iOS `MessageCard`, Android `DraftDecisionButtons(edit)`).
+On the web and iOS the secondary actions are in the card's ⋯ in the groups of a task decision's: Later and Don't handle
+under **Put it aside**; **Reject with a reason** and **Ask what this is about** (also **Ask in the direction chat** while the
+task belongs to one) under **Answer another way**. Rejecting unfolds a field in place of the buttons, with Cancel and
+**Send back**; it has no Undo, and the settled card shows the reason. Asking opens the chat with the message, the draft and
+the task over its composer and leaves the card waiting. A card refused as already dealt with settles at once with a
+neutral toast, not an error, and a dismissal the hub could not take back offers no Undo.
 The original card's not-sent receipt remains inspectable. This deliberately does not reuse Inbox completion, which
 would suppress future progress replies for the same source. The API contract is in `docs/assistant/agent-work.md`.
 

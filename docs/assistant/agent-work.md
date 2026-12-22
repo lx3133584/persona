@@ -772,10 +772,91 @@ an older card once a newer draft for the same Inbox ref exists in the conversati
 Ordinary Agent output does not invalidate dismissal or toast Undo: an exact old
 card can still be declined without affecting any newer pending card. Dismissal
 preserves its original progress generation; only legacy cards establish a baseline.
-A changed draft, sent or filed item, or stale Undo decision returns
-`409 task_draft_stale`; missing or non-message cards return `404`; read-only roles
-return `403`. Sending a dismissed card from a stale client returns
+Declining sends nothing, so it is recorded and succeeds whatever became of the Inbox
+item: filed, or merged into another row. **Undo** needs an item that can still be
+replied to. A changed draft, a sent card, an Undo on a closed item, or a stale Undo
+decision returns `409 task_draft_stale`; missing or non-message cards return `404`;
+read-only roles return `403`. Sending a dismissed card from a stale client returns
 `409 task_draft_dismissed`, with `delivered: "none"`.
+
+One rule says whether a card's item is closed, for what the card shows and for what may
+still be done on it: a filed or merged item puts `filed_at` on the card when the feed is
+read, and Send is refused with `409 inbox_item_done`. Nothing pushes the feed when an item
+is filed, so a client may still show the card. Such a client puts the card away by itself
+when its own copy of the item is done, and when an action on the card is refused as gone:
+any `409` to Don't handle; `task_draft_stale`, `task_draft_dismissed` or `inbox_item_done`
+to Send and to a rejection. It says so without an error and reads the feed again.
+
+### Rejecting a reply draft with a reason
+
+**Reject with a reason** turns the draft down and has it written again. The card offers it
+as `reject` in `body.card` ([card actions](../../spec/fixtures/card-actions/README.md)). It
+is the Inbox's own rewrite, said on a card: `POST /api/v1/inbox/{ref}/suggestion` with
+`{"action":"instruct","text":"<reason>","card":"<feed item id>"}`; `version` is not read, as
+the card names the draft.
+
+The Inbox stores the reason with the item and the card's id first, then the conversation that
+wrote the draft hears it, and only then does the card leave **Needs you**, with
+`dismissed_at` and `reject_reason` and **without** a `dismissal_id`. When the reason could not
+be stored the request fails, nobody was told anything and the card keeps waiting. A
+`dismissal_id` means the owner wants no draft for this message at this progress, and the
+rewrite, which answers the same message at the same progress, would be dropped. Sending the
+rewrite marks its own card sent, not the rejected one. There is no Undo: the conversation has
+the words. A repeated request finds what the first one did and does the rest.
+
+The rewrite is a new card, recognized even when it comes before the rejection is stored on
+the old one:
+
+- it is written by the first processing turn that was told the reason, or one after it. A
+  turn that was already under way answers something else: what it hands in while the reason is
+  on its way is refused as superseded;
+- its body names the rejected card as `rewrite_of`. The dismissal of another draft of the same
+  message at the same progress, older or newer, made before or after the rejection, does
+  not suppress it;
+- it gets its card although the task was finished meanwhile.
+
+That holds for one draft. The rewrite has come once its card is stored. When the card could
+not be stored, the tool call says so, and the same reply handed in again, or the next one,
+puts it in; a reply has one card however often it is handed in. Of drafts handed in at once,
+the first to be stored is it. What is drafted after it names no card, so an earlier dismissal
+suppresses it again and a finished task gets no more, whether the rewrite still waits or was
+dismissed too. The feed alone keeps that rule, in the write that stores the card, so it also
+holds when the hub starts again.
+
+A card is one suggestion of its item, `suggestion_version`, not every suggestion with the
+same words. `409 task_draft_stale` when the card was sent or dismissed, when another
+suggestion took its place, or when there is no suggestion now and a later one or a newer
+message came since (a card from before `suggestion_version` cannot tell, so it is refused
+whenever there is none). A newer message makes the card out of date though its suggestion
+still stands. So does a confirmation from the Inbox once the draft went out, also when the
+card does not say so yet; until that is known the answer is `502 assistant_in_doubt` and the
+card stays. All of that is judged as the suggestion is taken, not when the card was read.
+`409 inbox_item_done` when its item is closed; `422 inbox_agent_off` when the
+AI twin is off for the Inbox, so nobody would write it again; `404` and `403` as above.
+
+### Asking about a reply draft
+
+**Ask what this is about** (`ask_in_main`, and `ask_in_direction` while the task belongs to
+a current direction) puts what the person wrote, the draft as the card shows it, local
+edits included, and the task over the composer of the main chat or of the direction's
+conversation, as asking about a task decision does. Nothing is sent and the draft keeps
+waiting.
+
+What the person wrote is `original`: the messages the draft answers, as the processing turn
+that wrote it was told them. They are kept as that turn's prompt is made, and then with its
+reply, never read from the item when the reply comes in: a newer message, of the item or of a
+row merged into it, may be there by then that the turn knows nothing of. A turn that is told
+no message, as for a rewrite, goes on from what its conversation was told before. So a later
+message does not replace them, also on a card that is put in later (an item linked to its
+task afterwards). It is as long as the source gives the Inbox (a Lark message up to
+2,000 characters, a mail 3,000). `text` is only the beginning, for the card. A card that was
+sent, dismissed or filed is read without `original`, and so is every card by an extension.
+For a card made before the field the clients quote `text` and say that it is only the
+beginning. A card for a reply whose turn's message the hub did not keep (the reply or its turn
+is from before it did) has neither, whatever the item holds: the clients show and quote no
+message rather than one that may be another, and the card can be asked about all the same.
+
+### How decisions are stored
 
 The manager stores the body change and the task's `todo_decisions` audit (`source:
 card`) in one Postgres transaction. It broadcasts the same `assistant_feed` item ID
@@ -803,7 +884,7 @@ on the active task Agents' transcript revision, last output and tool activity. I
 never uses polling timestamps or the task's decision-update timestamp. Submitting
 another draft for a dismissed source message and the same progress generation is
 suppressed before insertion or broadcast, including reworded drafts and after a
-manager reload. Missing Agent progress is not evidence of a new generation. New
+manager reload, except the rewrite of a rejected draft (above). Missing Agent progress is not evidence of a new generation. New
 Agent progress or a genuinely new source message can produce a new pending card for
 the same Inbox ref. The periodic handling sweep does not itself create draft cards;
 creation remains at `inbox_suggest` / `inbox_draft` submission.

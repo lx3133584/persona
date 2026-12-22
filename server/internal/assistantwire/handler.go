@@ -346,11 +346,20 @@ type MessageCard struct {
 	Chat    string `json:"chat"`              // the chat's name / the mail's subject
 	Sender  string `json:"sender,omitempty"`
 	Text    string `json:"text"` // the message, clipped
-	Draft   string `json:"draft"`
+	// Original is the message whole, as the draft was written from it: what a question about the card quotes. A card
+	// that waits for nothing any more is read without it.
+	Original string `json:"original,omitempty"`
+	Draft    string `json:"draft"`
 	// MessageVersion and ProgressVersion identify the source message and task
 	// progress used to produce the draft, independently of its wording.
 	MessageVersion  string `json:"message_version,omitempty"`
 	ProgressVersion string `json:"progress_version,omitempty"`
+	// SuggestionVersion is the item's reply suggestion the draft is (InboxSuggestion.Version), 0 on a card from before
+	// it: another suggestion can say the same words.
+	SuggestionVersion int `json:"suggestion_version,omitempty"`
+	// RewriteOf is the card whose draft the owner turned down for this one to be written. Another draft that was
+	// dismissed does not hide it (AppendDraftFeed).
+	RewriteOf string `json:"rewrite_of,omitempty"`
 	// SentAt: the reply to the item went out (from this card or from the inbox, on any device) and Sent is what it
 	// said; set when the inbox sent the reply (the inbox is the assistant's too), never cleared, so the card stays sent
 	// when the item opens again. Older send records can lack Sent, in which case the sent text is unknown.
@@ -361,8 +370,11 @@ type MessageCard struct {
 	DismissedAt        *time.Time `json:"dismissed_at,omitempty"`
 	DismissalID        string     `json:"dismissal_id,omitempty"`
 	DismissalUpdatedAt *time.Time `json:"dismissal_updated_at,omitempty"`
-	// Card is the draft's class and secondary actions while it waits (#24104, proto.ReplyDraftCard); absent on a card
-	// made before.
+	// RejectReason: the owner turned the draft down with these words and had it written again. Such a card has
+	// DismissedAt and never a DismissalID, which would have the rewrite dropped as a draft not to handle.
+	RejectReason string `json:"reject_reason,omitempty"`
+	// Card is the draft's class and secondary actions while it waits (#24104, proto.ReplyDraftCard), as of each read;
+	// absent on a card from a hub before it.
 	Card *proto.PendingCard `json:"card,omitempty"`
 }
 

@@ -1868,6 +1868,14 @@ freezes and the rolling-upgrade gates — is recorded in
   history is read from (none when the manager keeps none) with the machine as the fleet names it. The root keeps
   `serveInteractionHistory`, the name `fleet_routes.go` registers, as a forwarder; its `reversible_settings_test.go`
   reads which cards are hidden through the test hook `ExtensionHiddenCards` (`hooks.go`).
+- **The reply drafts** are `assistant/feed/replydraft`: the message cards in the tasks' conversations
+  ([agent-work.md](../assistant/agent-work.md) "Declining a task-progress reply draft"), from the card an Inbox item's
+  reply gets to what the owner decides on it. It holds no state: the root makes it on each use through `draftsOf(s)`,
+  as `feedOf(s)`. Its `Host` has two halves, the feed's and the tasks' in `tasks_messages.go` and the Inbox's in
+  `inbox_drafts.go`. The Inbox keeps the draft, its sending, and which processing turn was told why a draft was turned
+  down; the component asks it for single steps (hand the reason over once it is stored, is this the rewrite the owner
+  waits for) and judges a card against the item inside the step that takes the suggestion. What needs the whole
+  assistant is tested in `assistant/feed/integration`, on a database.
 - **The fleet's live content** is `assistant/fleetlive` (#7891): the "Fleet" Live Activity's content and the island's
   numbers the manager tells the hub, Persona Link's "Needs you" summary it hands the devices, and the counts view's
   fill of the same agents and cards, worked out by one loop. `fleet_live.go` and `fleet_attention.go` moved with the

@@ -404,10 +404,12 @@ nonisolated struct InboxSuggestionBody: Encodable, Sendable, Equatable {
     var due: String? = nil
     /// Chosen outbound sender key when confirming an outbound reply suggestion.
     var selectedSender: String? = nil
+    /// The feed card `instruct` is said on, which turns that card's draft down (`APIClient.rejectDraft`).
+    var card: String? = nil
     var clientID: String
 
     enum CodingKeys: String, CodingKey {
-        case version, action, text, due
+        case version, action, text, due, card
         case selectedSender = "selected_sender"
         case clientID = "client_id"
     }
@@ -418,6 +420,14 @@ extension APIClient {
     /// with the newer suggestion (`InboxSuggestionOutcome.of`).
     func inboxSuggestion(_ id: String, _ body: InboxSuggestionBody) async throws -> InboxItem {
         try await post("/api/v1/inbox/" + id + "/suggestion", body: body, timeout: 60, as: InboxItem.self)
+    }
+
+    /// Turns a message card's draft down with the owner's words: they go to the conversation that wrote it, the card
+    /// leaves Needs You, and what is written next is a new card. The card says which draft, so no version is asked.
+    func rejectDraft(_ id: String, card: String, reason: String) async throws {
+        try await post("/api/v1/inbox/" + id + "/suggestion",
+                       body: InboxSuggestionBody(version: 0, action: "instruct", text: reason, card: card,
+                                                 clientID: UUID().uuidString.lowercased()), timeout: 60)
     }
 
     /// Try Again on handling that failed (docs/assistant/inbox.md "Retry failed handling"): the item's manager retries the

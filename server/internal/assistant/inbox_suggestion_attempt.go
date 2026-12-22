@@ -251,6 +251,7 @@ func sameReplySuggestionMode(a, b *InboxSuggestion, ignoreDraftingProvenance boo
 	x.Mentions, y.Mentions = nil, nil
 	x.Links, y.Links = nil, nil
 	x.ReplyPolicy, y.ReplyPolicy = nil, nil
+	x.Drafted, y.Drafted = nil, nil // SourceOf says whether they answer the same message
 	x.LintReport, y.LintReport, x.TelemetryLintReport, y.TelemetryLintReport, x.ComposeAnnotated, y.ComposeAnnotated = nil, nil, nil, nil, false, false
 	x.Version, y.Version, x.At, y.At, x.ToneCard = 0, 0, time.Time{}, time.Time{}, y.ToneCard // the card is no part of the reply
 	return reflect.DeepEqual(x, y)
@@ -1141,7 +1142,7 @@ func (s *Service) finishSuggestionReply(ctx context.Context, it *InboxItem, a *I
 	}
 	b.mu.Unlock()
 	if current && still && err == nil {
-		s.markCardsSent(ctx, it.ID, now, a.Text, true)
+		draftsOf(s).MarkSent(ctx, it.ID, now, a.Text, true)
 		if note != nil {
 			s.tellHandoff(ctx, it.ID, clip(oneLine(it.Title), 80), *a.Conversation, *note)
 		}

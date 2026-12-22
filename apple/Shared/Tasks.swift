@@ -507,6 +507,8 @@ nonisolated struct FeedItem: Codable, Hashable, Identifiable, Sendable {
     var machine: String? { string("machine") }
     /// `routed`: what the user said straight to the task; `message`: the message itself.
     var text: String? { string("text") }
+    /// `message`, while it waits: the whole message, of which `text` is the beginning; nil from a hub before it.
+    var original: String? { string("original") }
     /// `notice`: a line the hub wrote in the user's language (#4305), nil when it has no words.
     var noticeText: String? {
         guard kind == .notice, let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
@@ -526,6 +528,8 @@ nonisolated struct FeedItem: Codable, Hashable, Identifiable, Sendable {
     /// A per-card decision; it does not file the Inbox item or stop the task's Agent.
     var dismissedAt: Date? { string("dismissed_at").flatMap(JSON.parseDate) }
     var dismissalID: String? { string("dismissal_id") }
+    /// The owner's words on a draft they turned down (also `dismissed_at`): what is written next is a new card.
+    var rejectReason: String? { string("reject_reason") }
     /// `message`, `inbox_suggestion`: the card's class and its secondary actions as the hub declares them (#24198,
     /// `CardActions`); nil from a hub before it, and for one in a shape this build cannot read.
     /// Read off the body as it is (no decoder in a card's `body`, docs/apple/performance.md P4), as `PendingCard` decodes
@@ -535,7 +539,8 @@ nonisolated struct FeedItem: Codable, Hashable, Identifiable, Sendable {
         let actions = card["actions"]?.array.map { list in
             list.map { v in
                 PendingCardAction(key: v.object?["key"]?.string.map(PendingCardActionKey.init(rawValue:)) ?? .unknown(""),
-                                  disabled: v.object?["disabled"]?.bool)
+                                  disabled: v.object?["disabled"]?.bool,
+                                  target: v.object?["target"]?.string)
             }
         }
         return PendingCard(cardClass: card["card_class"]?.string.map(PendingCardClass.init(rawValue:)), actions: actions)

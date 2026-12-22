@@ -392,6 +392,12 @@ func TestMessageCardOfAnItemFiledWhileAnotherReplyIsOutSendsNothing(t *testing.T
 }
 
 // cardFiledAt is the filed_at a message card says (#4797); nil when it does not.
+func cardSentAt(it FeedItem) *time.Time {
+	var b MessageCard
+	_ = json.Unmarshal(it.Body, &b)
+	return b.SentAt
+}
+
 func cardFiledAt(t *testing.T, it FeedItem) *time.Time {
 	t.Helper()
 	var b struct {

@@ -433,8 +433,14 @@ func (d *DB) AppendFeed(ctx context.Context, f FeedRow) error {
 	return err
 }
 
+// ErrFeedRewriteCame: the draft says it is the rewrite of a card (rewrite_of) whose rewrite has its card already.
+var ErrFeedRewriteCame = errors.New("the rewrite of this draft has its card already")
+
 // AppendDraftFeed suppresses another card for a progress generation the user
 // already dismissed. Insertion and the dismissal decision share the ref lock.
+// The rewrite the user asked for (rewrite_of) is not suppressed: what they
+// dismissed was another draft. That is the first card naming the one it rewrites;
+// for a later one it answers ErrFeedRewriteCame, whether anything was dismissed or not.
 func (d *DB) AppendDraftFeed(ctx context.Context, f FeedRow) (bool, error) {
 	return d.appendDraftFeed(ctx, f, true)
 }
@@ -446,14 +452,21 @@ func (d *DB) appendDraftFeed(ctx context.Context, f FeedRow, deduplicate bool) (
 			return err
 		}
 		if deduplicate {
-			var ignored bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM assistant_feed
-				WHERE kind = 'message' AND ref = $1 AND body ? 'dismissal_id'
-				AND body->>'todo_id' = $2::jsonb->>'todo_id'
-				AND COALESCE(body->>'message_version', '') = COALESCE($2::jsonb->>'message_version', '')
+			var ignored, came bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM assistant_feed r
+				WHERE r.body->>'rewrite_of' = $2::jsonb->>'rewrite_of' AND r.kind = 'message' AND r.ref = $1),
+				EXISTS (SELECT 1 FROM assistant_feed d
+				WHERE d.kind = 'message' AND d.ref = $1 AND d.body ? 'dismissal_id'
+				AND d.body->>'todo_id' = $2::jsonb->>'todo_id'
+				AND COALESCE(d.body->>'message_version', '') = COALESCE($2::jsonb->>'message_version', '')
 				AND (COALESCE($2::jsonb->>'progress_version', '') = ''
-					OR body->>'progress_version' = $2::jsonb->>'progress_version'))`, f.Ref, feedBody(f)).Scan(&ignored); err != nil {
+					OR d.body->>'progress_version' = $2::jsonb->>'progress_version')
+				AND NOT EXISTS (SELECT 1 FROM assistant_feed r
+					WHERE r.id = $2::jsonb->>'rewrite_of' AND r.kind = 'message' AND r.ref = $1))`, f.Ref, feedBody(f)).Scan(&came, &ignored); err != nil {
 				return err
+			}
+			if came {
+				return ErrFeedRewriteCame
 			}
 			if ignored {
 				return nil
@@ -558,11 +571,11 @@ func (d *DB) TodayFeed(ctx context.Context, conversations []string, date string)
 // (migrations/0392): keep the two in step, or every reply scans the whole feed again.
 const markFeedSentSQL = `UPDATE assistant_feed SET body = body || $4::jsonb,
 		sent_at = ((body || $4::jsonb)->>'sent_at')::timestamptz
-	WHERE kind = $1 AND ref = $2 AND at <= $3 AND NOT body ? 'sent_at'
+	WHERE kind = $1 AND ref = $2 AND at <= $3 AND NOT body ? 'sent_at' AND NOT body ? 'dismissed_at'
 	RETURNING id, conversation, at, kind, ref, body`
 
 // MarkFeedSent merges patch into the body of the items of kind about ref put in at or before at that have no
-// sent_at yet (the column follows the body), and returns them as they are now.
+// sent_at yet (the column follows the body) and were not dismissed, and returns them as they are now.
 func (d *DB) MarkFeedSent(ctx context.Context, kind, ref string, at time.Time, patch json.RawMessage) ([]FeedRow, error) {
 	rows, err := d.pool.Query(ctx, markFeedSentSQL, kind, ref, at, []byte(patch))
 	if err != nil {

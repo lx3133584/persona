@@ -22,7 +22,7 @@ func (s *Service) sendFromCard(ctx context.Context, cardID, itemID string, send 
 	b := &s.inbox
 	b.cardSends.acquire(cardID)
 	defer b.cardSends.release(cardID)
-	sent, err := s.cardSent(ctx, cardID, itemID)
+	sent, err := draftsOf(s).Sent(ctx, cardID, itemID)
 	if err != nil {
 		return InboxItem{}, false, err
 	}

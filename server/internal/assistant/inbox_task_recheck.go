@@ -177,7 +177,7 @@ func (s *Service) recheckInboxTask(ctx context.Context, id string) (inboxTaskLin
 	out.Status, out.Item = "linked", it.listed()
 	b.mu.Unlock()
 	if card != nil {
-		s.messageCard(ctx, id, *card)
+		_ = draftsOf(s).Put(ctx, id, card.id, card.MessageCard) // logged there; the draft is in the Inbox all the same
 	}
 	s.superviseInbox(ctx, []*InboxItem{it}, map[*InboxItem]bool{it: true})
 	return out, http.StatusOK, nil

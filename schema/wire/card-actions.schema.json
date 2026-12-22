@@ -17,10 +17,10 @@
       "enum": ["answer", "approve", "confirm_send", "tell"]
     },
     "PendingCardActionKey": {
-      "description": "A secondary action of a pending card, beside its answer: later, put it aside for now; dismiss, do not handle it; ask_in_main, answer it in the main chat instead; ask_in_direction, answer it in the direction (leader) chat the task belongs to; skip, decline to answer a question; hand_back, answer it on the computer instead; write_other, write an answer of one's own. The words and where a client draws them are the client's.",
+      "description": "A secondary action of a pending card, beside its answer: later, put it aside for now; dismiss, do not handle it; reject, turn a reply draft down with a reason and have it written again; ask_in_main, answer it (or ask about it) in the main chat instead; ask_in_direction, the same in the direction (leader) chat the task belongs to; skip, decline to answer a question; hand_back, answer it on the computer instead; write_other, write an answer of one's own. The words and where a client draws them are the client's.",
       "type": "string",
       "x-enum": "closed",
-      "enum": ["later", "dismiss", "ask_in_main", "ask_in_direction", "skip", "hand_back", "write_other"]
+      "enum": ["later", "dismiss", "reject", "ask_in_main", "ask_in_direction", "skip", "hand_back", "write_other"]
     },
     "PendingCardAction": {
       "description": "One secondary action a card offers.",

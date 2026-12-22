@@ -52,6 +52,9 @@ final class TasksStore {
     private var laterMessages: Set<String> = []
     private(set) var sentMessages: Set<String> = []
     private(set) var filedMessages: Set<String> = []
+    /// Feed cards the hub refused because the draft itself is gone (settled on another device, or a newer draft took its
+    /// place), whatever their Inbox item says.
+    private(set) var goneMessages: Set<String> = []
     /// Decision rounds put off with Later, for this session only (`decisionKey`), and the ones Don't handle took out of
     /// Needs You, with their receipts, until the hub's list says so itself.
     private(set) var laterDecisions: Set<String> = []
@@ -201,6 +204,7 @@ final class TasksStore {
         busyRetries = []
         sentMessages = []
         filedMessages = []
+        goneMessages = []
         feedAPIs = [:]
         feedCursors = [:]
         earlierFeeds = [:]
@@ -1376,7 +1380,10 @@ final class TasksStore {
         defer { endMessage(card.id, generation: ticket) }
         // Keep the Inbox's optimistic filing, saved failed reply and item-wide Send lock on the existing path.
         if injected == nil, let item = cardItem(itemID, conversation: card.conversation) {
-            let sent = await InboxStore.shared.send(item, text: text, card: card.id, selectedSender: selectedSender, api: api)
+            let sent = await InboxStore.shared.send(item, text: text, card: card.id, selectedSender: selectedSender, api: api) { [weak self] e in
+                guard let self, acceptsWrite(card, api, ticket, window) else { return false }
+                return putAwayGone(card, itemID: itemID, e, api: api)
+            }
             guard acceptsWrite(card, api, ticket, window) else { return }
             if sent { sentMessages.insert(card.id) } else { InboxStore.shared.reload() }
             return
@@ -1387,12 +1394,8 @@ final class TasksStore {
             sentMessages.insert(card.id)
             Haptics.success()
             InboxStore.shared.reload()
-        } catch let e as APIError where e.code == "inbox_item_done" {
-            guard acceptsWrite(card, api, ticket, window) else { return }
-            filedMessages.insert(card.id)
-            InboxStore.shared.reload()
         } catch {
-            guard acceptsWrite(card, api, ticket, window) else { return }
+            guard acceptsWrite(card, api, ticket, window), !putAwayGone(card, itemID: itemID, error, api: api) else { return }
             if OutboundSenderError.isSenderInvalidationError(error) {
                 OutboundSendersCache.shared.invalidateInbox(scope: api.outboundSenderScope, itemID: itemID)
             }
@@ -1412,6 +1415,11 @@ final class TasksStore {
             guard acceptsWrite(card, api, ticket, window), result.item.conversation == card.conversation, result.item.id == card.id else { return false }
             received(result.item, group: api.group)
             Haptics.success()
+            // The hub restores no draft whose message can no longer be replied to.
+            guard !result.dismissalID.isEmpty, result.item.filedAt == nil else {
+                showToast(Toast(String(localized: "Draft dismissed. Nothing was sent."), style: .success))
+                return true
+            }
             showToast(Toast(String(localized: "Draft dismissed. Nothing was sent."), style: .success,
                             action: Toast.Action(title: String(localized: "Undo")) { [weak self] in
                                 Task {
@@ -1421,11 +1429,61 @@ final class TasksStore {
                             }, duration: Theme.Motion.draftUndo))
             return true
         } catch {
-            guard acceptsWrite(card, api, ticket, window) else { return false }
+            guard acceptsWrite(card, api, ticket, window),
+                  !putAwayGone(card, itemID: id, error, dismissing: true, api: api) else { return false }
             showToast(Toast(String(localized: "Couldn't dismiss draft: \(error.localizedDescription)"), style: .error))
-            if let e = error as? APIError, e.status == 409 { load(card.conversation, refreshTodos: false, api: api) }
             return false
         }
+    }
+
+    /// Turns the draft down with the owner's words: they go to the conversation that wrote it, the card leaves Needs You,
+    /// and what is written next is a new card. True once the hub took them.
+    @discardableResult
+    func rejectMessage(_ card: FeedItem, reason: String, api injected: APIClient? = nil) async -> Bool {
+        let words = reason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard card.kind == .message, !words.isEmpty, let id = card.ref, messageState(card, itemID: id) == .open,
+              !busyMessages.contains(card.id), let api = injected ?? feedAPIs[card.conversation] else { return false }
+        let ticket = beginMessage(card.id), window = feedWindows[card.conversation]
+        defer { endMessage(card.id, generation: ticket) }
+        do {
+            try await api.rejectDraft(id, card: card.id, reason: words)
+            guard acceptsWrite(card, api, ticket, window) else { return false }
+            // The hub's push brings the card as it recorded it; this puts it away without waiting.
+            var latest = messageCard(card)
+            if latest.dismissedAt == nil, case .object(var body)? = latest.body {
+                body["dismissed_at"] = .string(Date.now.formatted(.iso8601))
+                body["reject_reason"] = .string(words)
+                latest.body = .object(body)
+                received(latest, group: api.group)
+            }
+            Haptics.success()
+            showToast(Toast(String(localized: "Your reason is with the AI. The rewrite will be a new card."), style: .success))
+            return true
+        } catch {
+            guard acceptsWrite(card, api, ticket, window), !putAwayGone(card, itemID: id, error, api: api) else { return false }
+            showToast(Toast(String(localized: "Couldn't send the draft back: \(error.localizedDescription)"), style: .error))
+            return false
+        }
+    }
+
+    /// The refusals that say a card is over, whatever was asked of it: its item was handled or merged, another device
+    /// settled the card, or a newer draft took its place.
+    nonisolated static let goneCodes: Set<String> = ["inbox_item_done", "task_draft_stale", "task_draft_dismissed"]
+
+    /// Puts a card away at once when `error` says it is gone (`dismissing`: any conflict does, Don't Handle has no other),
+    /// then reads the feed and the Inbox again for what became of it. False leaves the card, and saying why, to the caller.
+    private func putAwayGone(_ card: FeedItem, itemID: String, _ error: any Error, dismissing: Bool = false, api: APIClient) -> Bool {
+        guard let e = error as? APIError, e.status == 409, dismissing || Self.goneCodes.contains(e.code ?? "") else { return false }
+        if e.code == "inbox_item_done" {
+            filedMessages.insert(card.id)
+            if let item = cardItem(itemID, conversation: card.conversation) { InboxStore.shared.filedElsewhere(item) }
+        } else {
+            goneMessages.insert(card.id)
+        }
+        showToast(Toast(String(localized: "This draft was already dealt with elsewhere, so it was put away here.")))
+        load(card.conversation, refreshTodos: false, api: api)
+        InboxStore.shared.reload()
+        return true
     }
 
     @discardableResult
@@ -1662,13 +1720,16 @@ final class TasksStore {
         if latest.dismissedAt != nil { return .dismissed }
         if sentMessages.contains(card.id) { return .sent }
         return Self.messageState(latest, inbox: cardItem(itemID, conversation: card.conversation),
-                                 sentHere: false, refused: filedMessages.contains(card.id))
+                                 sentHere: false, refused: filedMessages.contains(card.id), gone: goneMessages.contains(card.id))
     }
 
-    /// A dismissal belongs to this card even while its Inbox reference is still open; a future card is independent.
-    nonisolated static func messageState(_ card: FeedItem, inbox item: InboxItem?, sentHere: Bool, refused: Bool) -> MessageState {
+    /// A dismissal belongs to this card even while its Inbox reference is still open; a future card is independent. So
+    /// does `gone`, the hub's word that this draft is over; `refused` is about the item, which the live list knows better.
+    nonisolated static func messageState(_ card: FeedItem, inbox item: InboxItem?, sentHere: Bool, refused: Bool,
+                                         gone: Bool = false) -> MessageState {
         if sentHere || card.sentAt != nil { return .sent }
         if card.dismissedAt != nil { return .dismissed }
+        if gone { return .filed }
         if let item { return item.isDone ? .filed : .open }
         return card.filedAt != nil || refused ? .filed : .open
     }

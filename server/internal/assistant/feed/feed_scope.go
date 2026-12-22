@@ -97,6 +97,21 @@ type ExtBriefBody struct {
 	PRFollowups         []modapi.BriefPRFollowup          `json:"pr_followups,omitempty"`
 }
 
+// withoutOriginal is a message card's body less the whole message (MessageCard.Original), which the owner's own apps
+// quote in a question: an extension reads the card as it is shown.
+func withoutOriginal(body json.RawMessage) json.RawMessage {
+	var card map[string]json.RawMessage
+	if json.Unmarshal(body, &card) != nil || card["original"] == nil {
+		return body
+	}
+	delete(card, "original")
+	out, err := json.Marshal(card)
+	if err != nil {
+		return nil
+	}
+	return out
+}
+
 // ExtensionFeed is what of a feed's items and of the plans they name (the root's feedPlans) an extension's token is
 // shown, and which of the task cards worked out from them. One read (TodosHidden) decides every to-do the items, their
 // message cards, the plans and the digest rows name; a plan is judged as it is now and as its item keeps it. P is a
@@ -224,7 +239,9 @@ func ExtensionFeed[P any](s *Component, ctx context.Context, items []assistantwi
 		case aboutTodo(it):
 			shown = todoShown(it.Ref)
 		case it.Kind == feedMessage:
-			shown = todoShown(messageTodo(it))
+			if shown = todoShown(messageTodo(it)); shown {
+				it.Body = withoutOriginal(it.Body)
+			}
 		case it.Kind == feedPlan:
 			now, ok := plans[it.Ref]
 			shown = planShown(itemPlan(it)) && (!ok || planShown(now))

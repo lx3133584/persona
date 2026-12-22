@@ -597,8 +597,8 @@ const LazyMachineHandoffLine = lazy(() => import("./MachineHandoffLine"));
 const LazyUrgentCallLine = lazy(() => import("./UrgentCallLine").then((m) => ({ default: m.UrgentCallLine })));
 export const draftTasks = { useTodo, useTaskNow, progressOf, TaskMark, openTask };
 
-export function MessageCard({ item }: { item: FeedItem }) {
-  return <Suspense fallback={null}><LazyMessageDraft item={item} tasks={draftTasks} /></Suspense>;
+export function MessageCard({ item, onOpenChat }: { item: FeedItem; onOpenChat?: () => void }) {
+  return <Suspense fallback={null}><LazyMessageDraft item={item} tasks={draftTasks} onOpenChat={onOpenChat} /></Suspense>;
 }
 
 // ── above the composer ──

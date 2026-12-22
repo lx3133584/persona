@@ -519,7 +519,7 @@ func TestInboxItemAboutATask(t *testing.T) {
 
 	// The draft: once the task link is confirmed, the card goes into the task's conversation.
 	it.Agent.TodoID = todo.ID
-	it.Agent.State, it.Agent.SessionID = AgentRunning, "s_agent"
+	it.Agent.State, it.Agent.SessionID, it.Agent.TurnSource = AgentRunning, "s_agent", draftSourceOf(it)
 	if out, err := runTool(s, "s_agent", "inbox_draft", map[string]any{"text": "测试已经过了，十点前提 PR"}); err != nil || !strings.Contains(out, "in the user's inbox") {
 		t.Fatalf("inbox_draft: %s %v", out, err)
 	}

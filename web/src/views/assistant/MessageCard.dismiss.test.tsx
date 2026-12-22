@@ -133,11 +133,11 @@ describe("dismiss a task-progress reply draft", () => {
 
   it("keeps the card on failure and permits retry without modifying the task", async () => {
     await openDraft();
-    api.mockRejectedValueOnce(new ApiError(409, "Synthetic stale draft", {}));
+    api.mockRejectedValueOnce(new ApiError(503, "Synthetic outage", {}));
     { const dismiss = menuItem("不处理"); await act(async () => dismiss.click()); }
     expect(needs()).toHaveLength(1);
     expect(menuItem("不处理").disabled).toBe(false);
-    expect(toast).toHaveBeenCalledWith(expect.stringContaining("Synthetic stale draft"), "error");
+    expect(toast).toHaveBeenCalledWith(expect.stringContaining("Synthetic outage"), "error");
     expect(getFeedState().feeds[draft.conversation][0]).toEqual(draft);
     api.mockResolvedValueOnce({ item: dismissed, dismissal_id: "demo-receipt" });
     { const dismiss = menuItem("不处理"); await act(async () => dismiss.click()); }

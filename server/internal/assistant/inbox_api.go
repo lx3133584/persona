@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/feed/replydraft"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxrun"
@@ -241,7 +242,7 @@ func (s *Service) inboxRoutes() {
 		}
 		if inboxcontext.WriteReplyCodedError(w, errors.Is(err, errInboxInvalidSender),
 			errors.Is(err, errInboxSenderChanged), errors.Is(err, errMailReplyTargetChanged),
-			errors.Is(err, errDraftDismissed), errors.Is(err, errInboxItemDone)) {
+			errors.Is(err, replydraft.ErrDismissed), errors.Is(err, errInboxItemDone)) {
 			return
 		}
 		switch {

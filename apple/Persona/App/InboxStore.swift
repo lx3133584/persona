@@ -763,10 +763,12 @@ final class InboxStore {
 
     /// Send on the AI Twin's draft: the hub replies in the chat / by mail / in the document (moving the rows' status
     /// in `changes` first) and files the item as done. Filed at once (the reply takes Feishu / the mail server a few
-    /// seconds); a failure puts the item back and keeps the text for the reply sheet. `card`: sent from that message card.
+    /// seconds); a failure puts the item back and keeps the text for the reply sheet. `card`: sent from that message card,
+    /// whose `refused` answers true to a refusal it says itself.
     @discardableResult
     func send(_ item: InboxItem, text: String, changes: [InboxItem.DocChange] = [], card: String? = nil,
-              selectedSender: String? = nil, api injected: APIClient? = nil) async -> Bool {
+              selectedSender: String? = nil, api injected: APIClient? = nil,
+              refused: ((any Error) -> Bool)? = nil) async -> Bool {
         let key = item.key
         guard let api = injected ?? AppModel.shared.api?.manager(AppModel.shared.itemManager(item.manager)), !sending.contains(key) else { return false }
         let visit = hubVisit
@@ -795,6 +797,7 @@ final class InboxStore {
                 items[i].doneBy = before.doneBy
             }
             if !text.isEmpty { unsentReplies[key] = text }
+            if refused?(error) == true { return false }
             if OutboundSenderError.isSenderInvalidationError(error) {
                 OutboundSendersCache.shared.invalidateInbox(scope: api.outboundSenderScope, itemID: item.id)
             }
@@ -804,6 +807,12 @@ final class InboxStore {
             }
             return false
         }
+    }
+
+    /// The hub refused `item` as handled already: it is so here at once, until the next read says by whom.
+    func filedElsewhere(_ item: InboxItem) {
+        guard let i = items.firstIndex(where: { $0.key == item.key }), !items[i].isDone else { return }
+        items[i].doneAt = .now
     }
 
     // MARK: Merge and Add to To-Dos (#6480)

@@ -49,13 +49,15 @@ public nonisolated enum PendingCardClass: Codable, Hashable, Sendable {
 }
 
 /// A secondary action of a pending card, beside its answer: later, put it aside for now; dismiss, do not handle it;
-/// ask_in_main, answer it in the main chat instead; ask_in_direction, answer it in the direction (leader) chat the
-/// task belongs to; skip, decline to answer a question; hand_back, answer it on the computer instead; write_other,
-/// write an answer of one's own. The words and where a client draws them are the client's.
+/// reject, turn a reply draft down with a reason and have it written again; ask_in_main, answer it (or ask about it)
+/// in the main chat instead; ask_in_direction, the same in the direction (leader) chat the task belongs to; skip,
+/// decline to answer a question; hand_back, answer it on the computer instead; write_other, write an answer of one's
+/// own. The words and where a client draws them are the client's.
 /// A value this app does not know decodes to .unknown with the raw value, and encodes back as it came.
 public nonisolated enum PendingCardActionKey: Codable, Hashable, Sendable {
     case later
     case dismiss
+    case reject
     case askInMain
     case askInDirection
     case skip
@@ -64,12 +66,13 @@ public nonisolated enum PendingCardActionKey: Codable, Hashable, Sendable {
     /// A value this app does not know, kept as it came.
     case unknown(String)
 
-    public static let all: [PendingCardActionKey] = [.later, .dismiss, .askInMain, .askInDirection, .skip, .handBack, .writeOther]
+    public static let all: [PendingCardActionKey] = [.later, .dismiss, .reject, .askInMain, .askInDirection, .skip, .handBack, .writeOther]
 
     public init(rawValue: String) {
         switch rawValue {
         case "later": self = .later
         case "dismiss": self = .dismiss
+        case "reject": self = .reject
         case "ask_in_main": self = .askInMain
         case "ask_in_direction": self = .askInDirection
         case "skip": self = .skip
@@ -83,6 +86,7 @@ public nonisolated enum PendingCardActionKey: Codable, Hashable, Sendable {
         switch self {
         case .later: "later"
         case .dismiss: "dismiss"
+        case .reject: "reject"
         case .askInMain: "ask_in_main"
         case .askInDirection: "ask_in_direction"
         case .skip: "skip"

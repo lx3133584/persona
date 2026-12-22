@@ -145,7 +145,7 @@ func TestExtensionFeedFailsClosed(t *testing.T) {
 		card("i-unjudged", feedRouted, "unjudged", at, nil),
 		card("i-notice", feedNotice, "", at, map[string]string{"text": "the conversation's own"}),
 		card(routineContributionNoticePrefix+"1", feedNotice, "", at, nil),
-		card("i-message", feedMessage, "item1", at, map[string]string{"todo_id": "shown"}),
+		card("i-message", feedMessage, "item1", at, map[string]string{"todo_id": "shown", "text": "Is it", "original": "Is it out?"}),
 		card("i-message-hidden", feedMessage, "item2", at, map[string]string{"todo_id": "hidden"}),
 		card("i-plan", feedPlan, "planA", at, map[string]any{"plan": plan([2]string{"shown", "/work/a"})}),
 		card("i-plan-hidden", feedPlan, "planB", at, map[string]any{"plan": plan([2]string{"hidden", ""})}),
@@ -161,6 +161,9 @@ func TestExtensionFeedFailsClosed(t *testing.T) {
 	out, shownPlans, cardShown := ExtensionFeed(New(h), context.Background(), items, plans, planTasks)
 	if want := []string{"i-shown", "i-notice", "i-message", "i-plan", "i-view"}; !slices.Equal(ids(out), want) {
 		t.Fatalf("items %v, want %v", ids(out), want)
+	}
+	if body := string(out[2].Body); body != `{"text":"Is it","todo_id":"shown"}` {
+		t.Fatalf("a message card for an extension: %s, want it without the whole message", body)
 	}
 	if len(shownPlans) != 1 || shownPlans["planA"] != plans["planA"] {
 		t.Fatalf("plans %v, want only planA", shownPlans)

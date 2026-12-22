@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/feed/replydraft"
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
@@ -48,6 +49,10 @@ type suggestionReq struct {
 	Readonly       *bool           `json:"readonly,omitempty"`
 	ClientID       string          `json:"client_id"`
 	SelectedSender proto.SenderKey `json:"selected_sender,omitempty"`
+	// Card is the message card an instruct was said on: its draft is the one turned down (a request's Version is not
+	// read), and the card leaves Needs you (inbox_drafts.go).
+	Card    string                           `json:"card,omitempty"`
+	refused func(*replydraft.Answered) error // why that card cannot be turned down (replydraft.Host.Instruct)
 }
 
 var (
@@ -77,7 +82,16 @@ func (s *Service) inboxSuggestionRoutes() {
 			apierr.Write(w, http.StatusForbidden, errAnswerOnly)
 			return
 		}
-		it, err := s.actOnSuggestion(r.Context(), r.PathValue("id"), in, fullRole(r))
+		var it InboxItem
+		var err error
+		if in.Card != "" {
+			var answered bool
+			if it, err, answered = s.rejectDraftRoute(w, r, in); answered {
+				return
+			}
+		} else {
+			it, err = s.actOnSuggestion(r.Context(), r.PathValue("id"), in, fullRole(r))
+		}
 		if err == nil {
 			apierr.WriteJSON(w, it)
 			return
@@ -275,6 +289,10 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 	case !it.open():
 		b.mu.Unlock()
 		return InboxItem{}, errInboxItemDone
+	case in.refused != nil:
+		if err := in.refused(answeredByDraft(it, g, enabled)); err != nil {
+			return unlockListed(err)
+		}
 	case g == nil && (in.Version != 0 || in.Action != suggestInstruct), g != nil && g.Version != in.Version:
 		return unlockListed(errSuggestionStale)
 	}
@@ -371,10 +389,15 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		words := strings.TrimSpace(*in.Text)
 		b.chainAdd(it, instructedEntry(l, words, now))
 		instruction := it.Chain[len(it.Chain)-1]
+		instruction.saidOn(in.Card, it.ReplyInstruction)
 		it.ReplyInstruction = &instruction
 		b.flushInboxWakes(it, now)
-		b.tell(it, inboxNote{Name: prompts.NoteInstructed, Text: words}, true, now)
+		b.tell(it, inboxNote{Name: prompts.NoteInstructed, Text: words, Card: in.Card}, true, now)
 		b.setHandling(it, HandlingLooking, "", now)
+		if in.refused != nil { // no conversation hears a reason that a restart would lose
+			it.Agent.savingRetry = true
+			b.settle(w)
+		}
 	case !execute: // handback: the conversation does it
 		b.chainAdd(it, confirmedEntry(l, text, edited, now))
 		b.flushInboxWakes(it, now)
@@ -397,7 +420,17 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 	last, externalAsked := it.Last, it.ExternalAsked
 	b.mu.Unlock()
 	if !execute || g.Kind == SuggestConclusion {
-		if !enabled && !execute {
+		if in.refused != nil {
+			failed := s.saveWrites(ctx, []*inboxWrite{w}, "the reason its draft was turned down with")
+			b.mu.Lock()
+			if it.Agent != nil {
+				it.Agent.savingRetry = false
+			}
+			b.mu.Unlock()
+			if failed[it.ID] {
+				return InboxItem{}, errInboxNotPersisted
+			}
+		} else if !enabled && !execute {
 			if failed := s.saveWrites(ctx, []*inboxWrite{w}, "its suggestion response"); failed[it.ID] {
 				return InboxItem{}, errInboxNotPersisted
 			}

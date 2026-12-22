@@ -1286,12 +1286,70 @@
           },
           {
             "key": "dismiss"
+          },
+          {
+            "key": "reject"
+          },
+          {
+            "key": "ask_in_main"
           }
         ]
       },
       "today": {
         "web": "Later and Don't handle in the ⋯",
-        "ios": "Later, Don't handle and Edit as buttons"
+        "ios": "Later, Don't handle and Edit as buttons",
+        "differs": [
+          "reject",
+          "ask_in_main"
+        ]
+      },
+      "decided": {
+        "rule": "reject takes the owner's reason on the card and has the draft written again as a new card; asking quotes the message, the draft as edited and the task into the chat's composer, sends nothing and leaves the card waiting",
+        "web": "Put it aside and Answer another way in the ⋯",
+        "ios": "Put it aside and Answer another way in the ⋯"
+      }
+    },
+    {
+      "name": "reply-draft-in-direction",
+      "description": "The same draft about a task a current direction owns.",
+      "input": {
+        "shape": "reply_draft",
+        "direction": "leader-session"
+      },
+      "expected": {
+        "card_class": "confirm_send",
+        "actions": [
+          {
+            "key": "later"
+          },
+          {
+            "key": "dismiss"
+          },
+          {
+            "key": "reject"
+          },
+          {
+            "key": "ask_in_main"
+          },
+          {
+            "key": "ask_in_direction",
+            "target": "leader-session"
+          }
+        ]
+      },
+      "today": {
+        "web": "Later and Don't handle in the ⋯",
+        "ios": "Later, Don't handle and Edit as buttons",
+        "differs": [
+          "reject",
+          "ask_in_main",
+          "ask_in_direction"
+        ]
+      },
+      "decided": {
+        "rule": "reject takes the owner's reason on the card and has the draft written again as a new card; asking quotes the message, the draft as edited and the task into the chat's composer, sends nothing and leaves the card waiting",
+        "web": "Put it aside and Answer another way in the ⋯",
+        "ios": "Put it aside and Answer another way in the ⋯"
       }
     },
     {

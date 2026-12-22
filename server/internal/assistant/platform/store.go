@@ -32,8 +32,8 @@ type Store interface {
 	Feed(ctx context.Context, conversation string, since time.Time, limit int) ([]db.FeedRow, error)
 	// FeedItem is one item by its id; nil when there is none.
 	FeedItem(ctx context.Context, id string) (*db.FeedRow, error)
-	// MarkFeedSent merges patch into the bodies of the kind / ref items put in by at that do not say sent_at yet; the
-	// items it changed.
+	// MarkFeedSent merges patch into the bodies of the kind / ref items put in by at that say neither sent_at nor
+	// dismissed_at yet; the items it changed.
 	MarkFeedSent(ctx context.Context, kind, ref string, at time.Time, patch json.RawMessage) ([]db.FeedRow, error)
 	// FeedByRef lists the items of kinds about ref in every conversation, newest first, at most limit: a to-do's
 	// history (todo_timeline.go). It refuses message cards (db.ErrFeedByRefMessage).

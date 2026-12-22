@@ -119,8 +119,7 @@ func (h logicalHistoryHost) PresentFeed(ctx context.Context, items []FeedItem) {
 	for i, item := range items {
 		items[i] = h.s.presentFeedItem(ctx, readTaskNotice(item), nil)
 	}
-	h.s.settleCards(ctx, items)
-	h.s.fileCards(ctx, items)
+	draftsOf(h.s).Show(ctx, items)
 }
 
 func (h logicalHistoryHost) RawFeed(ctx context.Context, conversation string, since time.Time) ([]FeedItem, error) {

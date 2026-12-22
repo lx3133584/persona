@@ -133,6 +133,8 @@ type InboxAgent struct {
 	// ProcessingTurn identifies the latest prompt issued to this processing conversation; ToneCard, its first message's card (#28985).
 	ProcessingTurn string            `json:"processing_turn,omitempty"`
 	ToneCard       proto.ToneCardRef `json:"tone_card,omitzero"`
+	// TurnSource is what that turn was told the other side wrote (inbox_drafts.go); persisted, not listed.
+	TurnSource draftSource `json:"turn_source,omitzero"`
 	// DeferredAt is when this item's oldest held programmatic wake joined the eligibility queue. WakeSlot reserves
 	// the processing conversation's admitted slot while HandlingAgent (or another non-looking state) hides it from
 	// the ordinary running count. Both are persisted internal bookkeeping and are stripped from listed items.
@@ -145,7 +147,8 @@ type InboxAgent struct {
 	AutoAgentNotify *inboxAutoAgentNotify `json:"auto_agent_notify,omitempty"`
 	AutoStartOf     string                `json:"auto_start_of,omitempty"`
 	DebounceUntil   time.Time             `json:"debounce_until,omitzero"`
-	// savingRetry keeps workers off an explicit retry until its row is committed.
+	// savingRetry keeps workers off an explicit retry, and off the reason a draft was turned down with, until its row
+	// is committed.
 	savingRetry bool
 	// told counts the notes queued into Pending (in memory only): a message made of Pending carried those queued up
 	// to its count, and the ones queued since are the newest. Pending is bounded, so its length cannot tell how
@@ -198,7 +201,7 @@ func (b *inboxBook) detachLost(it *InboxItem, sid string, requeue bool, now time
 		return false
 	}
 	a.Lost = inboxreconcile.AppendLostSession(a.Lost, sid)
-	a.MachineID, a.SessionID, a.WakeSlot = "", "", false
+	a.MachineID, a.SessionID, a.WakeSlot, a.TurnSource = "", "", false, draftSource{}
 	a.deliveryFails, a.deliveryAfter, a.TurnRetries = 0, time.Time{}, 0
 	if it.Handling != nil {
 		it.Handling.MachineID, it.Handling.SessionID = "", ""
@@ -460,6 +463,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 		prevSugSeq  int
 		// Reservation fields let a per-start policy veto return this item to queued without consuming an outward start.
 		turn, previousTurn, previousState string
+		previousSource                    draftSource
 		contentVersion                    string
 		previousStarted, previousRetry    *time.Time
 		previousAttempts                  int
@@ -491,7 +495,7 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 		b.listMemo.forget(it.ID) // saved once the start returns: listed as running meanwhile (inbox_list_memo.go)
 		turn := rand.Text()
 		it.Agent.ProcessingTurn = turn
-		jobs = append(jobs, job{it: it, agent: it.Agent, turn: turn, previousTurn: previousTurn, previousState: previousState,
+		jobs = append(jobs, job{it: it, agent: it.Agent, turn: turn, previousTurn: previousTurn, previousSource: it.Agent.TurnSource, previousState: previousState,
 			previousStarted: previousStarted, previousRetry: previousRetry, previousAttempts: previousAttempts})
 	}
 	b.mu.Unlock()
@@ -509,7 +513,8 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 			// Restore only the reservation fields. Notes, content, handling and other device state that arrived meanwhile
 			// are concurrent work and must not be rolled back with a start that never happened.
 			a.State, a.StartedAt, a.Attempts = j.previousState, j.previousStarted, j.previousAttempts
-			a.RetryAfter, a.ProcessingTurn = j.previousRetry, j.previousTurn
+			a.RetryAfter, a.ProcessingTurn, a.TurnSource = j.previousRetry, j.previousTurn, j.previousSource
+			j.it.unheard(j.turn)
 			restored = true
 		}
 		b.mu.Unlock()
@@ -576,6 +581,8 @@ func (s *Service) startInboxAgents(ctx context.Context, cfg InboxAgentConfig, on
 					j.richSnap = b.richContextSnapshotLocked(j.it, j.chat)
 				}
 				j.carried = a.told
+				a.TurnSource = draftSourceOf(j.it)
+				j.it.hears(turn, a.Pending)
 				j.contentVersion = replyPolicyContentVersion(j.it)
 				j.prompt = func(kbc *prompts.KBContext, richCtx *prompts.InboxAgentRichContext, allowKBContext bool, targets []prompts.InboxHandoffTarget, agents []prompts.InboxLinkedAgent, style ownerstyle.Guidance, suggested []prompts.InboxSuggestedTask, reused bool, prevTitle string) string {
 					if allowKBContext {
@@ -1150,15 +1157,6 @@ func (b *inboxBook) agentStarting() bool {
 func (b *inboxBook) itemAgentStarting(id string) bool {
 	it := b.items[id]
 	return it != nil && it.open() && it.Agent != nil && it.Agent.State == AgentRunning && it.Agent.SessionID == ""
-}
-
-// messageCardOf is the card for an item whose draft is about a task; nil when it is about none. Under b.mu.
-func messageCardOf(it *InboxItem) *MessageCard {
-	if it.Agent == nil || it.Agent.TodoID == "" || it.Agent.Draft == "" {
-		return nil
-	}
-	return &MessageCard{TodoID: it.Agent.TodoID, Source: it.Source, Account: it.AccountName, Chat: it.Title, Sender: it.Sender,
-		Text: clip(strings.TrimSpace(it.Preview), 400), Draft: it.Agent.Draft, MessageVersion: it.Last, Card: proto.ReplyDraftCard()}
 }
 
 // inboxSentAt finds completed replies Persona recorded as sent. The filing reason alone also covers replies made in the source.

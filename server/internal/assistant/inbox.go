@@ -435,7 +435,7 @@ func (it *InboxItem) listed() InboxItem {
 		g.Mentions, g.Changes, g.Links, g.Cwd = slices.Clone(g.Mentions), slices.Clone(g.Changes), slices.Clone(g.Links), ""
 		g.RouteOp, g.RouteCursor = "", ""
 		g.MailTarget = nil // the reply's internal conflict check, not a client's target to choose
-		g.Owner, g.SourceOf, g.ReplyInstruction, g.ToneCard = nil, "", "", proto.ToneCardRef{}
+		g.Owner, g.SourceOf, g.Drafted, g.ReplyInstruction, g.ToneCard = nil, "", nil, "", proto.ToneCardRef{}
 		g.OnDemand, g.ReplyPublicationPending, g.ReplyPublicationFailed, g.ComposeAnnotated = false, false, false, false
 		g.ReplyPolicy, g.TelemetryLintReport = nil, nil
 		g.InboxSuggestionOffers = suggestionOffers(&g)
@@ -464,7 +464,7 @@ func (it *InboxItem) listed() InboxItem {
 		}
 		a.Pending, a.Wake, a.SentOf, a.Lost, a.RecoveryAttempts, a.TurnRetries = nil, false, "", nil, 0, 0
 		a.SpawnedTodoIDs = nil
-		a.ProcessingTurn, a.ToneCard = "", proto.ToneCardRef{}
+		a.ProcessingTurn, a.ToneCard, a.TurnSource = "", proto.ToneCardRef{}, draftSource{}
 		a.InterruptedByDisable = false
 		a.DeferredAt, a.WakeSlot = nil, false
 		a.AutoAgentNotify, a.AutoStartOf, a.DebounceUntil = nil, "", time.Time{}

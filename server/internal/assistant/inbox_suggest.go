@@ -76,6 +76,10 @@ type errSuggestion struct{ msg string }
 
 func (e errSuggestion) Error() string { return e.msg }
 
+// errRewriteCard: the reply the owner asked for is kept, and the card they wait for is not there. The same reply handed
+// in again only puts the card in.
+var errRewriteCard = errSuggestion{"the reply is kept, but the card that shows it to the user could not be stored: hand in the same reply once more"}
+
 var errStaleInboxTurn = errSuggestion{"this Inbox processing turn has been superseded or its processing_turn is missing; nothing was written; end this turn"}
 
 var errSuggestFiled = errSuggestion{"this inbox item is already filed, so the suggestion was not submitted and the user cannot see it; end this turn"}
@@ -317,9 +321,10 @@ func (s *Service) suggestFromWithLink(ctx context.Context, callerMachine, sessio
 		return "", nil, nil, false, false, nil, errCannotReply
 	}
 	stalePendingNew := func() bool {
-		return from == nil && it.Agent != nil && inboxreconcile.ShouldRejectSuggestForPendingNewMessages(
-			in.Kind, in.Outcome, replyPolicyItemApplies(replyPolicy, it) || policy.appliesToItem(it),
-			slices.ContainsFunc(it.Agent.Pending, func(n inboxNote) bool { return n.Name == prompts.NoteNewMessages }))
+		return from == nil && it.Agent != nil && (in.Kind != "" && it.reasonIn(it.Agent.Pending) || // turned down, and this turn was not told
+			inboxreconcile.ShouldRejectSuggestForPendingNewMessages(
+				in.Kind, in.Outcome, replyPolicyItemApplies(replyPolicy, it) || policy.appliesToItem(it),
+				slices.ContainsFunc(it.Agent.Pending, func(n inboxNote) bool { return n.Name == prompts.NoteNewMessages })))
 	}
 	if stalePendingNew() {
 		b.mu.Unlock()
@@ -719,7 +724,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, callerMachine, sessio
 	for _, id := range in.Related {
 		relate(it, b.items[strings.TrimSpace(id)])
 	}
-	var card *MessageCard
+	var card *draftCard
 	var handed *handoffCard
 	stop, autoStartNow, autoStartFuture, autoNotifyReady, autoNotifyTrigger := false, false, false, false, 0
 	if from == nil && in.Kind == "" && in.Follow == nil && it.open() && it.Handling != nil && it.Handling.State == HandlingLooking &&
@@ -805,6 +810,11 @@ func (s *Service) suggestFromWithLink(ctx context.Context, callerMachine, sessio
 			}
 			// The reply and its authority/target are unchanged. Keep its card/version and any failed or uncertain
 			// attempt, while still saving this call's independently supplied recap/title/relationship updates.
+			if from == nil { // the rewrite the owner waits for, again: its card could not be stored
+				if card = messageCardOf(it); card != nil && card.RewriteOf == "" {
+					card = nil
+				}
+			}
 			goto suggestionKept
 		}
 		if it.Follow != nil && inboxreconcile.ShouldClearFollowOnSuggest(from == nil, in.Kind, in.Outcome, in.Handback, it.Follow.TargetKind) {
@@ -853,6 +863,7 @@ func (s *Service) suggestFromWithLink(ctx context.Context, callerMachine, sessio
 			b.chainAdd(it, InboxChainEntry{Kind: ChainHandling, At: now, Text: chainText, Detail: clip(in.Text, 600), Link: link})
 		}
 		if in.Kind == SuggestReply && from == nil {
+			g.Drafted = it.drafted()
 			card = messageCardOf(it)
 		}
 		handed = handoffCardOf(it, g, in.Outcome)
@@ -905,7 +916,9 @@ suggestionKept:
 		syncInboxAutoStartWake(s, cfg.Agent, time.Now())
 	}
 	if card != nil {
-		s.messageCard(ctx, id, *card)
+		if err := draftsOf(s).Put(ctx, id, card.id, card.MessageCard); err != nil && card.RewriteOf != "" {
+			return id, nil, from, titleIgnored, cwdFallback, linkRes, errRewriteCard
+		}
 	}
 	if handed != nil {
 		s.postHandoffCard(ctx, *from, id, *handed)

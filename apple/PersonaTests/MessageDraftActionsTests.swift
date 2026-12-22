@@ -126,6 +126,122 @@ struct MessageDraftActionsTests {
         #expect(hub.sent("POST", "/api/v1/inbox/lark:item_1/reply").isEmpty)
     }
 
+    private func loads(_ hub: FakeHub, _ item: FeedItem) throws {
+        hub.on("GET", "/api/v1/assistant/conversations/c1/feed",
+               json: String(decoding: try JSON.encoder.encode(APIClient.FeedResponseFixture(items: [item])), as: UTF8.self))
+    }
+
+    /// The card was settled elsewhere: Don't Handle puts it away at once, says so without an error, and reads the feed
+    /// again. The hub still calling it waiting does not bring it back; saying it was sent shows that.
+    @Test func aRefusedDismissPutsTheCardAwayAndReadsTheFeedAgain() async throws {
+        let hub = FakeHub()
+        var toasts: [Toast] = []
+        let store = TasksStore(toast: { toasts.append($0) })
+        let original = card()
+        store.received(original)
+        try loads(hub, original)
+        hub.on("POST", "/api/v1/assistant/feed/feed_1/dismiss") { _ in
+            throw APIError(status: 409, message: "Changed", fields: ["code": "task_draft_stale"])
+        }
+        #expect(!(await store.dismissMessage(original, api: hub.client)))
+        #expect(store.messageState(original, itemID: original.ref!) == .filed)
+        #expect(toasts.count == 1)
+        #expect(toasts.last?.style == .info)
+        #expect(store.busyMessages.isEmpty)
+        for _ in 0..<1000 where hub.sent("GET", "/api/v1/assistant/conversations/c1/feed").isEmpty { await Task.yield() }
+        await store.load("c1", refreshTodos: false, api: hub.client)?.value
+        #expect(!hub.sent("GET", "/api/v1/assistant/conversations/c1/feed").isEmpty)
+        #expect(store.messageState(original, itemID: original.ref!) == .filed)
+        #expect(store.messageState(card("feed_2"), itemID: original.ref!) == .open, "a newer draft on the item waits")
+        // Put away: nothing more is asked of the hub for it.
+        #expect(!(await store.dismissMessage(original, api: hub.client)))
+        #expect(hub.sent("POST", "/api/v1/assistant/feed/feed_1/dismiss").count == 1)
+
+        guard case .object(var body)? = original.body else { return }
+        body["sent_at"] = .string("2026-11-01T08:00:00Z")
+        var sent = original
+        sent.body = .object(body)
+        store.received(sent)
+        #expect(store.messageState(original, itemID: original.ref!) == .sent)
+    }
+
+    /// Send and Reject put away a card the hub says is gone; any other refusal leaves it with its buttons.
+    @Test func sendAndRejectPutAwayOnlyAGoneCard() async throws {
+        for (code, away) in [("task_draft_stale", true), ("task_draft_dismissed", true), ("inbox_item_done", true),
+                             ("suggestion_busy", false)] {
+            for sending in [true, false] {
+                let hub = FakeHub()
+                var toasts: [Toast] = []
+                let store = TasksStore(toast: { toasts.append($0) })
+                let original = card()
+                store.received(original)
+                try loads(hub, original)
+                hub.on("POST", "/api/v1/inbox/lark:item_1/" + (sending ? "reply" : "suggestion")) { _ in
+                    throw APIError(status: 409, message: "Refused", fields: ["code": code])
+                }
+                if sending {
+                    await store.sendMessage(original, itemID: original.ref!, text: "On it", api: hub.client)
+                } else {
+                    #expect(!(await store.rejectMessage(original, reason: "Too vague", api: hub.client)))
+                }
+                #expect(store.messageState(original, itemID: original.ref!) == (away ? .filed : .open), "\(code) sending \(sending)")
+                #expect(toasts.map(\.style) == [away ? .info : .error], "\(code) sending \(sending)")
+                #expect(store.busyMessages.isEmpty)
+            }
+        }
+    }
+
+    /// The hub took the dismissal but its message can no longer be replied to, so there is no Undo to offer.
+    @Test func aDismissalOfAClosedItemOffersNoUndo() async throws {
+        let hub = FakeHub()
+        var toasts: [Toast] = []
+        let store = TasksStore(toast: { toasts.append($0) })
+        let original = card()
+        store.received(original)
+        guard case .object(var body)? = card(dismissed: true).body else { return }
+        body["filed_at"] = .string("2026-11-01T07:00:00Z")
+        var closed = original
+        closed.body = .object(body)
+        hub.on("POST", "/api/v1/assistant/feed/feed_1/dismiss") { _ in try response(closed, receipt: true) }
+        #expect(await store.dismissMessage(original, api: hub.client))
+        #expect(store.messageState(original, itemID: original.ref!) == .dismissed)
+        #expect(toasts.last?.style == .success)
+        #expect(toasts.last?.action == nil)
+    }
+
+    /// Reject with a reason names the card and carries the owner's words to the item's suggestion; it dismisses nothing
+    /// and replies to nobody, and the card says what was asked. The rewrite is another card.
+    @Test func rejectSendsTheReasonAndPutsOnlyThisCardAway() async throws {
+        let hub = FakeHub()
+        var toasts: [Toast] = []
+        let store = TasksStore(toast: { toasts.append($0) })
+        let original = card()
+        store.received(original)
+        hub.on("POST", "/api/v1/inbox/lark:item_1/suggestion", json: "{}")
+        #expect(!(await store.rejectMessage(original, reason: "  \n", api: hub.client)), "no reason, nothing sent")
+        #expect(hub.requests.isEmpty)
+        #expect(await store.rejectMessage(original, reason: " Say which release \n", api: hub.client.manager("owner")))
+        let request = try #require(hub.sent("POST", "/api/v1/inbox/lark:item_1/suggestion").first)
+        #expect(request.headers[APIClient.managerHeader] == "owner")
+        let sent = try #require(request.body)
+        let body = try #require(try JSONSerialization.jsonObject(with: sent) as? [String: Any])
+        #expect(body["action"] as? String == "instruct")
+        #expect(body["text"] as? String == "Say which release")
+        #expect(body["card"] as? String == "feed_1")
+        #expect(body["version"] as? Int == 0)
+        #expect(hub.requests.count == 1)
+        #expect(store.messageState(original, itemID: original.ref!) == .dismissed)
+        #expect(store.messageCard(original).rejectReason == "Say which release")
+        #expect(store.messageCard(original).dismissalID == nil)
+        #expect(toasts.last?.style == .success)
+        #expect(toasts.last?.action == nil)
+        let rewrite = card("feed_2")
+        store.received(rewrite)
+        #expect(store.messageState(rewrite, itemID: rewrite.ref!) == .open)
+        #expect(!(await store.rejectMessage(original, reason: "Again", api: hub.client)), "answered already")
+        #expect(hub.requests.count == 1)
+    }
+
     @Test func concurrentSendAndDismissOnlyAdmitOneOperation() async throws {
         let gate = DraftGate()
         var api = FakeHub().client

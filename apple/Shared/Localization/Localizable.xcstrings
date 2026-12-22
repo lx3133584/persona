@@ -35575,6 +35575,30 @@
       },
       "extractionState": "manual"
     },
+    "Ask in the Direction Chat": {
+      "comment": "A reply draft's ⋯ menu item: the same question in the direction (leader) conversation the task belongs to",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask in the Direction Chat"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "方向チャットで聞く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在方向对话里问"
+          }
+        }
+      }
+    },
     "Ask Me Before Every Step": {
       "localizations": {
         "en": {
@@ -36148,6 +36172,30 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Ask What This Is About": {
+      "comment": "A reply draft's ⋯ menu item: the message, the draft and the task go over the main chat's composer to ask about them",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ask What This Is About"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "どういうことか聞く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "问问怎么回事"
+          }
+        }
+      }
     },
     "Ask when it needs to": {
       "comment": "Codex approval policy",
@@ -72385,6 +72433,30 @@
       },
       "extractionState": "manual"
     },
+    "Couldn't send the draft back: %@": {
+      "comment": "A toast: Reject with a Reason on a reply draft failed",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't send the draft back: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き直しを依頼できませんでした：%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法退回重写：%@"
+          }
+        }
+      }
+    },
     "Couldn't send the new answer to the agent: %@": {
       "localizations": {
         "en": {
@@ -99492,6 +99564,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "比如：接孩子相关的事"
+          }
+        }
+      }
+    },
+    "For example: say which release has the fix": {
+      "comment": "The placeholder of the field Reject with a Reason unfolds on a reply draft",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "For example: say which release has the fix"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例：どのバージョンで直るかを先に書く"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "例如：先说清楚哪个版本会修好"
           }
         }
       }
@@ -188877,6 +188973,30 @@
       },
       "extractionState": "manual"
     },
+    "Reject with a Reason": {
+      "comment": "A reply draft's ⋯ menu item: say what is wrong and have it written again",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reject with a Reason"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "理由を添えて却下"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拒绝并说明原因"
+          }
+        }
+      }
+    },
     "Related": {
       "localizations": {
         "en": {
@@ -202393,6 +202513,30 @@
       },
       "extractionState": "manual"
     },
+    "Say what's wrong and the AI writes it again": {
+      "comment": "What Reject with a Reason does, under it in a reply draft's ⋯ menu",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Say what's wrong and the AI writes it again"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "どこが違うかを伝えると、AI が書き直します"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "说说哪里不对，AI 会按你的理由重写一份"
+          }
+        }
+      }
+    },
     "Say “Talk to Persona” to talk again": {
       "localizations": {
         "en": {
@@ -206411,6 +206555,30 @@
       },
       "extractionState": "manual"
     },
+    "Send Back [Reply Draft]": {
+      "comment": "The button that sends the reason: the draft is written again",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send Back"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き直し"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "退回重写"
+          }
+        }
+      }
+    },
     "Send Back as Feedback": {
       "localizations": {
         "en": {
@@ -208319,6 +208487,30 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Sent back for a rewrite": {
+      "comment": "The heading of a reply draft's card that was turned down with a reason",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sent back for a rewrite"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "書き直しを依頼済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已退回重写"
+          }
+        }
+      }
     },
     "Sent back to Persona": {
       "extractionState": "manual",
@@ -227229,6 +227421,54 @@
       },
       "extractionState": "manual"
     },
+    "Takes the message, the draft and the task to the direction chat that owns this task": {
+      "comment": "What Ask in the Direction Chat does, under it in a reply draft's ⋯ menu",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Takes the message, the draft and the task to the direction chat that owns this task"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のメッセージ、下書き、タスクを添えて、このタスクを担当する方向チャットで聞きます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "带上原话、草稿和任务，去负责这项任务的方向对话问"
+          }
+        }
+      }
+    },
+    "Takes the message, the draft and the task to the main chat. The draft stays here.": {
+      "comment": "What Ask What This Is About does, under it in a reply draft's ⋯ menu",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Takes the message, the draft and the task to the main chat. The draft stays here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のメッセージ、下書き、タスクを添えてメインチャットで聞きます。下書きは残ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "带上原话、草稿和任务去主对话问，草稿先留着"
+          }
+        }
+      }
+    },
     "Taking a photo, one moment": {
       "localizations": {
         "en": {
@@ -234600,6 +234840,30 @@
         }
       }
     },
+    "The drafted reply (not sent):": {
+      "comment": "Before a reply draft quoted in a question to Persona",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The drafted reply (not sent):"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信の下書き（未送信）："
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "起草的回复（还没发送）："
+          }
+        }
+      }
+    },
     "The earlier choice “%@” stays, struck through; only the new one goes to agents.": {
       "extractionState": "manual",
       "localizations": {
@@ -239858,6 +240122,30 @@
         }
       },
       "extractionState": "manual"
+    },
+    "The owner is asking about this reply draft, which is still waiting. Explain the background or why it says what it says, and leave the draft waiting: do not send, rewrite or drop it until the owner clearly decides.": {
+      "comment": "Sent to Persona with a reply draft quoted by Ask What This Is About: how to treat the question",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The owner is asking about this reply draft, which is still waiting. Explain the background or why it says what it says, and leave the draft waiting: do not send, rewrite or drop it until the owner clearly decides."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ユーザーは、まだ待機中のこの返信の下書きについて質問しています。経緯やこう書いた理由を説明し、下書きは待機のままにしてください。ユーザーがはっきり決めるまで、送信、書き直し、破棄をしないでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用户正在询问这份待发送的回复草稿。请说明来龙去脉或草稿这样写的原因，并让草稿继续等待：在用户明确决定之前，不要发送、改写或放弃它。"
+          }
+        }
+      }
     },
     "The pack itself asks for no extra permissions; each member runs with its own permissions above.": {
       "localizations": {
@@ -248542,6 +248830,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "该草稿已处理。"
+          }
+        }
+      }
+    },
+    "This draft was already dealt with elsewhere, so it was put away here.": {
+      "comment": "A toast: the hub refused an action on a reply draft's card because the draft is over",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This draft was already dealt with elsewhere, so it was put away here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この下書きは別の場所で対応済みのため、ここから片付けました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这份草稿已在别处处理，已从这里收起"
           }
         }
       }
@@ -276663,6 +276975,54 @@
         }
       }
     },
+    "What they wrote (%@), only how it begins:": {
+      "comment": "As “What they wrote (%@):”, on a card that keeps only the beginning of the message",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What they wrote (%@), only how it begins:"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手のメッセージ（%@、冒頭のみ）："
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对方原话（%@），这里只有开头："
+          }
+        }
+      }
+    },
+    "What they wrote (%@):": {
+      "comment": "Before a message quoted with its reply draft in a question to Persona; who wrote it and where",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What they wrote (%@):"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "相手のメッセージ（%@）："
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对方原话（%@）："
+          }
+        }
+      }
+    },
     "What to Review": {
       "localizations": {
         "en": {
@@ -277165,6 +277525,30 @@
         }
       },
       "extractionState": "manual"
+    },
+    "What's wrong with it, and what should change?": {
+      "comment": "The label of the field Reject with a Reason unfolds on a reply draft",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What's wrong with it, and what should change?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "どこが違いますか。どう直しますか。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "哪里不对，想怎么改？"
+          }
+        }
+      }
     },
     "Whatever runs in it stops. This can't be undone.": {
       "extractionState": "manual",
@@ -321571,6 +321955,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "内置"
+          }
+        }
+      }
+    },
+    "Your reason is with the AI. The rewrite will be a new card.": {
+      "comment": "A toast after Reject with a Reason on a reply draft",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your reason is with the AI. The rewrite will be a new card."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "理由を AI に伝えました。書き直しは新しいカードで届きます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "理由已交给 AI，重写好会出一张新卡"
+          }
+        }
+      }
+    },
+    "Your reason: %@": {
+      "comment": "On a reply draft's card that was turned down with a reason",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your reason: %@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたの理由：%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "你的理由：%@"
           }
         }
       }

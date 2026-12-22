@@ -2330,12 +2330,12 @@ struct AssistantActionBar: View {
                 }
             }
         case .message(let feedID, let itemID):
-            // folded to a line; opened it is the message card itself: Send, Edit and Later are right there
+            // folded to a line; opened it is the message card itself: Send, Edit and the ⋯ are right there
             if let item = store.feedItem(feedID, in: conversation) {
                 opening(row.id, title: [item.sender, item.chat].compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · "),
                         detail: String(localized: "Draft Reply"), subtitle: (item.text ?? "").split(separator: "\n").first.map(String.init),
                         mark: { ThemedIcon(item.source == "mail" ? Theme.Icon.mail : Theme.Icon.groupChat).font(Theme.Font.labelStrong).foregroundStyle(Theme.loop) }) {
-                    MessageCard(item: item, itemID: itemID)
+                    MessageCard(item: item, itemID: itemID, openedChat: { open = nil })
                         .padding(.horizontal, Theme.Space.s)
                         .padding(.bottom, Theme.Space.s)
                         .accessibilityIdentifier("action-tray.message")

@@ -29,16 +29,17 @@ func (v PendingCardClass) Valid() bool {
 }
 
 // PendingCardActionKey: A secondary action of a pending card, beside its answer: later, put it aside for now;
-// dismiss, do not handle it; ask_in_main, answer it in the main chat instead; ask_in_direction, answer it in the
-// direction (leader) chat the task belongs to; skip, decline to answer a question; hand_back, answer it on the
-// computer instead; write_other, write an answer of one's own. The words and where a client draws them are the
-// client's.
+// dismiss, do not handle it; reject, turn a reply draft down with a reason and have it written again; ask_in_main,
+// answer it (or ask about it) in the main chat instead; ask_in_direction, the same in the direction (leader) chat the
+// task belongs to; skip, decline to answer a question; hand_back, answer it on the computer instead; write_other,
+// write an answer of one's own. The words and where a client draws them are the client's.
 // A value this side does not know keeps its raw string and is not Valid.
 type PendingCardActionKey string
 
 const (
 	PendingCardActionKeyLater          PendingCardActionKey = "later"
 	PendingCardActionKeyDismiss        PendingCardActionKey = "dismiss"
+	PendingCardActionKeyReject         PendingCardActionKey = "reject"
 	PendingCardActionKeyAskInMain      PendingCardActionKey = "ask_in_main"
 	PendingCardActionKeyAskInDirection PendingCardActionKey = "ask_in_direction"
 	PendingCardActionKeySkip           PendingCardActionKey = "skip"
@@ -47,12 +48,12 @@ const (
 )
 
 // PendingCardActionKeys are the values of PendingCardActionKey, in order.
-var PendingCardActionKeys = []PendingCardActionKey{PendingCardActionKeyLater, PendingCardActionKeyDismiss, PendingCardActionKeyAskInMain, PendingCardActionKeyAskInDirection, PendingCardActionKeySkip, PendingCardActionKeyHandBack, PendingCardActionKeyWriteOther}
+var PendingCardActionKeys = []PendingCardActionKey{PendingCardActionKeyLater, PendingCardActionKeyDismiss, PendingCardActionKeyReject, PendingCardActionKeyAskInMain, PendingCardActionKeyAskInDirection, PendingCardActionKeySkip, PendingCardActionKeyHandBack, PendingCardActionKeyWriteOther}
 
 // Valid reports whether v is one of PendingCardActionKeys.
 func (v PendingCardActionKey) Valid() bool {
 	switch v {
-	case PendingCardActionKeyLater, PendingCardActionKeyDismiss, PendingCardActionKeyAskInMain, PendingCardActionKeyAskInDirection, PendingCardActionKeySkip, PendingCardActionKeyHandBack, PendingCardActionKeyWriteOther:
+	case PendingCardActionKeyLater, PendingCardActionKeyDismiss, PendingCardActionKeyReject, PendingCardActionKeyAskInMain, PendingCardActionKeyAskInDirection, PendingCardActionKeySkip, PendingCardActionKeyHandBack, PendingCardActionKeyWriteOther:
 		return true
 	}
 	return false

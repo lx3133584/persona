@@ -1006,11 +1006,12 @@ conversation the item was handed to ("Item actions", Hand to AI), rejecting othe
   the task that carries it on. A link to a closed task that nobody carries on (or that two tasks carry on) counts as none: the next escalation asks the judge again,
   even when the item already has its handling chat.
 
-**Confirmation API** `POST /api/v1/inbox/{id}/suggestion`: `{version, action, text?, client_id?}`, `action` = `confirm` / `reject` / `instruct`.
+**Confirmation API** `POST /api/v1/inbox/{id}/suggestion`: `{version, action, text?, card?, client_id?}`, `action` = `confirm` / `reject` / `instruct`.
 
 - `confirm`: execute exactly what is shown; before the first reply attempt, supplied `text` replaces suggestion text (edit then confirm; chain `edited: true`, chat learns the changed text). A retry uses the persisted first-attempt payload; conflicting edits cannot send under that identity.
 - `reject`: record rejection, clear the suggestion, and return to the handling chat to reconsider. `instruct` requires `text` (such as "Do not reply this way; ask about timing first"; absent text returns 400), records your words, clears the suggestion, and asks the chat for a new one.
   Without a current suggestion, `instruct` with `version: 0` records your words and wakes or queues the handling chat; `confirm`, `reject`, and nonzero versions still return `suggestion_stale`.
+  With `card` (a task-progress reply draft's feed item), `instruct` also puts that card away, and `version` is not read: [agent-work.md](agent-work.md) ("Rejecting a reply draft with a reason").
 - Responses: `200` item; `409 {"code":"suggestion_stale","error":"建议已更新","item":{…}}` ("Suggestion updated": version is no longer current or no suggestion exists; App shows the notice and redraws from the returned item,
   including the second tap on the same suggestion); `409 inbox_item_done`; `409 mail_reply_target_changed` (the message the reply suggestion answered is no longer the item's target; nothing was sent); `409 handoff_target_unavailable` (a `handoff` suggestion's target was archived, deleted or became ineligible before confirmation; nothing was sent); `400`; `403`: reply-only devices (Watch) may confirm only replies / conclusions, as text (no Agent creation, handoff, handback, rejection, instructions, document-status changes, or `/agent …` sends;
   hub allows the route for Watch, while the manager checks the actual suggestion); `502 assistant_in_doubt` (as `/reply`: it may already have sent; another confirmation cannot bypass the attempt outcome); a send that did not go out answers its reason ("Send failures": `409 inbox_cannot_reply`, `429 inbox_send_rate_limited`, `502`/`503 inbox_*`, `delivered: "none"`); other 502 errors.

@@ -871,15 +871,19 @@ struct DecisionRow: View {
             model.toast = Toast(String(localized: "Persona's main chat isn't set up yet"), style: .error)
             return false
         }
-        let ref = context(todo, ask: ask)
-        var refs = model.composerContexts[main] ?? []
-        // Asked twice, the decision is over the box once.
-        if !refs.contains(where: { $0.url == ref.url && $0.text == ref.text }) { refs.append(ref) }
-        model.composerContexts[main] = refs
-        Haptics.tap()
-        model.openAssistantConversation(main)
-        model.composerFocus = main
+        put(context(todo, ask: ask), over: main, model: model)
         return true
+    }
+
+    /// `ref` over the composer of conversation `key`, opened with its keyboard up.
+    static func put(_ ref: ContextRef, over key: SessionKey, model: AppModel) {
+        var refs = model.composerContexts[key] ?? []
+        // Asked twice, the card is over the box once.
+        if !refs.contains(where: { $0.url == ref.url && $0.text == ref.text }) { refs.append(ref) }
+        model.composerContexts[key] = refs
+        Haptics.tap()
+        model.openAssistantConversation(key)
+        model.composerFocus = key
     }
 
     /// The decision as the composer's context block: it opens the to-do (`persona://task/`), as the @ menu's to-do does.

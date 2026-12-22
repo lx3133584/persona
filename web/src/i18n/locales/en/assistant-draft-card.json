@@ -1,0 +1,20 @@
+{
+  "reject": "Reject with a reason",
+  "reject_detail": "Say what's wrong and the AI writes it again",
+  "reject_label": "What's wrong with it, and what should change?",
+  "reject_placeholder": "For example: say which release has the fix",
+  "reject_submit": "Send back",
+  "rejected_toast": "Your reason is with the AI. The rewrite will be a new card.",
+  "reject_failed": "Couldn't send the draft back: {error}",
+  "rejected_title": "Sent back for a rewrite",
+  "rejected_reason": "Your reason: {reason}",
+  "gone": "This draft was already dealt with elsewhere, so it was put away here.",
+  "ask": "Ask what this is about",
+  "ask_detail": "Takes the message, the draft and the task to the main chat. The draft stays here.",
+  "ask_direction": "Ask in the direction chat",
+  "ask_direction_detail": "Takes the message, the draft and the task to the direction chat that owns this task",
+  "ask_said": "What they wrote ({from}):",
+  "ask_said_start": "What they wrote ({from}), only how it begins:",
+  "ask_draft": "The drafted reply (not sent):",
+  "ask_context": "The owner is asking about this reply draft, which is still waiting. Explain the background or why it says what it says, and leave the draft waiting: do not send, rewrite or drop it until the owner clearly decides."
+}

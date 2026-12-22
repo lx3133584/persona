@@ -9,6 +9,7 @@ import { buildRowSteps, partitionRunningDetails } from "../../../lib/assistant-o
 import { parkedTaskRoots } from "../../../lib/parked-task-roots";
 import { backgroundWorkLine, type BackgroundWork } from "../../../lib/background-work";
 import { field, useFeed } from "../../../lib/feed";
+import { followFiledDrafts } from "../../../lib/feed-actions";
 import { clearFinishedBatch, unclearFinishedBatch } from "../../../lib/finished-cleared";
 import { sessionTitle } from "../../../lib/format";
 import { openAgent, openTask, taskOpenManager } from "../../../lib/handoff";
@@ -37,7 +38,7 @@ import { openAsk, personalVerificationAsk } from "../../../lib/todos";
 import { latestReview, reviewState } from "../../../lib/supervision";
 import { acceptanceRecheckText } from "../../assistant/acceptance-recheck";
 import { useCachedDirectionNames } from "../../../lib/direction-names";
-import type { InboxItem } from "../../../lib/inbox";
+import { useInbox, type InboxItem } from "../../../lib/inbox";
 import type { Interaction, Session } from "../../../lib/types";
 import { Button, cx, IconButton, Loading, pillClass, toast } from "../../../ui/atoms";
 import { askConfirm } from "../../../ui/confirm";
@@ -556,6 +557,9 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
   const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   useTrayDismiss(panel, close);
+  // a waiting draft whose item was filed (in the Inbox, on another device) leaves the tray without a reload
+  const inboxItems = useInbox((s) => s.items, false), inboxHistory = useInbox((s) => s.history, false);
+  useEffect(() => followFiledDrafts(conversation), [conversation, inboxItems, inboxHistory]);
   // A standalone permission is already expanded. Transfer focus only from
   // this tray's own opener and only for the single card present at open.
   const single = tray === "needs" && count === 1 && !ownAsks.length && waiting.length === 1 &&

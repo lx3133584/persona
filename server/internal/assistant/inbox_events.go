@@ -94,6 +94,10 @@ type InboxChainEntry struct {
 	// By is how a done entry filed the item, as a value rather than words: a done_by, or "muted" (filed by a mute,
 	// whose done_by is read). The state key tells done_muted from done_read by it.
 	By string `json:"by,omitempty"`
+	// Card is the message card whose draft an instruction turned down, and Turn the first processing turn that was told
+	// so ("" until one is). On InboxItem.ReplyInstruction alone, so neither is listed (inbox_drafts.go).
+	Card string `json:"card,omitempty"`
+	Turn string `json:"turn,omitempty"`
 }
 
 // InboxChainMessage is one message of a received batch.

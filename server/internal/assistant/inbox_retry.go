@@ -97,7 +97,7 @@ func (s *Service) retryInboxHandling(ctx context.Context, id string) (InboxItem,
 	it.Agent = a
 	// Of advances when escalation queues source messages. The pending notes above already carry those messages.
 	if a.SessionID != "" && a.Of != it.Last && it.Context != "" {
-		b.tell(it, inboxNote{Name: prompts.NoteNewMessages, Context: it.Context}, false, now)
+		b.tell(it, newMessagesNote(it), false, now)
 	}
 	a.Of = it.Last
 	resetInboxFollowChecks(it)

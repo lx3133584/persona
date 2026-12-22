@@ -20,8 +20,9 @@ struct MessageCardStateTests {
         return it
     }
 
-    private func state(_ card: FeedItem, _ item: InboxItem? = nil, sentHere: Bool = false, refused: Bool = false) -> TasksStore.MessageState {
-        TasksStore.messageState(card, inbox: item, sentHere: sentHere, refused: refused)
+    private func state(_ card: FeedItem, _ item: InboxItem? = nil, sentHere: Bool = false, refused: Bool = false,
+                       gone: Bool = false) -> TasksStore.MessageState {
+        TasksStore.messageState(card, inbox: item, sentHere: sentHere, refused: refused, gone: gone)
     }
 
     @Test func aCardNobodyAnsweredOffersSend() {
@@ -55,6 +56,17 @@ struct MessageCardStateTests {
     @Test func aSendFromHereOrARefusalSettlesTheCardAtOnce() {
         #expect(state(card(), sentHere: true) == .sent)
         #expect(state(card(), refused: true) == .filed)
+    }
+
+    /// A draft the hub says is gone (a newer one took its place) stays put away though its item still waits; what the
+    /// hub says became of it later still shows.
+    @Test func aGoneDraftIsPutAwayWhateverItsItemSays() {
+        #expect(state(card(), item(), gone: true) == .filed)
+        #expect(state(card(), gone: true) == .filed)
+        #expect(state(card(["sent_at": "2026-11-01T08:00:00Z"]), item(), gone: true) == .sent)
+        #expect(state(card(["dismissed_at": "2026-11-01T08:00:00Z"]), item(), gone: true) == .dismissed)
+        // A refusal about the item follows the item: moved back to the inbox, the card waits again.
+        #expect(state(card(), item(), refused: true) == .open)
     }
 
     @Test func draftUndoMatchesTheWebWithoutChangingOtherToasts() {

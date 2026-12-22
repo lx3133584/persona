@@ -85,6 +85,8 @@ type InboxSuggestion struct {
 	// Owner and SourceOf bind an unsent reply to its author and source snapshot; persisted, not listed.
 	Owner    *SessionRef `json:"owner,omitempty"`
 	SourceOf string      `json:"source_of,omitempty"`
+	// Drafted is what a reply of the item's own conversation answers, for its card; persisted, not listed.
+	Drafted *draftSource `json:"drafted,omitempty"`
 	// RouteOp and RouteCursor bind any handed suggestion (reply, agent, conclusion, etc.) to the exact
 	// Layer-1 hard-rule event/cursor active when it was submitted; persisted, never listed.
 	RouteOp     string `json:"route_op,omitempty"`

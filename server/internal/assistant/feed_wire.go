@@ -73,8 +73,7 @@ func (s *Service) shownFeed(ctx context.Context, conversation string, items []Fe
 	for i, item := range items {
 		items[i] = s.presentFeedItem(ctx, readTaskNotice(item), nil)
 	}
-	s.settleCards(ctx, items)
-	s.fileCards(ctx, items)
+	draftsOf(s).Show(ctx, items)
 	return s.logicalHistory().FilterArchivedFeed(ctx, conversation, items)
 }
 

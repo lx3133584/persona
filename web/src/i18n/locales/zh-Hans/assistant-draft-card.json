@@ -1,0 +1,20 @@
+{
+  "reject": "拒绝并说明原因",
+  "reject_detail": "说说哪里不对，AI 会按你的理由重写一份",
+  "reject_label": "哪里不对，想怎么改？",
+  "reject_placeholder": "例如：先说清楚哪个版本会修好",
+  "reject_submit": "退回重写",
+  "rejected_toast": "理由已交给 AI，重写好会出一张新卡",
+  "reject_failed": "无法退回重写：{error}",
+  "rejected_title": "已退回重写",
+  "rejected_reason": "你的理由：{reason}",
+  "gone": "这份草稿已在别处处理，已从这里收起",
+  "ask": "问问怎么回事",
+  "ask_detail": "带上原话、草稿和任务去主对话问，草稿先留着",
+  "ask_direction": "在方向对话里问",
+  "ask_direction_detail": "带上原话、草稿和任务，去负责这项任务的方向对话问",
+  "ask_said": "对方原话（{from}）：",
+  "ask_said_start": "对方原话（{from}），这里只有开头：",
+  "ask_draft": "起草的回复（还没发送）：",
+  "ask_context": "用户正在询问这份待发送的回复草稿。请说明来龙去脉或草稿这样写的原因，并让草稿继续等待：在用户明确决定之前，不要发送、改写或放弃它。"
+}

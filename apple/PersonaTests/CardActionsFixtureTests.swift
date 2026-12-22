@@ -77,6 +77,13 @@ final class CardActionsFixtureTests: XCTestCase {
                 XCTAssertEqual(drawn.later != nil, Self.has(c.expected, .later) != nil, c.name)
                 XCTAssertEqual(drawn.dismiss != nil, Self.has(c.expected, .dismiss) != nil, c.name)
                 XCTAssertNotNil(drawn.later, "\(c.name): a waiting draft can be put aside")
+                XCTAssertEqual(drawn.reject != nil, Self.has(c.expected, .reject) != nil, c.name)
+                XCTAssertEqual(drawn.askInMain != nil, Self.has(c.expected, .askInMain) != nil, c.name)
+                XCTAssertEqual(drawn.askInDirection, Self.has(c.expected, .askInDirection)?.target, c.name)
+                // As it arrives on the card, read off the feed item's body.
+                let body = try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode(["card": c.expected]))
+                let item = FeedItem(id: "feed_1", conversation: "c1", at: .now, kind: .message, ref: "lark:item_1", body: body)
+                XCTAssertEqual(item.pendingCard, c.expected, c.name)
             case "write_back":
                 // The class only: its Later is the suggestion's (`offers.actions`, later in every case), always drawn.
                 XCTAssertEqual(c.expected?.cardClass, .confirmSend, c.name)
@@ -252,6 +259,49 @@ final class CardActionsFixtureTests: XCTestCase {
                                                 "- Wait for review"])
         XCTAssertEqual(lines.count, 8, ref.text)
         XCTAssertTrue(lines[5].contains("Merge now"), "the recommendation, the first option when the hub names none")
+    }
+
+    /// Ask What This Is About quotes the whole message the draft answers, not the beginning the card shows; a card from a
+    /// hub before `original` says that it has only the beginning.
+    func testAskAboutADraftQuotesTheWholeMessage() {
+        let whole = "When is the export fix out?\nIt matters only if the migration was rehearsed first."
+        func said(_ extra: [String: JSONValue]) -> String {
+            var body: [String: JSONValue] = ["todo_id": .string("t1"), "sender": .string("Lin"),
+                                             "text": .string("When is the export fix out?"), "draft": .string("This week.")]
+            body.merge(extra) { $1 }
+            let card = FeedItem(id: "feed_1", conversation: "c1", at: .now, kind: .message, ref: "lark:item_1", body: .object(body))
+            return AskAboutDraft.context(card, draft: "This week.", todo: nil).text
+        }
+        let quoted = said(["original": .string(whole)]), beginning = said([:])
+        XCTAssertTrue(quoted.contains("\n" + whole + "\n"), quoted)
+        XCTAssertTrue(beginning.contains("\nWhen is the export fix out?\n"), beginning)
+        XCTAssertNotEqual(quoted.components(separatedBy: "\n")[0], beginning.components(separatedBy: "\n")[0])
+    }
+
+    /// Ask What This Is About quotes what they wrote, the draft as it reads on the card (edited here), and a word to
+    /// Persona to leave it waiting; the block opens the to-do.
+    func testAskAboutADraftQuotesTheMessageAndTheDraft() {
+        let card = FeedItem(id: "feed_1", conversation: "c1", at: .now, kind: .message, ref: "lark:item_1", body: .object([
+            "todo_id": .string("t1"), "sender": .string("Lin"), "chat": .string("Release room"),
+            "text": .string("When is the export fix out?"), "draft": .string("This week."),
+        ]))
+        let ref = AskAboutDraft.context(card, draft: "Next week.", todo: TodoItem(id: "t1", title: "Fix the export"))
+        XCTAssertEqual(ref.kind, "context")
+        XCTAssertEqual(ref.url, "persona://task/t1")
+        XCTAssertTrue(ref.title.contains("Fix the export"), ref.title)
+        let lines = ref.text.components(separatedBy: "\n")
+        XCTAssertEqual(lines.count, 7, ref.text)
+        XCTAssertTrue(lines[0].contains("Lin · Release room"), ref.text)
+        XCTAssertEqual(lines[1], "When is the export fix out?")
+        XCTAssertEqual(lines[4], "Next week.")
+        // Nobody can tell what this one answers: it quotes no message rather than an empty one.
+        let unknown = FeedItem(id: "feed_2", conversation: "c1", at: .now, kind: .message, ref: "lark:item_1", body: .object([
+            "todo_id": .string("t1"), "chat": .string("Release room"), "text": .string(""), "draft": .string("This week."),
+        ]))
+        let bare = AskAboutDraft.context(unknown, draft: "This week.", todo: nil).text.components(separatedBy: "\n")
+        XCTAssertEqual(bare, Array(AskAboutDraft.context(card, draft: "This week.", todo: nil).text.components(separatedBy: "\n").suffix(4)))
+        // Its to-do is not here (yet): the chat names it.
+        XCTAssertTrue(AskAboutDraft.context(card, draft: "This week.", todo: nil).title.contains("Release room"))
     }
 
     /// Later is always possible: a to-do with no round to name is put aside by an empty one, as the web keys it.

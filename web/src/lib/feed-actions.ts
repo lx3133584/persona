@@ -5,8 +5,9 @@ import { api, ApiError, credentialOwner, enc } from "./api";
 import {
   applyDraftReceipt, cardDismissed, cardFiled, cardSent, clearTaskRoutes, conversationHeaders,
   currentCard, draftHeaders, field, getFeedState, markDraftSent, receiveFeedItems, recordPlanDecision,
-  routeTodoId, setFeedActionBusy, setRoute, type FeedItem, type PlanStartOptions, type PlanTask, type TaskPlan,
+  later, loadFeed, routeTodoId, setFeedActionBusy, setRoute, type FeedItem, type PlanStartOptions, type PlanTask, type TaskPlan,
 } from "./feed";
+import { messageWaits } from "./assistant-entries";
 import { getInbox, itemPath, loadRoutedItem } from "./inbox";
 import { MANAGER_HEADER, managerHeaderFor, sameManager, stampedHeaders } from "./manager-choice";
 import { closePanel, getPanel } from "./panel";
@@ -218,6 +219,82 @@ export async function sendMessage(card: FeedItem, text: string, selectedSender?:
     // The hub's assistant_feed event brings the card as it recorded it; this draws it sent without waiting.
     if (!alive()) return undefined;
     markDraftSent(card, text);
+    return true;
+  } finally {
+    if (alive()) setFeedActionBusy(card.id, false);
+  }
+}
+
+/** What a refusal says of the card and not of the request: its item was filed or merged, another device settled it, or
+ *  a newer draft took its place. Such a card can never be answered here. */
+const DRAFT_GONE = new Set(["task_draft_stale", "task_draft_dismissed", "inbox_item_done"]);
+
+/** Whether `e` says the card is gone (`dismissing`: any conflict does, Don't handle has no other), which puts it away
+ *  here at once (`filed_at`, as the hub says it on the next read), dated by its Inbox item when this client knows that
+ *  one was filed. The feed is read again for what really became of it, sent or dismissed elsewhere included. */
+export function putAwayGoneDraft(card: FeedItem, e: unknown, dismissing = false): boolean {
+  if (!(e instanceof ApiError) || e.status !== 409 || !dismissing && !DRAFT_GONE.has(String(e.body?.code))) return false;
+  const item = liveItem(card), at = item?.done_at ?? new Date().toISOString();
+  if (e.body?.code === "inbox_item_done") filedWithItem.set(card.id, !item || !!item.done_at);
+  // The draft itself is over while its item may still wait, so a later read can call it waiting: it stays aside.
+  else later(card.id);
+  fileDraft(card, at);
+  void loadFeed(card.conversation).then(() => fileDraft(card, at));
+  return true;
+}
+
+/** The card's Inbox item as this client has it now. */
+function liveItem(card: FeedItem) {
+  const { items, history } = getInbox();
+  const manager = draftHeaders(card)[MANAGER_HEADER];
+  const mine = (it: { id: string; manager?: string }) => it.id === card.ref && sameManager(it.manager, manager);
+  return items.find(mine) ?? history.find(mine);
+}
+
+function fileDraft(card: FeedItem, at: string) {
+  const latest = currentCard(card);
+  if (messageWaits(latest)) receiveFeedItems([{ ...latest, body: { ...latest.body, filed_at: at } }]);
+}
+
+/** Cards put away because their item was filed, by whether this client has seen it filed or gone from its Inbox: only
+ *  then does an open item mean it is back, and not that the list here is behind the hub. */
+const filedWithItem = new Map<string, boolean>();
+
+/** Keeps a conversation's waiting drafts in step with their Inbox items as this client has them: the hub says
+ *  `filed_at` only when the feed is read, not when an item is filed. */
+export function followFiledDrafts(conversation: string): void {
+  for (const card of getFeedState().feeds[conversation] ?? []) {
+    if (card.kind !== "message") continue;
+    const item = liveItem(card);
+    if (item && !item.done_at) {
+      if (!filedWithItem.get(card.id)) continue;
+      filedWithItem.delete(card.id);
+      if (!cardFiled(card)) continue;
+      const { filed_at: _filed, ...body } = card.body ?? {};
+      receiveFeedItems([{ ...card, body }]);
+    } else if (filedWithItem.has(card.id) || item && messageWaits(card)) {
+      filedWithItem.set(card.id, true);
+      if (item?.done_at) fileDraft(card, item.done_at);
+    }
+  }
+}
+
+/** Turns the draft down with the owner's words: they go to the conversation that wrote it, and what it writes next is a
+ *  new card. Resolves to whether the hub took them. */
+export async function rejectMessage(card: FeedItem, reason: string): Promise<boolean> {
+  const owner = credentialOwner(), alive = () => owner === credentialOwner();
+  const itemId = card.ref, text = reason.trim();
+  if (!itemId || !text || getFeedState().busy[card.id] || !messageWaits(currentCard(card))) return false;
+  setFeedActionBusy(card.id, true);
+  try {
+    // `card` names the draft that is turned down, whatever version the item's suggestion has
+    await api(`${itemPath(itemId)}/suggestion`, {
+      method: "POST", json: { version: 0, action: "instruct", text, card: card.id }, headers: draftHeaders(card),
+    });
+    if (!alive()) return false;
+    // The hub's assistant_feed event brings the card as it recorded it; this puts it away without waiting.
+    const latest = currentCard(card);
+    if (messageWaits(latest)) receiveFeedItems([{ ...latest, body: { ...latest.body, dismissed_at: new Date().toISOString(), reject_reason: text } }]);
     return true;
   } finally {
     if (alive()) setFeedActionBusy(card.id, false);

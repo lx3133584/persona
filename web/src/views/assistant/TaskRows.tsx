@@ -508,7 +508,7 @@ export function NeedsYouBody({ item, nested = false, calmVerify = false, onOpenC
   const rpgIcons = useRpgRoleIcons();
   const rowKey = nested ? undefined : item.key;
   if (item.kind === "plan") return <div><PlanCard plan={item.plan} /><OpenEntry title={t("assistant-tasks.needs_group_another")} onOpen={() => navigate(conversationPage(item.plan.conversation, undefined, item.plan.manager))} /></div>;
-  if (item.kind === "message") return <MessageCard item={item.item} />;
+  if (item.kind === "message") return <MessageCard item={item.item} onOpenChat={onOpenChat} />;
   const taskOpenAttr = item.kind === "task" && !nested ? { "data-counts-open": item.countsOpen ? "true" : "false" } : {};
   if (item.asks.length) {
     const title = item.kind === "agent"

@@ -7,8 +7,9 @@ export function trayTaskRoots(items: readonly RunningItem[], todos: readonly Tod
   for (const item of items) if (item.kind === "task") roots.set(item.todo.id, item.todo.id);
   if (roots.size < 2) return roots;
   const parents = new Map<string, string | undefined>();
-  for (const item of items) if (item.kind === "task") parents.set(item.todo.id, item.todo.part_of?.trim());
-  for (const todo of todos) parents.set(todo.id, todo.part_of?.trim());
+  const parentOf = (todo: Todo) => typeof todo.part_of === "string" ? todo.part_of.trim() : undefined;
+  for (const item of items) if (item.kind === "task") parents.set(item.todo.id, parentOf(item.todo));
+  for (const todo of todos) parents.set(todo.id, parentOf(todo));
   for (const id of roots.keys()) {
     const path = [id];
     let root = id;

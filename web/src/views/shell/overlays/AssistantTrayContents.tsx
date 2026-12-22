@@ -11,14 +11,28 @@ import { backgroundWorkLine, type BackgroundWork } from "../../../lib/background
 import { field, useFeed } from "../../../lib/feed";
 import { clearFinishedBatch, unclearFinishedBatch } from "../../../lib/finished-cleared";
 import { sessionTitle } from "../../../lib/format";
-import { openAgent, openTask } from "../../../lib/handoff";
+import { openAgent, openTask, taskOpenManager } from "../../../lib/handoff";
 import { navigate } from "../../../lib/router";
 import { interactionKicker } from "../../../lib/row-line";
 import { moveDecisionFocus } from "../../assistant/decision-option-keys";
 import { focusOpenedPermission } from "../../chat/permission-action-keys";
 import { EDITABLE } from "../../../lib/shortcuts";
 import { stateName } from "../../../lib/state-labels";
-import { useStore } from "../../../lib/store";
+import {
+  cachedAssistantForManager,
+  ensureManagerAssistant,
+  isManagerAssistantLoading,
+  rosterManagerForMain,
+  subscribeManagerAssistant,
+  useStore,
+} from "../../../lib/store";
+import {
+  getTodoLookupStatus,
+  isRunningListReloading,
+  lookUpRunningTodos,
+  retryRunningTodosList,
+  subscribeTodoLookups,
+} from "../../../lib/todo-lookup";
 import { openAsk, personalVerificationAsk } from "../../../lib/todos";
 import { latestReview, reviewState } from "../../../lib/supervision";
 import { acceptanceRecheckText } from "../../assistant/acceptance-recheck";
@@ -28,7 +42,7 @@ import type { Interaction, Session } from "../../../lib/types";
 import { Button, cx, IconButton, Loading, pillClass, toast } from "../../../ui/atoms";
 import { askConfirm } from "../../../ui/confirm";
 import { ACCEPT_ALL_MIN, acceptAllItems, acceptVerifications } from "../../../lib/accept-verifications";
-import { sameManager, useShownManager } from "../../../lib/manager-choice";
+import { conversationOwnerManager, sameManager, useLinkManager, useShownManager } from "../../../lib/manager-choice";
 import { errorText } from "../../../lib/api";
 import { Icon } from "../../../ui/icons";
 import { StatusMark } from "../../../ui/StatusMark";
@@ -47,6 +61,7 @@ import { openPanel } from "../../../lib/panel";
 
 const VerifyDrawer = lazy(() => import("../../assistant/VerifyDrawer").then((module) => ({ default: module.VerifyDrawer })));
 const RolePipelineMiniRail = lazy(() => import("../../assistant/RolePipelineMiniRail"));
+const EMPTY_IDS: readonly string[] = [];
 
 /** What a Needs you row says folded (#5569): its mark, the title and, under it, what it waits for, with the kind at the
  *  end. Every task folds (#24596): one that only waits or did not start too, its Continue, Retry and Remove in its
@@ -123,7 +138,7 @@ function openKey(item: NeedsYouItem): string {
 /** A Needs you row. Open the folded line to answer in place; its expanded title opens the asking session (or the task
  *  for a task-level decision), while the chevron folds it again. `verify` draws calm non-attention styling for
  *  completed tasks awaiting optional owner verification (`user_check`). */
-function NeedsYouRow({ item, conversation, group, open, onToggle, onOpenChat, verify = false }: { item: NeedsYouItem; conversation: string; group?: string; open: boolean; onToggle: () => void; onOpenChat?: () => void; verify?: boolean }) {
+function NeedsYouRow({ item, conversation, manager, group, open, onToggle, onOpenChat, verify = false }: { item: NeedsYouItem; conversation: string; manager?: string; group?: string; open: boolean; onToggle: () => void; onOpenChat?: () => void; verify?: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const foldedButton = useRef<HTMLButtonElement>(null);
   const returnOnFold = useRef(false);
@@ -164,7 +179,12 @@ function NeedsYouRow({ item, conversation, group, open, onToggle, onOpenChat, ve
   const source = shown.kind === "task" ? taskSourceId(shown.todo, conversation) : undefined;
   const sourceTodo = shown.kind === "task" && source && source !== group ? shown.todo : undefined;
   const directionNames = useCachedDirectionNames();
-  const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
+  const rowManager = shown.kind === "task" ? (shown.todo.manager ?? manager) : manager;
+  const rolesOn = useSyncExternalStore(
+    subscribeManagerAssistant,
+    () => cachedAssistantForManager(rowManager)?.collaboration_roles === true,
+    () => false,
+  );
   const directionId = shown.kind === "task"
     ? (shown.todo.effective_direction_id?.trim() || shown.todo.direction_id?.trim() || (shown.todo.supervision?.state === "needs_user" ? shown.todo.supervision.supervisor?.trim() : "") || "")
     : "";
@@ -181,7 +201,11 @@ function NeedsYouRow({ item, conversation, group, open, onToggle, onOpenChat, ve
     : shown.kind === "task" ? () => {
       const ask = shown.asks[0];
       if (ask && !showStep && reviewState(shown.todo) !== "user_check") openAgent(ask.machine_id, ask.session_id);
-      else openTask(shown.todo.id);
+      else {
+        const m = taskOpenManager(shown.todo.manager, manager, shown.todo.id);
+        if (m) openTask(shown.todo.id, m);
+        else openTask(shown.todo.id);
+      }
     } : undefined;
   const line = !open && folded.line && folded.line !== folded.kicker ? folded.line : undefined;
   const time = !open ? needsYouTime(shown) : undefined;
@@ -254,11 +278,15 @@ function NeedsYouRow({ item, conversation, group, open, onToggle, onOpenChat, ve
       {head}
       <NeedsYouBody item={shown} nested calmVerify={verify} onOpenChat={onOpenChat} tray />
       {rolesOn && shown.kind === "task" && shown.todo.role_pipeline && (
-        <div className="px-3 pb-1"><Suspense fallback={null}><RolePipelineMiniRail todo={shown.todo} /></Suspense></div>
+        <div className="px-3 pb-1"><Suspense fallback={null}><RolePipelineMiniRail todo={shown.todo} manager={rowManager} /></Suspense></div>
       )}
       {steps?.filter((step) => step !== shown).map((step) => (
         <div key={openKey(step)} className="flex min-w-0 flex-col gap-1">
-          <OpenEntry title={step.todo.title} onOpen={() => openTask(step.todo.id)} />
+          <OpenEntry title={step.todo.title} onOpen={() => {
+            const m = taskOpenManager(step.todo.manager, manager, step.todo.id);
+            if (m) openTask(step.todo.id, m);
+            else openTask(step.todo.id);
+          }} />
           <NeedsYouBody item={step} nested onOpenChat={onOpenChat} tray />
         </div>
       ))}
@@ -365,8 +393,9 @@ function OwnAskRow({ ix, onOpen }: { ix: Interaction; onOpen: () => void }) {
  *  plain verifications, it asks once naming the count, then the hub accepts each one it still finds a plain
  *  verification in the round shown. Decisions, questions and approvals are never among them; what the hub skips or
  *  cannot take stays in the tray for one-by-one handling. */
-function AcceptAllButton({ conversation, rows }: { conversation: string; rows: readonly NeedsYouItem[] }) {
-  const manager = useShownManager();
+function AcceptAllButton({ conversation, rows, manager: managerProp }: { conversation: string; rows: readonly NeedsYouItem[]; manager?: string }) {
+  const shownManager = useShownManager();
+  const manager = managerProp ?? shownManager;
   const [busy, setBusy] = useState(false);
   const items = useMemo(() => acceptAllItems(rows.flatMap((item) => item.kind === "task" ? [item] : [])), [rows]);
   if (items.length < ACCEPT_ALL_MIN) return null;
@@ -494,7 +523,7 @@ function useTrayDismiss(panel: React.RefObject<HTMLElement | null>, close: () =>
 /** The tray loads when one of the assistant's capsules is opened. */
 export function AssistantTrayContents({ tray, id, label, count, openTodos, close,
                                        conversation, entries, waiting, directWaiting, needsCount, ownAsks, openRows,
-                                       toggleRow, openOwn, showShelved, toggleShelved, clearerReview, replying, wrapUp, summary }: {
+                                       toggleRow, openOwn, showShelved, toggleShelved, clearerReview, replying, wrapUp, summary, missingRunning, manager: managerProp }: {
   tray: AssistantTray;
   id: string;
   label: string;
@@ -519,6 +548,10 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
   wrapUp?: readonly InboxItem[];
   /** The progress summary the Summary entry opens (#25535): the hub's card, drawn in its pinned look. */
   summary?: AssistantView;
+  /** Top-level/nested running task IDs listed by the hub tray that are missing from the local todo cache. */
+  missingRunning?: readonly string[];
+  /** Explicit owning manager of `conversation`, overriding the sidebar's shown manager when opened via link. */
+  manager?: string;
 }) {
   const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -551,10 +584,6 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
     close();
   };
   const isAsking = (item: NeedsYouItem) => (item.kind === "task" || item.kind === "agent") && item.asks.length > 0;
-  // While background rounds fold, rows other conversations supervise are grouped under them (#4314); with the
-  // switch off, or every row this conversation's, the tray is as it was.
-  const foldBackground = useStore((s) => s.assistant?.main_background_folded) !== false;
-  const conversations = useStore((s) => s.assistant?.conversations);
   const todos = useStore((s) => s.todos);
   const useSummaries = useStore((s) => s.features.includes("sessions_list"));
   const sessionSummaries = useStore((s) => s.sessionSummaries);
@@ -564,11 +593,57 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
     [useSummaries, sessionSummaries, sessionsByMachine],
   );
   const plans = useFeed((s) => s.plans);
-  const manager = useShownManager();
+  const hubTray = useFeed((s) => s.trays[conversation]);
+  const todosLoaded = useStore((s) => s.todosLoaded);
+  const conn = useStore((s) => s.conn);
+  const shownManager = useShownManager();
+  const linkManager = useLinkManager();
+  const sessionManager = sessions.find((s) => s.session_id === conversation)?.manager;
+  const rosterMainOwner = useSyncExternalStore(subscribeManagerAssistant, () => rosterManagerForMain(conversation), () => undefined);
+  const manager = managerProp ?? linkManager ?? sessionManager ?? conversationOwnerManager(conversation) ?? rosterMainOwner ?? shownManager;
+  const shownAssistant = useStore((s) => s.assistant);
+  const shownMatchesConversation = sameManager(manager, shownAssistant?.manager ?? shownManager);
+  const managerAssistant = useSyncExternalStore(
+    subscribeManagerAssistant,
+    () => (shownMatchesConversation ? shownAssistant ?? undefined : cachedAssistantForManager(manager)),
+    () => undefined,
+  );
+  const managerAssistantLoading = useSyncExternalStore(
+    subscribeManagerAssistant,
+    () => (!shownMatchesConversation && manager ? isManagerAssistantLoading(manager) : false),
+    () => false,
+  );
+  const hasManagerAssistant = Boolean(managerAssistant);
+  useEffect(() => {
+    if (!shownMatchesConversation && manager && !hasManagerAssistant) void ensureManagerAssistant(manager);
+  }, [shownMatchesConversation, manager, conn, hasManagerAssistant]);
+  // While background rounds fold, rows other conversations supervise are grouped under them (#4314); with the
+  // switch off, or every row this conversation's, the tray is as it was.
+  const foldBackground = (managerAssistant?.main_background_folded ?? shownAssistant?.main_background_folded) !== false;
+  const conversations = managerAssistant?.conversations;
+  const scopedTodos = useMemo(
+    () => (manager ? todos.filter((todo) => sameManager(todo.manager, manager)) : todos),
+    [todos, manager],
+  );
   const running = tray === "running";
+  const missingRunningIds = missingRunning ?? EMPTY_IDS;
+  const missingRunningKey = missingRunningIds.join(" ");
+  const runningLookupStatus = useSyncExternalStore(
+    subscribeTodoLookups,
+    () => (running ? getTodoLookupStatus(missingRunningIds, manager) : "idle"),
+    () => "idle",
+  );
+  const runningListReloading = useSyncExternalStore(
+    subscribeTodoLookups,
+    () => (running ? isRunningListReloading(conversation) : false),
+    () => false,
+  );
+  useEffect(() => {
+    if (!running || !missingRunningKey) return;
+    lookUpRunningTodos(missingRunningKey.split(" "), { manager });
+  }, [running, missingRunningKey, manager, hubTray, conn]);
   const progress = useMemo(() => {
     if (!running) return undefined;
-    const scopedTodos = manager ? todos.filter((todo) => sameManager(todo.manager, manager)) : todos;
     const input = {
       running: entries.running, shelved: entries.shelved, backlog: entries.backlog,
       roots: entries.runningRoots, backlogRoots: entries.backlogRoots, plans,
@@ -590,8 +665,23 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
     }
     const foldedCount = Math.max(Math.max(entries.backlogCount, details.backlog.length) + extraParked, folded.length);
     return { details, steps, folded, foldedCount };
-  }, [running, entries.running, entries.shelved, entries.backlog, entries.backlogCount, entries.parked, entries.runningRoots, entries.backlogRoots, manager, todos, sessions, plans]);
+  }, [running, entries.running, entries.shelved, entries.backlog, entries.backlogCount, entries.parked, entries.runningRoots, entries.backlogRoots, manager, scopedTodos, sessions, plans]);
   const runningDetails = progress?.details;
+  const runningSyncState: "ready" | "syncing" | "failed" =
+    !running || !count || (runningDetails?.working.length ?? 0) > 0
+      ? "ready"
+      : !missingRunningIds.length
+        ? (!todosLoaded || runningListReloading || managerAssistantLoading ? "syncing" : "failed")
+        : runningLookupStatus === "loading" || runningLookupStatus === "idle"
+          ? "syncing"
+          : "failed";
+  const onRetry = () => {
+    if (missingRunningIds.length) {
+      lookUpRunningTodos(missingRunningIds, { force: true, manager, conversation });
+    } else {
+      void retryRunningTodosList(conversation, !shownMatchesConversation ? manager : undefined);
+    }
+  };
   const runningRow = (item: RunningTask, allowDirectAgent = false) => {
     const active = (item.todo.agents ?? []).filter((a) => !a.released_at && !a.dismissed_at && !a.start_error);
     const rowSteps = progress?.steps.get(item.todo.id);
@@ -600,7 +690,7 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
       ? { machine_id: active[0].machine_id, session_id: active[0].session_id }
       : undefined;
     return (
-      <ProgressTaskRow key={item.key} card={item.card} conversation={conversation} activity={item.activity}
+      <ProgressTaskRow key={item.key} card={item.card} manager={item.todo.manager ?? manager} conversation={conversation} activity={item.activity}
         countsOpen={item.countsOpen} steps={rowSteps} directAgent={directAgent} agentCount={active.length}
         queued={queuedInfo} />
     );
@@ -624,12 +714,12 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
     const row = conversations?.find((c) => c.session_id === id);
     return row ? conversationTitle(row) : t("assistant-tasks.needs_group_another");
   };
-  const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
-  const pipelines = rolesOn ? todos.filter((t) => !t.done_at && t.role_pipeline) : [];
+  const rolesOn = managerAssistant?.collaboration_roles === true;
+  const pipelines = rolesOn ? scopedTodos.filter((t) => !t.done_at && t.role_pipeline) : [];
   const pipelineReworks = pipelines.filter((t) => t.role_pipeline?.state === "rework" || t.role_pipeline?.state === "needs_user").length;
   const needsRow = (item: NeedsYouItem, group?: string) => {
     const key = openKey(item);
-    return <NeedsYouRow key={item.key} item={item} conversation={conversation} group={group} open={openRows.has(key)} onToggle={() => toggleRow(key)} onOpenChat={close} />;
+    return <NeedsYouRow key={item.key} item={item} conversation={conversation} manager={manager} group={group} open={openRows.has(key)} onToggle={() => toggleRow(key)} onOpenChat={close} />;
   };
   return (
     // The header stays visible while the list and its sticky actions scroll below it.
@@ -666,7 +756,7 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
       {verifyPreview ? <div data-tray-verify className="flex min-h-0 flex-col">
         {entries.verify.length > 1 && <div className="shrink-0 border-b border-line">
           <VerifyPicker items={entries.verify} selected={selectedVerify?.key} onSelect={setVerifyKey} conversation={conversation} />
-          <div className="flex justify-end px-1.5 pb-1.5 empty:hidden"><AcceptAllButton conversation={conversation} rows={entries.verify} /></div>
+          <div className="flex justify-end px-1.5 pb-1.5 empty:hidden"><AcceptAllButton conversation={conversation} rows={entries.verify} manager={manager} /></div>
         </div>}
         {selectedVerify
           ? <Suspense fallback={<Loading />}><VerifyDrawer key={openKey(selectedVerify)} todo={selectedVerify.todo} conversation={conversation} /></Suspense>
@@ -676,6 +766,19 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
           {runningDetails.working.map((item) => item.kind === "task"
             ? runningRow(item, true)
             : <RunningAgentRow key={item.key} session={item.session} activity={item.activity} />)}
+          {runningSyncState === "syncing" && (
+            <div data-tray-running-syncing className="px-3 py-3 text-ink-2">
+              <Loading label={t("assistant-tasks.tray_syncing_progress")} />
+            </div>
+          )}
+          {runningSyncState === "failed" && (
+            <div data-tray-running-failed className="flex items-center justify-between gap-2 px-3 py-3 text-sm text-ink-2">
+              <span>{t("assistant-tasks.tray_failed_progress")}</span>
+              <Button size="sm" testId="tray-running-retry" onClick={onRetry} className="shrink-0">
+                {t("assistant-tasks.retry")}
+              </Button>
+            </div>
+          )}
           {!count && !runningDetails.working.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_progress")}</p>}
           <RunningWaitingAndTodosSection
             items={progress?.folded ?? []}
@@ -695,14 +798,14 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
           <LiveCard conversation={conversation} id={summary.id} first={summary} pinned />
         </div> : <p className="p-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_summary")}</p>)}
         {tray === "finished" && <div data-tray-finished className="divide-y divide-line">
-          <Suspense fallback={<Loading />}><FinishedTasks items={entries.finished} conversation={conversation} /></Suspense>
+          <Suspense fallback={<Loading />}><FinishedTasks items={entries.finished} conversation={conversation} manager={manager} /></Suspense>
         </div>}
 
         {tray === "review" && <div className="divide-y divide-line">
           {clearerReview && entries.review.length > 0 && <p className="border-t border-line px-3 py-2 text-meta text-ink-2">{t("assistant-tasks.review_automatic")}</p>}
           {entries.review.map((item) => item.kind === "task" && (clearerReview
-            ? <AssistantReviewRow key={item.key} item={item} waitingForReply={Boolean(replying && item.todo.supervision?.supervisor === conversation)} />
-            : <ProgressTaskRow key={item.key} card={item.card} conversation={conversation} countsOpen={item.countsOpen} supervisorReview />))}
+            ? <AssistantReviewRow key={item.key} item={item} manager={item.todo.manager ?? manager} waitingForReply={Boolean(replying && item.todo.supervision?.supervisor === conversation)} />
+            : <ProgressTaskRow key={item.key} card={item.card} manager={item.todo.manager ?? manager} conversation={conversation} countsOpen={item.countsOpen} supervisorReview />))}
           {!entries.review.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_review")}</p>}
         </div>}
         {tray === "wrapup" && <div data-tray-wrapup className="divide-y divide-line">
@@ -710,7 +813,7 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
           {!wrapUp?.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_wrapup")}</p>}
         </div>}
         {tray === "parked" && <div className="divide-y divide-line">
-          <Suspense fallback={<Loading />}><ParkedTasks items={entries.parked} todos={todos} /></Suspense>
+          <Suspense fallback={<Loading />}><ParkedTasks items={entries.parked} todos={scopedTodos} manager={manager} /></Suspense>
           {!entries.parked.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_parked")}</p>}
         </div>}
         {tray === "needs" && <div data-tray-decisions className="flex flex-col gap-2 p-2">
@@ -731,10 +834,10 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
         {tray === "verify" && <div data-tray-verify className="flex flex-col gap-2 p-2">
           {entries.verify.map((item) => {
             const key = openKey(item);
-            return <NeedsYouRow key={item.key} item={item} conversation={conversation} open={openRows.has(key)} onToggle={() => toggleRow(key)} verify />;
+            return <NeedsYouRow key={item.key} item={item} conversation={conversation} manager={manager} open={openRows.has(key)} onToggle={() => toggleRow(key)} verify />;
           })}
           {!entries.verify.length && <p className="px-1 py-2 text-sm text-ink-2">{t("assistant-tasks.tray_empty_verify")}</p>}
-          {directWaiting && <div className="flex justify-end empty:hidden"><AcceptAllButton conversation={conversation} rows={entries.verify} /></div>}
+          {directWaiting && <div className="flex justify-end empty:hidden"><AcceptAllButton conversation={conversation} rows={entries.verify} manager={manager} /></div>}
         </div>}
       </div>}
     </section>

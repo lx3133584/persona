@@ -647,12 +647,25 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
     var foldedBacklog: [AssistantEntries.Row] = []
     /// Authoritative count of top-level waiting & to-dos items shown on the In Progress bottom fold header.
     var backlogCount = 0
+    /// Honest placeholder state when the server reports `count(.running) > 0` while no running rows can be drawn yet.
+    nonisolated enum RunningSyncState: Equatable, Sendable {
+        case ready
+        case syncing
+        case failed
+    }
+
     /// Server-authoritative capsule counts when `applyServerTray` bound a `ConversationTray`.
     var serverRunningCount: Int?
     var serverVerifyCount: Int?
     var serverParkedCount: Int?
     var serverReviewCount: Int?
     var serverFinishedCount: Int?
+    /// Top-level `task:<id>` keys from `ConversationTray.entries.running` absent locally and not owned by Needs You / To Verify.
+    var missingRunningTaskIDs: [String] = []
+    /// Top-level `agent:<machine>/<session>` keys from `ConversationTray.entries.running` absent from the local session cache.
+    var missingRunningAgentKeys: [String] = []
+    /// Sync/retry state for the In Progress tray when `count(.running) > 0` and `running.isEmpty`.
+    var runningSyncState: RunningSyncState = .ready
     /// The Finished tray's rows, newest finished first (`AssistantEntries.Result.finished`).
     var finished: [AssistantEntries.Finished] = []
     /// Needs You's rows grouped by supervising conversation (`grouped`); empty when the tray is one list, as it always
@@ -820,8 +833,101 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
 
         if let hubRunning = tray.entries.running {
             let wireActive = hubRunning.rows ?? []
-            running = wireActive.filter { $0.root == nil }.compactMap { resolve($0).map(Row.entry) }
-            serverRunningCount = hubRunning.n
+            var excludedRoots = Set<String>()
+            var excludedCountedGroups = Set<String>()
+            var survivorsByExcludedRoot: [String: [ConversationTrayRow]] = [:]
+            for wire in wireActive {
+                let key = wire.key.rawValue
+                if owners.contains(key) {
+                    if wire.root == nil {
+                        excludedRoots.insert(key)
+                        if wire.uncounted != true { excludedCountedGroups.insert(key) }
+                    } else if let rootKey = wire.root?.rawValue, owners.contains(rootKey), wire.uncounted != true {
+                        excludedCountedGroups.insert(rootKey)
+                    }
+                    continue
+                }
+                guard let rootKey = wire.root?.rawValue, owners.contains(rootKey) else { continue }
+                if wire.uncounted != true { excludedCountedGroups.insert(rootKey) }
+                if resolve(wire) != nil {
+                    survivorsByExcludedRoot[rootKey, default: []].append(wire)
+                } else if key.hasPrefix("task:") {
+                    let id = String(key.dropFirst("task:".count))
+                    if !id.isEmpty, todos[id] == nil, knownRows[key] == nil {
+                        survivorsByExcludedRoot[rootKey, default: []].append(wire)
+                    }
+                }
+            }
+            // When a running group's parent moved locally into Needs You / To Verify while child rows still run,
+            // promote the surviving highest ancestors to top-level rows and preserve the counted group count
+            // (excluding `uncounted` rows per the conversation tray contract).
+            var promotedTopKeys = Set<String>()
+            var countDelta = 0
+            for (rootKey, survivors) in survivorsByExcludedRoot {
+                var drawableTaskIDs: [String] = []
+                for wire in survivors {
+                    let key = wire.key.rawValue
+                    if resolve(wire) != nil, key.hasPrefix("task:") {
+                        drawableTaskIDs.append(String(key.dropFirst("task:".count)))
+                    }
+                }
+                let localRoots = Self.taskRoots(drawableTaskIDs) { todos[$0]?.partOf }
+                var countedPromoted = Set<String>()
+                var hasUnknownCountedSurvivor = false
+                for wire in survivors {
+                    let key = wire.key.rawValue
+                    let isCounted = wire.uncounted != true
+                    if resolve(wire) != nil {
+                        if key.hasPrefix("task:") {
+                            let id = String(key.dropFirst("task:".count))
+                            let promotedRoot = localRoots[id] ?? id
+                            if isCounted { countedPromoted.insert("task:\(promotedRoot)") }
+                            if promotedRoot == id { promotedTopKeys.insert(key) }
+                        } else {
+                            if isCounted { countedPromoted.insert(key) }
+                            promotedTopKeys.insert(key)
+                        }
+                    } else if key.hasPrefix("task:") {
+                        if isCounted { hasUnknownCountedSurvivor = true }
+                        promotedTopKeys.insert(key)
+                    }
+                }
+                if excludedRoots.contains(rootKey), excludedCountedGroups.contains(rootKey) {
+                    if countedPromoted.isEmpty && !hasUnknownCountedSurvivor {
+                        countDelta -= 1
+                    } else if countedPromoted.count > 1 {
+                        countDelta += countedPromoted.count - 1
+                    }
+                }
+            }
+            for rootKey in excludedCountedGroups where excludedRoots.contains(rootKey) && survivorsByExcludedRoot[rootKey] == nil {
+                countDelta -= 1
+            }
+
+            var nextRunning: [Row] = []
+            var missingIDs: [String] = []
+            var seenMissing = Set<String>()
+            var missingAgents: [String] = []
+            var seenMissingAgents = Set<String>()
+            for wire in wireActive {
+                let key = wire.key.rawValue
+                guard wire.root == nil || promotedTopKeys.contains(key) else { continue }
+                if owners.contains(key) { continue }
+                if let resolved = resolve(wire) {
+                    nextRunning.append(.entry(resolved))
+                } else if key.hasPrefix("task:") {
+                    let id = String(key.dropFirst("task:".count))
+                    if !id.isEmpty, todos[id] == nil, knownRows[key] == nil, seenMissing.insert(id).inserted {
+                        missingIDs.append(id)
+                    }
+                } else if key.hasPrefix("agent:"), knownRows[key] == nil, seenMissingAgents.insert(key).inserted {
+                    missingAgents.append(key)
+                }
+            }
+            running = nextRunning
+            serverRunningCount = max(0, hubRunning.n + countDelta)
+            missingRunningTaskIDs = missingIDs
+            missingRunningAgentKeys = missingAgents
 
             let wireBacklog = hubRunning.backlog ?? hubRunning.shelved ?? []
             var nextBacklog = wireBacklog.filter { $0.root == nil }.compactMap { resolve($0) }
@@ -877,6 +983,27 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
         if let hubFinished = tray.entries.finished {
             serverFinishedCount = hubFinished.n
         }
+    }
+
+    /// Resolves whether the In Progress tray should render normal rows/empty state, a syncing indicator, or a retryable
+    /// failure state when the hub reports `runningCount > 0` while `visibleRunningRows == 0`.
+    /// When `missingTaskIDs` is non-empty, only per-ID lookup cells are read (never global `TodoStore.loading`, P5).
+    /// When `missingTaskIDs` is empty, `isReloading` is evaluated lazily for this conversation's own reload/cold-start state.
+    static func resolveRunningSyncState(
+        runningCount: Int,
+        visibleRunningRows: Int,
+        missingTaskIDs: [String],
+        lookupState: (String) -> TodoStore.TodoLookupState,
+        isReloading: () -> Bool
+    ) -> RunningSyncState {
+        guard runningCount > 0, visibleRunningRows == 0 else { return .ready }
+        if missingTaskIDs.isEmpty {
+            return isReloading() ? .syncing : .failed
+        }
+        let states = missingTaskIDs.map(lookupState)
+        if states.contains(.loading) { return .syncing }
+        if states.contains(.failed) || states.allSatisfy({ $0 == .gone }) { return .failed }
+        return .syncing
     }
 
     /// Each task's highest ancestor among `ids`, through ancestors not among them (the web's `trayTaskRoots`): itself when
@@ -1048,7 +1175,12 @@ struct AssistantActionBar: View {
         let openTray = open
         let expandedContent: ActionTrayContent? = openTray.map { tray in
             let _ = minute
-            return Self.content(conversation, key: key, includeVerificationBatch: tray == .verify)
+            return Self.content(
+                conversation,
+                key: key,
+                includeVerificationBatch: tray == .verify,
+                includeRunningSyncState: tray == .running
+            )
         }
         let collapsed: ActionBarSummary? = openTray == nil ? {
             let s = Self.collapsedSummary(conversation, key: key)
@@ -1187,13 +1319,26 @@ struct AssistantActionBar: View {
         .accessibilityIdentifier("action-bar")
     }
 
+    private static func conversationManager(
+        _ conversation: String,
+        key: SessionKey?,
+        store: TasksStore,
+        model: AppModel
+    ) -> String? {
+        store.conversationManager(for: conversation)
+            ?? key.flatMap { model.session($0)?.manager }
+            ?? model.assistantScope?.current
+    }
+
     /// Collects only the to-dos relevant to `conversation` using narrow cells (P5):
     /// - Collapsed (`includeClosed == false`): never touches historical completed tasks.
     /// - Non-main conversations: never touches other conversations' tasks.
     /// - Always includes `part_of` ancestors/subtasks and `todoHandoff` prerequisite targets so folding and handoff
     ///   rules remain 100% identical to a full-store scan.
+    /// - Scoped strictly to `(manager, id)` so same-ID tasks from another manager never collide or leak.
     private static func scopedCandidates(
         conversation: String,
+        manager: String?,
         isMain: Bool,
         includeClosed: Bool,
         scopedPlans: [String: TaskPlan],
@@ -1202,13 +1347,15 @@ struct AssistantActionBar: View {
         store: TasksStore
     ) -> [TodoItem] {
         if isMain {
-            return includeClosed ? store.sortedTodosNewestFirst : store.openOrFailedTodosAll
+            let all = includeClosed ? store.sortedTodosNewestFirst : store.openOrFailedTodosAll
+            return all.filter { store.matchesManager($0.manager, conversationManager: manager) }
         }
         var seen = Set<String>()
         var list: [TodoItem] = []
         var appendedExtra = false
 
-        let base = includeClosed ? store.conversationTodos(of: conversation) : store.openOrFailedTodos(of: conversation)
+        let base = (includeClosed ? store.conversationTodos(of: conversation) : store.openOrFailedTodos(of: conversation))
+            .filter { store.matchesManager($0.manager, conversationManager: manager) }
         for todo in base where seen.insert(todo.id).inserted {
             list.append(todo)
         }
@@ -1218,19 +1365,19 @@ struct AssistantActionBar: View {
             if !includeClosed {
                 // Fast unobserved skip for completed tasks belonging to `conversation`: `openOrFailedTodos(of:)`
                 // already guarantees immediate wakeup on reopen without subscribing to per-ID completed cells (P5).
-                if let snap = store.todoNow(id), snap.doneAt != nil, !snap.failedToStart,
+                if let snap = store.todoNow(id, manager: manager), snap.doneAt != nil, !snap.failedToStart,
                    snap.origin == conversation || snap.supervision?.supervisor == conversation {
                     return
                 }
-                // Foreign-origin or not-yet-loaded reference: observe `openOrFailedTodo(id)`, whose value remains
+                // Foreign-origin or not-yet-loaded reference: observe `openOrFailedTodo(id, manager:)`, whose value remains
                 // `nil` while completed (ignoring completed-task edits) and transitions immediately on reopen.
-                guard let todo = store.openOrFailedTodo(id) else { return }
+                guard let todo = store.openOrFailedTodo(id, manager: manager) else { return }
                 seen.insert(todo.id)
                 list.append(todo)
                 appendedExtra = true
                 return
             }
-            guard let todo = store.todo(id) else { return }
+            guard let todo = store.todo(id, manager: manager) else { return }
             seen.insert(todo.id)
             list.append(todo)
             appendedExtra = true
@@ -1268,7 +1415,7 @@ struct AssistantActionBar: View {
         while cursor < list.count {
             let todo = list[cursor]
             cursor += 1
-            for child in store.subtaskDescendants(of: todo.id) {
+            for child in store.subtaskDescendants(of: todo.id, manager: manager) {
                 if !includeClosed, child.doneAt != nil, !child.failedToStart { continue }
                 if seen.insert(child.id).inserted {
                     list.append(child)
@@ -1278,10 +1425,12 @@ struct AssistantActionBar: View {
             var parentID = todo.partOf?.trimmingCharacters(in: .whitespaces) ?? ""
             var visitedParents: Set<String> = [todo.id]
             while !parentID.isEmpty, visitedParents.insert(parentID).inserted {
-                // Observe `openOrFailedTodo(parentID)` when collapsed so a missing intermediate ancestor arriving later
+                // Observe `openOrFailedTodo(parentID, manager:)` when collapsed so a missing intermediate ancestor arriving later
                 // or a completed ancestor reopening wakes the bar immediately, while edits to completed ancestors stay
-                // silent (its cell remains `nil`) and `?? store.todoNow(parentID)` still traverses completed intermediates.
-                let parent = includeClosed ? store.todo(parentID) : (store.openOrFailedTodo(parentID) ?? store.todoNow(parentID))
+                // silent (its cell remains `nil`) and `?? store.todoNow(parentID, manager:)` still traverses completed intermediates.
+                let parent = includeClosed
+                    ? store.todo(parentID, manager: manager)
+                    : (store.openOrFailedTodo(parentID, manager: manager) ?? store.todoNow(parentID, manager: manager))
                 guard let parent else { break }
                 if includeClosed || parent.doneAt == nil || parent.failedToStart {
                     if seen.insert(parent.id).inserted {
@@ -1352,13 +1501,14 @@ struct AssistantActionBar: View {
         let main = mainOverride ?? model.assistantMain?.sessionID
         let isMain = !(main ?? "").isEmpty && conversation == main
         let group = key?.group ?? model.hub?.group ?? ""
+        let convManager = Self.conversationManager(conversation, key: key, store: store, model: model)
         let serverTray = store.tray(for: conversation)
         let scopedPlans = store.plans(for: conversation)
         let taskRefDates = store.taskRefDates(for: conversation)
         let messages = store.messageItems(for: conversation)
         let going = isMain ? model.goingAgents : []
         let candidates = scopedCandidates(
-            conversation: conversation, isMain: isMain, includeClosed: false,
+            conversation: conversation, manager: convManager, isMain: isMain, includeClosed: false,
             scopedPlans: scopedPlans, taskRefDates: taskRefDates, serverTray: serverTray, store: store
         )
         let todosByID = Dictionary(candidates.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
@@ -1366,7 +1516,7 @@ struct AssistantActionBar: View {
         var supersededIDs = Set<String>()
         var needsClockTick = serverTray == nil && !candidates.isEmpty
         for todo in candidates {
-            let view = store.todoView(todo.id)
+            let view = store.todoView(todo.id, manager: convManager)
             if let view { views[todo.id] = view }
             if todo.failedToStart || view?.isSuperseded == true {
                 if store.supersededInfo(for: todo) != nil {
@@ -1395,8 +1545,8 @@ struct AssistantActionBar: View {
             precomputedSuperseded: supersededIDs,
             precomputedManualTodos: isMain ? store.manualTodoIDs : [],
             precomputedTaskAgents: isMain ? activeOriginTaskAgentKeys(group: group, store: store) : [],
-            parentOf: { todosByID[$0]?.partOf ?? store.todoNow($0)?.partOf },
-            todoOf: { store.openOrFailedTodo($0) ?? store.todoNow($0) },
+            parentOf: { todosByID[$0]?.partOf ?? store.todoNow($0, manager: convManager)?.partOf },
+            todoOf: { store.openOrFailedTodo($0, manager: convManager) ?? store.todoNow($0, manager: convManager) },
             includeFinished: false
         )
         let asks = (key.map { model.interactions(for: $0) } ?? [])
@@ -1404,10 +1554,14 @@ struct AssistantActionBar: View {
             .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
         var content = ActionTrayContent(entries, asks: asks.map { .init(id: $0.id, title: $0.askLine(includeToolName: false) ?? $0.title) })
         if serverTray?.entries.running == nil || serverTray?.entries.parked == nil {
-            content.foldRunning { todosByID[$0]?.partOf ?? store.todoNow($0)?.partOf }
+            content.foldRunning { todosByID[$0]?.partOf ?? store.todoNow($0, manager: convManager)?.partOf }
         }
         if let serverTray {
-            let lookup = TodosLogic.makeSessionLookup(taskSessions)
+            let taskLookup = TodosLogic.makeSessionLookup(taskSessions)
+            let lookup: TodosLogic.SessionLookup = { machineID, sessionID in
+                taskLookup(machineID, sessionID)
+                    ?? model.session(SessionKey(group: group, machineID: machineID, sessionID: sessionID))
+            }
             content.applyServerTray(serverTray, todos: todosByID, going: going, lookup: lookup, plans: scopedPlans, group: group)
         }
         return ActionBarSummary(
@@ -1429,6 +1583,7 @@ struct AssistantActionBar: View {
         key: SessionKey? = nil,
         main mainOverride: String? = nil,
         includeVerificationBatch: Bool = false,
+        includeRunningSyncState: Bool = true,
         now: Date = .now,
         store: TasksStore = .shared,
         model: AppModel = .shared,
@@ -1437,20 +1592,21 @@ struct AssistantActionBar: View {
         let main = mainOverride ?? model.assistantMain?.sessionID
         let isMain = !(main ?? "").isEmpty && conversation == main
         let group = key?.group ?? model.hub?.group ?? ""
+        let convManager = Self.conversationManager(conversation, key: key, store: store, model: model)
         let serverTray = store.tray(for: conversation)
         let scopedPlans = store.plans(for: conversation)
         let taskRefDates = store.taskRefDates(for: conversation)
         let messages = store.messageItems(for: conversation)
         let going = isMain ? model.goingAgents : []
         let todos = scopedCandidates(
-            conversation: conversation, isMain: isMain, includeClosed: true,
+            conversation: conversation, manager: convManager, isMain: isMain, includeClosed: true,
             scopedPlans: scopedPlans, taskRefDates: taskRefDates, serverTray: serverTray, store: store
         )
         let todosByID = Dictionary(todos.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         var views: [String: TodoSummary] = [:]
         var supersededIDs = Set<String>()
         for todo in todos {
-            let view = store.todoView(todo.id)
+            let view = store.todoView(todo.id, manager: convManager)
             if let view { views[todo.id] = view }
             if (todo.failedToStart || view?.isSuperseded == true), store.supersededInfo(for: todo) != nil {
                 supersededIDs.insert(todo.id)
@@ -1477,8 +1633,8 @@ struct AssistantActionBar: View {
             precomputedSuperseded: supersededIDs,
             precomputedManualTodos: isMain ? store.manualTodoIDs : [],
             precomputedTaskAgents: isMain ? activeOriginTaskAgentKeys(group: group, store: store) : [],
-            parentOf: { todosByID[$0]?.partOf ?? store.todo($0)?.partOf },
-            todoOf: { store.todo($0) }
+            parentOf: { todosByID[$0]?.partOf ?? store.todo($0, manager: convManager)?.partOf },
+            todoOf: { store.todo($0, manager: convManager) }
         )
         let asks = (key.map { model.interactions(for: $0) } ?? [])
             .filter { !isMain || Supervision.directUserRequest($0) }
@@ -1497,10 +1653,23 @@ struct AssistantActionBar: View {
                                   return title == "Claude Code" ? nil : title
                               })
         content.summary = summary(conversation, key: key, model: model, viewStore: viewStore)
-        content.foldRunning { todosByID[$0]?.partOf ?? store.todo($0)?.partOf }
-        let lookup = TodosLogic.makeSessionLookup(taskSessions)
+        content.foldRunning { todosByID[$0]?.partOf ?? store.todo($0, manager: convManager)?.partOf }
+        let taskLookup = TodosLogic.makeSessionLookup(taskSessions)
+        let lookup: TodosLogic.SessionLookup = { machineID, sessionID in
+            taskLookup(machineID, sessionID)
+                ?? model.session(SessionKey(group: group, machineID: machineID, sessionID: sessionID))
+        }
         content.applyServerTray(serverTray, todos: todosByID, going: going,
                                 lookup: lookup, plans: scopedPlans, group: group)
+        if includeRunningSyncState {
+            content.runningSyncState = ActionTrayContent.resolveRunningSyncState(
+                runningCount: content.count(.running),
+                visibleRunningRows: content.running.count,
+                missingTaskIDs: content.missingRunningTaskIDs,
+                lookupState: { store.todoLookupState($0, manager: convManager) },
+                isReloading: { store.isReloadingRunningTasks(for: conversation) || !store.hasLoadedTodosOnce }
+            )
+        }
         return content
     }
 
@@ -1719,7 +1888,8 @@ struct AssistantActionBar: View {
         // Summary's tray is named by its card (#25535): "While you were away · 3".
         let title = tray == .summary ? content.summary?.view.title.flatMap { $0.isEmpty ? nil : $0 } ?? tray.title : tray.title
         let hasFoldedBacklog = tray == .running && (!content.foldedBacklog.isEmpty || content.backlogCount > 0)
-        let empty = tray == .summary ? content.summary == nil : rows.isEmpty && !hasFoldedBacklog
+        let runningStatus = tray == .running ? content.runningSyncState : .ready
+        let empty = tray == .summary ? content.summary == nil : rows.isEmpty && !hasFoldedBacklog && runningStatus == .ready
         return VStack(alignment: .leading, spacing: 0) {
             trayHeader(title, tray: tray, content: content)
                 .tapTargetHeight()
@@ -1730,6 +1900,14 @@ struct AssistantActionBar: View {
                     .padding(.horizontal, Theme.Space.m)
                     .padding(.bottom, Theme.Space.m)
                     .accessibilityIdentifier("action-tray.empty")
+            } else if tray == .running, rows.isEmpty, runningStatus != .ready, !hasFoldedBacklog {
+                runningSyncPlaceholder(
+                    runningStatus,
+                    missingIDs: content.missingRunningTaskIDs,
+                    hasMissingAgents: !content.missingRunningAgentKeys.isEmpty
+                )
+                    .padding(.horizontal, Theme.Space.m)
+                    .padding(.bottom, Theme.Space.m)
             } else {
                 let maxCap = tray == .summary ? Theme.Size.box380 : listCap(pinned: tray == .needsYou && pinnedPlan(rows) != nil)
                 let initialRowCount: Int = {
@@ -1768,9 +1946,19 @@ struct AssistantActionBar: View {
                             summaryBody(card)
                         } else {
                             if tray == .running, rows.isEmpty, hasFoldedBacklog {
-                                Text(tray.empty).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(2)
-                                    .padding(.horizontal, Theme.Space.m)
-                                    .padding(.vertical, Theme.Space.s)
+                                if runningStatus != .ready {
+                                    runningSyncPlaceholder(
+                                        runningStatus,
+                                        missingIDs: content.missingRunningTaskIDs,
+                                        hasMissingAgents: !content.missingRunningAgentKeys.isEmpty
+                                    )
+                                        .padding(.horizontal, Theme.Space.m)
+                                        .padding(.vertical, Theme.Space.s)
+                                } else {
+                                    Text(tray.empty).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(2)
+                                        .padding(.horizontal, Theme.Space.m)
+                                        .padding(.vertical, Theme.Space.s)
+                                }
                             } else {
                                 ForEach(rows) { row($0, starting: content.starting, placementWaits: content.placementWaits, allowDirectAgent: tray == .running) }
                             }
@@ -1811,9 +1999,55 @@ struct AssistantActionBar: View {
                 }
             }
         }
+        .task(id: tray == .running ? content.missingRunningTaskIDs : []) {
+            guard tray == .running, !content.missingRunningTaskIDs.isEmpty else { return }
+            store.syncMissingRunningTasks(for: conversation, ids: content.missingRunningTaskIDs, force: false)
+        }
         .surface(in: .rect(cornerRadius: Theme.Radius.panel, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("action-tray.\(tray.rawValue)")
+    }
+
+    @ViewBuilder
+    private func runningSyncPlaceholder(_ state: ActionTrayContent.RunningSyncState, missingIDs: [String], hasMissingAgents: Bool = false) -> some View {
+        switch state {
+        case .syncing:
+            HStack(spacing: Theme.Space.s) {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text("Syncing in-progress tasks…").font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("action-tray.running-syncing")
+        case .failed:
+            let onRetry = {
+                Haptics.tap()
+                store.syncMissingRunningTasks(
+                    for: conversation,
+                    ids: missingIDs,
+                    force: true,
+                    hasMissingAgents: hasMissingAgents
+                )
+            }
+            HStack(spacing: Theme.Space.s) {
+                Text("Couldn't load in-progress tasks").font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(2)
+                Spacer(minLength: Theme.Space.s)
+                Button(action: onRetry) {
+                    Text("Retry")
+                        .font(Theme.Font.captionMedium)
+                        .lineLimit(1)
+                        .dockCapsule()
+                        .fixedSize()
+                        .tapTargetHeight()
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("action-tray.running-retry")
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("action-tray.running-failed")
+        case .ready:
+            EmptyView()
+        }
     }
 
     @ViewBuilder private func row(_ row: ActionTrayContent.Row, starting: Set<String>, placementWaits: [String: String], allowDirectAgent: Bool = false) -> some View {
@@ -1924,9 +2158,10 @@ struct AssistantActionBar: View {
     }
 
     @ViewBuilder private func entry(_ row: AssistantEntries.Row, starting: Set<String>, placementWaits: [String: String], allowDirectAgent: Bool = false) -> some View {
+        let convManager = Self.conversationManager(conversation, key: key, store: store, model: .shared)
         switch row {
         case .task(let id, let status, let agents):
-            if let todo = store.todo(id) {
+            if let todo = store.todo(id, manager: convManager) {
                 let state = status.taskState
                 let isStarting = starting.contains(id)
                 let activity = AssistantTrayActivity(sessions: store.sessions(todo))
@@ -2008,7 +2243,7 @@ struct AssistantActionBar: View {
                     // the step in the owner's language; a row with subtasks, its Agent's checklist or the Agent's own
                     // words opens in place onto them, else it opens the task.
                     let lead = store.leadSession(todo)
-                    let steps = RowSteps(todo: todo, lead: lead, children: store.subtaskDescendants(of: todo.id), state: { store.state($0) },
+                    let steps = RowSteps(todo: todo, lead: lead, children: store.subtaskDescendants(of: todo.id, manager: convManager), state: { store.state($0) },
                                          usageLimit: status == .usageLimit)
                     let said = placementWaits[id] ?? subtitle(todo, status: status, lead: lead, activity: activity, starting: isStarting)
                     // what it is doing: the hub's step in the owner's words; the Agent's own words only on a row that
@@ -2300,7 +2535,8 @@ struct AssistantActionBar: View {
     /// what it did. One nobody opened since it finished is new: Just Finished's word and the finished-unseen green dot,
     /// as the To-dos page names it. Opening it shows its details and counts as seeing it (#5707): it stays, as Done.
     @ViewBuilder private func finishedRow(_ item: AssistantEntries.Finished) -> some View {
-        if case .task(let id, _, _) = item.row, let todo = store.todo(id) {
+        let convManager = Self.conversationManager(conversation, key: key, store: store, model: .shared)
+        if case .task(let id, _, _) = item.row, let todo = store.todo(id, manager: convManager) {
             Button {
                 open = nil
                 store.detailTask = id

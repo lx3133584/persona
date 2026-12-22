@@ -74,6 +74,8 @@
   "background_running": "バックグラウンドで作業中",
   "tray_empty_pending": "対応待ちはありません",
   "tray_empty_progress": "進行中のものはありません",
+  "tray_syncing_progress": "進行中のタスクを同期中…",
+  "tray_failed_progress": "進行中のタスクを読み込めませんでした",
   "plan_waiting": "開始を待っています",
   "progress_steps": "ステップ {value}/{total}",
   "progress_subtasks": "サブタスク {value}/{total}",

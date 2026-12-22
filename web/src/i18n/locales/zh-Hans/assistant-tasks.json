@@ -74,6 +74,8 @@
   "background_running": "后台任务正在运行",
   "tray_empty_pending": "暂无待你处理的任务",
   "tray_empty_progress": "暂无进行中的任务",
+  "tray_syncing_progress": "正在同步进行中的任务…",
+  "tray_failed_progress": "暂时无法加载进行中的任务",
   "plan_waiting": "等待你点击开始",
   "progress_steps": "第 {value}/{total} 步",
   "progress_subtasks": "子任务 {value}/{total}",

@@ -296,6 +296,7 @@ export function resetRoster() {
   rosterAgain = null;
   rosterReset++;
   roster = null;
+  syncCountsRoster(null);
   clearConfirmedDefault();
 }
 

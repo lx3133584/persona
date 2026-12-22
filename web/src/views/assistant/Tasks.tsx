@@ -40,13 +40,23 @@ import { hasActiveAgentWork } from "../../lib/todo-triage";
 import { openTask } from "../../lib/handoff";
 import { navigate } from "../../lib/router";
 import { plainMarkdown } from "../../lib/plain-markdown";
-import { sameManager } from "../../lib/manager-choice";
+import { conversationOwnerManager, sameManager, useLinkManager, useShownManager } from "../../lib/manager-choice";
 import { LiveCard } from "../../ui/AssistantCard";
 import { conversationCards, useCards } from "../../lib/assistant-view-store";
 import { onSummaryTrayRequest, openedSummary, requestSummaryTray, summaryCard, summaryCount, summaryIsNew } from "../../lib/summary-card";
 import { pinnedInk } from "../extensions/pinned-look";
 import type { AssistantView } from "../../lib/extension-wire";
-import { getState, taskSessionLookup, useStore, type State } from "../../lib/store";
+import {
+  cachedAssistantForManager,
+  ensureManagerAssistant,
+  getState,
+  rosterMainForManager,
+  rosterManagerForMain,
+  subscribeManagerAssistant,
+  taskSessionLookup,
+  useStore,
+  type State,
+} from "../../lib/store";
 import type { AgentState, Interaction, Item, Machine, Session } from "../../lib/types";
 import { Button, Collapse, cx, Loading } from "../../ui/atoms";
 import { StatusMark } from "../../ui/StatusMark";
@@ -69,7 +79,6 @@ const ruleLine = (of: RuleCard) => (of.suggestion || underCard.made?.has(of.id!)
 underCard.line = ruleLine;
 import { SentLine } from "./Sent";
 import { HandoffCard, HandoffFeedRun, InboxForwardFeedLine, isInboxAutoForward } from "./Handoff";
-import {  useShownManager } from "../../lib/manager-choice";
 import { underCard } from "../chat/under-card";
 import type { RuleCard } from "../../lib/rule-suggestion";
 import { stateOf } from "../../lib/format";
@@ -145,7 +154,8 @@ function taskNowIn(s: State, todo: Todo, plans: Record<string, TaskPlan>): TaskN
   const lookup = answeredLookup(taskSessionLookup(s), s.interactions, s.answered);
   let status = statusOf(todo, lookup, plans);
   if (status === "not_started" && !todo.done_at) {
-    const rolled = activeSubtaskStatus(todo.id, s.todos, lookup);
+    const scopeTodos = todo.manager ? s.todos.filter((t) => sameManager(t.manager, todo.manager)) : s.todos;
+    const rolled = activeSubtaskStatus(todo.id, scopeTodos, lookup);
     if (rolled) status = rolled;
   }
   return { status, lead: mostUrgentAgent(todo, lookup)?.session, wait: waitOf(todo, status, lookup), active: hasActiveAgentWork(todo, lookup), supervisorLabel: todoSupervisorLabel(todo, status, lookup) };
@@ -618,9 +628,9 @@ const LazyDecisionDock = lazyPage(() => import("./DecisionPager").then((module) 
 const LazyAssistantTray: RootOverlay<"core/shell.assistant-tray"> =
   lazyPage(() => import("../shell/overlays/AssistantTrayContents").then((module) => module.AssistantTrayContents));
 
-export const AssistantActionBar = memo(function AssistantActionBar({ conversation, ownAsks = NO_ASKS, turnAsks = NO_ASKS,
+export const AssistantActionBar = memo(function AssistantActionBar({ conversation, manager: managerProp, ownAsks = NO_ASKS, turnAsks = NO_ASKS,
   taskDecisions = NO_DECISIONS, turnItems, focusDecision, inCall = false, openDecisionSource = () => {}, sourceOpen = false, decisionScroll, jump, replying, onDecisionCardShownChange, onTrayOpenChange }: {
-  conversation: string; ownAsks?: Interaction[]; turnAsks?: readonly Interaction[]; taskDecisions?: readonly DecisionCard[]; focusDecision?: string; inCall?: boolean;
+  conversation: string; manager?: string; ownAsks?: Interaction[]; turnAsks?: readonly Interaction[]; taskDecisions?: readonly DecisionCard[]; focusDecision?: string; inCall?: boolean;
   turnItems?: readonly Item[]; openDecisionSource?: (card: DecisionCard, target?: string) => void; sourceOpen?: boolean;
   decisionScroll?: React.RefObject<DecisionScroll | null>; jump?: ReactNode; replying?: boolean;
   onDecisionCardShownChange?: (shown: boolean) => void;
@@ -682,17 +692,38 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   }, [onDecisionCardShownChange, decisionCardShown]);
   useEffect(() => () => onDecisionCardShownChange?.(false), [onDecisionCardShownChange]);
   const revealDecision = useRef<((id: string) => boolean) | null>(null);
-  const manager = useShownManager();
+  const shownManager = useShownManager();
+  const linkManager = useLinkManager();
   const plans = useFeed((s) => s.plans);
   const feed = useFeed((s) => s.feeds[conversation] ?? EMPTY_FEED);
   const metadata = useFeed((s) => s.taskCards[conversation] ?? EMPTY_CARDS);
   const deferred = useFeed((s) => s.later);
   const todos = useStore((s) => s.todos);
   const sessionRows = useStoreRows<Session>((s) => s.features.includes("sessions_list") ? s.sessionSummaries : Object.values(s.sessions).flat());
+  const sessionManager = sessionRows.find((s) => s.session_id === conversation)?.manager;
+  const rosterMainOwner = useSyncExternalStore(subscribeManagerAssistant, () => rosterManagerForMain(conversation), () => undefined);
+  const manager = managerProp ?? linkManager ?? sessionManager ?? conversationOwnerManager(conversation) ?? rosterMainOwner ?? shownManager;
   const interactions = useStore((s) => s.interactions);
   const answered = useStore((s) => s.answered);
-  const main = useStore((s) => s.assistant?.main);
-  const backgroundSupervisor = useStore((s) => s.assistant?.background_supervisor);
+  const conn = useStore((s) => s.conn);
+  const shownAssistant = useStore((s) => s.assistant);
+  const shownMatchesConversation = sameManager(manager, shownAssistant?.manager ?? shownManager);
+  const managerAssistant = useSyncExternalStore(
+    subscribeManagerAssistant,
+    () => (shownMatchesConversation ? shownAssistant ?? undefined : cachedAssistantForManager(manager)),
+    () => undefined,
+  );
+  const rosterMainId = useSyncExternalStore(
+    subscribeManagerAssistant,
+    () => (shownMatchesConversation ? undefined : rosterMainForManager(manager)),
+    () => undefined,
+  );
+  const hasManagerAssistant = Boolean(managerAssistant);
+  useEffect(() => {
+    if (!shownMatchesConversation && manager && !hasManagerAssistant) void ensureManagerAssistant(manager);
+  }, [shownMatchesConversation, manager, conn, hasManagerAssistant]);
+  const main = managerAssistant?.main ?? rosterMainId;
+  const backgroundSupervisor = managerAssistant?.background_supervisor;
   const lookup = useTaskLookup();
   const [restored] = useRestoredTodos();
   const clearedFinished = useClearedFinished();
@@ -712,22 +743,49 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     // eslint-disable-next-line react-hooks/exhaustive-deps -- tick: re-read the clock once a minute
     [conversation, main, backgroundSupervisor, manager, todos, sessionRows, interactions, answered, plans, feed, metadata, deferred, lookup, restored, clearedFinished, tick],
   );
-  const { entries, running: runningCount, finished: finishedCount, unknown: unknownFinished } = useMemo(() => {
-    const ran = withTrayRunning(own, hubTray);
-    return { ...ran, ...withTrayFinished(ran.entries, hubTray) };
-  }, [own, hubTray]);
+  const directWaiting = main === conversation;
+  const waiting = useMemo(() => directWaiting ? directUserWaiting(own.needsYou, deferred) : own.needsYou, [directWaiting, own.needsYou, deferred]);
+  const scopedTodos = useMemo(
+    () => (manager ? todos.filter((todo) => sameManager(todo.manager, manager)) : todos),
+    [todos, manager],
+  );
+  const { entries, running: runningCount, finished: finishedCount, unknownRunning, unknownFinished } = useMemo(() => {
+    const ran = withTrayRunning(own, hubTray, waiting, scopedTodos);
+    const fin = withTrayFinished(ran.entries, hubTray);
+    return {
+      entries: fin.entries,
+      running: ran.running,
+      backlogCount: ran.backlogCount,
+      finished: fin.finished,
+      unknownRunning: ran.unknown,
+      unknownFinished: fin.unknown,
+    };
+  }, [own, hubTray, waiting, scopedTodos]);
+  // In-progress rows the hub lists whose to-dos the local cache lacks read each row by id (lib/todo-lookup.ts)
+  // with dedupe, bounded concurrency and failure cooldown, loaded off the first screen.
+  // Depend on hubTray, conn, and tick so same-ID tray pushes, reconnects, and periodic ticks retry automatically
+  // once failure cooldown expires while remaining throttled inside cooldown.
+  const missingRunning = useMemo(() => {
+    if (!unknownRunning.length) return [];
+    const known = new Set(todos.filter((todo) => !manager || sameManager(todo.manager, manager)).map((todo) => todo.id));
+    return unknownRunning.filter((id) => !known.has(id));
+  }, [unknownRunning, todos, manager]);
+  const missingRunningKey = missingRunning.join(" ");
+  useEffect(() => {
+    if (!missingRunningKey) return;
+    const ids = missingRunningKey.split(" ");
+    void import("../../lib/todo-lookup").then(({ lookUpRunningTodos }) => { lookUpRunningTodos(ids, { manager }); }, () => {});
+  }, [missingRunningKey, manager, hubTray, conn, tick]);
   // a Finished row the hub lists whose to-do the bounded list lacks (closed today, made long ago) reads its own row
   // once (lib/todo-lookup.ts, #32793), loaded off the first screen as the hand-off cards' reads are
   const missingFinished = useMemo(() => {
-    const known = new Set(todos.map((todo) => todo.id));
+    const known = new Set(todos.filter((todo) => !manager || sameManager(todo.manager, manager)).map((todo) => todo.id));
     return unknownFinished.filter((id) => !known.has(id)).join(" ");
-  }, [unknownFinished, todos]);
+  }, [unknownFinished, todos, manager]);
   useEffect(() => {
     if (!missingFinished) return;
-    void import("../../lib/todo-lookup").then(({ lookUpTodo }) => { for (const id of missingFinished.split(" ")) lookUpTodo(id); }, () => {});
-  }, [missingFinished]);
-  const directWaiting = main === conversation;
-  const waiting = useMemo(() => directWaiting ? directUserWaiting(entries.needsYou, deferred) : entries.needsYou, [directWaiting, entries.needsYou, deferred]);
+    void import("../../lib/todo-lookup").then(({ lookUpTodo }) => { for (const id of missingFinished.split(" ")) lookUpTodo(id, manager); }, () => {});
+  }, [missingFinished, manager]);
   const direct = useMemo(() => directWaiting ? projectDirectWaiting(waiting, ownAsks) : undefined, [directWaiting, waiting, ownAsks]);
   const countedOwnAsks = useMemo(() => directWaiting ? ownAsks.filter(directUserInteraction) : ownAsks, [directWaiting, ownAsks]);
   const stackedAsks = useMemo(() => {
@@ -829,7 +887,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
         conversation={conversation} entries={entries} waiting={waiting} directWaiting={directWaiting} wrapUp={wrapUp}
         needsCount={counts.needs} ownAsks={direct?.ownAsks ?? countedOwnAsks} openRows={openRows} toggleRow={toggleRow}
         openOwn={openOwn} showShelved={showShelved} toggleShelved={() => setShowShelved((value) => !value)}
-        clearerReview={clearerReview} replying={replying} />
+        clearerReview={clearerReview} replying={replying} missingRunning={missingRunning} manager={manager} />
     </Suspense>
   );
   const showNextOwn = stackedAsks.length > 0 && !directWaiting;

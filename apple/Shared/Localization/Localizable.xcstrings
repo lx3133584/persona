@@ -44643,6 +44643,29 @@
         }
       }
     },
+    "Couldn't load in-progress tasks": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't load in-progress tasks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進行中のタスクを読み込めませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法加载进行中的任务"
+          }
+        }
+      }
+    },
     "Couldn't read this file. [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -135594,6 +135617,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "上下轻扫以听取各项读数。"
+          }
+        }
+      }
+    },
+    "Syncing in-progress tasks…": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syncing in-progress tasks…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進行中のタスクを同期中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在同步进行中的任务…"
           }
         }
       }

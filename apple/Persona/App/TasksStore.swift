@@ -103,6 +103,7 @@ final class TasksStore {
     @ObservationIgnored private var feedAPIs: [String: APIClient] = [:] {
         didSet { syncPlanCells() }
     }
+    @ObservationIgnored private var trayAPIs: [String: APIClient] = [:]
     // Fine-grained observable cells (P5): isolate per-plan, per-conversation plan scope, per-todo plan task,
     // per-conversation tray, and per-conversation feed buffer from cross-conversation invalidation.
     @ObservationIgnored private var plansSnapshot: [String: TaskPlan] = [:]
@@ -117,8 +118,11 @@ final class TasksStore {
     @ObservationIgnored private var planCoverageCells: [PlanCoverageKey: TaskPlanCoverageCell] = [:]
     @ObservationIgnored private var trayCells: [String: ConversationTrayCell] = [:]
     @ObservationIgnored private var bufferCells: [String: FeedBufferCell] = [:]
+    @ObservationIgnored private var runningReloadCells: [String: TodoBoolCell] = [:]
+    @ObservationIgnored private var runningReloadTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private let showToast: (Toast) -> Void
     @ObservationIgnored private let sessionLookup: (@MainActor (SessionKey) -> Session?)?
+    @ObservationIgnored private let refreshSessionsHandler: @MainActor (APIClient?) async -> Void
     @ObservationIgnored private let openTodoHandler: (@MainActor (String) -> Void)?
     @ObservationIgnored private let openURLHandler: (@MainActor (URL) -> Void)?
     @ObservationIgnored private let todoStore: TodoStore
@@ -131,12 +135,16 @@ final class TasksStore {
     init(todoStore: TodoStore = .shared, viewStore: AssistantViewsStore = AssistantViewsStore(),
          toast: @escaping (Toast) -> Void = { AppModel.shared.toast = $0 },
          sessionLookup: (@MainActor (SessionKey) -> Session?)? = nil,
+         refreshSessions: (@MainActor (APIClient?) async -> Void)? = nil,
          openTodo: (@MainActor (String) -> Void)? = nil,
          openURL: (@MainActor (URL) -> Void)? = nil) {
         self.todoStore = todoStore
         self.viewStore = viewStore
         self.showToast = toast
         self.sessionLookup = sessionLookup
+        self.refreshSessionsHandler = refreshSessions ?? { api in
+            await AppModel.shared.refreshRunningSessions(api: api)
+        }
         self.openTodoHandler = openTodo
         self.openURLHandler = openURL
     }
@@ -146,6 +154,9 @@ final class TasksStore {
         generation &+= 1
         for task in loading.values { task.cancel() }
         loading = [:]
+        for task in runningReloadTasks.values { task.cancel() }
+        runningReloadTasks = [:]
+        for cell in runningReloadCells.values where cell.value { cell.value = false }
         viewStore.forget()
         plans = [:]
         for task in historyLoads.values { task.cancel() }
@@ -162,6 +173,7 @@ final class TasksStore {
         todayLoads = [:]
         todayAsked = [:]
         planAPIs = [:]
+        trayAPIs = [:]
         browsing = []
         needsFullRead = []
         tailSizes = [:]
@@ -273,6 +285,7 @@ final class TasksStore {
                 planAPIs[id] = nil
             }
             trays[conversation] = nil
+            trayAPIs[conversation] = nil
             todayAsked[conversation] = nil
         } else if tailSizes[conversation] != size {
             cancelFeed(conversation)
@@ -393,7 +406,7 @@ final class TasksStore {
                     continue
                 }
                 // The cards' snapshot comes whole with every page: what an event missed comes back here.
-                receiveSnapshot(res, conversation: conversation, group: api.group)
+                receiveSnapshot(res, conversation: conversation, api: api)
                 let items = res.items.filter {
                     $0.conversation == conversation && !fence.messages.contains($0.id)
                 }
@@ -595,7 +608,7 @@ final class TasksStore {
                             olderCursors[conversation] = page.olderCursor
                             buffers[conversation]?.resetPending()
                         }
-                        receiveSnapshot(page, conversation: conversation, group: api.group)
+                        receiveSnapshot(page, conversation: conversation, api: api)
                     }
                     if mark != nil, let newer = page.watermark, let current = boundary,
                        JSON.compareOccurrenceTimes(newer, current) == .orderedDescending { boundary = newer }
@@ -789,7 +802,7 @@ final class TasksStore {
             guard let floor = res.clearFloorAt, !awaitingFeedFloor.contains(conversation), floor == feedFloors[conversation] else {
                 throw EarlierFeedError.windowChanged
             }
-            if cursor == nil { receiveSnapshot(res, conversation: conversation, group: api.group) }
+            if cursor == nil { receiveSnapshot(res, conversation: conversation, api: api) }
             let items = res.items.filter { $0.conversation == conversation && !fence.messages.contains($0.id) }
             for item in items { viewStore.receive(item, group: api.group) }
             applyPlans(res, conversation: conversation, fence: fence)
@@ -812,16 +825,48 @@ final class TasksStore {
         return incoming.epoch != current.epoch || incoming.rev > current.rev
     }
 
-    func received(tray: ConversationTray, conversation: String) {
-        guard !conversation.isEmpty, Self.newerTray(tray, than: trays[conversation]) else { return }
-        if trays[conversation] != tray { trays[conversation] = tray }
+    /// Top-level `task:<id>` keys from the running tray entry that are absent from `hasTodo`, in order and deduplicated.
+    nonisolated static func missingRunningTopTaskIDs(in tray: ConversationTray, hasTodo: (String) -> Bool) -> [String] {
+        guard let rows = tray.entries.running?.rows, !rows.isEmpty else { return [] }
+        var missing: [String] = []
+        var seen = Set<String>()
+        for row in rows where row.root == nil {
+            let raw = row.key.rawValue
+            guard raw.hasPrefix("task:") else { continue }
+            let id = String(raw.dropFirst("task:".count))
+            guard !id.isEmpty, !hasTodo(id), seen.insert(id).inserted else { continue }
+            missing.append(id)
+        }
+        return missing
     }
 
-    private func receiveSnapshot(_ res: APIClient.FeedResponse, conversation: String, group: String) {
-        viewStore.receive(res.views ?? [:], conversation: conversation, group: group)
-        viewStore.receiveActions(res.viewActions ?? [:], conversation: conversation, group: group)
-        viewStore.receiveBlocks(res.viewBlocks ?? [], conversation: conversation, group: group)
-        if let tray = res.tray { received(tray: tray, conversation: conversation) }
+    /// Top-level `task:<id>` keys from the running tray entry that are absent from `known`, in order and deduplicated.
+    nonisolated static func missingRunningTopTaskIDs(in tray: ConversationTray, known: [String: TodoItem]) -> [String] {
+        missingRunningTopTaskIDs(in: tray) { known[$0] != nil }
+    }
+
+    func received(tray: ConversationTray, conversation: String, api: APIClient? = nil) {
+        guard !conversation.isEmpty else { return }
+        if let api {
+            trayAPIs[conversation] = api.currentAssistantSettings()
+        }
+        let accepted = Self.newerTray(tray, than: trays[conversation])
+        if accepted, trays[conversation] != tray { trays[conversation] = tray }
+        let activeTray = accepted ? tray : trays[conversation]
+        guard let activeTray else { return }
+        let client = api ?? feedAPIs[conversation] ?? trayAPIs[conversation]
+        let targetManager = (client ?? AppModel.shared.api)?.currentAssistantSettings().managerID
+        let missing = Self.missingRunningTopTaskIDs(in: activeTray) { todoStore.itemNow($0, manager: targetManager) != nil }
+        if !missing.isEmpty {
+            todoStore.fetchMissingTodos(missing, api: client)
+        }
+    }
+
+    private func receiveSnapshot(_ res: APIClient.FeedResponse, conversation: String, api: APIClient) {
+        viewStore.receive(res.views ?? [:], conversation: conversation, group: api.group)
+        viewStore.receiveActions(res.viewActions ?? [:], conversation: conversation, group: api.group)
+        viewStore.receiveBlocks(res.viewBlocks ?? [], conversation: conversation, group: api.group)
+        if let tray = res.tray { received(tray: tray, conversation: conversation, api: api) }
     }
 
     private func incompleteFeed() {
@@ -928,17 +973,117 @@ final class TasksStore {
 
     // MARK: What a conversation shows
 
+    /// Owning manager recorded from `conversation`'s feed or tray API scope, if known.
+    func conversationManager(for conversation: String) -> String? {
+        (feedAPIs[conversation] ?? trayAPIs[conversation])?.currentAssistantSettings().managerID
+    }
+
+    /// Whether a to-do's manager stamp belongs to `conversationManager`'s canonical manager scope.
+    func matchesManager(_ todoManager: String?, conversationManager: String?) -> Bool {
+        todoStore.canonicalManager(todoManager) == todoStore.canonicalManager(conversationManager)
+    }
+
     /// One to-do by id: redraws only when that to-do changes, not on unrelated to-do updates (P5).
     func todo(_ id: String) -> TodoItem? { todoStore.item(id) }
+
+    /// One to-do within `(manager, id)` scope (P5).
+    func todo(_ id: String, manager: String?) -> TodoItem? { todoStore.item(id, manager: manager) }
 
     /// One to-do by id only while open or failed-to-start: completed edits never invalidate, reopening wakes immediately (P5).
     func openOrFailedTodo(_ id: String) -> TodoItem? { todoStore.openOrFailedItem(id) }
 
+    /// Open or failed-to-start to-do within `(manager, id)` scope (P5).
+    func openOrFailedTodo(_ id: String, manager: String?) -> TodoItem? { todoStore.openOrFailedItem(id, manager: manager) }
+
     /// Unobserved snapshot of one to-do by id for tap actions and one-shot reads (P5).
     func todoNow(_ id: String) -> TodoItem? { todoStore.byIDNow[id] }
 
+    /// Unobserved snapshot of one to-do within `(manager, id)` scope (P5).
+    func todoNow(_ id: String, manager: String?) -> TodoItem? { todoStore.itemNow(id, manager: manager) }
+
     /// One to-do's server view summary by id (P5).
     func todoView(_ id: String) -> TodoSummary? { todoStore.view(id) }
+
+    /// One to-do's server view summary within `(manager, id)` scope (P5).
+    func todoView(_ id: String, manager: String?) -> TodoSummary? { todoStore.view(id, manager: manager) }
+
+    /// Single-todo detail lookup state for one `(manager, id)` pair (P5).
+    func todoLookupState(_ id: String, manager: String? = nil) -> TodoStore.TodoLookupState {
+        todoStore.lookupState(id, manager: manager)
+    }
+
+    /// One-way cold-start flag: flips true once after the first todo list read settles (P5).
+    var hasLoadedTodosOnce: Bool { todoStore.hasLoadedOnce }
+
+    /// Per-conversation manual Retry list-reload state when no specific missing task IDs are available (P5).
+    func isReloadingRunningTasks(for conversation: String) -> Bool {
+        if let cell = runningReloadCells[conversation] { return cell.value }
+        let cell = TodoBoolCell(runningReloadTasks[conversation] != nil)
+        runningReloadCells[conversation] = cell
+        return cell.value
+    }
+
+    private func setRunningReloading(_ conversation: String, _ active: Bool) {
+        if let cell = runningReloadCells[conversation] {
+            if cell.value != active { cell.value = active }
+        } else if active {
+            runningReloadCells[conversation] = TodoBoolCell(true)
+        }
+    }
+
+    /// Waits until all in-flight per-conversation running Retry reloads finish (tests).
+    func waitForRunningReloads() async {
+        while !runningReloadTasks.isEmpty {
+            let tasks = Array(runningReloadTasks.values)
+            for task in tasks { await task.value }
+        }
+    }
+
+    /// Triggers deduplicated single-todo detail fetches (or manual Retry) for missing running tray rows.
+    /// When manual Retry runs with no `task:` IDs or with missing standalone `agent:` rows, refreshes sessions
+    /// alongside todos so standalone Agent rows recover from the local session cache.
+    func syncMissingRunningTasks(
+        for conversation: String,
+        ids: [String],
+        force: Bool,
+        hasMissingAgents: Bool = false,
+        api: APIClient? = nil
+    ) {
+        let client = api ?? feedAPIs[conversation] ?? trayAPIs[conversation]
+        if !ids.isEmpty {
+            todoStore.fetchMissingTodos(ids, api: client, force: force)
+            if force, hasMissingAgents, runningReloadTasks[conversation] == nil {
+                setRunningReloading(conversation, true)
+                let ticket = generation
+                runningReloadTasks[conversation] = Task { [weak self] in
+                    guard let self else { return }
+                    defer {
+                        if self.generation == ticket {
+                            self.runningReloadTasks.removeValue(forKey: conversation)
+                            self.setRunningReloading(conversation, false)
+                        }
+                    }
+                    await self.refreshSessionsHandler(client)
+                }
+            }
+        } else if force {
+            guard runningReloadTasks[conversation] == nil else { return }
+            setRunningReloading(conversation, true)
+            let ticket = generation
+            runningReloadTasks[conversation] = Task { [weak self] in
+                guard let self else { return }
+                defer {
+                    if self.generation == ticket {
+                        self.runningReloadTasks.removeValue(forKey: conversation)
+                        self.setRunningReloading(conversation, false)
+                    }
+                }
+                async let todosRefresh: Void = self.todoStore.refresh(api: client, afterCurrent: true)
+                async let sessionsRefresh: Void = self.refreshSessionsHandler(client)
+                _ = await (todosRefresh, sessionsRefresh)
+            }
+        }
+    }
 
     func feed(_ conversation: String, includeBeforeClear: Bool = false) -> [FeedItem] {
         let current = feedBuffer(for: conversation)?.rows ?? []
@@ -985,6 +1130,11 @@ final class TasksStore {
     /// All `part_of` descendants of `rootID` via `TodoStore`'s parent index (eliminates per-row full scans in `RowSteps`).
     func subtaskDescendants(of rootID: String) -> [TodoItem] {
         todoStore.descendants(of: rootID)
+    }
+
+    /// Manager-scoped `part_of` descendants of `rootID` (prevents cross-manager same-ID subtree leaks).
+    func subtaskDescendants(of rootID: String, manager: String?) -> [TodoItem] {
+        todoStore.descendants(of: rootID, manager: manager)
     }
 
     /// Active `"machineID/sessionID"` keys owned by open originated tasks (shared cell, P5).

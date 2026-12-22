@@ -15,6 +15,8 @@ import { Icon } from "../../ui/icons";
 const TaskWatchInfo = lazyPage(() => import("./TaskWatchInfo").then((m) => m.TaskWatchInfo));
 const ReconnectStartWait = lazyPage(() => import("./ReconnectStartWait").then((m) => m.default));
 
+const safeText = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
+
 function elapsed(since: number | undefined, now: number, request: boolean): string {
   if (since === undefined) return t("task-wait.age_unknown");
   const minutes = Math.max(0, Math.floor((now - since) / 60_000));
@@ -32,10 +34,12 @@ function sourceLabel(source: string, todo: Todo): string {
   }
   if (url.hostname === "applink.feishu.cn" || url.hostname === "applink.larksuite.com") {
     const thread = todo.thread;
-    if (url.pathname === "/client/thread/open" && thread?.channel === "feishu" && thread.title.trim() &&
-      url.searchParams.get("open_chat_id") === thread.chat_id && url.searchParams.get("open_thread_id") === thread.thread_id) return thread.title.trim();
+    const threadTitle = safeText(thread?.title)?.trim();
+    if (url.pathname === "/client/thread/open" && thread?.channel === "feishu" && threadTitle &&
+      url.searchParams.get("open_chat_id") === thread.chat_id && url.searchParams.get("open_thread_id") === thread.thread_id) return threadTitle;
     const contact = todo.wait != null ? todo.wait.contact : todo.supervision?.parked?.evidence?.contact;
-    if (waitSource(contact?.url) === source && contact?.channel.trim()) return contact.channel.trim();
+    const contactChannel = safeText(contact?.channel)?.trim();
+    if (waitSource(contact?.url) === source && contactChannel) return contactChannel;
     return t("task-wait.source_lark");
   }
   return url.host + url.pathname;
@@ -43,8 +47,9 @@ function sourceLabel(source: string, todo: Todo): string {
 
 /** One projection for rows and task details. This reads recorded evidence; it does not watch events or send messages. */
 export function TaskWaitInfo({ todo, merges: legacyMerges = [], expanded = false }: { todo: Todo; merges?: readonly PRFacts[]; expanded?: boolean }) {
-  if (todo.start_waiting && todo.wait?.reason && !todo.done_at) {
-    return <Suspense fallback={<span>{todo.wait.reason}</span>}><ReconnectStartWait todo={todo} reason={todo.wait.reason} /></Suspense>;
+  const startWaitReason = safeText(todo.wait?.reason);
+  if (todo.start_waiting && startWaitReason && !todo.done_at) {
+    return <Suspense fallback={<span>{startWaitReason}</span>}><ReconnectStartWait todo={todo} reason={startWaitReason} /></Suspense>;
   }
   return <RecordedWaitInfo todo={todo} merges={legacyMerges} expanded={expanded} />;
 }
@@ -59,9 +64,19 @@ function RecordedWaitInfo({ todo, merges: legacyMerges, expanded }: { todo: Todo
   const detailsId = useId();
   if (!info) return null;
   const isExpanded = expanded || open;
-  const watch = todo.wait?.watch;
-  const contact = info.contact;
-  const contactTime = contact?.sent_at && formatDate(contact.sent_at, { dateStyle: "medium", timeStyle: "short" });
+  const rawWatch = todo.wait?.watch;
+  const watch = rawWatch && typeof rawWatch === "object"
+    && typeof rawWatch.machine === "string"
+    && typeof rawWatch.command === "string"
+    && typeof rawWatch.trigger === "string"
+    ? rawWatch
+    : undefined;
+  const contact = info.contact && typeof info.contact === "object" ? info.contact : undefined;
+  const contactChannel = safeText(contact?.channel);
+  const contactSender = safeText(contact?.sender);
+  const contactRequest = safeText(contact?.request);
+  const contactSentAt = safeText(contact?.sent_at);
+  const contactTime = contactSentAt && formatDate(contactSentAt, { dateStyle: "medium", timeStyle: "short" });
   const age = elapsed(info.since, now, info.sinceRequest);
   const stopControls = (event: React.MouseEvent<HTMLDivElement>) => {
     const el = event.target;
@@ -81,31 +96,41 @@ function RecordedWaitInfo({ todo, merges: legacyMerges, expanded }: { todo: Todo
       <Icon name="chevron" size={11} className={cx("transition-transform", open && "rotate-180")} />
     </button>
   );
-  const target = info.target ?? t("task-wait.target_unknown");
-  const contactURL = waitSource(contact?.url);
-  const contactLabel = contact && (contact.sender && contactTime
-    ? t("task-wait.last_contact", { sender: contact.sender, time: contactTime, channel: contact.channel })
-    : [contact.channel, contact.sender, contactTime].filter(Boolean).join(" · "));
+  const target = safeText(info.target) ?? t("task-wait.target_unknown");
+  const contactLabel = contact && (contactSender && contactTime && contactChannel
+    ? t("task-wait.last_contact", { sender: contactSender, time: contactTime, channel: contactChannel })
+    : [contactChannel, contactSender, contactTime].filter(Boolean).join(" · "));
+  const contactURL = contactLabel && contactChannel ? waitSource(safeText(contact?.url)) : undefined;
   const sourceLinks = info.sources.filter((url) => url !== contactURL || merges.some((pr) => normalizedPR(waitSource(pr.url)) === normalizedPR(url)));
-  const blockers = todo.wait?.pr_blockers?.map(parseTodoWaitPRBlocker).flatMap((key) =>
-    typeof key === "string" ? [t(`assistant-tasks.pr_blocker_${key === "checks_failing" ? "checks_failed" : key}`)] : []);
+  const blockers = Array.isArray(todo.wait?.pr_blockers)
+    ? todo.wait.pr_blockers
+      .filter((item: unknown): item is string => typeof item === "string")
+      .map(parseTodoWaitPRBlocker)
+      .flatMap((key) =>
+        typeof key === "string" ? [t(`assistant-tasks.pr_blocker_${key === "checks_failing" ? "checks_failed" : key}`)] : [])
+    : undefined;
   const handoff = info.handoff;
-  const route = handoff && { name: "todos", id: handoff.todo_id } as const;
+  const handoffTitle = safeText(handoff?.title);
+  const handoffCheck = safeText(handoff?.check);
+  const waitWake = safeText(info.wake);
+  const waitReason = safeText(info.reason);
+  const waitStep = safeText(todo.wait?.step);
+  const route = handoff && typeof handoff.todo_id === "string" && handoff.todo_id ? { name: "todos", id: handoff.todo_id } as const : undefined;
   const summaryText = todo.wait != null
     ? waitSummary(todo.wait, now)
     : info.kind === "legacy"
-      ? (info.target ? waitSummary({ kind: "parked", waiting_on: info.target }, now) : info.reason?.trim() || t("task-wait.kind_legacy"))
+      ? (safeText(info.target) ? waitSummary({ kind: "parked", waiting_on: safeText(info.target) }, now) : waitReason?.trim() || t("task-wait.kind_legacy"))
       : waitSummary({
         kind: info.kind,
-        waiting_on: info.target,
-        reason: info.reason,
+        waiting_on: safeText(info.target),
+        reason: waitReason,
         wake_at: info.wakeAt !== undefined ? new Date(info.wakeAt).toISOString() : undefined,
         until: info.until !== undefined ? new Date(info.until).toISOString() : undefined,
       }, now);
   const targetLine = route ? tRich("task-wait.summary_todo_handoff", {
     target: <a data-wait-target href={href(route)} className={cx("touch-hit text-accent-ink hover:underline", !isExpanded && "inline-flex min-w-0 max-w-full")}
       onClick={(event) => { event.stopPropagation(); onLinkClick(event, route); }}>
-      {isExpanded ? (handoff?.title || target) : <span className="block truncate">{handoff?.title || target}</span>}
+      {isExpanded ? (handoffTitle || target) : <span className="block truncate">{handoffTitle || target}</span>}
     </a>,
   }) : <span data-wait-target>{summaryText}</span>;
   return <div data-task-wait-info={todo.id} data-wait-kind={info.kind} data-wait-overdue={info.overdue ? "true" : "false"}
@@ -131,8 +156,8 @@ function RecordedWaitInfo({ todo, merges: legacyMerges, expanded }: { todo: Todo
       )}
       {toggleButton}
     </div>
-    {watch && <Suspense fallback={<p>{t("task-wait.wake", { wake: info.wake || "" })}</p>}>
-      <TaskWatchInfo todo={todo} watch={watch} condition={info.wake} until={info.until} expanded={isExpanded} />
+    {watch && <Suspense fallback={<p>{t("task-wait.wake", { wake: waitWake || "" })}</p>}>
+      <TaskWatchInfo todo={todo} watch={watch} condition={waitWake} until={info.until} expanded={isExpanded} />
     </Suspense>}
     {isExpanded && (
       <div id={detailsId} data-wait-details className={cx("space-y-1 break-words",
@@ -140,11 +165,11 @@ function RecordedWaitInfo({ todo, merges: legacyMerges, expanded }: { todo: Todo
         !expanded && contactURL && "pointer-coarse:mt-6")}>
         {contactURL ? <a data-wait-contact href={contactURL} target="_blank" rel="noreferrer noopener" className="touch-hit block break-words text-accent-ink hover:underline">
           {contactLabel}
-        </a> : contact ? <p data-wait-contact>{contactLabel}</p> : info.contactExpected && <p data-wait-contact-missing className="text-ink-3">{t("task-wait.contact_unknown")}</p>}
-        {handoff ? <p data-wait-wake>{handoff.check}</p> : !watch && (info.wake || todo.wait == null) && <p data-wait-wake>{info.wake ? t("task-wait.wake", { wake: info.wake }) : t("task-wait.wake_unknown")}</p>}
+        </a> : contactLabel ? <p data-wait-contact>{contactLabel}</p> : info.contactExpected && <p data-wait-contact-missing className="text-ink-3">{t("task-wait.contact_unknown")}</p>}
+        {handoff ? (handoffCheck ? <p data-wait-wake>{handoffCheck}</p> : null) : !watch && (waitWake || todo.wait == null) && <p data-wait-wake>{waitWake ? t("task-wait.wake", { wake: waitWake }) : t("task-wait.wake_unknown")}</p>}
         {info.wakeAt !== undefined && <p>{t(info.kind === "usage_limit" ? "lib-usage-limit.resets" : "task-wait.recheck", { time: formatDate(info.wakeAt, { dateStyle: "medium", timeStyle: "short" }) })}</p>}
         {blockers?.length ? <p>{blockers.join(" · ")}</p> : null}
-        {todo.wait?.step && <p>{todo.wait.step}</p>}
+        {waitStep && <p>{waitStep}</p>}
         {sourceLinks.length > 0 && <div className="space-y-1">{sourceLinks.map((url) => {
           const pr = merges.find((facts) => normalizedPR(waitSource(facts.url)) === normalizedPR(url));
           return <div key={url} data-pr-waiting-url={pr ? url : undefined}>
@@ -152,11 +177,11 @@ function RecordedWaitInfo({ todo, merges: legacyMerges, expanded }: { todo: Todo
             {pr && <p>{prBlockers(todo, pr).map((key) => t(`assistant-tasks.pr_blocker_${key}`)).join(" · ")}</p>}
           </div>;
         })}</div>}
-        {info.reason && <p data-wait-reason>{info.reason}</p>}
-        {contact?.request && <p className="whitespace-pre-wrap" data-wait-request>{t("task-wait.request", { request: contact.request })}</p>}
+        {waitReason && <p data-wait-reason>{waitReason}</p>}
+        {contactRequest && <p className="whitespace-pre-wrap" data-wait-request>{t("task-wait.request", { request: contactRequest })}</p>}
         {!watch && info.until !== undefined && <p>{t(handoff ? "task-wait.handoff_deadline" : todo.wait != null ? "task-wait.deadline" : "task-wait.fallback", { time: formatDate(info.until, { dateStyle: "medium", timeStyle: "short" }) })}</p>}
         {todo.wait == null && !handoff && !watch && <p className="text-ink-3">{t(todo.supervision?.parked?.evidence ? "task-wait.evidence_note" : "task-wait.missing_evidence_note")}</p>}
-        {info.canRemind && <Button testId="wait-reminder" className="touch-hit" onClick={() => setDraft((previous) => previous ?? t("task-wait.reminder", { target, title: todo.title, request: contact?.request ?? "" }))}>{t("task-wait.draft_reminder")}</Button>}
+        {info.canRemind && <Button testId="wait-reminder" className="touch-hit" onClick={() => setDraft((previous) => previous ?? t("task-wait.reminder", { target, title: todo.title, request: contactRequest ?? "" }))}>{t("task-wait.draft_reminder")}</Button>}
       </div>
     )}
     {draft !== undefined && <Dialog open onClose={() => setDraft(undefined)} title={t("task-wait.draft_reminder")} footer={<>
@@ -173,7 +198,7 @@ function RecordedWaitInfo({ todo, merges: legacyMerges, expanded }: { todo: Todo
       <label htmlFor={draftId} className="mb-1 block text-xs text-ink-2">{t("task-wait.message")}</label>
       <textarea id={draftId} value={draft} rows={5} onChange={(event) => setDraft(event.target.value)}
         className="w-full resize-y rounded-control border border-line bg-canvas px-3 py-2 text-sm text-ink focus:border-accent" />
-      {contact && contactURL && <a data-reminder-source href={contactURL} target="_blank" rel="noreferrer noopener" className="touch-hit mt-3 inline-block text-meta text-accent-ink hover:underline">{t("task-wait.open_channel", { channel: contact.channel })}</a>}
+      {contact && contactURL && <a data-reminder-source href={contactURL} target="_blank" rel="noreferrer noopener" className="touch-hit mt-3 inline-block text-meta text-accent-ink hover:underline">{t("task-wait.open_channel", { channel: contactChannel ?? "" })}</a>}
     </Dialog>}
   </div>;
 }

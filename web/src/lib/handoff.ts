@@ -11,7 +11,7 @@ import { agentOpenMode } from "./agent-open";
 import { onOverlayEntry } from "./back-close";
 import { stripBase } from "./base";
 import { openPanel, type Panel } from "./panel";
-import { sameManager } from "./manager-choice";
+import { sameManager, shownManager } from "./manager-choice";
 import { navigate, routeAt, type Route } from "./router";
 import { getState, taskSessionLookup, type State } from "./store";
 import { reviewState } from "./supervision";
@@ -175,8 +175,20 @@ export function taskRoute(id: string, manager?: string, s: State = getState()): 
   return lead ? { name: "session", mid: lead.machine_id, sid: lead.session_id } : { name: "todos", id, ...(owner ? { manager: owner } : {}) };
 }
 
+/** Returns the explicit manager stamp needed when opening `id`: always stamps when `todoManager` is set, when
+ *  `scopeManager` differs from the currently shown manager, or when another manager holds a same-ID to-do; returns
+ *  `undefined` for unstamped single-manager tasks on the shown manager so legacy panel shapes stay unchanged. */
+export function taskOpenManager(todoManager: string | undefined, scopeManager: string | undefined, id?: string): string | undefined {
+  if (todoManager) return todoManager;
+  if (!scopeManager) return undefined;
+  if (!sameManager(scopeManager, shownManager())) return scopeManager;
+  if (id && getState().todos.some((x) => x.id === id && !sameManager(x.manager, scopeManager))) return scopeManager;
+  return undefined;
+}
+
 /** Opens a task from a conversation: in the side panel (its Agent's chat, TaskPanel), or as a page, its most pressing
- *  Agent's, or the to-do's while no Agent is on it. */
+ *  Agent's, or the to-do's while no Agent is on it. Always preserves an explicit `manager` argument on the panel so
+ *  multi-manager tasks keep a stable scope even if a same-ID row from another manager loads later. */
 export function openTask(id: string, manager?: string) {
   if (agentOpenMode() === "panel") openPanel({ kind: "task", todo: id, ...(manager ? { manager } : {}) });
   else leaveChat(taskRoute(id, manager));

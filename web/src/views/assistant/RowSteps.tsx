@@ -145,17 +145,18 @@ function RowOriginal({ text }: { text: string }) {
 /** The opened row's body, under its title's column: the steps, then the Agent's own words the folded row leaves out
  *  (Q4: until the hub sends a line in the owner's language, they are shown only here, marked as the original), then
  *  Open task as a quiet button. */
-export function RowStepsBody({ todoId, steps, original }: { todoId: string; steps: RowSteps; original?: string }) {
+export function RowStepsBody({ todoId, manager, steps, original }: { todoId: string; manager?: string; steps: RowSteps; original?: string }) {
   const planItems = steps.steps.length ? undefined : steps.planItems;
   // the checklist's own line for the step under way already says these words
   const shownOriginal = original && !planItems?.some((item) => item.status === "in_progress" && item.text === original) ? original : undefined;
+  const openArgs: [string, string?] = manager ? [todoId, manager] : [todoId];
   return (
     <div data-row-steps={todoId} data-row-steps-source={steps.steps.length ? "children" : planItems?.length ? "plan" : "none"} className="flex min-w-0 flex-col pb-2 pl-10 pr-3">
       {steps.steps.map((step) => <StepRow key={step.todoId} step={step} />)}
       {planItems?.map((step, index) => <PlanStepRow key={`${index}:${step.text}`} step={step} index={index} />)}
       {shownOriginal && <RowOriginal key={`${todoId}\0${shownOriginal}`} text={shownOriginal} />}
       <div className="-ml-3 flex flex-wrap items-center gap-1 pt-1">
-        <Button tone="quiet" size="sm" className="touch-hit" data-row-open-task={todoId} onClick={() => openTask(todoId)}>
+        <Button tone="quiet" size="sm" className="touch-hit" data-row-open-task={todoId} onClick={() => openTask(...openArgs)}>
           {t("assistant-tasks.open_task")}
           <Icon name="chevronRight" size={12} />
         </Button>

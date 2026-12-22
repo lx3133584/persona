@@ -1,5 +1,7 @@
-import type { AssistantEntries, FinishedItem, RunningItem } from "./assistant-entries";
+import type { AssistantEntries, FinishedItem, NeedsYouItem, RunningItem } from "./assistant-entries";
 import type { ConversationTray, ConversationTrayRow } from "./conversation-tray-wire";
+import { trayTaskRoots } from "./parked-task-roots";
+import { isClosedForHistory, type Todo } from "./todos";
 
 // A conversation's tray as the manager sorts it (#25810, docs/protocol/protocol.md "Conversation tray"): the hub sends
 // it with the feed and as assistant_tray, and the web draws In progress from it. The web counts nothing itself: In
@@ -15,21 +17,107 @@ export function newerTray(kept: ConversationTray | undefined, next: Conversation
 /** What the tray says of In progress, applied to the web's own entries: the rows the hub lists, in its order and folded
  *  under its roots, and its number. A row is drawn from the web's own item for the same key, wherever the web filed it
  *  (In progress, shelved, Parked, Persona reviewing); a row the web files under Needs you or To verify stays there, as a
- *  card the owner just got is newer than the tray, and a row the web knows nothing of yet is left out until it does.
- *  A row the web has in In progress that the tray does not list stays at the foot: the owner just moved it there (an
- *  answered card) and the next tray says where it goes. Without a tray, or one that does not sort In progress, the
- *  entries are the web's and the number unknown. */
-export function withTrayRunning(entries: AssistantEntries, tray: ConversationTray | undefined): { entries: AssistantEntries; running?: number; backlogCount?: number } {
+ *  card the owner just got is newer than the tray, and a task row the web knows nothing of yet is listed in `unknown`
+ *  for a single-row read by id (lib/todo-lookup) while keeping the hub's count honest (less top-level rows already
+ *  claimed by local Needs you / To verify). A row the web has in In progress that the tray does not list stays at the
+ *  foot: the owner just moved it there (an answered card) and the next tray says where it goes. Without a tray, or one
+ *  that does not sort In progress, the entries are the web's and the number unknown. */
+export function withTrayRunning(
+  entries: AssistantEntries,
+  tray: ConversationTray | undefined,
+  visibleNeedsYou: readonly NeedsYouItem[] = entries.needsYou,
+  allTodos: readonly Todo[] = [],
+): { entries: AssistantEntries; running?: number; backlogCount?: number; unknown: string[] } {
   const hub = tray?.entries.running;
-  if (!hub) return { entries };
+  if (!hub) return { entries, unknown: [] };
+  const owners = new Set<string>([...visibleNeedsYou, ...entries.verify].map((item) => item.key));
   const items = new Map<string, RunningItem>();
   for (const item of [...entries.running, ...entries.shelved, ...entries.backlog, ...entries.parked, ...entries.review]) items.set(item.key, item);
-  const owners = new Set<string>([...entries.needsYou, ...entries.verify].map((item) => item.key));
+  // Items in raw `entries.needsYou` that did not claim visible ownership (e.g. an unescalated ordinary permission
+  // filtered out by `directUserWaiting` on the main chat) remain renderable under In progress so neither count nor row vanishes.
+  for (const item of entries.needsYou) {
+    if (owners.has(item.key) || items.has(item.key)) continue;
+    if (item.kind === "task" && !isClosedForHistory(item.todo)) {
+      const card = item.card ?? {
+        id: item.key,
+        todo_id: item.todo.id,
+        state: item.status,
+        at: item.todo.created_at,
+        updated_at: item.todo.updated_at,
+      };
+      items.set(item.key, { kind: "task", key: item.key, card, todo: item.todo, status: item.status, countsOpen: item.countsOpen });
+    } else if (item.kind === "agent") {
+      items.set(item.key, { kind: "agent", key: item.key, session: item.session });
+    }
+  }
   const localFinished = new Set<string>(entries.finished.map((item) => item.key));
+  const wireRows = hub.rows ?? [];
+  const excludedRoots = new Set<string>();
+  const excludedCountedGroups = new Set<string>();
+  const survivorsByExcludedRoot = new Map<string, ConversationTrayRow[]>();
+  const unknownTop: string[] = [];
+  const unknownNested: string[] = [];
+  const seenUnknown = new Set<string>();
+  for (const row of wireRows) {
+    if (owners.has(row.key)) {
+      if (!row.root) {
+        excludedRoots.add(row.key);
+        if (!row.uncounted) excludedCountedGroups.add(row.key);
+      } else if (owners.has(row.root) && !row.uncounted) {
+        excludedCountedGroups.add(row.root);
+      }
+      continue;
+    }
+    const isTask = row.key.startsWith("task:");
+    const hasItem = items.has(row.key);
+    const doneLocally = localFinished.has(row.key);
+    if (row.root && owners.has(row.root)) {
+      if (!row.uncounted) excludedCountedGroups.add(row.root);
+      if (!doneLocally && (hasItem || isTask)) {
+        const list = survivorsByExcludedRoot.get(row.root);
+        if (list) list.push(row);
+        else survivorsByExcludedRoot.set(row.root, [row]);
+      }
+    }
+    if (!hasItem && !doneLocally && isTask) {
+      const id = row.key.slice(5);
+      if (id && !seenUnknown.has(id)) {
+        seenUnknown.add(id);
+        (!row.root || owners.has(row.root) ? unknownTop : unknownNested).push(id);
+      }
+    }
+  }
+  const reparentedRoots = new Map<string, string>();
+  let countDelta = 0;
+  for (const [rootKey, survivors] of survivorsByExcludedRoot) {
+    const drawable = survivors.map((row) => items.get(row.key)).filter((item): item is RunningItem => Boolean(item));
+    const localRoots = trayTaskRoots(drawable, allTodos);
+    for (const [id, root] of localRoots) reparentedRoots.set(id, root);
+    if (excludedRoots.has(rootKey) && excludedCountedGroups.has(rootKey)) {
+      // Only promoted groups that contain at least one counted row count toward n (conversation-tray-wire.ts).
+      const countedPromoted = new Set<string>();
+      let hasUnknownCountedSurvivor = false;
+      for (const row of survivors) {
+        if (row.uncounted) continue;
+        const item = items.get(row.key);
+        if (item) {
+          countedPromoted.add(item.kind === "agent" ? item.key : `task:${localRoots.get(item.todo.id) ?? item.todo.id}`);
+        } else {
+          hasUnknownCountedSurvivor = true;
+        }
+      }
+      if (countedPromoted.size === 0 && !hasUnknownCountedSurvivor) countDelta -= 1;
+      else if (countedPromoted.size > 1) countDelta += countedPromoted.size - 1;
+    }
+  }
+  for (const rootKey of excludedCountedGroups) {
+    if (excludedRoots.has(rootKey) && !survivorsByExcludedRoot.has(rootKey)) countDelta -= 1;
+  }
+  const unknown = [...unknownTop, ...unknownNested];
   // Only suppress a local running/backlog item when another entry in this pass actually renders it
   // (running, shelved, backlog, parked, review, or an already-present local Needs you / To verify / Finished item).
   const listed = new Set<string>([
-    ...(hub.rows ?? []),
+    ...wireRows,
     ...(hub.shelved ?? []),
     ...(hub.backlog ?? []),
     ...(tray.entries.parked?.rows ?? []),
@@ -39,15 +127,21 @@ export function withTrayRunning(entries: AssistantEntries, tray: ConversationTra
   ].map((row) => row.key));
   const roots = new Map<string, string>();
   const backlogRoots = new Map<string, string>();
-  const pick = (rows: readonly ConversationTrayRow[] = [], targetRoots: Map<string, string>) => rows.flatMap((row) => {
+  const pick = (rows: readonly ConversationTrayRow[] = [], targetRoots: Map<string, string>, allowReparent = false) => rows.flatMap((row) => {
     const item = owners.has(row.key) ? undefined : items.get(row.key);
     if (!item) return [];
-    if (item.kind === "task") targetRoots.set(item.todo.id, row.root?.startsWith("task:") ? row.root.slice("task:".length) : item.todo.id);
+    if (item.kind === "task") {
+      if (row.root && owners.has(row.root)) {
+        targetRoots.set(item.todo.id, allowReparent ? (reparentedRoots.get(item.todo.id) ?? item.todo.id) : item.todo.id);
+      } else {
+        targetRoots.set(item.todo.id, row.root?.startsWith("task:") ? row.root.slice("task:".length) : item.todo.id);
+      }
+    }
     return [item];
   });
-  const running = pick(hub.rows, roots);
-  const shelved = pick(hub.shelved, roots);
-  const backlog = pick(hub.backlog, backlogRoots);
+  const running = pick(hub.rows, roots, true);
+  const shelved = pick(hub.shelved, roots, false);
+  const backlog = pick(hub.backlog, backlogRoots, false);
   for (const item of entries.running) {
     if (listed.has(item.key)) continue;
     running.push(item);
@@ -97,8 +191,9 @@ export function withTrayRunning(entries: AssistantEntries, tray: ConversationTra
       parked,
       review,
     },
-    running: hub.n,
+    running: Math.max(0, hub.n + countDelta),
     backlogCount,
+    unknown,
   };
 }
 

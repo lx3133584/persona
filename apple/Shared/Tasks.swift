@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import PersonaWire
 
 // Tasks dispatched from an assistant conversation (docs/assistant/unified-entry.md, #930): a plan the assistant handed the user,
@@ -857,6 +858,19 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
             case space
             case machineID = "machine_id", linkedAt = "linked_at"
         }
+
+        init(machineID: String, space: String, linkedAt: Date? = nil) {
+            self.machineID = machineID
+            self.space = space
+            self.linkedAt = linkedAt
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            machineID = try c.decode(String.self, forKey: .machineID)
+            space = try c.decode(String.self, forKey: .space)
+            linkedAt = (try? c.decodeIfPresent(Date.self, forKey: .linkedAt)) ?? nil
+        }
     }
 
     nonisolated struct Agent: Codable, Hashable, Sendable {
@@ -876,6 +890,37 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
             case title, cwd, agent, source, via
             case machineID = "machine_id", sessionID = "session_id", startError = "start_error",
                  releasedAt = "released_at", linkedAt = "linked_at", dismissedAt = "dismissed_at"
+        }
+
+        init(machineID: String, sessionID: String, title: String? = nil, cwd: String? = nil, agent: String? = nil,
+             startError: String? = nil, releasedAt: Date? = nil, linkedAt: Date? = nil, source: String? = nil,
+             via: String? = nil, dismissedAt: Date? = nil) {
+            self.machineID = machineID
+            self.sessionID = sessionID
+            self.title = title
+            self.cwd = cwd
+            self.agent = agent
+            self.startError = startError
+            self.releasedAt = releasedAt
+            self.linkedAt = linkedAt
+            self.source = source
+            self.via = via
+            self.dismissedAt = dismissedAt
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            machineID = try c.decode(String.self, forKey: .machineID)
+            sessionID = try c.decode(String.self, forKey: .sessionID)
+            title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? nil
+            cwd = (try? c.decodeIfPresent(String.self, forKey: .cwd)) ?? nil
+            agent = (try? c.decodeIfPresent(String.self, forKey: .agent)) ?? nil
+            startError = (try? c.decodeIfPresent(String.self, forKey: .startError)) ?? nil
+            releasedAt = (try? c.decodeIfPresent(Date.self, forKey: .releasedAt)) ?? nil
+            linkedAt = (try? c.decodeIfPresent(Date.self, forKey: .linkedAt)) ?? nil
+            source = (try? c.decodeIfPresent(String.self, forKey: .source)) ?? nil
+            via = (try? c.decodeIfPresent(String.self, forKey: .via)) ?? nil
+            dismissedAt = (try? c.decodeIfPresent(Date.self, forKey: .dismissedAt)) ?? nil
         }
 
         var isActive: Bool { releasedAt == nil && dismissedAt == nil }
@@ -1052,30 +1097,46 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
         self.goalReview = goalReview
     }
 
+    nonisolated private struct LossyElement<Element: Decodable>: Decodable {
+        let value: Element?
+        init(from decoder: Decoder) {
+            value = try? Element(from: decoder)
+        }
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
-        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
-        notes = try c.decodeIfPresent(String.self, forKey: .notes)
-        doneAt = try c.decodeIfPresent(Date.self, forKey: .doneAt)
-        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt)
-        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt)
-        origin = try c.decodeIfPresent(String.self, forKey: .origin)
-        itemType = try c.decodeIfPresent(TodoBoardItemType.self, forKey: .itemType)
-        audience = try c.decodeIfPresent(String.self, forKey: .audience)
-        brief = try c.decodeIfPresent(BriefMarker.self, forKey: .brief)
-        planID = try c.decodeIfPresent(String.self, forKey: .planID)
-        startError = try c.decodeIfPresent(String.self, forKey: .startError)
-        doneBy = try c.decodeIfPresent(String.self, forKey: .doneBy)
-        doneReason = try c.decodeIfPresent(String.self, forKey: .doneReason)
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? ""
+        notes = (try? c.decodeIfPresent(String.self, forKey: .notes)) ?? nil
+        // Keep doneAt strict so a corrupted completion timestamp never resurrects a closed task as open
+        // or silently turns a non-string/invalid timestamp into epoch 0 under JSON.decoder's lenient Date strategy.
+        if let rawDoneAt = try c.decodeIfPresent(String.self, forKey: .doneAt) {
+            guard let parsed = JSON.parseDate(rawDoneAt) else {
+                throw DecodingError.dataCorruptedError(forKey: .doneAt, in: c, debugDescription: "Invalid done_at timestamp")
+            }
+            doneAt = parsed
+        } else {
+            doneAt = nil
+        }
+        createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? nil
+        updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? nil
+        origin = (try? c.decodeIfPresent(String.self, forKey: .origin)) ?? nil
+        itemType = (try? c.decodeIfPresent(TodoBoardItemType.self, forKey: .itemType)) ?? nil
+        audience = (try? c.decodeIfPresent(String.self, forKey: .audience)) ?? nil
+        brief = (try? c.decodeIfPresent(BriefMarker.self, forKey: .brief)) ?? nil
+        planID = (try? c.decodeIfPresent(String.self, forKey: .planID)) ?? nil
+        startError = (try? c.decodeIfPresent(String.self, forKey: .startError)) ?? nil
+        doneBy = (try? c.decodeIfPresent(String.self, forKey: .doneBy)) ?? nil
+        doneReason = (try? c.decodeIfPresent(String.self, forKey: .doneReason)) ?? nil
         cancelledAt = (try? c.decodeIfPresent(Date.self, forKey: .cancelledAt)) ?? nil
-        cancelledReason = try c.decodeIfPresent(String.self, forKey: .cancelledReason)
-        agents = try c.decodeIfPresent([Agent].self, forKey: .agents) ?? []
-        spaces = try c.decodeIfPresent([Space].self, forKey: .spaces)
-        quiet = try c.decodeIfPresent(Bool.self, forKey: .quiet) ?? false
+        cancelledReason = (try? c.decodeIfPresent(String.self, forKey: .cancelledReason)) ?? nil
+        agents = ((try? c.decodeIfPresent([LossyElement<Agent>].self, forKey: .agents)) ?? nil)?.compactMap(\.value) ?? []
+        spaces = ((try? c.decodeIfPresent([LossyElement<Space>].self, forKey: .spaces)) ?? nil)?.compactMap(\.value)
+        quiet = (try? c.decodeIfPresent(Bool.self, forKey: .quiet)) ?? false
         // A hub before #2776 / #2768 sends neither: old payloads decode as before.
-        stage = try c.decodeIfPresent(String.self, forKey: .stage)
-        prURL = try c.decodeIfPresent(String.self, forKey: .prURL)
+        stage = (try? c.decodeIfPresent(String.self, forKey: .stage)) ?? nil
+        prURL = (try? c.decodeIfPresent(String.self, forKey: .prURL)) ?? nil
         prStatus = (try? c.decodeIfPresent(TodoPRStatus.self, forKey: .prStatus)) ?? nil
         otherPRs = (try? c.decodeIfPresent([TodoPRStatus].self, forKey: .otherPRs)) ?? nil
         // Optional and new (#3124): one that does not decode is as if there were none, never the whole todo failing.
@@ -1093,7 +1154,7 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
         seenAt = (try? c.decodeIfPresent(Date.self, forKey: .seenAt)) ?? nil
         delivery = (try? c.decodeIfPresent(TodoDelivery.self, forKey: .delivery)) ?? nil
         lineage = (try? c.decodeIfPresent([TodoLineageStep].self, forKey: .lineage)) ?? nil
-        manager = try c.decodeIfPresent(String.self, forKey: .manager)
+        manager = (try? c.decodeIfPresent(String.self, forKey: .manager)) ?? nil
         // New: only on an open task whose latest review needs the owner; one that does not decode is as if there were none.
         decisionReview = (try? c.decodeIfPresent(DecisionReview.self, forKey: .decisionReview)) ?? nil
         // New (#3618): absent from older hubs; one that does not decode is as if there were none.
@@ -1666,12 +1727,18 @@ nonisolated extension APIClient {
     private struct PlanResponse: Decodable { var plan: TaskPlan }
     /// The list's answer: the rows, each row's `view` beside it (keyed by the row's id, not in `TodoItem`: a change to a
     /// view alone changes no fact), and the list's `counts` (#10226; docs/protocol/protocol.md, the list's row).
-    nonisolated private struct TodosResponse: Decodable, Sendable {
+    /// Individual malformed rows are skipped with their failing `codingPath` logged so one bad element never poisons
+    /// the whole to-do cache.
+    nonisolated struct TodosResponse: Decodable, Sendable {
+        private static let decodeLog = Logger(subsystem: "persona", category: "todos")
+
         var todos: [TodoItem]
         var views: [String: TodoSummary] = [:]
         var counts: TodoCounts?
         var due: TodoBoardDue?
         var todoWriteSeq: UInt64?
+        /// Coding paths of malformed entries dropped during lossy per-element decoding.
+        var droppedCodingPaths: [String] = []
 
         /// One row as listed: the to-do, and its view when it has one. A view that does not decode is no view (the row
         /// is filed by the app's own rules), never a row or a list lost.
@@ -1682,6 +1749,19 @@ nonisolated extension APIClient {
             init(from decoder: Decoder) throws {
                 todo = try TodoItem(from: decoder)
                 view = (try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(TodoSummary.self, forKey: .view)) ?? nil
+            }
+        }
+        /// Per-element lossy wrapper: consumes one array item on failure and captures its exact codingPath.
+        private struct LossyListed: Decodable {
+            var listed: Listed?
+            var failedCodingPath: String?
+            init(from decoder: Decoder) {
+                do {
+                    listed = try Listed(from: decoder)
+                } catch {
+                    listed = nil
+                    failedCodingPath = TodosResponse.errorCodingPath(error, fallback: decoder.codingPath)
+                }
             }
         }
         /// The todos_v2 board, of which the app reads only `due` (#19376). A board or a `due` that does not decode, or a
@@ -1696,11 +1776,55 @@ nonisolated extension APIClient {
         }
         enum CodingKeys: String, CodingKey { case todos, counts, board, todoWriteSeq = "todo_write_seq" }
 
+        private static func formatCodingPath(_ path: [CodingKey]) -> String {
+            var result = ""
+            for key in path {
+                if let index = key.intValue {
+                    result += "[\(index)]"
+                } else {
+                    result += result.isEmpty ? key.stringValue : ".\(key.stringValue)"
+                }
+            }
+            return result.isEmpty ? "<root>" : result
+        }
+
+        private static func errorCodingPath(_ error: Error, fallback: [CodingKey]) -> String {
+            if let decoding = error as? DecodingError {
+                let path: [CodingKey]
+                switch decoding {
+                case .keyNotFound(let key, let context):
+                    path = context.codingPath + [key]
+                case .typeMismatch(_, let context),
+                     .valueNotFound(_, let context),
+                     .dataCorrupted(let context):
+                    path = context.codingPath
+                @unknown default:
+                    path = fallback
+                }
+                return formatCodingPath(path.isEmpty ? fallback : path)
+            }
+            return formatCodingPath(fallback)
+        }
+
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            let rows = try c.decode([Listed].self, forKey: .todos)
-            todos = rows.map(\.todo)
-            for row in rows { if let view = row.view { views[row.todo.id] = view } }
+            let decodedEntries = try c.decode([LossyListed].self, forKey: .todos)
+            var items: [TodoItem] = []
+            items.reserveCapacity(decodedEntries.count)
+            var decodedViews: [String: TodoSummary] = [:]
+            var dropped: [String] = []
+            for entry in decodedEntries {
+                if let row = entry.listed {
+                    items.append(row.todo)
+                    if let view = row.view { decodedViews[row.todo.id] = view }
+                } else if let path = entry.failedCodingPath {
+                    dropped.append(path)
+                    Self.decodeLog.warning("Skipped malformed todo row during decode at codingPath=\(path, privacy: .public)")
+                }
+            }
+            todos = items
+            views = decodedViews
+            droppedCodingPaths = dropped
             counts = (try? c.decodeIfPresent(TodoCounts.self, forKey: .counts)) ?? nil
             todoWriteSeq = (try? c.decodeIfPresent(UInt64.self, forKey: .todoWriteSeq)) ?? nil
             due = ((try? c.decodeIfPresent(Board.self, forKey: .board)) ?? nil)?.due

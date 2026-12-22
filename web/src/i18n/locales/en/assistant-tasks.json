@@ -75,6 +75,8 @@
   "background_running": "Background work is running",
   "tray_empty_pending": "Nothing waiting for you",
   "tray_empty_progress": "Nothing in progress",
+  "tray_syncing_progress": "Syncing in-progress tasks…",
+  "tray_failed_progress": "Couldn't load in-progress tasks",
   "plan_waiting": "Waiting for your Start",
   "progress_steps": "Step {value}/{total}",
   "progress_subtasks": "Subtasks {value}/{total}",

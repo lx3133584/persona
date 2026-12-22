@@ -52,16 +52,21 @@ final class TodoStore {
 
     @ObservationIgnored private var todoIndex = TodoIndex()
     @ObservationIgnored private var viewsSnapshot: [String: TodoSummary] = [:]
+    @ObservationIgnored private var scopedViewsSnapshot: [ScopedTodoKey: TodoSummary] = [:]
     @ObservationIgnored private var supersededTargets: [String: TodoSupersededTarget] = [:]
     @ObservationIgnored private var itemCells: [String: TodoItemCell] = [:]
     @ObservationIgnored private var openOrFailedItemCells: [String: TodoItemCell] = [:]
+    @ObservationIgnored private var scopedItemCells: [ScopedTodoKey: TodoItemCell] = [:]
+    @ObservationIgnored private var scopedOpenOrFailedItemCells: [ScopedTodoKey: TodoItemCell] = [:]
     @ObservationIgnored private var viewCells: [String: TodoSummaryCell] = [:]
+    @ObservationIgnored private var scopedViewCells: [ScopedTodoKey: TodoSummaryCell] = [:]
     @ObservationIgnored private var supersededCells: [String: TodoSupersededCell] = [:]
     @ObservationIgnored private var originCells: [String: TodoItemsCell] = [:]
     @ObservationIgnored private var conversationCells: [String: TodoItemsCell] = [:]
     @ObservationIgnored private var conversationOpenOrFailedCells: [String: TodoItemsCell] = [:]
     @ObservationIgnored private var childrenCells: [String: TodoItemsCell] = [:]
     @ObservationIgnored private var descendantsCells: [String: TodoItemsCell] = [:]
+    @ObservationIgnored private var scopedDescendantsCells: [ScopedTodoKey: TodoItemsCell] = [:]
     @ObservationIgnored private var originActiveAgentCells: [String: TodoOriginAgentRefsCell] = [:]
     @ObservationIgnored private let sortedTodosCell = TodoItemsCell([])
     @ObservationIgnored private let openOrFailedAllCell = TodoItemsCell([])
@@ -108,15 +113,73 @@ final class TodoStore {
     private(set) var legacyRefetchDone: Set<String> = []
     /// Changes on every confirmation, including a second read whose set membership did not change.
     private(set) var legacyRefetchVersion = 0
+    /// Per-ID state of single-todo detail recovery (`GET /api/v1/todos/{id}`).
+    nonisolated enum TodoLookupState: Equatable, Sendable {
+        case idle
+        case loading
+        case failed
+        case gone
+    }
+
+    /// Composite `(canonicalManager, id)` identity so same-ID tasks from different managers never collide in
+    /// missing-row checks, detail recovery, mutation fences, or fine-grained tray cells.
+    nonisolated struct ScopedTodoKey: Hashable, Sendable {
+        let manager: String
+        let id: String
+    }
+
+    private struct LookupScope: Hashable {
+        let config: ServerConfig
+        let group: String
+        let manager: String
+    }
+
+    private struct LookupKey: Hashable {
+        let scope: LookupScope
+        let id: String
+
+        var scopedKey: ScopedTodoKey { ScopedTodoKey(manager: scope.manager, id: id) }
+    }
+
+    private struct LookupRequest {
+        let key: LookupKey
+        let api: APIClient
+        let generation: Int
+        let readsBegunAtStart: Int
+        let itemMutationSeq: Int
+        let staleRetries: Int
+
+        var scopedKey: ScopedTodoKey { key.scopedKey }
+    }
+
     @ObservationIgnored private var missingFirstSeen: [String: Date] = [:]
     @ObservationIgnored private var missingEnsures: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var lookupStateSnapshot: [ScopedTodoKey: TodoLookupState] = [:]
+    @ObservationIgnored private var lookupStateCells: [ScopedTodoKey: TodoLookupStateCell] = [:]
+    @ObservationIgnored private let hasLoadedOnceCell = TodoBoolCell(false)
+    @ObservationIgnored private var lookupQueue: [LookupRequest] = []
+    @ObservationIgnored private var lookupQueuedKeys: Set<LookupKey> = []
+    @ObservationIgnored private var lookupInFlight: [LookupKey: Task<Void, Never>] = [:]
+    @ObservationIgnored private var lookupFailures: [LookupKey: (attempts: Int, retryAfter: Date)] = [:]
+    @ObservationIgnored private var lookupGone: Set<LookupKey> = []
+    @ObservationIgnored private var lookupRouteRefusedUntil: [LookupScope: Date] = [:]
+    @ObservationIgnored private var lookupProbingScopes: Set<LookupScope> = []
+    @ObservationIgnored private var lookupFallbackTasks: [LookupScope: Task<Void, Never>] = [:]
+    @ObservationIgnored private var lookupFallbackPendingIDs: [LookupScope: Set<String>] = [:]
+    /// Per-(manager, id) mutation sequence updated on every local write/delete so delayed single-todo reads cannot overwrite or resurrect.
+    @ObservationIgnored private var itemMutationSeq: [ScopedTodoKey: Int] = [:]
+    /// Rows recovered via single-todo detail GET before an overlapping full-list read completed; preserved across any
+    /// list read whose `readNumber <= listReadAtStart` without discarding the in-flight list read or its unrelated rows.
+    @ObservationIgnored private var detailRecovered: [ScopedTodoKey: (item: TodoItem, view: TodoSummary?, listReadAtStart: Int)] = [:]
+    /// Highest full-list read number (`readsBegun`) whose non-304 list was applied, fencing delayed single-todo reads.
+    @ObservationIgnored private var lastAppliedFullListRead = 0
     /// The revision a pushed read was told before it read the list, and how many reads had begun then: a read begun
     /// after that is at least as new, when its answer names none of its own.
     @ObservationIgnored private var revisionAsked: (tag: String, readsBefore: Int)?
     @ObservationIgnored private var mutationRevision = 0
     @ObservationIgnored private var activeReadRevision: Int?
     @ObservationIgnored private var generation = 0
-    @ObservationIgnored private var lastPushed: [String: TodoItem]
+    @ObservationIgnored private var lastPushed: [ScopedTodoKey: TodoItem]
     @ObservationIgnored private let cacheWriter: (@MainActor ([TodoItem]) -> Void)?
     @ObservationIgnored private let hubListChanged: @MainActor () -> Void
     @ObservationIgnored private let managers: Managers
@@ -301,7 +364,13 @@ final class TodoStore {
 
     /// Reads the list unless it is still the one tagged (`APIClient.todos(etag:)`); tests answer it themselves.
     typealias Read = @MainActor (APIClient, String?) async throws -> TodosPage
+    /// Reads one to-do by id (`GET /api/v1/todos/{id}`); tests may inject a fake responder.
+    typealias ReadOne = @MainActor (APIClient, String) async throws -> ViewedTodo
     private let read: Read
+    @ObservationIgnored private let readOne: ReadOne
+    @ObservationIgnored private let lookupRetryCooldown: TimeInterval
+    @ObservationIgnored private let lookupRouteRefusedTTL: TimeInterval
+    @ObservationIgnored private let maxConcurrentLookups: Int
     /// The last list read, its views and counts, and its tag: when the hub says it did not change (304), they are
     /// applied again, as a full read of them would have been, without reading them (#9590).
     private var lastRead: (etag: String, page: TodosPage)?
@@ -311,9 +380,18 @@ final class TodoStore {
          cacheWriter: (@MainActor ([TodoItem]) -> Void)? = { StateCache.saveIfChanged(TodoStore.stateName, $0) },
          hubListChanged: @escaping @MainActor () -> Void = {
         AppModel.shared.summariesChanged() // its questions name their tasks
-    }, managers: Managers = .one, read: @escaping Read = { try await $0.todos(etag: $1) }, v1: V1 = .live,
+    }, managers: Managers = .one, read: @escaping Read = { try await $0.todos(etag: $1) },
+         readOne: @escaping ReadOne = { try await $0.todo(id: $1) },
+         lookupRetryCooldown: TimeInterval = 15,
+         lookupRouteRefusedTTL: TimeInterval = 300,
+         maxConcurrentLookups: Int = 4,
+         v1: V1 = .live,
          pushes: Pushes = .immediate, followsScene: Bool = false) {
         self.read = read
+        self.readOne = readOne
+        self.lookupRetryCooldown = lookupRetryCooldown
+        self.lookupRouteRefusedTTL = lookupRouteRefusedTTL
+        self.maxConcurrentLookups = max(1, maxConcurrentLookups)
         self.pushes = pushes
         self.managers = managers
         self.v1 = v1
@@ -321,7 +399,7 @@ final class TodoStore {
         countsSource = TodoCountsSource(scope: managers.scope, lookup: v1.lookup, now: v1.now, pending: v1.pending,
                                         answering: v1.answering)
         let initial = cachedTodos ?? StateCache.load(Self.stateName, as: [TodoItem].self) ?? []
-        let initialIndex = TodoIndex(initial)
+        let initialIndex = TodoIndex(initial, scope: managers.scope())
         todos = initial
         todoIndex = initialIndex
         byID = initialIndex.byID
@@ -331,7 +409,7 @@ final class TodoStore {
         manualTodoIDsCell.value = initialIndex.manualTodoIDs
         quiet = QuietTasks(initial)
         taskFollowers = Self.taskFollowers(initial) // as `todos`' didSet would, which a stored initial value skips
-        lastPushed = initialIndex.byID
+        lastPushed = initialIndex.byScopedKey
         self.cacheWriter = cacheWriter
         self.hubListChanged = hubListChanged
         // The views kept with the rows they were read with. When none of them is for these rows (another hub's, or the
@@ -371,7 +449,8 @@ final class TodoStore {
     }
 
     private func rebuildIndex(_ list: [TodoItem]) {
-        let next = TodoIndex(list)
+        let scope = managers.scope()
+        let next = TodoIndex(list, scope: scope)
         todoIndex = next
         recomputeSupersededTargets()
         for (id, cell) in itemCells {
@@ -380,6 +459,15 @@ final class TodoStore {
         }
         for (id, cell) in openOrFailedItemCells {
             let item = next.byID[id].flatMap { ($0.doneAt == nil || $0.failedToStart) ? $0 : nil }
+            if cell.value != item { cell.value = item }
+        }
+        for (key, cell) in scopedItemCells {
+            let item = next.item(key.id, manager: key.manager, scope: scope)
+            if cell.value != item { cell.value = item }
+        }
+        for (key, cell) in scopedOpenOrFailedItemCells {
+            let item = next.item(key.id, manager: key.manager, scope: scope)
+                .flatMap { ($0.doneAt == nil || $0.failedToStart) ? $0 : nil }
             if cell.value != item { cell.value = item }
         }
         for (conversation, cell) in originCells {
@@ -402,6 +490,10 @@ final class TodoStore {
             let items = next.descendants(of: rootID)
             if cell.value != items { cell.value = items }
         }
+        for (key, cell) in scopedDescendantsCells {
+            let items = next.descendants(of: key.id, manager: key.manager, scope: scope)
+            if cell.value != items { cell.value = items }
+        }
         for (conversation, cell) in originActiveAgentCells {
             let items = next.originActiveAgents[conversation] ?? []
             if cell.value != items { cell.value = items }
@@ -419,7 +511,25 @@ final class TodoStore {
             let summary = viewsSnapshot[id]
             if cell.value != summary { cell.value = summary }
         }
+        for (key, cell) in scopedViewCells {
+            let summary = resolvedScopedView(for: key)
+            if cell.value != summary { cell.value = summary }
+        }
         syncSupersededCells()
+    }
+
+    private func resolvedScopedView(for key: ScopedTodoKey) -> TodoSummary? {
+        if let scoped = scopedViewsSnapshot[key] { return scoped }
+        guard let fallback = viewsSnapshot[key.id] else { return nil }
+        let matches = todoIndex.byIDList[key.id] ?? []
+        // Bare-ID merged list views cannot safely attribute ownership when two managers share an ID,
+        // nor when the single known row belongs to a different manager.
+        if matches.count > 1 { return nil }
+        if let sole = matches.first,
+           TodoIndex.canonicalManager(sole.manager, scope: managers.scope()) != key.manager {
+            return nil
+        }
+        return fallback
     }
 
     private func recomputeSupersededTargets() {
@@ -458,11 +568,35 @@ final class TodoStore {
     var viewsNow: [String: TodoSummary] { viewsSnapshot }
     var sortedTodosNow: [TodoItem] { todoIndex.sortedNewestFirst }
 
+    /// Canonical manager ID for `(manager, id)` scoping, mapping `nil`/empty to the roster default (or `"assistant"`).
+    func canonicalManager(_ manager: String?) -> String {
+        TodoIndex.canonicalManager(manager, scope: managers.scope())
+    }
+
+    /// Composite `(canonicalManager, id)` lookup key.
+    func scopedKey(id: String, manager: String?) -> ScopedTodoKey {
+        ScopedTodoKey(manager: canonicalManager(manager), id: id)
+    }
+
+    /// Unobserved snapshot of one to-do within `(manager, id)` scope (P5).
+    func itemNow(_ id: String, manager: String?) -> TodoItem? {
+        todoIndex.item(id, manager: manager, scope: managers.scope())
+    }
+
     /// One to-do by id: redraws only when that to-do changes, not when any other to-do updates.
     func item(_ id: String) -> TodoItem? {
         if let cell = itemCells[id] { return cell.value }
         let cell = TodoItemCell(todoIndex.byID[id])
         itemCells[id] = cell
+        return cell.value
+    }
+
+    /// One to-do within `(manager, id)` scope: isolates same-ID tasks from different managers (P5).
+    func item(_ id: String, manager: String?) -> TodoItem? {
+        let key = scopedKey(id: id, manager: manager)
+        if let cell = scopedItemCells[key] { return cell.value }
+        let cell = TodoItemCell(todoIndex.item(id, manager: key.manager, scope: managers.scope()))
+        scopedItemCells[key] = cell
         return cell.value
     }
 
@@ -476,11 +610,31 @@ final class TodoStore {
         return cell.value
     }
 
+    /// Open or failed-to-start to-do within `(manager, id)` scope (P5).
+    func openOrFailedItem(_ id: String, manager: String?) -> TodoItem? {
+        let key = scopedKey(id: id, manager: manager)
+        if let cell = scopedOpenOrFailedItemCells[key] { return cell.value }
+        let initial = todoIndex.item(id, manager: key.manager, scope: managers.scope())
+            .flatMap { ($0.doneAt == nil || $0.failedToStart) ? $0 : nil }
+        let cell = TodoItemCell(initial)
+        scopedOpenOrFailedItemCells[key] = cell
+        return cell.value
+    }
+
     /// One to-do's server view summary by id: redraws only when that to-do's view changes.
     func view(_ id: String) -> TodoSummary? {
         if let cell = viewCells[id] { return cell.value }
         let cell = TodoSummaryCell(viewsSnapshot[id])
         viewCells[id] = cell
+        return cell.value
+    }
+
+    /// One to-do's server view summary within `(manager, id)` scope (P5).
+    func view(_ id: String, manager: String?) -> TodoSummary? {
+        let key = scopedKey(id: id, manager: manager)
+        if let cell = scopedViewCells[key] { return cell.value }
+        let cell = TodoSummaryCell(resolvedScopedView(for: key))
+        scopedViewCells[key] = cell
         return cell.value
     }
 
@@ -539,6 +693,15 @@ final class TodoStore {
         return cell.value
     }
 
+    /// Manager-scoped `part_of` descendants of one root to-do (cycle-safe, isolated `(manager, id)` graph and cell, P5).
+    func descendants(of rootID: String, manager: String?) -> [TodoItem] {
+        let key = scopedKey(id: rootID, manager: manager)
+        if let cell = scopedDescendantsCells[key] { return cell.value }
+        let cell = TodoItemsCell(todoIndex.descendants(of: key.id, manager: key.manager, scope: managers.scope()))
+        scopedDescendantsCells[key] = cell
+        return cell.value
+    }
+
     /// To-dos originated by one conversation that currently have unreleased agents, projected to `(id, title, activeAgents)`.
     /// Used by `QuestionDock` and `AssistantActionBar` so unrelated todo fields or other conversations never invalidate them.
     func originatedActiveAgents(of conversation: String) -> [TodoOriginAgentRef] {
@@ -546,6 +709,32 @@ final class TodoStore {
         let cell = TodoOriginAgentRefsCell(todoIndex.originActiveAgents[conversation] ?? [])
         originActiveAgentCells[conversation] = cell
         return cell.value
+    }
+
+    /// Single-todo detail lookup state for one `(manager, id)` pair: redraws only observers of that pair (P5).
+    func lookupState(_ id: String, manager: String? = nil) -> TodoLookupState {
+        let key = scopedKey(id: id, manager: manager)
+        if let cell = lookupStateCells[key] { return cell.value }
+        let cell = TodoLookupStateCell(lookupStateSnapshot[key] ?? .idle)
+        lookupStateCells[key] = cell
+        return cell.value
+    }
+
+    /// One-way cold-start flag: flips `false -> true` once after the first list read settles (until `forget()`),
+    /// so observers never wake on unrelated subsequent `TodoStore.loading` churn (P5).
+    var hasLoadedOnce: Bool { hasLoadedOnceCell.value }
+
+    private func setLookupState(_ key: ScopedTodoKey, _ next: TodoLookupState) {
+        let previous = lookupStateSnapshot[key] ?? .idle
+        guard previous != next else { return }
+        if next == .idle {
+            lookupStateSnapshot.removeValue(forKey: key)
+        } else {
+            lookupStateSnapshot[key] = next
+        }
+        if let cell = lookupStateCells[key], cell.value != next {
+            cell.value = next
+        }
     }
 
     /// Active `"machineID/sessionID"` keys owned by open originated tasks, updated only when that set changes.
@@ -598,16 +787,18 @@ final class TodoStore {
     /// (docs/protocol/protocol.md "Per-manager routing"); none for the default's, or one the list doesn't have.
     func named(_ id: String) -> String? { managers.naming(byID[id]?.manager) }
 
-    /// The client a change to to-do `id` goes through: the one given (tests) or the hub's, naming the to-do's manager.
-    private func client(for id: String, _ injected: APIClient?) -> APIClient? {
-        (injected ?? AppModel.shared.api)?.manager(named(id))
+    /// The client a change to to-do `id` goes through: the one given (tests) or the hub's, preserving an explicit
+    /// `manager` or scoped `injected.managerID` before falling back to `byID[id]?.manager`.
+    private func client(for id: String, manager: String? = nil, _ injected: APIClient?) -> APIClient? {
+        let owner = manager ?? injected?.managerID ?? byID[id]?.manager
+        return (injected ?? AppModel.shared.api)?.manager(managers.naming(owner))
     }
 
     /// A write reply can omit the manager stamp and classification carried by the list.
     private func stamped(_ answer: TodoItem, as manager: String?) -> TodoItem {
         var answer = answer
         answer.manager = answer.manager ?? manager
-        if let previous = byID[answer.id] { answer.keepListClassification(from: previous) }
+        if let previous = itemNow(answer.id, manager: answer.manager) { answer.keepListClassification(from: previous) }
         return answer
     }
 
@@ -629,6 +820,26 @@ final class TodoStore {
         missingFirstSeen = [:]
         for task in missingEnsures.values { task.cancel() }
         missingEnsures = [:]
+        for task in lookupInFlight.values { task.cancel() }
+        lookupInFlight = [:]
+        for task in lookupFallbackTasks.values { task.cancel() }
+        lookupFallbackTasks = [:]
+        lookupFallbackPendingIDs = [:]
+        lookupQueue = []
+        lookupQueuedKeys = []
+        lookupFailures = [:]
+        lookupGone = []
+        lookupRouteRefusedUntil = [:]
+        lookupProbingScopes = []
+        itemMutationSeq = [:]
+        detailRecovered = [:]
+        lastAppliedFullListRead = 0
+        scopedViewsSnapshot = [:]
+        lookupStateSnapshot = [:]
+        for cell in lookupStateCells.values where cell.value != .idle {
+            cell.value = .idle
+        }
+        if hasLoadedOnceCell.value { hasLoadedOnceCell.value = false }
         activeReadRevision = nil
         loading = false
         changingSpaces = false
@@ -804,8 +1015,345 @@ final class TodoStore {
         }
     }
 
-    private func confirmWrite(api: APIClient) async {
+    /// Fetches missing to-dos individually via `GET /api/v1/todos/{id}`, deduplicated per hub/manager/id with bounded
+    /// concurrency and exponential failure cooldown so repeated tray pushes never cause a request storm.
+    /// Passing `force: true` (from an explicit user Retry action) clears cooldown and gone markers for those ids and
+    /// sends a single-item re-probe if this scope previously returned 405/route-missing so upgraded managers recover.
+    func fetchMissingTodos(_ ids: [String], api injected: APIClient? = nil, force: Bool = false) {
+        guard let rawAPI = injected ?? AppModel.shared.api else { return }
+        let api = rawAPI.currentAssistantSettings()
+        let targetManager = canonicalManager(api.managerID)
+        let scope = LookupScope(config: api.config, group: api.group, manager: targetManager)
+        var uniqueIDs: [String] = []
+        var seen = Set<String>()
+        for id in ids where !id.isEmpty && seen.insert(id).inserted && itemNow(id, manager: targetManager) == nil {
+            uniqueIDs.append(id)
+        }
+        guard !uniqueIDs.isEmpty else {
+            if force { reload(api: api) }
+            return
+        }
+        let now = v1.now()
+        if let refusedUntil = lookupRouteRefusedUntil[scope], !lookupProbingScopes.contains(scope), !force, now < refusedUntil {
+            let eligible = uniqueIDs.filter { id in
+                let key = LookupKey(scope: scope, id: id)
+                if lookupGone.contains(key) { return false }
+                if let failure = lookupFailures[key], now < failure.retryAfter { return false }
+                return true
+            }
+            guard !eligible.isEmpty else { return }
+            triggerLookupListFallback(scope: scope, api: api, ids: eligible)
+            return
+        }
+        let targetGeneration = generation
+        let readsAtStart = readsBegun
+        var enqueued = false
+        for id in uniqueIDs {
+            let key = LookupKey(scope: scope, id: id)
+            let scoped = key.scopedKey
+            if lookupInFlight[key] != nil || lookupQueuedKeys.contains(key) { continue }
+            if force {
+                lookupFailures.removeValue(forKey: key)
+                lookupGone.remove(key)
+            } else {
+                if lookupGone.contains(key) { continue }
+                if let failure = lookupFailures[key], now < failure.retryAfter { continue }
+            }
+            if lookupRouteRefusedUntil[scope] != nil {
+                lookupProbingScopes.insert(scope)
+            }
+            lookupQueuedKeys.insert(key)
+            lookupQueue.append(LookupRequest(
+                key: key,
+                api: api,
+                generation: targetGeneration,
+                readsBegunAtStart: readsAtStart,
+                itemMutationSeq: itemMutationSeq[scoped] ?? 0,
+                staleRetries: 0
+            ))
+            setLookupState(scoped, .loading)
+            enqueued = true
+        }
+        if enqueued {
+            drainLookupQueue()
+        }
+    }
+
+    /// Waits until all queued, in-flight, and fallback single-todo lookups finish (tests).
+    func waitForMissingTodoLookups() async {
+        while !lookupInFlight.isEmpty || !lookupQueue.isEmpty || !lookupFallbackTasks.isEmpty {
+            let tasks = Array(lookupInFlight.values) + Array(lookupFallbackTasks.values)
+            if tasks.isEmpty {
+                drainLookupQueue()
+                if lookupInFlight.isEmpty && lookupFallbackTasks.isEmpty { break }
+                continue
+            }
+            for task in tasks { await task.value }
+        }
+    }
+
+    private func noteMutation(for id: String? = nil, manager: String? = nil) {
         mutationRevision += 1
+        if let id, !id.isEmpty {
+            let scoped = scopedKey(id: id, manager: manager)
+            itemMutationSeq[scoped] = mutationRevision
+            detailRecovered.removeValue(forKey: scoped)
+        }
+    }
+
+    private func isLookupStillFresh(_ request: LookupRequest) -> Bool {
+        let scoped = request.scopedKey
+        return itemNow(scoped.id, manager: scoped.manager) == nil
+            && (itemMutationSeq[scoped] ?? 0) == request.itemMutationSeq
+            && lastAppliedFullListRead <= request.readsBegunAtStart
+    }
+
+    private func drainLookupQueue() {
+        var index = 0
+        while lookupInFlight.count < maxConcurrentLookups, index < lookupQueue.count {
+            let request = lookupQueue[index]
+            let scope = request.key.scope
+            if lookupProbingScopes.contains(scope),
+               lookupInFlight.keys.contains(where: { $0.scope == scope }) {
+                index += 1
+                continue
+            }
+            lookupQueue.remove(at: index)
+            lookupQueuedKeys.remove(request.key)
+            guard generation == request.generation else { continue }
+            let scoped = request.scopedKey
+            let id = scoped.id
+            if itemNow(id, manager: scoped.manager) != nil {
+                lookupFailures.removeValue(forKey: request.key)
+                lookupGone.remove(request.key)
+                setLookupState(scoped, .idle)
+                continue
+            }
+            if (itemMutationSeq[scoped] ?? 0) != request.itemMutationSeq {
+                recordLookupFailure(request.key)
+                continue
+            }
+            // Refresh the list-read baseline when sending a queued request so a concurrent list refresh that still
+            // omitted this ID does not drop unsent items into `.idle` / stuck `.syncing`.
+            let freshRequest = LookupRequest(
+                key: request.key,
+                api: request.api,
+                generation: request.generation,
+                readsBegunAtStart: readsBegun,
+                itemMutationSeq: request.itemMutationSeq,
+                staleRetries: request.staleRetries
+            )
+            if let refusedUntil = lookupRouteRefusedUntil[scope], !lookupProbingScopes.contains(scope) {
+                if v1.now() < refusedUntil {
+                    triggerLookupListFallback(scope: scope, api: freshRequest.api, ids: [id])
+                    continue
+                }
+                lookupProbingScopes.insert(scope)
+            }
+            startLookup(freshRequest)
+        }
+    }
+
+    /// Distinguishes an older hub lacking `GET /api/v1/todos/{id}` (405 or route-missing 404) from a transient
+    /// `404 no_manager` assistant lookup refusal, which must remain retryable instead of latching `lookupRouteRefusedUntil`.
+    private static func isLegacyMissingTodoRoute(_ error: Error) -> Bool {
+        if let apiError = error as? APIError, apiError.status == 404, apiError.code == TodoNotThere.noManager {
+            return false
+        }
+        return TodoNotThere.matches(error)
+    }
+
+    private func startLookup(_ request: LookupRequest) {
+        let key = request.key
+        let scoped = request.scopedKey
+        let id = scoped.id
+        setLookupState(scoped, .loading)
+        let task = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.generation == request.generation {
+                    self.lookupInFlight.removeValue(forKey: key)
+                    self.drainLookupQueue()
+                }
+            }
+            do {
+                let viewed = try await self.readOne(request.api, id)
+                guard self.generation == request.generation, !Task.isCancelled else { return }
+                self.lookupRouteRefusedUntil.removeValue(forKey: key.scope)
+                self.lookupProbingScopes.remove(key.scope)
+                guard self.isLookupStillFresh(request) else {
+                    if self.itemNow(id, manager: scoped.manager) != nil {
+                        self.lookupFailures.removeValue(forKey: key)
+                        self.lookupGone.remove(key)
+                        self.setLookupState(scoped, .idle)
+                    } else if (self.itemMutationSeq[scoped] ?? 0) == request.itemMutationSeq, request.staleRetries == 0 {
+                        // Fenced only by a newer list read that still omitted `(manager, id)`: discard the pre-list
+                        // payload and take one fresh lookup (either recovering a live row or confirming 404/failure) so
+                        // an open tray never gets stranded in `.idle` -> `.syncing`.
+                        if !self.lookupQueuedKeys.contains(key) {
+                            let retry = LookupRequest(
+                                key: key,
+                                api: request.api,
+                                generation: request.generation,
+                                readsBegunAtStart: self.readsBegun,
+                                itemMutationSeq: self.itemMutationSeq[scoped] ?? 0,
+                                staleRetries: 1
+                            )
+                            self.lookupQueuedKeys.insert(key)
+                            self.lookupQueue.append(retry)
+                        }
+                    } else {
+                        self.recordLookupFailure(key)
+                    }
+                    return
+                }
+                guard viewed.todo.id == id else {
+                    self.recordLookupFailure(key)
+                    return
+                }
+                self.upsertFetchedTodo(
+                    viewed,
+                    fallbackManager: request.api.managerID,
+                    requestedScope: scoped,
+                    listReadAtStart: request.readsBegunAtStart
+                )
+            } catch {
+                guard self.generation == request.generation, !Task.isCancelled else { return }
+                if self.itemNow(id, manager: scoped.manager) != nil {
+                    self.lookupProbingScopes.remove(key.scope)
+                    self.lookupFailures.removeValue(forKey: key)
+                    self.lookupGone.remove(key)
+                    self.setLookupState(scoped, .idle)
+                    return
+                }
+                if (self.itemMutationSeq[scoped] ?? 0) != request.itemMutationSeq {
+                    self.lookupProbingScopes.remove(key.scope)
+                    self.recordLookupFailure(key)
+                    return
+                }
+                if TodoNotThere.gone(error) {
+                    self.lookupRouteRefusedUntil.removeValue(forKey: key.scope)
+                    self.lookupProbingScopes.remove(key.scope)
+                    self.lookupFailures.removeValue(forKey: key)
+                    self.lookupGone.insert(key)
+                    self.setLookupState(scoped, .gone)
+                } else if Self.isLegacyMissingTodoRoute(error) {
+                    let wasProbing = self.lookupProbingScopes.remove(key.scope) != nil
+                    let alreadyRefused = self.lookupRouteRefusedUntil[key.scope] != nil
+                    self.lookupRouteRefusedUntil[key.scope] = self.v1.now().addingTimeInterval(self.lookupRouteRefusedTTL)
+                    let queuedSameScope = self.lookupQueue.filter { $0.key.scope == key.scope }.map(\.key.id)
+                    self.lookupQueue.removeAll { req in
+                        guard req.key.scope == key.scope else { return false }
+                        self.lookupQueuedKeys.remove(req.key)
+                        return true
+                    }
+                    let pendingIDs = [id] + queuedSameScope
+                    if !wasProbing, alreadyRefused, self.lookupFallbackTasks[key.scope] == nil {
+                        for pendingID in pendingIDs where self.itemNow(pendingID, manager: key.scope.manager) == nil {
+                            self.recordLookupFailure(LookupKey(scope: key.scope, id: pendingID))
+                        }
+                    } else {
+                        self.triggerLookupListFallback(scope: key.scope, api: request.api, ids: pendingIDs)
+                    }
+                } else {
+                    let wasProbing = self.lookupProbingScopes.remove(key.scope) != nil
+                    self.recordLookupFailure(key)
+                    if wasProbing, self.lookupRouteRefusedUntil[key.scope] != nil {
+                        let queuedSameScope = self.lookupQueue.filter { $0.key.scope == key.scope }
+                        self.lookupQueue.removeAll { req in
+                            guard req.key.scope == key.scope else { return false }
+                            self.lookupQueuedKeys.remove(req.key)
+                            return true
+                        }
+                        for req in queuedSameScope where self.itemNow(req.key.id, manager: key.scope.manager) == nil {
+                            self.recordLookupFailure(req.key)
+                        }
+                    }
+                }
+            }
+        }
+        lookupInFlight[key] = task
+    }
+
+    private func recordLookupFailure(_ key: LookupKey) {
+        let attempts = (lookupFailures[key]?.attempts ?? 0) + 1
+        let backoff = min(lookupRetryCooldown * pow(2.0, Double(attempts - 1)), 60)
+        lookupFailures[key] = (attempts, v1.now().addingTimeInterval(backoff))
+        setLookupState(key.scopedKey, .failed)
+    }
+
+    private func triggerLookupListFallback(scope: LookupScope, api: APIClient, ids: [String]) {
+        for id in ids where itemNow(id, manager: scope.manager) == nil {
+            lookupFallbackPendingIDs[scope, default: []].insert(id)
+            setLookupState(ScopedTodoKey(manager: scope.manager, id: id), .loading)
+        }
+        guard lookupFallbackTasks[scope] == nil else { return }
+        let targetGeneration = generation
+        lookupFallbackTasks[scope] = Task { [weak self] in
+            guard let self else { return }
+            defer {
+                if self.generation == targetGeneration {
+                    self.lookupFallbackTasks.removeValue(forKey: scope)
+                }
+            }
+            await self.refresh(api: api, afterCurrent: true)
+            guard self.generation == targetGeneration, !Task.isCancelled else { return }
+            let tracked = self.lookupFallbackPendingIDs.removeValue(forKey: scope) ?? []
+            for id in tracked {
+                let key = LookupKey(scope: scope, id: id)
+                if self.itemNow(id, manager: scope.manager) != nil {
+                    self.setLookupState(key.scopedKey, .idle)
+                } else {
+                    self.recordLookupFailure(key)
+                }
+            }
+        }
+    }
+
+    private func upsertFetchedTodo(
+        _ viewed: ViewedTodo,
+        fallbackManager: String?,
+        requestedScope: ScopedTodoKey? = nil,
+        listReadAtStart: Int
+    ) {
+        let item = stamped(viewed.todo, as: fallbackManager)
+        let scoped = scopedKey(id: item.id, manager: item.manager)
+        missingFirstSeen.removeValue(forKey: item.id)
+        legacyRefetchDone.remove(item.id)
+        lookupFailures = lookupFailures.filter { $0.key.scopedKey != scoped && $0.key.scopedKey != requestedScope }
+        lookupGone = lookupGone.filter { $0.scopedKey != scoped && $0.scopedKey != requestedScope }
+        setLookupState(scoped, .idle)
+        if let requestedScope, requestedScope != scoped {
+            setLookupState(requestedScope, .idle)
+        }
+        // Missing-row recovery must never overwrite a row (or view) that a newer list read or write already put in place
+        // for the same `(manager, id)`, and must not bump global `mutationRevision` (which would drop an in-flight
+        // initial merged list and its unrelated rows).
+        guard itemNow(item.id, manager: item.manager) == nil else { return }
+        lastRead = nil
+        detailRecovered[scoped] = (item: item, view: viewed.view, listReadAtStart: listReadAtStart)
+        var updated = todos
+        updated.insert(item, at: 0)
+        apply(updated)
+        if let view = viewed.view {
+            scopedViewsSnapshot[scoped] = view
+            if let cell = scopedViewCells[scoped], cell.value != view {
+                cell.value = view
+            }
+            if views[item.id] == nil {
+                var nextViews = views
+                nextViews[item.id] = view
+                applyView(nextViews, counts)
+            }
+        }
+        if todoIndex.byScopedKey != lastPushed {
+            lastPushed = todoIndex.byScopedKey
+            hubListChanged()
+        }
+    }
+
+    private func confirmWrite(api: APIClient) async {
+        noteMutation()
         await reads.refresh(afterCurrent: true) { [self] in await fetch(api: api) }
     }
 
@@ -814,6 +1362,7 @@ final class TodoStore {
         guard let api = (injected ?? AppModel.shared.api)?.manager(nil) else { return }
         let requestedGeneration = generation
         let requestedRevision = mutationRevision
+        let sentRead = lastRead
         readsBegun += 1
         let readNumber = readsBegun
         activeReadRevision = requestedRevision
@@ -825,14 +1374,36 @@ final class TodoStore {
             }
         }
         do {
-            let answer = try await read(api, lastRead?.etag)
+            let answer = try await read(api, sentRead?.etag)
             guard generation == requestedGeneration, mutationRevision == requestedRevision, !Task.isCancelled else { return }
             let page: TodosPage
+            var preservedDetailItems: [TodoItem] = []
+            var preservedDetailViews: [ScopedTodoKey: TodoSummary] = [:]
             if answer.list != nil {
                 page = answer
-                lastRead = answer.etag.map { ($0, answer) }
+                lastAppliedFullListRead = max(lastAppliedFullListRead, readNumber)
+                let listedKeys = Set((page.list ?? []).map { scopedKey(id: $0.id, manager: $0.manager) })
+                for (key, rec) in detailRecovered {
+                    if listedKeys.contains(key) {
+                        detailRecovered.removeValue(forKey: key)
+                    } else if readNumber <= rec.listReadAtStart {
+                        preservedDetailItems.append(rec.item)
+                        if let view = rec.view { preservedDetailViews[key] = view }
+                    } else {
+                        detailRecovered.removeValue(forKey: key)
+                    }
+                }
+                lastRead = preservedDetailItems.isEmpty ? answer.etag.map { ($0, answer) } : nil
             } else if let kept = lastRead?.page {
                 page = kept
+                lastAppliedFullListRead = max(lastAppliedFullListRead, readNumber)
+            } else if sentRead != nil {
+                // Conditional GET returned 304 after a detail insert cleared `lastRead`: keep existing todos + detail row.
+                lastAppliedFullListRead = max(lastAppliedFullListRead, readNumber)
+                error = nil
+                viewsRead = true
+                if !hasLoadedOnceCell.value { hasLoadedOnceCell.value = true }
+                return
             } else {
                 return // a 304 to a tag this store did not send
             }
@@ -842,17 +1413,38 @@ final class TodoStore {
             revision = answer.revision ?? asked
             if let writeSeq = answer.writeSeq { syncedWriteSeq = writeSeq }
             if asked != nil { revisionAsked = nil }
-            let list = page.list ?? []
+            var list = page.list ?? []
+            if !preservedDetailItems.isEmpty {
+                list.insert(contentsOf: preservedDetailItems, at: 0)
+            }
+            var mergedViews = page.views
+            var nextScopedViews: [ScopedTodoKey: TodoSummary] = [:]
+            for (key, view) in preservedDetailViews {
+                nextScopedViews[key] = view
+                if mergedViews[key.id] == nil {
+                    mergedViews[key.id] = view
+                }
+            }
+            scopedViewsSnapshot = nextScopedViews
+            let listedKeys = Set(list.map { scopedKey(id: $0.id, manager: $0.manager) })
             for row in list {
+                let rowKey = scopedKey(id: row.id, manager: row.manager)
                 missingFirstSeen.removeValue(forKey: row.id)
                 legacyRefetchDone.remove(row.id)
+                setLookupState(rowKey, .idle)
+            }
+            if !lookupFailures.isEmpty {
+                lookupFailures = lookupFailures.filter { !listedKeys.contains($0.key.scopedKey) }
+            }
+            if !lookupGone.isEmpty {
+                lookupGone = lookupGone.filter { !listedKeys.contains($0.scopedKey) }
             }
             isSupported = true
             spacesSupported = TodosLogic.supportsSpaces(list)
             let at = v1.now()
             readAt = at
             apply(list, recounting: false)
-            applyView(page.views, page.counts)
+            applyView(mergedViews, page.counts)
             if page.due != due { due = page.due }
             // When it was read is kept with the views, at least once a minute when nothing else changed: a relaunch while
             // offline says the time the hub last answered, not the last time a view changed.
@@ -860,9 +1452,10 @@ final class TodoStore {
             recount()
             error = nil
             viewsRead = true
+            if !hasLoadedOnceCell.value { hasLoadedOnceCell.value = true }
             // Facts only: a view's change alone is no news for the watch and the widgets.
-            if byID != lastPushed {
-                lastPushed = byID
+            if todoIndex.byScopedKey != lastPushed {
+                lastPushed = todoIndex.byScopedKey
                 hubListChanged()
             }
             await readPlaces(api, listChanged: answer.list != nil, generation: requestedGeneration)
@@ -875,10 +1468,12 @@ final class TodoStore {
             if due != nil { due = nil }
             error = nil
             viewsRead = true
+            if !hasLoadedOnceCell.value { hasLoadedOnceCell.value = true }
         } catch {
             guard generation == requestedGeneration, mutationRevision == requestedRevision, !Task.isCancelled else { return }
             if let shown = error.shown { self.error = shown }
             viewsRead = true
+            if !hasLoadedOnceCell.value { hasLoadedOnceCell.value = true }
         }
     }
 
@@ -1075,7 +1670,7 @@ final class TodoStore {
         let targetGeneration = generation
         let created = try await stamped(api.createTodo(title: title, notes: notes, due: due), as: made)
         guard generation == targetGeneration else { return created }
-        mutationRevision += 1
+        noteMutation(for: created.id, manager: created.manager)
         var updated = todos
         updated.insert(created, at: 0)
         apply(updated)
@@ -1083,20 +1678,21 @@ final class TodoStore {
     }
 
     /// `notice`: closing it says what its Agent still runs, as the hub answers (#25811, `StillRunningNotice`).
-    func update(id: String, title: String? = nil, notes: String? = nil, done: Bool? = nil, api injected: APIClient? = nil,
-                notice: Bool = true) async throws -> TodoItem {
-        guard let api = client(for: id, injected) else { throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]")) }
+    func update(id: String, title: String? = nil, notes: String? = nil, done: Bool? = nil, manager: String? = nil,
+                api injected: APIClient? = nil, notice: Bool = true) async throws -> TodoItem {
+        guard let api = client(for: id, manager: manager, injected) else { throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]")) }
         let targetGeneration = generation
-        let owner = byID[id]?.manager
+        let owner = manager ?? injected?.managerID ?? byID[id]?.manager
         let reply = try await api.updateTodoReply(id: id, title: title, notes: notes, done: done)
         let res = stamped(reply.todo, as: owner)
         if notice, done == true, let work = reply.stillRunning {
             StillRunningNotice.show(work, title: res.title, todoID: id, passed: StillRunningContext.passing, group: AppModel.shared.hub?.group ?? "")
         }
         guard generation == targetGeneration else { return res }
-        mutationRevision += 1
+        let targetKey = scopedKey(id: id, manager: res.manager)
+        noteMutation(for: id, manager: res.manager)
         var updated = todos
-        if let idx = updated.firstIndex(where: { $0.id == id }) {
+        if let idx = updated.firstIndex(where: { scopedKey(id: $0.id, manager: $0.manager) == targetKey }) {
             updated[idx] = res
         } else {
             updated.insert(res, at: 0)
@@ -1110,12 +1706,13 @@ final class TodoStore {
     func updatePlan(id: String, _ change: APIClient.TodoPlanChange, api injected: APIClient? = nil) async throws -> TodoItem {
         guard let api = client(for: id, injected) else { throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]")) }
         let targetGeneration = generation
-        let owner = byID[id]?.manager
+        let owner = injected?.managerID ?? byID[id]?.manager
         let res = try await stamped(api.updateTodoPlan(id: id, change), as: owner)
         guard generation == targetGeneration else { return res }
-        mutationRevision += 1
+        let targetKey = scopedKey(id: id, manager: res.manager)
+        noteMutation(for: id, manager: res.manager)
         var updated = todos
-        if let idx = updated.firstIndex(where: { $0.id == id }) {
+        if let idx = updated.firstIndex(where: { scopedKey(id: $0.id, manager: $0.manager) == targetKey }) {
             updated[idx] = res
         } else {
             updated.insert(res, at: 0)
@@ -1128,12 +1725,13 @@ final class TodoStore {
     /// once, before the hub answers; a failed save puts it back and says why. The task ends with whether it was saved.
     @discardableResult
     func reschedule(_ id: String, to due: APIClient.TodoPlanChange.Due, api: APIClient? = nil) -> Task<Bool, Never> {
-        guard let before = todo(id: id) else { return Task { false } }
+        guard let before = itemNow(id, manager: api?.managerID) ?? todo(id: id) else { return Task { false } }
         let targetGeneration = generation
+        let targetKey = scopedKey(id: before.id, manager: before.manager)
         // Optimistic, as toggleDone: a read already in flight cannot replace it.
-        mutationRevision += 1
+        noteMutation(for: before.id, manager: before.manager)
         var updated = todos
-        if let idx = updated.firstIndex(where: { $0.id == id }) {
+        if let idx = updated.firstIndex(where: { scopedKey(id: $0.id, manager: $0.manager) == targetKey }) {
             updated[idx] = TodoCalendar.moved(before, to: due)
             apply(updated)
         }
@@ -1154,11 +1752,12 @@ final class TodoStore {
     /// was saved.
     @discardableResult
     func refile(_ id: String, project: String, api: APIClient? = nil) -> Task<Bool, Never> {
-        guard let before = todo(id: id) else { return Task { false } }
+        guard let before = itemNow(id, manager: api?.managerID) ?? todo(id: id) else { return Task { false } }
         let targetGeneration = generation
-        mutationRevision += 1
+        let targetKey = scopedKey(id: before.id, manager: before.manager)
+        noteMutation(for: before.id, manager: before.manager)
         var updated = todos
-        if let idx = updated.firstIndex(where: { $0.id == id }) {
+        if let idx = updated.firstIndex(where: { scopedKey(id: $0.id, manager: $0.manager) == targetKey }) {
             updated[idx].project = project.isEmpty ? nil : project
             apply(updated)
         }
@@ -1198,9 +1797,10 @@ final class TodoStore {
     /// stays), and why, felt as well as shown (offline has its own haptic, in `notDone`).
     private func putBack(_ before: TodoItem, generation targetGeneration: Int, _ error: Error) {
         guard generation == targetGeneration else { return }
-        mutationRevision += 1
+        let targetKey = scopedKey(id: before.id, manager: before.manager)
+        noteMutation(for: before.id, manager: before.manager)
         var back = todos
-        if let idx = back.firstIndex(where: { $0.id == before.id }) {
+        if let idx = back.firstIndex(where: { scopedKey(id: $0.id, manager: $0.manager) == targetKey }) {
             back[idx] = before
             apply(back)
         }
@@ -1215,11 +1815,12 @@ final class TodoStore {
                     onFailure: (@MainActor (Error) -> Void)? = nil) -> Task<Bool, Never> {
         let targetGeneration = generation
         let newDone = done ?? !todo.isDone
-        let before = byID[todo.id] ?? todo
+        let targetKey = scopedKey(id: todo.id, manager: todo.manager)
+        let before = itemNow(todo.id, manager: todo.manager) ?? todo
         // Optimistic update; a read already in flight cannot replace it.
-        mutationRevision += 1
+        noteMutation(for: todo.id, manager: todo.manager)
         var updated = todos
-        if let idx = updated.firstIndex(where: { $0.id == todo.id }) {
+        if let idx = updated.firstIndex(where: { scopedKey(id: $0.id, manager: $0.manager) == targetKey }) {
             updated[idx].doneAt = newDone ? Date() : nil
             updated[idx].startError = nil // closed by the owner, or reopened: no longer failed (the hub does the same)
             apply(updated)
@@ -1227,15 +1828,15 @@ final class TodoStore {
         return Task {
             guard generation == targetGeneration else { return false }
             do {
-                _ = try await update(id: todo.id, done: newDone, api: api)
+                _ = try await update(id: todo.id, done: newDone, manager: todo.manager, api: api)
                 return generation == targetGeneration
             } catch {
                 // Revert only this to-do on failure so concurrent updates to other to-dos during a long confirmation
                 // wait stay intact.
                 guard generation == targetGeneration else { return false }
-                mutationRevision += 1
+                noteMutation(for: before.id, manager: before.manager)
                 var back = todos
-                if let idx = back.firstIndex(where: { $0.id == before.id }) {
+                if let idx = back.firstIndex(where: { scopedKey(id: $0.id, manager: $0.manager) == targetKey }) {
                     back[idx] = before
                     apply(back)
                 }
@@ -1253,22 +1854,24 @@ final class TodoStore {
     func setSeen(id: String, _ seen: Bool, after: Date = .distantPast, api injected: APIClient? = nil) async throws {
         guard let api = client(for: id, injected) else { throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]")) }
         let targetGeneration = generation
-        let before = byID[id]?.seenAt
-        markSeen(id, seen ? max(Date(), after) : nil)
+        let owner = injected?.managerID ?? byID[id]?.manager
+        let before = itemNow(id, manager: owner)?.seenAt
+        markSeen(id, seen ? max(Date(), after) : nil, manager: owner)
         do {
             let res = try await api.setTodoSeen(id: id, seen: seen)
             guard generation == targetGeneration else { return }
-            markSeen(id, res.seenAt)
+            markSeen(id, res.seenAt, manager: owner)
         } catch {
-            if generation == targetGeneration { markSeen(id, before) }
+            if generation == targetGeneration { markSeen(id, before, manager: owner) }
             throw error
         }
     }
 
     /// Sets to-do `id`'s seen mark in the list; a read already in flight cannot put the old one back.
-    private func markSeen(_ id: String, _ at: Date?) {
-        guard let idx = todos.firstIndex(where: { $0.id == id }) else { return }
-        mutationRevision += 1
+    private func markSeen(_ id: String, _ at: Date?, manager: String? = nil) {
+        let targetKey = scopedKey(id: id, manager: manager)
+        guard let idx = todos.firstIndex(where: { scopedKey(id: $0.id, manager: $0.manager) == targetKey }) else { return }
+        noteMutation(for: id, manager: manager)
         var updated = todos
         updated[idx].seenAt = at
         apply(updated)
@@ -1277,11 +1880,13 @@ final class TodoStore {
     func delete(id: String, api injected: APIClient? = nil) async throws {
         guard let api = client(for: id, injected) else { throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]")) }
         let targetGeneration = generation
+        let owner = injected?.managerID ?? byID[id]?.manager
         try await api.deleteTodo(id: id)
         guard generation == targetGeneration else { return }
-        mutationRevision += 1
+        let targetKey = scopedKey(id: id, manager: owner)
+        noteMutation(for: id, manager: owner)
         var updated = todos
-        updated.removeAll { $0.id == id }
+        updated.removeAll { scopedKey(id: $0.id, manager: $0.manager) == targetKey }
         apply(updated)
     }
 
@@ -1314,11 +1919,17 @@ final class TodoStore {
     /// for the view, which the answer does not carry.
     private func confirmed(_ id: String, api: APIClient, _ write: (APIClient) async throws -> TodoItem) async throws {
         let targetGeneration = generation
-        let res = try await stamped(write(api), as: byID[id]?.manager)
+        let owner = api.managerID ?? byID[id]?.manager
+        let res = try await stamped(write(api), as: owner)
         guard generation == targetGeneration else { return }
-        mutationRevision += 1
+        let targetKey = scopedKey(id: id, manager: res.manager)
+        noteMutation(for: id, manager: res.manager)
         var updated = todos
-        if let idx = updated.firstIndex(where: { $0.id == id }) { updated[idx] = res } else { updated.insert(res, at: 0) }
+        if let idx = updated.firstIndex(where: { scopedKey(id: $0.id, manager: $0.manager) == targetKey }) {
+            updated[idx] = res
+        } else {
+            updated.insert(res, at: 0)
+        }
         apply(updated)
         await confirmWrite(api: api)
     }
@@ -1330,7 +1941,7 @@ final class TodoStore {
     /// had begun: the outbox keeps it on disk as answered (never sent again), and lets it go once a later read lands.
     func write(_ write: TodoOutbox.Write, todo id: String, manager stamp: String?, opID: UUID,
                answered: @MainActor (TodoOutbox.Answer) -> Void = { _ in }, api injected: APIClient? = nil) async throws -> TodoWritten {
-        let owner = byID[id]?.manager ?? stamp
+        let owner = stamp ?? byID[id]?.manager
         guard let api = (injected ?? AppModel.shared.api)?.manager(managers.naming(owner)) else {
             throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]"))
         }
@@ -1362,8 +1973,9 @@ final class TodoStore {
             }
             answered(.init(read: readsBegun))
             guard generation == targetGeneration else { return TodoWritten(delivered: delivered) }
-            mutationRevision += 1
-            apply(todos.filter { $0.id != id })
+            let targetKey = scopedKey(id: id, manager: owner)
+            noteMutation(for: id, manager: owner)
+            apply(todos.filter { scopedKey(id: $0.id, manager: $0.manager) != targetKey })
         case .create(let title, let notes, let dueAt, let dueDate, let project):
             let res = try await stamped(api.createTodo(title: title, notes: notes, dueAt: dueAt, dueDate: dueDate, project: project,
                                                        opID: opID), as: stamp)
@@ -1458,9 +2070,14 @@ final class TodoStore {
 
     /// `item` in its row's place, a new one first; a read already in flight cannot put the old one back.
     private func replace(_ item: TodoItem) {
-        mutationRevision += 1
+        let targetKey = scopedKey(id: item.id, manager: item.manager)
+        noteMutation(for: item.id, manager: item.manager)
         var updated = todos
-        if let idx = updated.firstIndex(where: { $0.id == item.id }) { updated[idx] = item } else { updated.insert(item, at: 0) }
+        if let idx = updated.firstIndex(where: { scopedKey(id: $0.id, manager: $0.manager) == targetKey }) {
+            updated[idx] = item
+        } else {
+            updated.insert(item, at: 0)
+        }
         apply(updated)
     }
 
@@ -1501,10 +2118,11 @@ final class TodoStore {
     func setSpace(todoID: String, space: TodoItem.Space, linked: Bool, api injected: APIClient? = nil) async throws -> Bool {
         guard !changingSpaces else { throw APIError(status: 409, message: String(localized: "Updating projects. Try again in a moment.")) }
         guard let api = client(for: todoID, injected) else { throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]")) }
+        let owner = injected?.managerID ?? byID[todoID]?.manager
         let targetGeneration = generation
         changingSpaces = true
         defer { if generation == targetGeneration { changingSpaces = false } }
-        mutationRevision += 1
+        noteMutation(for: todoID, manager: owner)
         let original = todos
         let via = "\(space.machineID)/\(space.space)"
         var optimistic = todos
@@ -1530,7 +2148,7 @@ final class TodoStore {
             return true
         } catch {
             guard generation == targetGeneration else { throw error }
-            mutationRevision += 1
+            noteMutation(for: todoID, manager: owner)
             apply(original)
             if TodosLogic.isLegacySpacesRoute(error) {
                 spacesSupported = false
@@ -1600,6 +2218,8 @@ nonisolated struct TodoViewCache: Codable, Equatable, Sendable {
 nonisolated struct TodoIndex: Sendable {
     var todos: [TodoItem] = []
     var byID: [String: TodoItem] = [:]
+    var byIDList: [String: [TodoItem]] = [:]
+    var byScopedKey: [TodoStore.ScopedTodoKey: TodoItem] = [:]
     var sortedNewestFirst: [TodoItem] = []
     var byOrigin: [String: [TodoItem]] = [:]
     var byConversation: [String: [TodoItem]] = [:]
@@ -1607,20 +2227,42 @@ nonisolated struct TodoIndex: Sendable {
     var openOrFailedAll: [TodoItem] = []
     var originActiveAgents: [String: [TodoOriginAgentRef]] = [:]
     var childrenByParent: [String: [TodoItem]] = [:]
+    var scopedChildrenByParent: [TodoStore.ScopedTodoKey: [TodoItem]] = [:]
     var activeOriginAgentKeys: Set<String> = []
     var manualTodoIDs: Set<String> = []
     var hasSupersededCandidate = false
 
-    init(_ list: [TodoItem] = []) {
+    nonisolated static func canonicalManager(_ manager: String?, scope: AssistantScope?) -> String {
+        if let scope { return scope.owner(manager) }
+        let trimmed = manager?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return trimmed.isEmpty ? ManagerRoster.assistant : trimmed
+    }
+
+    init(_ list: [TodoItem] = [], scope: AssistantScope? = nil) {
         todos = list
         var map: [String: TodoItem] = [:]
         map.reserveCapacity(list.count)
+        var listMap: [String: [TodoItem]] = [:]
+        listMap.reserveCapacity(list.count)
+        var scopedMap: [TodoStore.ScopedTodoKey: TodoItem] = [:]
+        scopedMap.reserveCapacity(list.count)
         for todo in list {
-            map[todo.id] = todo
+            let mgr = Self.canonicalManager(todo.manager, scope: scope)
+            let scoped = TodoStore.ScopedTodoKey(manager: mgr, id: todo.id)
+            if scopedMap[scoped] == nil { scopedMap[scoped] = todo }
+            listMap[todo.id, default: []].append(todo)
+            if let existing = map[todo.id], let scope {
+                if scope.has(todo.manager) || !scope.has(existing.manager) {
+                    map[todo.id] = todo
+                }
+            } else {
+                map[todo.id] = todo
+            }
             if todo.failedToStart { hasSupersededCandidate = true }
             let parent = todo.partOf?.trimmingCharacters(in: .whitespaces) ?? ""
             if !parent.isEmpty, parent != todo.id {
                 childrenByParent[parent, default: []].append(todo)
+                scopedChildrenByParent[TodoStore.ScopedTodoKey(manager: mgr, id: parent), default: []].append(todo)
             }
             if (todo.origin ?? "").isEmpty {
                 manualTodoIDs.insert(todo.id)
@@ -1631,6 +2273,8 @@ nonisolated struct TodoIndex: Sendable {
             }
         }
         byID = map
+        byIDList = listMap
+        byScopedKey = scopedMap
         sortedNewestFirst = list.sorted { ($0.createdAt ?? .distantPast, $0.id) > ($1.createdAt ?? .distantPast, $1.id) }
         for todo in sortedNewestFirst {
             let isOpenOrFailed = todo.doneAt == nil || todo.failedToStart
@@ -1653,6 +2297,35 @@ nonisolated struct TodoIndex: Sendable {
                 if isOpenOrFailed { openOrFailedByConversation[supervisor, default: []].append(todo) }
             }
         }
+    }
+
+    /// Resolves a to-do strictly within `(canonicalManager, id)` scope so same-ID tasks across managers stay isolated.
+    func item(_ id: String, manager: String?, scope: AssistantScope? = nil) -> TodoItem? {
+        guard let rows = byIDList[id] else { return nil }
+        let target = Self.canonicalManager(manager, scope: scope)
+        return rows.first { Self.canonicalManager($0.manager, scope: scope) == target }
+    }
+
+    /// Cycle-safe breadth-first walk of all `part_of` descendants of `rootID` strictly within `(manager, id)` scope.
+    func descendants(of rootID: String, manager: String?, scope: AssistantScope? = nil) -> [TodoItem] {
+        let target = Self.canonicalManager(manager, scope: scope)
+        let rootKey = TodoStore.ScopedTodoKey(manager: target, id: rootID)
+        guard let direct = scopedChildrenByParent[rootKey], !direct.isEmpty else { return [] }
+        var result: [TodoItem] = []
+        var seen: Set<String> = [rootID]
+        var queue = direct
+        var head = 0
+        while head < queue.count {
+            let child = queue[head]
+            head += 1
+            guard seen.insert(child.id).inserted else { continue }
+            result.append(child)
+            let childKey = TodoStore.ScopedTodoKey(manager: target, id: child.id)
+            if let more = scopedChildrenByParent[childKey], !more.isEmpty {
+                queue.append(contentsOf: more)
+            }
+        }
+        return result
     }
 
     /// Cycle-safe breadth-first walk of all `part_of` descendants of `rootID`.
@@ -1709,4 +2382,14 @@ nonisolated struct TodoOriginAgentRef: Equatable, Sendable {
 @Observable final class TodoOriginAgentRefsCell {
     var value: [TodoOriginAgentRef]
     init(_ value: [TodoOriginAgentRef]) { self.value = value }
+}
+
+@Observable final class TodoLookupStateCell {
+    var value: TodoStore.TodoLookupState
+    init(_ value: TodoStore.TodoLookupState) { self.value = value }
+}
+
+@Observable final class TodoBoolCell {
+    var value: Bool
+    init(_ value: Bool) { self.value = value }
 }

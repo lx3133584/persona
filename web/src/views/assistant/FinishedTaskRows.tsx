@@ -32,7 +32,7 @@ function removeFinished(item: FinishedItem) {
  *  Each row ends with an × that takes it off the list (#20873). It shares the rows' end column with their › (#24596,
  *  the owner's option A): with a pointer the › is there until the row is hovered or its × focused, and on a touch
  *  screen, where nothing hovers, the × is there instead; the row itself still opens the task. */
-export function FinishedTaskRows({ items, conversation }: { items: readonly FinishedItem[]; conversation: string }) {
+export function FinishedTaskRows({ items, conversation, manager }: { items: readonly FinishedItem[]; conversation: string; manager?: string }) {
   if (!items.length) return <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-finishedtaskrows.empty")}</p>;
   const remove = (button: HTMLElement, item: FinishedItem, index: number) => {
     const list = button.closest("[data-finished-row]")?.parentElement;
@@ -49,7 +49,7 @@ export function FinishedTaskRows({ items, conversation }: { items: readonly Fini
       {items.map((item, index) => (
         <div key={item.key} data-finished-row={item.todo.id} className={ROW_END_GROUP}>
           <div className="min-w-0 flex-1">
-            <ProgressTaskRow card={item.card} conversation={conversation} countsOpen={false} inFinished fresh={item.fresh} onOpen={() => seeFinished(item)} endSlotTaken />
+            <ProgressTaskRow card={item.card} manager={item.todo.manager ?? manager} conversation={conversation} countsOpen={false} inFinished fresh={item.fresh} onOpen={() => seeFinished(item)} endSlotTaken />
           </div>
           {/* over the row's own end slot, so › and × are one column */}
           <RowEndRemove

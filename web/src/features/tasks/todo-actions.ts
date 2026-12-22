@@ -2,7 +2,7 @@ import { useCallback, useRef } from "react";
 import { t } from "../../i18n";
 import { api, credentialOwner, enc, errorText } from "../../lib/api";
 import { currentHeaders, noteItemManager, sameManager } from "../../lib/manager-choice";
-import { getState, putTodo, refreshTodos, updateTodoCache } from "../../lib/store";
+import { getState, noteTodoTargetMutation, putTodo, refreshTodos, updateTodoCache } from "../../lib/store";
 import type { TodoActiveBlocker } from "../../lib/todo-board-wire";
 import { updateTodo, updateTodoReply, type Todo, type TodoPatch } from "../../lib/todos";
 import { sayStillRunning } from "../../lib/still-running";
@@ -11,6 +11,7 @@ import { toast } from "../../ui/atoms";
 
 /** Takes a confirmed deletion out of the loaded rows. */
 export function dropTodo(id: string, manager?: string) {
+  noteTodoTargetMutation(id, manager);
   noteItemManager(`/todos/${encodeURIComponent(id)}`, undefined);
   updateTodoCache((cache) => {
     const matches = (todo: Todo) => todo.id === id && (!manager || sameManager(todo.manager, manager));

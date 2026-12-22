@@ -16,7 +16,7 @@ import type {
   TodoWriteDelta,
 } from "./todo-board-wire";
 import { api, ApiError, credentialOwner, enc } from "./api";
-import { acceptTodoWrite } from "./store";
+import { acceptTodoWrite, noteTodoTargetMutation } from "./store";
 import { parseAPIError, retryable, unrecoverableError } from "./api-errors";
 import { activityOf, stateOf } from "./format";
 import { foldedState } from "./child-sessions";
@@ -1311,6 +1311,7 @@ export async function deleteTodo(id: string, manager?: string): Promise<void> {
   const owner = credentialOwner();
   const reply = await api<TodoWriteDelta & { ok: boolean }>(`/todos/${enc(id)}`, { method: "DELETE", ...(manager && { headers: stampedHeaders(manager) }) });
   if (owner !== credentialOwner()) return;
+  noteTodoTargetMutation(id, manager);
   if (reply) acceptTodoWrite(reply, manager);
   noteItemManager(`/todos/${encodeURIComponent(id)}`, undefined);
 }

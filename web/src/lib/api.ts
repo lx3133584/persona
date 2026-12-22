@@ -73,6 +73,7 @@ interface SharedGetResult {
   status: number;
 }
 interface InFlightGet {
+  id: number;
   path: string;
   fetcher: typeof fetch;
   controller: AbortController;
@@ -82,6 +83,7 @@ interface InFlightGet {
   /** Timers waiting for a queued background fetch to start. */
   startWaiters?: Set<() => void>;
 }
+let nextRequestSeq = 0;
 const inFlightGets = new Map<string, InFlightGet>();
 function publishCredentialOwner(): string {
   inFlightGets.clear();
@@ -296,7 +298,7 @@ export class HubTimeoutError extends Error {
   }
 }
 
-type ApiOptions = RequestInit & { json?: unknown; query?: Record<string, string>; token?: string; tokenOwner?: string; isAuthContextCurrent?: () => boolean; onResponse?: (headers: Headers, status: number) => void; readBlob?: (response: Response, signal?: AbortSignal | null) => Promise<Blob>; allowHtmlResponse?: boolean; allowNotModified?: boolean; dedupe?: boolean; skipManagerSelection?: boolean };
+type ApiOptions = RequestInit & { json?: unknown; query?: Record<string, string>; token?: string; tokenOwner?: string; isAuthContextCurrent?: () => boolean; onResponse?: (headers: Headers, status: number) => void; onRequestId?: (id: number, isNew: boolean) => void; readBlob?: (response: Response, signal?: AbortSignal | null) => Promise<Blob>; allowHtmlResponse?: boolean; allowNotModified?: boolean; dedupe?: boolean; skipManagerSelection?: boolean };
 type CallOptions = ApiOptions & { timeout?: number; lane?: "background" };
 
 /** Detach in-flight GET entries so subsequent reads issue a fresh request (writes, store mutations, resets). */
@@ -443,6 +445,7 @@ async function call<T>(path: string, init: CallOptions, binary: boolean): Promis
 }
 
 async function runRequest<T>(path: string, init: ApiOptions, binary: boolean, read: boolean, limit: number, checkContext?: () => void): Promise<T> {
+  init.onRequestId?.(++nextRequestSeq, true);
   if (!limit) {
     try {
       checkContext?.();
@@ -494,11 +497,12 @@ function callSharedGet<T>(path: string, init: ApiOptions, limit: number, context
     inFlightGets.delete(key);
     entry = undefined;
   }
+  const isNew = !entry;
   if (!entry) {
     const controller = new AbortController();
-    const created: InFlightGet = { path, fetcher, controller, waiters: 0, delivered: 0, promise: null! };
+    const created: InFlightGet = { id: ++nextRequestSeq, path, fetcher, controller, waiters: 0, delivered: 0, promise: null! };
     inFlightGets.set(key, created);
-    const { onResponse: _onResponse, signal: _signal, ...sharedInit } = init;
+    const { onResponse: _onResponse, onRequestId: _onRequestId, signal: _signal, ...sharedInit } = init;
     const run = () => {
       const waiters = created.startWaiters;
       created.startWaiters = undefined;
@@ -514,6 +518,7 @@ function callSharedGet<T>(path: string, init: ApiOptions, limit: number, context
     entry = created;
   }
   const active = entry;
+  init.onRequestId?.(active.id, isNew);
   active.waiters++;
   return new Promise<T>((resolve, reject) => {
     let done = false;
@@ -617,7 +622,7 @@ function throwHttpError(
 }
 
 async function runSharedGet(key: string, entry: InFlightGet, path: string, init: ApiOptions, owner: string | undefined, headers: Headers, checkContext?: () => void): Promise<SharedGetResult> {
-  const { onResponse: _onResponse, isAuthContextCurrent: _fence, readBlob: _readBlob, allowHtmlResponse, allowNotModified, dedupe: _dedupe, skipManagerSelection: _skipManagerSelection, ...fetchOptions } = init;
+  const { onResponse: _onResponse, onRequestId: _onRequestId, isAuthContextCurrent: _fence, readBlob: _readBlob, allowHtmlResponse, allowNotModified, dedupe: _dedupe, skipManagerSelection: _skipManagerSelection, ...fetchOptions } = init;
   const method = init.method ?? "GET";
   try {
     for (let tries = 0; ; tries++) {
@@ -657,7 +662,7 @@ async function runSharedGet(key: string, entry: InFlightGet, path: string, init:
 }
 
 async function request<T>(path: string, init: ApiOptions, binary = false): Promise<T> {
-  const { onResponse, isAuthContextCurrent, readBlob, allowHtmlResponse, allowNotModified, dedupe: _dedupe, skipManagerSelection: _skipManagerSelection, ...fetchOptions } = init;
+  const { onResponse, onRequestId: _onRequestId, isAuthContextCurrent, readBlob, allowHtmlResponse, allowNotModified, dedupe: _dedupe, skipManagerSelection: _skipManagerSelection, ...fetchOptions } = init;
   const owner = init.token === undefined ? credentialOwner() : init.tokenOwner;
   const headers = buildHeaders(path, init);
   let body = init.body;

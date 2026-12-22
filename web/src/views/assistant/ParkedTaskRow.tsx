@@ -1,6 +1,6 @@
 import { useId, useMemo, useState } from "react";
 import { t } from "../../i18n";
-import { openTask } from "../../lib/handoff";
+import { openTask, taskOpenManager } from "../../lib/handoff";
 import type { RunningItem, RunningTask } from "../../lib/assistant-entries";
 import { parkedTaskRoots } from "../../lib/parked-task-roots";
 import { compareWaitAge } from "../../lib/task-wait";
@@ -51,21 +51,22 @@ export function groupParkedTasks(
 }
 
 /** The tray loads row rendering and wait-age ordering only when opened. */
-export function ParkedTaskRows({ items, todos }: { items: readonly RunningItem[]; todos?: readonly Todo[] }) {
+export function ParkedTaskRows({ items, todos, manager }: { items: readonly RunningItem[]; todos?: readonly Todo[]; manager?: string }) {
   const now = useNow(60_000);
   const groups = useMemo(() => groupParkedTasks(items, now, todos), [items, now, todos]);
-  return <>{groups.map((group) => <ParkedTaskGroupRow key={group.item.key} item={group.item} subtasks={group.subtasks} />)}</>;
+  return <>{groups.map((group) => <ParkedTaskGroupRow key={group.item.key} item={group.item} subtasks={group.subtasks} manager={manager} />)}</>;
 }
 
-function ParkedTaskGroupRow({ item, subtasks }: { item: RunningTask; subtasks: readonly RunningTask[] }) {
+function ParkedTaskGroupRow({ item, subtasks, manager }: { item: RunningTask; subtasks: readonly RunningTask[]; manager?: string }) {
   const [open, setOpen] = useState(false);
   const subtasksId = useId();
-  if (!subtasks.length) return <ParkedTaskRow todo={item.todo} countsOpen={item.countsOpen} />;
+  if (!subtasks.length) return <ParkedTaskRow todo={item.todo} countsOpen={item.countsOpen} manager={manager} />;
   return (
     <div data-parked-group={item.todo.id}>
       <ParkedTaskRow
         todo={item.todo}
         countsOpen={item.countsOpen}
+        manager={manager}
         subtaskCount={subtasks.length}
         subtasksExpanded={open}
         subtasksId={subtasksId}
@@ -73,7 +74,7 @@ function ParkedTaskGroupRow({ item, subtasks }: { item: RunningTask; subtasks: r
       />
       <DisclosureBody open={open} lazy id={subtasksId} className="border-t border-line/60 bg-field/35 pl-5">
         <div data-parked-subtasks={item.todo.id} className="divide-y divide-line/60 border-l-2 border-line/80">
-          {subtasks.map((child) => <ParkedTaskRow key={child.key} todo={child.todo} countsOpen={child.countsOpen} />)}
+          {subtasks.map((child) => <ParkedTaskRow key={child.key} todo={child.todo} countsOpen={child.countsOpen} manager={manager} />)}
         </div>
       </DisclosureBody>
     </div>
@@ -84,6 +85,7 @@ function ParkedTaskGroupRow({ item, subtasks }: { item: RunningTask; subtasks: r
 export function ParkedTaskRow({
   todo,
   countsOpen,
+  manager,
   subtaskCount = 0,
   subtasksExpanded = false,
   subtasksId,
@@ -91,6 +93,7 @@ export function ParkedTaskRow({
 }: {
   todo: Todo;
   countsOpen: boolean;
+  manager?: string;
   subtaskCount?: number;
   subtasksExpanded?: boolean;
   subtasksId?: string;
@@ -104,7 +107,7 @@ export function ParkedTaskRow({
       <span data-task-mark="waiting" className="flex h-5 w-4 shrink-0 items-center justify-center text-ink-3"><Icon name={isPR ? "pullRequest" : "clock"} /></span>
       <div className="min-w-0 flex-1 space-y-0.5">
         <div className="flex min-w-0 items-center gap-2">
-          <button type="button" data-pr-task-link={isPR ? todo.id : undefined} onClick={() => openTask(todo.id)}
+          <button type="button" data-pr-task-link={isPR ? todo.id : undefined} onClick={() => openTask(todo.id, taskOpenManager(todo.manager, manager, todo.id))}
             className="touch-hit block min-w-0 max-w-full text-left text-sm font-semibold text-ink hover:underline">
             <span className="block truncate">{todo.title}</span>
           </button>

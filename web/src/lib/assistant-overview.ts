@@ -86,7 +86,7 @@ export interface RunningDetailsPartition {
 
 /** Collapses multi-line or raw markdown text into a clean single-line summary without exposing raw session IDs. */
 export function sanitizeOneLine(raw: string | undefined): string | undefined {
-  if (!raw) return undefined;
+  if (typeof raw !== "string" || !raw) return undefined;
   const lines = raw.split(/\r?\n/);
   for (const line of lines) {
     const cleaned = line

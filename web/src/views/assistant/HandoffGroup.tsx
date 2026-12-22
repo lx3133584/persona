@@ -7,9 +7,10 @@ import { interruption, isCancelled, isSupersededFailedStart, todoStatus, type To
 import { supersededFailedStarts, supersededFailedStartTargets, workTitleKey, type SupersededTarget } from "../../lib/todo-triage";
 import { stateOf } from "../../lib/format";
 import { stateCount } from "../../lib/state-labels";
-import { conversationManager, defaultManager, routedConversationManager } from "../../lib/manager-choice";
+import { conversationOwnerManager, defaultManager, sameManager, useLinkManager } from "../../lib/manager-choice";
 import { taskPlacementWait } from "../../lib/start-retry";
-import { taskSessionLookup, useStore, type State } from "../../lib/store";
+import { isTodoGone, taskSessionLookup, todoFirstSeenAt, todoRefetchDoneAt, useStore, type State } from "../../lib/store";
+import { useChatContext } from "../chat/chat-context";
 import { missingTodoState, type MissingTodoSync } from "../../lib/handoff-todo-sync";
 import { useStoreRows } from "../../lib/store-rows";
 import { lookUpTodo } from "../../lib/todo-lookup";
@@ -81,22 +82,26 @@ export function taskHandoffs(todo: Todo | undefined, planned: HandoffPlan | unde
   const linked = (todo?.agents ?? []).filter((agent) => agent.source !== "spawned");
   const shown = handoffAgents(linked, since, wake === "active" || wake === "resumed" || Boolean(planned?.superseded), slack);
   const { preset, presetDisplayName, manager, agentKind, launcher } = planned ?? {};
+  const scopeManager = manager ?? todo?.manager;
   if (todo && shown.length > 0) {
     return shown.map((a) => ({
       key: `${a.machine_id}/${a.session_id}`, title: todo.title, wake, mid: a.machine_id, sid: a.session_id,
       agentTitle: a.title, todo: todo.id, quotaNote: planned?.quotaNote,
-      preset, presetDisplayName, manager, agentKind: a.agent || agentKind, launcher,
+      preset, presetDisplayName, manager: scopeManager, agentKind: a.agent || agentKind, launcher,
     }));
   }
   const viewSuperseded = Boolean(todo && isSupersededFailedStart(todo));
   if (viewSuperseded || planned?.coveredBy) {
-    const targetId = todo?.view?.line?.args?.todo_id?.trim() || planned?.coveredBy?.id?.trim() || undefined;
-    const targetTitle = todo?.view?.line?.args?.todo_title?.trim() || planned?.coveredBy?.title?.trim() || undefined;
+    const rawViewTargetId = todo?.view?.line?.args?.todo_id;
+    const rawViewTargetTitle = todo?.view?.line?.args?.todo_title;
+    const targetId = (typeof rawViewTargetId === "string" ? rawViewTargetId.trim() : "") || planned?.coveredBy?.id?.trim() || undefined;
+    const targetTitle = (typeof rawViewTargetTitle === "string" ? rawViewTargetTitle.trim() : "") || planned?.coveredBy?.title?.trim() || undefined;
     return [{
       key: todo ? `todo:${todo.id}` : (planned?.key ?? "task"),
       title: todo?.title ?? planned?.title ?? "",
       wake: wake === "started" ? "created" : wake,
       todo: todo?.id,
+      manager: scopeManager,
       covered: true,
       coveredTodoId: targetId,
       coveredTodoTitle: targetTitle,
@@ -127,7 +132,7 @@ export function taskHandoffs(todo: Todo | undefined, planned: HandoffPlan | unde
     title: todo?.title ?? planned?.title ?? "",
     wake: wake === "started" ? "created" : wake,
     todo: todo?.id,
-    preset, presetDisplayName, manager, agentKind, launcher,
+    preset, presetDisplayName, manager: scopeManager, agentKind, launcher,
     failure: failure || undefined,
     ended: ended || undefined,
     checking: checking || undefined,
@@ -153,12 +158,39 @@ function todoSync(state: State): MissingTodoSync {
   };
 }
 
-function legacyRefetch(state: State, id: string | undefined) {
-  const firstSeenAt = id ? state.todoFirstSeen[id] : undefined;
+function conversationSessionManager(state: State, conversation: string | undefined): string | undefined {
+  if (!conversation) return undefined;
+  const summary = state.sessionSummaries.find((s) => s.session_id === conversation)?.manager;
+  if (summary) return summary;
+  for (const list of Object.values(state.sessions)) {
+    const found = list.find((s) => s.session_id === conversation)?.manager;
+    if (found) return found;
+  }
+  return undefined;
+}
+
+function resolveHandoffManager(
+  state: State,
+  explicit: string | undefined,
+  conversation: string | undefined,
+  fallbackManager?: string,
+): string {
+  return explicit
+    ?? (conversation ? conversationOwnerManager(conversation) ?? conversationSessionManager(state, conversation) : undefined)
+    ?? fallbackManager
+    ?? defaultManager();
+}
+
+function todosForManager(todos: readonly Todo[], manager: string | undefined): Todo[] {
+  return manager ? todos.filter((x) => sameManager(x.manager, manager)) : [...todos];
+}
+
+function legacyRefetch(state: State, id: string | undefined, manager?: string) {
+  const firstSeenAt = id ? todoFirstSeenAt(state, id, manager) : undefined;
   return {
-    legacyRefetchDone: Boolean(id && state.todoRefetchDone[id]),
+    legacyRefetchDone: Boolean(id && todoRefetchDoneAt(state, id, manager)),
     firstSeenAt,
-    deleted: Boolean(id && state.todoGone[id]),
+    deleted: Boolean(id && isTodoGone(state, id, manager)),
   };
 }
 
@@ -323,9 +355,10 @@ function resolveHandoffPrerequisites(
 export type HandoffBucket = "failed" | "interrupted" | "needs_you" | "starting" | "working" | "waiting_prerequisites" | "done" | "covered";
 
 export function handoffLiveBucket(h: Handoff, s: State, superseded?: ReadonlySet<string>): HandoffBucket {
+  const scoped = h.manager ? s.todos.filter((x) => sameManager(x.manager, h.manager)) : s.todos;
   if (h.mid && h.sid) {
     const session = sessionIn(s, h.mid, h.sid);
-    const closed = Boolean(h.todo && s.todos.find((x) => x.id === h.todo)?.done_at);
+    const closed = Boolean(h.todo && scoped.find((x) => x.id === h.todo)?.done_at);
     if (!closed && interruption(session)) return "interrupted";
     if (!session) return closed ? "done" : "starting";
     const phase = stateOf(session);
@@ -335,16 +368,17 @@ export function handoffLiveBucket(h: Handoff, s: State, superseded?: ReadonlySet
     return "done";
   }
   if (h.covered) return "covered";
-  const todoItem = h.todo ? s.todos.find((x) => x.id === h.todo) : undefined;
+  const todoItem = h.todo ? scoped.find((x) => x.id === h.todo) : undefined;
   if (todoItem && isSupersededFailedStart(todoItem)) return "covered";
   if (h.failure) {
-    if (h.todo && (superseded ?? supersededFailedStarts(s.todos, Date.now())).has(h.todo)) return "covered";
+    const sup = superseded ?? supersededFailedStarts(scoped, Date.now());
+    if (h.todo && sup.has(h.todo)) return "covered";
     return "failed";
   }
   // a caught-up list holds every open to-do: one it lacks is closed or deleted, either way not running
   if (h.ended || h.checking) return "done";
   if (todoItem?.done_at) return "done";
-  if (h.waitingPrerequisites || (todoItem && resolveHandoffPrerequisites(todoItem, undefined, undefined, s.todos).waiting)) {
+  if (h.waitingPrerequisites || (todoItem && resolveHandoffPrerequisites(todoItem, undefined, undefined, scoped).waiting)) {
     return "waiting_prerequisites";
   }
   return "starting";
@@ -447,9 +481,20 @@ function DispatchGroup({ handoffs, groupKey }: { handoffs: Handoff[]; groupKey: 
   const listId = useId();
   // Primitive string selector so unrelated store pushes never re-render the summary group.
   const bucketKey = useStore((s) => {
-    const needSup = handoffs.some((h) => !h.covered && Boolean(h.failure) && Boolean(h.todo));
-    const sup = needSup ? supersededFailedStarts(s.todos, Date.now()) : undefined;
-    return handoffs.map((h) => handoffLiveBucket(h, s, sup)).join(",");
+    const supByManager = new Map<string, ReadonlySet<string>>();
+    const nowMs = Date.now();
+    return handoffs.map((h) => {
+      let sup: ReadonlySet<string> | undefined;
+      if (!h.covered && Boolean(h.failure) && Boolean(h.todo)) {
+        const key = h.manager ?? "";
+        sup = supByManager.get(key);
+        if (!sup) {
+          sup = supersededFailedStarts(h.manager ? s.todos.filter((x) => sameManager(x.manager, h.manager)) : s.todos, nowMs);
+          supByManager.set(key, sup);
+        }
+      }
+      return handoffLiveBucket(h, s, sup);
+    }).join(",");
   });
   const buckets = bucketKey ? (bucketKey.split(",") as HandoffBucket[]) : [];
   const segments = handoffStatusSummary(buckets);
@@ -520,7 +565,7 @@ function DispatchGroup({ handoffs, groupKey }: { handoffs: Handoff[]; groupKey: 
  *  be superseded: a task of a later plan in the same conversation (or later in this one) for the same work, by title
  *  as supersededFailedStartTargets matches it and continuing the same to-do when both continue one, started on a to-do
  *  that has not itself failed to start or been cancelled. */
-function retriedFailedStart(plan: TaskPlan, i: number, plans: Record<string, TaskPlan>, todos: Todo[]): SupersededTarget | undefined {
+function retriedFailedStart(plan: TaskPlan, i: number, plans: Record<string, TaskPlan>, todos: Todo[], manager?: string): SupersededTarget | undefined {
   const failed = plan.tasks[i];
   const key = failed?.error ? workTitleKey(failed.title) : undefined;
   if (!failed || !key) return undefined;
@@ -528,7 +573,12 @@ function retriedFailedStart(plan: TaskPlan, i: number, plans: Record<string, Tas
   const continued = failed.continues || failed.reuse_todo;
   for (const p of Object.values(plans)) {
     // an unknown order is not a retry: a failed start after a task that ran stays a failure
-    if (p.conversation !== plan.conversation || p.state !== "started" || (p.id !== plan.id && !(Date.parse(p.created_at ?? "") > from))) continue;
+    if (
+      p.conversation !== plan.conversation
+      || p.state !== "started"
+      || (manager && p.manager && !sameManager(p.manager, manager))
+      || (p.id !== plan.id && !(Date.parse(p.created_at ?? "") > from))
+    ) continue;
     for (const [j, task] of p.tasks.entries()) {
       if ((p.id === plan.id && j <= i) || task.error || workTitleKey(task.title) !== key) continue;
       const retryContinues = task.continues || task.reuse_todo;
@@ -542,18 +592,28 @@ function retriedFailedStart(plan: TaskPlan, i: number, plans: Record<string, Tas
   return undefined;
 }
 
-function planHandoffs(plan: TaskPlan, plans: Record<string, TaskPlan>, state: State, since?: string, supersededTargets?: ReadonlyMap<string, SupersededTarget>): Handoff[] {
-  const targets = supersededTargets ?? supersededFailedStartTargets(state.todos, Date.now());
+function planHandoffs(
+  plan: TaskPlan,
+  plans: Record<string, TaskPlan>,
+  state: State,
+  since?: string,
+  supersededTargets?: ReadonlyMap<string, SupersededTarget>,
+  fallbackManager?: string,
+): Handoff[] {
+  const manager = resolveHandoffManager(state, plan.manager, plan.conversation, fallbackManager);
+  const scoped = todosForManager(state.todos, manager);
+  const targets = supersededTargets ?? supersededFailedStartTargets(scoped, Date.now());
   return plan.tasks.flatMap((task, i) => {
     if (task.covered_by) {
       const targetId = String(task.covered_by.todo_id ?? "").trim() || undefined;
       const targetTitle = task.covered_by.todo_title?.trim()
-        || (targetId ? state.todos.find((todo) => todo.id === targetId)?.title?.trim() : undefined)
+        || (targetId ? scoped.find((todo) => todo.id === targetId)?.title?.trim() : undefined)
         || undefined;
       return [{
         key: `${plan.id}/${i}`,
         title: task.title,
         wake: task.continues ? "continuation" : "created",
+        manager,
         covered: true,
         planSkipped: true,
         coveredTodoId: targetId,
@@ -565,24 +625,27 @@ function planHandoffs(plan: TaskPlan, plans: Record<string, TaskPlan>, state: St
         key: `${plan.id}/${i}`,
         title: task.title,
         wake: task.continues ? "continuation" : "created",
+        manager,
         covered: true,
         skipped: true,
         planSkipped: true,
       }];
     }
-    const id = planTaskTodo(plan, i, state.todos);
-    const todo = id ? state.todos.find((x) => x.id === id) : undefined;
-    const superseded = Boolean(id && !task.todo_id && Object.values(plans).some((p) => p.id !== plan.id && p.tasks.some((x) => x.todo_id === id)));
-    const coveredBy = todo ? targets.get(todo.id) : !id ? retriedFailedStart(plan, i, plans, state.todos) : undefined;
-    const prereq = resolveHandoffPrerequisites(todo, task, plan, state.todos);
+    const id = planTaskTodo(plan, i, scoped);
+    const todo = id ? scoped.find((x) => x.id === id) : undefined;
+    const superseded = Boolean(id && !task.todo_id && Object.values(plans).some((p) =>
+      p.id !== plan.id
+      && sameManager(resolveHandoffManager(state, p.manager, p.conversation, fallbackManager), manager)
+      && p.tasks.some((x) => x.todo_id === id)));
+    const coveredBy = todo ? targets.get(todo.id) : !id ? retriedFailedStart(plan, i, plans, scoped, manager) : undefined;
+    const prereq = resolveHandoffPrerequisites(todo, task, plan, scoped);
     const placementWait = taskPlacementWait(task);
     const startingFromQueue = Boolean(task.queue?.claimed)
       || (prereq.hadPrerequisites && !prereq.waiting && !placementWait && (!task.queue || (task.queue.key !== undefined && PREREQ_QUEUE_KEYS.has(task.queue.key))));
-    const manager = plan.manager ?? todo?.manager ?? conversationManager(plan.conversation) ?? routedConversationManager(plan.conversation) ?? defaultManager();
     return taskHandoffs(todo, {
       key: `${plan.id}/${i}`, title: task.title, error: task.error, todoId: id, superseded,
       todoWriteSeq: task.todo_write_seq,
-      ...legacyRefetch(state, id),
+      ...legacyRefetch(state, id, manager),
       preset: task.resolved ? task.resolved.preset : task.dispatch?.tier || task.tier,
       presetDisplayName: task.resolved?.preset_display_name,
       manager,
@@ -600,16 +663,27 @@ function planHandoffs(plan: TaskPlan, plans: Record<string, TaskPlan>, state: St
 
 export function PlanHandoffs({ plan, since, groupKey }: { plan: TaskPlan; since?: string; groupKey: string }) {
   const plans = useFeed((s) => s.plans);
-  const handoffs = useStoreRows((state) => planHandoffs(plan, plans, state, since));
+  const { manager: chatManager } = useChatContext();
+  const linkManager = useLinkManager();
+  const fallbackManager = chatManager ?? linkManager;
+  const handoffs = useStoreRows((state) => planHandoffs(plan, plans, state, since, undefined, fallbackManager));
   return <HandoffCards handoffs={handoffs} groupKey={groupKey} />;
 }
 
 function HandoffCards({ handoffs, groupKey, carriedOver }: { handoffs: Handoff[]; groupKey: string; carriedOver?: boolean }) {
   // a task the caught-up list lacks reads its own row (lib/todo-lookup.ts), folded or not; here, not in the store, so
   // the read stays off the first screen. A failed one is asked again once a list read has passed.
-  const checking = handoffs.flatMap((h) => (h.checking && h.missingTodoId ? [h.missingTodoId] : [])).join(" ");
+  const checking = handoffs
+    .flatMap((h) => (h.checking && h.missingTodoId ? [`${h.manager ?? ""}\u0000${h.missingTodoId}`] : []))
+    .join("\u0001");
   useEffect(() => {
-    for (const id of checking.split(" ")) if (id) lookUpTodo(id);
+    if (!checking) return;
+    for (const pair of checking.split("\u0001")) {
+      const sep = pair.indexOf("\u0000");
+      const mgr = sep > 0 ? pair.slice(0, sep) : undefined;
+      const id = sep >= 0 ? pair.slice(sep + 1) : pair;
+      if (id) lookUpTodo(id, mgr);
+    }
   }, [checking]);
   if (handoffs.length === 0) return null;
   if (carriedOver || handoffs.length >= HANDOFF_COLLAPSE_MIN) {
@@ -624,18 +698,40 @@ function HandoffCards({ handoffs, groupKey, carriedOver }: { handoffs: Handoff[]
 
 function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items: readonly FeedItem[]; plans: Record<string, TaskPlan> }) {
   const carriedOver = Boolean(items[0] && isMainHandover(items[0]));
+  const { manager: chatManager } = useChatContext();
+  const linkManager = useLinkManager();
+  const fallbackManager = chatManager ?? linkManager;
   const handoffs = useStoreRows((s) => {
     const seen = new Set<string>();
     const out: Handoff[] = [];
     const lookup = carriedOver ? taskSessionLookup(s) : undefined;
-    const supersededTargets = carriedOver ? undefined : supersededFailedStartTargets(s.todos, Date.now());
+    const nowMs = Date.now();
+    const scopedCache = new Map<string, Todo[]>();
+    const targetsCache = new Map<string, ReadonlyMap<string, SupersededTarget>>();
+    const scopedOf = (mgr: string) => {
+      let list = scopedCache.get(mgr);
+      if (!list) {
+        list = todosForManager(s.todos, mgr);
+        scopedCache.set(mgr, list);
+      }
+      return list;
+    };
+    const targetsOf = (mgr: string) => {
+      let targets = targetsCache.get(mgr);
+      if (!targets) {
+        targets = supersededFailedStartTargets(scopedOf(mgr), nowMs);
+        targetsCache.set(mgr, targets);
+      }
+      return targets;
+    };
     for (const item of items) {
       if (carriedOver) {
         const id = item.ref;
         if (!id || seen.has(id)) continue;
         seen.add(id);
-        const todo = s.todos.find((x) => x.id === id);
-        const legacy = legacyRefetch(s, id);
+        const manager = resolveHandoffManager(s, feedItemManager(item), item.conversation, fallbackManager);
+        const todo = scopedOf(manager).find((x) => x.id === id);
+        const legacy = legacyRefetch(s, id, manager);
         const checking = !todo && !legacy.deleted && missingTodoState({
           todoId: id,
           entryWriteSeq: item.todo_write_seq,
@@ -646,7 +742,7 @@ function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items
           },
         }) === "gone";
         out.push({
-          key: id, todo: todo?.id, title: todo?.title ?? "", wake: "active",
+          key: id, todo: todo?.id, title: todo?.title ?? "", wake: "active", manager,
           taskStatus: todo && todoStatus(todo, lookup), ended: !todo && legacy.deleted, checking: checking || undefined,
           missingTodoId: todo ? undefined : id, todoWriteSeq: item.todo_write_seq,
         });
@@ -655,28 +751,33 @@ function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items
       if (item.kind === "plan") {
         const plan = (item.ref ? plans[item.ref] : undefined) ?? itemPlan(item);
         if (!plan || plan.state !== "started") continue;
-        for (const h of planHandoffs(plan, plans, s, item.at, supersededTargets)) {
+        const planMgr = resolveHandoffManager(s, plan.manager ?? feedItemManager(item), plan.conversation ?? item.conversation, fallbackManager);
+        for (const h of planHandoffs(plan, plans, s, item.at, targetsOf(planMgr), planMgr)) {
           const key = seen.has(h.key) ? `${item.id}:${h.key}` : h.key;
           seen.add(key);
           out.push(key === h.key ? h : { ...h, key });
         }
       } else if (item.kind === "task" && item.ref) {
-        const planned = Object.values(plans).some((p) => p.conversation === item.conversation && p.tasks.some((task) => task.todo_id === item.ref));
+        const manager = resolveHandoffManager(s, feedItemManager(item), item.conversation, fallbackManager);
+        const planned = Object.values(plans).some((p) =>
+          p.conversation === item.conversation
+          && sameManager(resolveHandoffManager(s, p.manager, p.conversation, fallbackManager), manager)
+          && p.tasks.some((task) => task.todo_id === item.ref));
         if (planned) continue;
         const wake = feedWake(field(item, "wake"));
-        const todo = s.todos.find((x) => x.id === item.ref);
-        const manager = todo?.manager ?? feedItemManager(item) ?? defaultManager();
-        const prereq = resolveHandoffPrerequisites(todo, undefined, undefined, s.todos);
+        const scoped = scopedOf(manager);
+        const todo = scoped.find((x) => x.id === item.ref);
+        const prereq = resolveHandoffPrerequisites(todo, undefined, undefined, scoped);
         for (const h of taskHandoffs(todo, {
           key: item.id, title: "", todoId: item.ref,
           todoWriteSeq: item.todo_write_seq,
-          ...legacyRefetch(s, item.ref),
+          ...legacyRefetch(s, item.ref, manager),
           manager,
           preset: field(item, "preset"),
           presetDisplayName: field(item, "preset_display_name"),
           agentKind: field(item, "agent") || field(item, "runtime"),
           launcher: field(item, "launcher"),
-          coveredBy: todo ? supersededTargets?.get(todo.id) : undefined,
+          coveredBy: todo ? targetsOf(manager).get(todo.id) : undefined,
           waitingPrerequisites: prereq.waiting,
           waitingPrerequisiteLine: prereq.line,
           waitingPrerequisiteTitles: prereq.tooltip,

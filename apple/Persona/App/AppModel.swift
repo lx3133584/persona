@@ -8183,6 +8183,21 @@ final class AppModel {
         }
     }
 
+    /// Refreshes sessions for the target hub group so In Progress tray Retry can recover missing standalone `agent:` rows
+    /// without waiting for a full foreground pull-to-refresh.
+    func refreshRunningSessions(api injected: APIClient? = nil) async {
+        let group = injected?.group ?? hub?.group ?? ""
+        if let link = link(group) {
+            let page = sessionLists.list(link, model: self)
+            await page.refresh()
+            return
+        }
+        guard let client = (injected ?? api)?.manager(nil) else { return }
+        guard let list = try? await client.sessions(), !list.isEmpty else { return }
+        let byMachine = Dictionary(grouping: list) { MachineRef(group: client.group, id: $0.machineID) }
+        applySessions(byMachine, complete: false)
+    }
+
     /// One group's machines, sessions and interactions.
     private func readSnapshot(_ link: HubLink) async {
         let api = link.api, group = link.group

@@ -277,6 +277,11 @@ export function routedConversationManager(id: string): string | undefined {
   return m && m !== rosterDefault ? m : undefined;
 }
 
+/** The explicit manager noted or routed for conversation id, including the default when recorded. */
+export function conversationOwnerManager(id: string): string | undefined {
+  return itemManagers.get(`/assistant/conversations/${encodeURIComponent(id)}`) ?? routedManagers.get(id);
+}
+
 // Pins: while a view about one manager's thing is open (an extension's details or pages), the requests under its
 // prefix name that manager; the latest pin of a prefix wins, and each pin goes with its own view (released by the pin
 // itself, so two views of the same manager don't take each other's). Views about an inbox item don't pin: they name the
@@ -450,6 +455,7 @@ export function resetManagerChoice() {
   chosenName = null;
   storeChoice(null);
   itemManagers.clear();
+  routedManagers.clear();
   pins.clear();
   rosterDefault = BUILTIN_MANAGER;
   defaultSettled = false;

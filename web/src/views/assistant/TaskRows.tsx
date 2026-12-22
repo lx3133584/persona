@@ -6,7 +6,7 @@ import { TaskGoal, GoalReturn } from "./TaskGoal";
 // chat no longer draws (their tests still do). The chat reaches views/assistant/Tasks.tsx from the first screen, so
 // these live here and load with the trays, the side panel and the board instead (startup-preload's budget). Only lazy
 // modules and tests import this file: Tasks.tsx must not, or all of it comes back to the first screen.
-import { lazy, memo, Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { lazy, memo, Suspense, useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { sanitizeOneLine, type QueuedRunningTask, type RowSteps } from "../../lib/assistant-overview";
 import { taskMeter, taskSubtaskMeter, type TaskCardMetadata, type TaskMeter } from "../../lib/task-cards";
@@ -19,12 +19,12 @@ import { acceptedAtRest, awaitsReview, dockAgents, type DockAgent, isRemovable, 
 import { sayStillRunning } from "../../lib/still-running";
 import { errorText } from "../../lib/api";
 import { usageLimitLabel } from "../../lib/usage-limit";
-import { openAgent, openTask, taskChatAgents } from "../../lib/handoff";
+import { openAgent, openTask, taskChatAgents, taskOpenManager } from "../../lib/handoff";
 import { navigate } from "../../lib/router";
 import { conversationPage } from "../../lib/conversation-page";
 import { backgroundSupervisorTitle } from "../../lib/background-supervisor";
 import { plainMarkdown } from "../../lib/plain-markdown";
-import { getState, putTodo, refreshTodos, taskSessionLookup, useStore, type State } from "../../lib/store";
+import { cachedAssistantForManager, ensureManagerAssistant, getState, putTodo, refreshTodos, subscribeManagerAssistant, taskSessionLookup, useStore, type State } from "../../lib/store";
 import type { Interaction, Session } from "../../lib/types";
 import { Button, cx, Menu, Pill, toast, useNow } from "../../ui/atoms";
 import { StatusMark } from "../../ui/StatusMark";
@@ -111,7 +111,7 @@ function lineNamesPullRequest(line: string, pr: string, number: string): boolean
   }) ?? false;
 }
 
-export function AssistantReviewRow({ item: { card, todo, countsOpen }, waitingForReply }: { item: RunningTask; waitingForReply: boolean }) {
+export function AssistantReviewRow({ item: { card, todo, countsOpen }, waitingForReply, manager }: { item: RunningTask; waitingForReply: boolean; manager?: string }) {
   const count = checkCount(todo.supervision);
   const reason = waitingForReply ? "assistant-tasks.review_after_reply"
     : todo.supervision?.auto_review?.state === "running" ? "assistant-tasks.review_checking"
@@ -124,7 +124,7 @@ export function AssistantReviewRow({ item: { card, todo, countsOpen }, waitingFo
         <p className="mt-0.5 text-meta text-ink-2">{t(reason)}</p>
         <div className="mt-0.5 flex flex-wrap items-center gap-x-2">
           <p className="text-label tabular-nums text-ink-2">{count ? t("assistant-tasks.review_checks_met", { count }) : t("assistant-tasks.review_no_checks")}</p>
-          <Button tone="quiet" size="sm" className="touch-hit ml-auto" onClick={() => openTask(todo.id, todo.manager)}>
+          <Button tone="quiet" size="sm" className="touch-hit ml-auto" onClick={() => openTask(todo.id, taskOpenManager(todo.manager, manager, todo.id))}>
             {t(taskChatAgents(todo).length ? "assistant-tasks.review_open_conversation" : "assistant-tasks.review_open_task")}
             <Icon name="chevronRight" size={12} />
           </Button>
@@ -140,7 +140,7 @@ export function AssistantReviewRow({ item: { card, todo, countsOpen }, waitingFo
  *  `buildRowSteps`) and the Agent's own words, which its folded line leaves out; without it a click opens the task.
  *  `endSlotTaken`: the caller draws its own control over the row's end slot (the Finished rows' ×, #24596), so the row
  *  leaves the slot's room but no mark of its own. */
-export function ProgressTaskRow({ card, conversation, activity, countsOpen, supervisorReview, inFinished, fresh = false, onOpen, steps, queued, directAgent, agentCount, endSlotTaken = false }: { card: TaskCardMetadata; conversation: string; activity?: BackgroundWork; countsOpen: boolean; supervisorReview?: boolean; inFinished?: boolean; fresh?: boolean; onOpen?: () => void; steps?: RowSteps; queued?: QueuedRunningTask; directAgent?: { machine_id: string; session_id: string }; agentCount?: number; endSlotTaken?: boolean }) {
+export function ProgressTaskRow({ card, manager, conversation, activity, countsOpen, supervisorReview, inFinished, fresh = false, onOpen, steps, queued, directAgent, agentCount, endSlotTaken = false }: { card: TaskCardMetadata; manager?: string; conversation: string; activity?: BackgroundWork; countsOpen: boolean; supervisorReview?: boolean; inFinished?: boolean; fresh?: boolean; onOpen?: () => void; steps?: RowSteps; queued?: QueuedRunningTask; directAgent?: { machine_id: string; session_id: string }; agentCount?: number; endSlotTaken?: boolean }) {
   const [open, setOpen] = useState(false);
   const stepsId = useId();
   const opened = useRef<HTMLDivElement>(null);
@@ -160,10 +160,20 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
     const stop = window.setTimeout(() => growing.disconnect(), 1000);
     return () => { window.clearTimeout(stop); growing.disconnect(); };
   }, [open]);
-  const todo = useTodo(card.todo_id);
+  const todo = useTodo(card.todo_id, manager);
   const task = useTaskNow(todo);
   const rpgIcons = useRpgRoleIcons();
-  const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
+  const rowManager = todo?.manager ?? manager;
+  useEffect(() => {
+    if (rowManager && !cachedAssistantForManager(rowManager)) {
+      void ensureManagerAssistant(rowManager);
+    }
+  }, [rowManager]);
+  const rolesOn = useSyncExternalStore(
+    subscribeManagerAssistant,
+    () => cachedAssistantForManager(rowManager)?.collaboration_roles === true,
+    () => false,
+  );
   const plans = useFeed((s) => s.plans);
   const feed = useFeed((s) => s.feeds[conversation] ?? EMPTY_FEED);
   const planned = card.plan_id !== undefined && card.index !== undefined ? plans[card.plan_id]?.tasks[card.index] : undefined;
@@ -303,7 +313,11 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
           openAgent(directAgent.machine_id, directAgent.session_id);
           return;
         }
-        if (card.todo_id) openTask(card.todo_id);
+        if (card.todo_id) {
+          const openManager = taskOpenManager(todo?.manager, manager, card.todo_id);
+          if (openManager) openTask(card.todo_id, openManager);
+          else openTask(card.todo_id);
+        }
         else window.dispatchEvent(new CustomEvent("persona:task-start", { detail: conversation }));
       }}
       markAttrs={{ "data-task-mark": isNew ? "just_finished" : rowIsFinished ? "done" : reviewing ? "follow_up" : agentKey }}
@@ -324,7 +338,7 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
       </div> : subtitle}
       below={<>
         {shownMeter && meterLabel && <TaskProgressMeter meter={shownMeter} label={meterLabel} blocked={blocked} title={title} labelled={!subtitle} />}
-        {rolesOn && todo?.role_pipeline && <Suspense fallback={null}><RolePipelineMiniRail todo={todo} /></Suspense>}
+        {rolesOn && todo?.role_pipeline && <Suspense fallback={null}><RolePipelineMiniRail todo={todo} manager={rowManager} /></Suspense>}
       </>}
       stateAttrs={{ "data-task-status": isNew ? "just_finished" : rowIsFinished ? "done" : reviewing ? "review" : agentKey, "data-task-wait": !isNew && agentKey === "waiting" ? task?.wait ?? "unknown" : undefined }}
       stateClass={isNew ? "text-green" : rowIsFinished || reviewing ? "text-ink-2" : agentRowTone(agentKey, task?.wait)}
@@ -350,7 +364,7 @@ export function ProgressTaskRow({ card, conversation, activity, countsOpen, supe
       {waitInfo}
       {opens && todo && (
         <DisclosureBody open={open} lazy id={stepsId}>
-          <RowStepsBody todoId={todo.id} steps={steps} original={original} />
+          <RowStepsBody todoId={todo.id} manager={taskOpenManager(todo.manager, manager, todo.id)} steps={steps} original={original} />
         </DisclosureBody>
       )}
     </div>
@@ -466,7 +480,7 @@ export function VerifyPassRow({ todo, rowKey, countsOpenAttr, verifyDrawerConten
       <div className="w-full"><TaskGoal todo={todo} /><Suspense fallback={null}><TaskDeliverables todo={todo} /></Suspense></div>
       <div data-verify-pass-actions className="flex w-full flex-wrap items-center gap-2 py-2">
         <GoalReturn todo={todo} disabled={busy} />
-        <Button onClick={() => openTask(todo.id)}>{t("assistant-brief.open")}</Button>
+        <Button onClick={() => openTask(todo.id, todo.manager)}>{t("assistant-brief.open")}</Button>
         <Button tone="primary" busy={busy} disabled={busy || !!recheck} onClick={pass}>{t("assistant-tasks.verify_pass")}</Button>
       </div>
     </div>
@@ -503,7 +517,7 @@ export function NeedsYouBody({ item, nested = false, calmVerify = false, onOpenC
         : "";
     const open = () => {
       if (item.kind === "agent") openWaitingSession(item.session);
-      else if (item.kind === "task") openTask(item.todo.id);
+      else if (item.kind === "task") openTask(item.todo.id, item.todo.manager);
     };
     return <div data-needs-row={rowKey} {...taskOpenAttr}>
       {!nested && (item.kind !== "card" && <button type="button" onClick={open} className="block max-w-full truncate px-1 text-left text-sm font-semibold hover:underline">{title}</button>)}
@@ -540,7 +554,7 @@ export function NeedsYouBody({ item, nested = false, calmVerify = false, onOpenC
   // The urgent Needs-you tray keeps #16002's one-line link to a verification whose Pass round has not arrived. The
   // calm To verify tray falls through to VerifyPassRow's one-click Pass instead.
   if (verifying && !ask && !calmVerify) return (
-    <button type="button" data-needs-row={rowKey} {...taskOpenAttr} onClick={() => openTask(todo.id)} className="flex min-w-0 items-center gap-2 rounded-control bg-field px-3 py-2 text-left text-sm hover:bg-hover">
+    <button type="button" data-needs-row={rowKey} {...taskOpenAttr} onClick={() => openTask(todo.id, todo.manager)} className="flex min-w-0 items-center gap-2 rounded-control bg-field px-3 py-2 text-left text-sm hover:bg-hover">
       <StatusMark state="needs_you" />
       <span className="min-w-0 flex-1 truncate">{todo.title}</span>
       <span className="shrink-0 text-xs text-ink-2">{t(todo.supervision?.acceptance_recheck ? "assistant-brief.recheck_waiting" : "assistant-tasks.review_user_check")}</span>
@@ -698,7 +712,7 @@ export const TaskDock = memo(function TaskDock({ conversation }: { conversation:
               type="button"
               title={label}
               aria-label={label}
-              onClick={() => openTask(todo.id)}
+              onClick={() => openTask(todo.id, todo.manager)}
               onContextMenu={(e) => {
                 if (!isRemovable(st)) return;
                 e.preventDefault();

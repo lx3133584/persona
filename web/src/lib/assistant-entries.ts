@@ -22,7 +22,7 @@ import type { Interaction, Session } from "./types";
  * however long it has waited. A task is one row whatever its agents: they are not listed on their own. In the main
  * conversation an Agent that belongs to no task (opened by hand) is a row of its own.
  */
-type NeedsYouTask = { kind: "task"; key: string; todo: Todo; status: TodoStatus; asks: Interaction[]; countsOpen: boolean; steps?: NeedsYouTask[] };
+type NeedsYouTask = { kind: "task"; key: string; card?: TaskCardMetadata; todo: Todo; status: TodoStatus; asks: Interaction[]; countsOpen: boolean; steps?: NeedsYouTask[] };
 
 type RankedTask = { item: NeedsYouTask; rank: number; at: string };
 
@@ -398,7 +398,7 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
         (openSupervisorNeedsUser(todo) && !input.deferred?.[decisionLaterKey(todo)]));
     // The hub's view decides when there is one, so this tray, the To-dos badge and the hub's needs_you agree.
     const hub = hubNeedsYou(quietOwnerAskHere ? { ...todo, quiet: false } : todo, (id) => carried.has(todo.id) && openOf(id));
-    const item: NeedsYouTask = { kind: "task", key, todo, status, asks, countsOpen };
+    const item: NeedsYouTask = { kind: "task", key, card, todo, status, asks, countsOpen };
     // Only the review decision is hidden; a live Agent question still has its home.
     // A user_check round follows the same Later/Dismiss rules as a decision. Its parent may still carry live
     // confirmation steps, so hiding the verification must not hide those independently actionable steps.

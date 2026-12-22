@@ -5,7 +5,7 @@ import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 // did not start, in plain words (lib/start-failure.ts; the task's Needs you row has Retry and Remove). It is the task's
 // only card in the chat (#8237): a turn the model service cut off shows on it too, in place, with why.
 import { createContext, lazy, Suspense, useEffect } from "react";
-import { openAgent, openTask } from "../../lib/handoff";
+import { openAgent, openTask, taskOpenManager } from "../../lib/handoff";
 import { collaborationAgentName, isMarked, markId, providerAgent, sessionAgent } from "../../lib/agent-kind";
 import { roleMention } from "../../lib/collaboration-role-reads";
 import { useCollaborationRole } from "../../lib/use-collaboration-role";
@@ -125,13 +125,14 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   const { mid, sid, todo, failure, wake } = handoff;
   const agent = mid && sid ? { mid, sid } : undefined;
   const session = useStore((s) => (agent ? sessionIn(s, agent.mid, agent.sid) : undefined));
-  const todoItem = useStore((s) => (todo ? s.todos.find((x) => x.id === todo) : undefined));
+  const shown = useShownManager();
+  const scopeManager = handoff.manager ?? session?.manager ?? shown;
+  const todoItem = useStore((s) => (todo ? s.todos.find((x) => x.id === todo && sameManager(x.manager, scopeManager)) : undefined));
   const missingTodoId = todoItem || handoff.ended ? undefined : handoff.missingTodoId;
   const todoWriteSeq = handoff.todoWriteSeq;
   useEffect(() => {
-    if (missingTodoId) void ensureTodo(missingTodoId, todoWriteSeq);
-  }, [missingTodoId, todoWriteSeq]);
-  const shown = useShownManager();
+    if (missingTodoId) void ensureTodo(missingTodoId, todoWriteSeq, scopeManager);
+  }, [missingTodoId, todoWriteSeq, scopeManager]);
   const manager = handoff.manager ?? todoItem?.manager ?? session?.manager ?? shown;
   const rolesEnabled = useStore((s) => s.assistant?.collaboration_roles === true && sameManager(s.assistant.manager, manager));
   const rpgIcons = useRpgRoleIcons();
@@ -139,7 +140,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   const coveredTargetId = covered ? (handoff.coveredTodoId || todoItem?.view?.line?.args?.todo_id?.trim() || undefined) : undefined;
   const coveredFallbackTitle = useStore((s) =>
     covered && coveredTargetId && !handoff.coveredTodoTitle && !todoItem?.view?.line?.args?.todo_title
-      ? s.todos.find((x) => x.id === coveredTargetId)?.title
+      ? s.todos.find((x) => x.id === coveredTargetId && sameManager(x.manager, manager))?.title
       : undefined,
   );
   const coveredTargetTitle = covered
@@ -173,8 +174,15 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   const badge = !carriedOver && !covered && !closed && !handoff.ended && fromBefore ? t(`assistant-tasks.handoff_wake_${wake}`) : undefined;
   const open = () => {
     if (agent) openAgent(agent.mid, agent.sid);
-    else if (covered && coveredTargetId) openTask(coveredTargetId);
-    else if (todo) openTask(todo);
+    else if (covered && coveredTargetId) {
+      const m = taskOpenManager(undefined, manager, coveredTargetId);
+      if (m) openTask(coveredTargetId, m);
+      else openTask(coveredTargetId);
+    } else if (todo) {
+      const m = taskOpenManager(todoItem?.manager, manager, todo);
+      if (m) openTask(todo, m);
+      else openTask(todo);
+    }
   };
   const state = session ? stateOf(session) : undefined;
   const reason = todoItem?.view?.reason;

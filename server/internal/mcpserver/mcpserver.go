@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/toolfold"
 	"github.com/nwverse/persona/server/internal/toolschema"
+	"github.com/nwverse/persona/server/internal/transcript/silentfinish"
 )
 
 type request struct {
@@ -477,6 +478,7 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 				CascadeID2      string `json:"cascade_id"`
 				SessionID       string `json:"sessionId"`
 				SessionID2      string `json:"session_id"`
+				ToolUseID       string `json:"claudecode/toolUseId"`
 			} `json:"_meta"`
 		}
 		if err := json.Unmarshal(req.Params, &p); err != nil {
@@ -514,6 +516,8 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		} else if slices.Contains(req.promoted, p.Name) {
 			via = assistantwire.MCPCallViaDiscovered
 		}
+		args, held := silentfinish.TakeStamp(p.Name, p.Arguments, p.Meta.ToolUseID)
+		p.Arguments = args
 		if compactSurface {
 			if err := toolfold.ValidateCompactCall(p.Name, p.Arguments); err != nil {
 				return toolResult(proto.TextResult(err.Error(), true)), nil
@@ -585,7 +589,11 @@ func handle(ctx context.Context, version string, req request) (any, *rpcError) {
 		appendFoldParams(&res, foldSchema)
 		appendCurrentSchema(ctx, p.Name, &res)
 		guardToolResult(p.Name, &res)
-		return toolResult(res), nil
+		out := toolResult(res)
+		if meta := silentfinish.ResultMeta(p.Name, res); held && meta != nil {
+			out["_meta"] = meta // a silent finish is the turn's last word: Claude Code asks the model nothing more
+		}
+		return out, nil
 	}
 	return nil, &rpcError{Code: -32601, Message: "method not found: " + req.Method}
 }

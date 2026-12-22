@@ -241,13 +241,15 @@ export function createWorkProgress(dir: string, nativeWorking: (state?: NativeSt
     const stage = phase(turn, now);
     let cachedStates: ReadonlyMap<string, NativeState> | undefined;
     const readStates = () => cachedStates ??= states();
+    // A running background task keeps a conversation whose turn has ended "not fully idle".
+    const nativeEnded = (stepIndex: number) => {
+      const native = readStates().get(id);
+      return !!native && !native.killed && native.status === "CASCADE_RUN_STATUS_IDLE" &&
+        Number.isInteger(native.step_count) && native.step_count! > stepIndex;
+    };
     const reply = selectForegroundCompletion(turn, exported, {
-      now, graceMs: timing.grace, quietMs: timing.quiet, since: workFloor(worker, id), tasks,
-      nativeIdle: stepIndex => {
-        const native = readStates().get(id);
-        return !!native && !native.killed && native.status === "CASCADE_RUN_STATUS_IDLE" &&
-          !native.not_fully_idle && Number.isInteger(native.step_count) && native.step_count! > stepIndex;
-      },
+      now, graceMs: timing.grace, quietMs: timing.quiet, since: workFloor(worker, id), tasks, nativeEnded,
+      nativeIdle: stepIndex => nativeEnded(stepIndex) && !readStates().get(id)!.not_fully_idle,
       forceAfter: stage === "expired" ? timing.epoch + turn.foregroundAt : undefined,
     });
     if (reply) return { kind: "done", reply } as const;

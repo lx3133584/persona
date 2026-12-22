@@ -36,15 +36,16 @@ func supervisionCriteriaEntry() SuperviseEntry {
 	}
 }
 
-// A supervision message points to the criteria instead of repeating them. Everything the supervisor needs to act on
-// the signal, including an ask card's exact question and options, stays in the message.
-func TestSuperviseCriteriaUseTodoPointer(t *testing.T) {
+// A supervision message lists the criteria once, cut to size, instead of sending the supervisor to look them up.
+// Everything else it needs to act on the signal, including an ask card's exact question and options, stays whole.
+func TestSuperviseCriteriaAreListedOnce(t *testing.T) {
 	entry := supervisionCriteriaEntry()
 	text := RenderSupervise(Supervise{Entries: []SuperviseEntry{entry}})
 	for _, want := range []string{
 		"任务「缩短督办消息」（todo_example，signal=ask，链接 https://hub.example/todos/todo_example）",
 		"它的 Agent 有卡片在等，先交给你处理，用户还没收到",
-		"验收标准用 task_get 取原文",
+		"   验收标准：4\n   1. 督办消息不再逐字重复",
+		"\n   4. ask 和 needs_user 卡片上的问题",
 		"请选择下一步：\n     1. 继续修改\n     2. 保持现状",
 		"最初的要求（2026-11-25 用户原话）：把督办消息里的验收标准改成短指引，其他内容保持。",
 	} {
@@ -52,20 +53,15 @@ func TestSuperviseCriteriaUseTodoPointer(t *testing.T) {
 			t.Errorf("message lacks %q:\n%s", want, text)
 		}
 	}
-	for _, criterion := range entry.DoneWhen {
-		if strings.Contains(text, criterion) {
-			t.Errorf("message repeats criterion %q:\n%s", criterion, text)
-		}
-	}
-	if strings.Count(text, "验收标准用 task_get 取原文") != 1 {
-		t.Errorf("criteria pointer should appear exactly once:\n%s", text)
+	if strings.Count(text, "验收标准：") != 1 || strings.Contains(text, "取原文") {
+		t.Errorf("the criteria should be listed once, without a lookup:\n%s", text)
 	}
 
 	withoutCriteria := entry
 	withoutCriteria.DoneWhen = nil
 	emptyText := RenderSupervise(Supervise{Entries: []SuperviseEntry{withoutCriteria}})
-	if !strings.Contains(emptyText, "验收标准：未记录") || strings.Contains(emptyText, "验收标准用 task_get 取原文") {
-		t.Errorf("an entry without criteria should keep its short empty state:\n%s", emptyText)
+	if strings.Contains(emptyText, "验收标准：") || strings.Contains(emptyText, "task_get") {
+		t.Errorf("an entry with neither criteria nor evidence should not tell of them:\n%s", emptyText)
 	}
 }
 

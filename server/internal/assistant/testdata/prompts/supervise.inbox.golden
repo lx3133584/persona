@@ -3,19 +3,17 @@
 <persona-supervision level="triage" />
 
 1. 任务「修登录崩溃」（todo_1，signal=inbox）：收件箱里有别人发来的新消息说到它（3 条）；在 box session_id=s1
-   验收标准用 task_get 取原文
+   验收标准：1
+   1. PR 合并到 master
    收件箱事件 lark:f1:12「客户端发版群」，最新一条是 陈晓 发的：「登录那个崩溃今天能修好吗？下午要发版」
    Agent 最后说的：
    在跑测试
 
 2. 任务「写发布说明」（todo_2，signal=inbox）：收件箱里有别人发来的新消息说到它
-   验收标准：未记录
    收件箱事件 mail:acc:x:7「发布说明草稿」：「第二段改一下」
 
 3. 任务「修崩溃的 PR」（todo_3，signal=inbox）：收件箱里有别人发来的新消息说到它
-   验收标准：未记录
    收件箱事件 github:pr12「fix: login crash」，最新一条是 maintainer 发的：「Please merge current main」（https://github.com/example/repo/pull/12）；hub 已经把要点和链接直接发给它的 Agent（它收到了），这里是副本
 
 4. 任务「修另一个 PR」（todo_4，signal=inbox）：收件箱里有别人发来的新消息说到它（2 条）
-   验收标准：未记录
    收件箱事件 github:pr13「fix: logout」，最新一条是 maintainer 发的：「One nit」（https://github.com/example/repo/pull/13）

@@ -19,14 +19,11 @@ func TestFinishReceiptSilentCarriesClosingHint(t *testing.T) {
 		t.Fatalf("receipt fields changed: %+v", receipt)
 	}
 	hint := receipt["hint"]
-	if !strings.Contains(hint, "one short closing sentence") || !strings.Contains(hint, "empty") {
-		t.Fatalf("silent receipt hint must require a non-empty closing sentence: %q", hint)
+	if !strings.HasPrefix(hint, "This turn is finished.") || !strings.Contains(hint, "Only if you are asked to go on") {
+		t.Fatalf("the hint may ask for text only when the runtime goes on: %q", hint)
 	}
-	if !strings.Contains(hint, "same language as the summary") {
-		t.Fatalf("hint must pin the closing sentence to the summary/conversation language: %q", hint)
-	}
-	if !strings.Contains(hint, "folded") || !strings.Contains(hint, "not pushed") {
-		t.Fatalf("hint must state the closing line is folded and not pushed: %q", hint)
+	if !strings.Contains(hint, "never an empty reply") || !strings.Contains(hint, "language of the summary") || !strings.Contains(hint, "not pushed") {
+		t.Fatalf("a runtime that goes on needs one short reply in the summary's language: %q", hint)
 	}
 }
 

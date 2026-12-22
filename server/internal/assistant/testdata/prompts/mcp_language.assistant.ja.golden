@@ -208,7 +208,7 @@
   },
   {
     "name": "supervision_finish",
-    "description": "Finish a supervision wake-up without cluttering the main chat. For visibility=\"silent\", give a short summary; after the result, still output one short closing sentence restating it and stop. Never end on empty text (Gemini/Antigravity rejects an empty final reply as a generation error); the line is folded, not pushed, and the full turn stays in the expandable record. Use visibility=\"user\" to show without notification; notify_user, ask_user and task_review cards promote it, and a promoted turn cannot be silent again. Only for supervision-triggered turns, not normal messages.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "Finish a supervision wake-up without cluttering the main chat. visibility=\"silent\" ends the turn: call it last, with a short summary, and write nothing after it. The folded record shows the summary, unpushed and expandable. Use visibility=\"user\" to show without notification; notify_user, ask_user and task_review cards promote it, and a promoted turn cannot be silent again. Only for supervision-triggered turns, not normal messages.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
       "required": [

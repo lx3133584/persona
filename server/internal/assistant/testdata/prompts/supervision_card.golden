@@ -1,0 +1,27 @@
+📋 督办：你派出去的任务有 1 个要你处理
+（这是 Persona 的督办消息，不是用户发的。）
+task_get only for full history or long logs.
+<persona-supervision level="triage" />
+
+1. 任务「Ship the login fix」（todo_1）：
+   - signal=report：Agent 主动向你汇报：进度
+   验收标准：1 met, 1 not_met
+   1. [met] CI is green — agent 11-05 09:30Z: unit and UI suites passed, unit and UI suites passed, unit and UI suites passed, unit and UI sui… https://example.com/o/r/runs/report(2)
+   2. [not_met] It is deployed — agent 11-05 09:30Z: the deploy key was refused
+   它说：
+   Tests are running.
+   它给的证据：
+   - criterion 2 [not_met]: the deploy key was refused
+   - criterion 1 [met]: unit and UI suites passed, unit and UI suites passed, unit and UI suites passed, unit and UI suites p… https://example.com/o/r/runs/report(2)
+   - UI suite rerun: 40 passed
+   - +4 more
+
+   - signal=report：Agent 主动向你汇报：卡住了
+
+   它说：
+   The deploy stops.
+   <persona-context kind="quote">
+   deploy failed: 403 from the registry
+   </persona-context>
+   它给的证据：
+   - deploy failed: 403 from the registry

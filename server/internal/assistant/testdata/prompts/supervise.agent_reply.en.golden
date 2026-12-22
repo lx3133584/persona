@@ -4,4 +4,3 @@
 
 1. 任务「Example task」（todo_example，signal=decision_reply）：Owner wrote in box/agent-session; default paused. Read with `agent_read`, then confirm via `task_decided` or clarify.
 
-   验收标准：未记录

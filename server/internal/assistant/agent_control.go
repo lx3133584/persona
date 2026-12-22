@@ -1006,6 +1006,7 @@ const (
 
 // joinReports is two reports of the same kind waiting together (cur first, then g): what both said and showed, so
 func joinReports(cur, g superviseSignal) superviseSignal {
+	evidence, times := supervisequeue.JoinReportEvidence(cur.reportedLines(), g.reportedLines())
 	g.LatestReportAt = supervisequeue.FoldReportTime(cur.Key, g.Key, cur.LatestReportAt, g.LatestReportAt)
 	if g.Key != "" && cur.Key == g.Key {
 		return g
@@ -1016,7 +1017,7 @@ func joinReports(cur, g superviseSignal) superviseSignal {
 	if cur.Detail != "" && cur.Detail != g.Detail {
 		g.Detail = clipMiddle(cur.Detail+"\n—\n"+g.Detail, 3000)
 	}
-	g.Evidence = supervisequeue.JoinReportEvidence(cur.Evidence, g.Evidence)
+	g.Evidence, g.EvidenceTimes = evidence, times
 	if g.Step == 0 {
 		g.Step, g.Steps = cur.Step, cur.Steps
 	}
@@ -1481,34 +1482,10 @@ func cleanReportedReviewTarget(worktree, branch, home string) (string, string, e
 		wt = proto.NodeClean(wt)
 	}
 	br := strings.TrimPrefix(strings.TrimSpace(branch), "refs/heads/")
-	if br != "" && !validReportedGitBranch(br) {
+	if br != "" && !supervisequeue.ValidReportedGitBranch(br) {
 		return "", "", errors.New("branch is not a valid Git branch name")
 	}
 	return wt, br, nil
-}
-
-func validReportedGitBranch(branch string) bool {
-	if branch == "" || len(branch) > 255 || branch == "@" {
-		return false
-	}
-	if strings.HasPrefix(branch, "-") || strings.HasPrefix(branch, "/") || strings.HasSuffix(branch, "/") ||
-		strings.HasSuffix(branch, ".") || strings.HasSuffix(branch, ".lock") {
-		return false
-	}
-	if strings.Contains(branch, "..") || strings.Contains(branch, "//") || strings.Contains(branch, "@{") || strings.Contains(branch, "\\") {
-		return false
-	}
-	for _, r := range branch {
-		if r <= 0x20 || r == 0x7f || strings.ContainsRune("~^:?*[", r) {
-			return false
-		}
-	}
-	for seg := range strings.SplitSeq(branch, "/") {
-		if seg == "" || strings.HasPrefix(seg, ".") || strings.HasSuffix(seg, ".lock") {
-			return false
-		}
-	}
-	return true
 }
 
 // reportLater keeps a question the agent said can wait without waking its supervisor. An active reporting conversation

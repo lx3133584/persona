@@ -1,7 +1,5 @@
 package prompts
 
-import "slices"
-
 // The supervision digest (RenderSupervise) groups a task's signals and shares their context; its types stay in
 // assistant.go.
 
@@ -29,15 +27,17 @@ func superviseTasks(entries []SuperviseEntry, dedup bool) [][]SuperviseEntry {
 }
 
 // shareSuperviseContext puts the task brief on the first signal and keeps the latest Agent output
-// with its source signal. Signal details and distinct evidence remain attached to their signals.
+// with its source signal. Signal details and evidence remain attached to their signals (superviseViews shows a line once).
 func shareSuperviseContext(task []SuperviseEntry) {
 	first := &task[0]
 	latest := -1
-	seenEvidence := make(map[string]bool)
 	for i := range task {
 		e := &task[i]
 		if len(first.DoneWhen) == 0 {
 			first.DoneWhen = e.DoneWhen
+		}
+		if len(first.Criteria) == 0 {
+			first.Criteria = e.Criteria
 		}
 		if first.Asked == "" {
 			first.Asked, first.AskedAt, first.AskedCut = e.Asked, e.AskedAt, e.AskedCut
@@ -63,11 +63,6 @@ func shareSuperviseContext(task []SuperviseEntry) {
 				latest = i
 			}
 		}
-		e.Evidence = slices.DeleteFunc(slices.Clone(e.Evidence), func(line string) bool {
-			seen := seenEvidence[line]
-			seenEvidence[line] = true
-			return seen
-		})
 	}
 	for i := range task {
 		if i != latest {

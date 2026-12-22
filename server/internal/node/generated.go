@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/nodeclient"
+	"github.com/nwverse/persona/server/internal/transcript/silentfinish"
 )
 
 // generatedFile is a file the node writes for the sessions it starts: Group is the unit the doctor reports on, Rel
@@ -38,7 +39,11 @@ func hookSettings(bin, dir string, assistant bool) map[string]any {
 }
 
 func hookSettingsForOS(goos, bin, dir string, assistant bool) map[string]any {
-	return secgate.HookSettingsForOS(goos, bin, dir, secgate.HookCmd(bin, dir, "hook", shellQuote, rootAssign), nodeclient.HomeFlag, nodeclient.ResultContextFlag, cuaMCPMatcher, claudePowerShellToolEnv)
+	finish := ""
+	if assistant {
+		finish = silentfinish.ClaudeHookMatcher
+	}
+	return secgate.HookSettingsForOS(goos, bin, dir, secgate.HookCmd(bin, dir, "hook", shellQuote, rootAssign), nodeclient.HomeFlag, nodeclient.ResultContextFlag, cuaMCPMatcher, finish, claudePowerShellToolEnv)
 }
 
 func claudeNodeHook(goos, bin, dir, command string, timeout int) map[string]any {

@@ -547,6 +547,11 @@ for (const [name, plan] of [
   ['an exported silent supervision finish', {
     reply: '\n', calls: [{ name: 'mcp_persona_supervision_finish', args: { visibility: 'silent' } }],
   }],
+  // Persona's hook ends agy's turn there: no reply follows, streamed or exported.
+  ['a turn that ends on its silent supervision finish', {
+    calls: [{ name: 'mcp_persona_supervision_finish', args: { visibility: 'silent' } }],
+    toolOutput: '{"level":"triage","summary":"All quiet.","visibility":"silent"}',
+  }],
   ['an answer in the export without a live text update', { reply: 'Already answered.', exportOnly: true }],
 ]) {
   test(`does not retry ${name}`, async (t) => {

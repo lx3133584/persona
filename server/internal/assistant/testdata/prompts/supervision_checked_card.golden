@@ -1,0 +1,27 @@
+📋 督办：你派出去的任务有 3 个要你处理
+（这是 Persona 的督办消息，不是用户发的。）
+<persona-supervision level="triage" />
+
+1. 任务「Ship the login fix」（todo_1，signal=review）：待逐项复核，不代表完成；在 Example computer session_id=1234abcd
+   验收标准：未记录
+   交付证据（自动核验，未核实不代表通过）：
+   - pr: verified — PR 状态为 merged。 [来源: "https://example.com/o/r/pull/7"]
+   - commit: verified — 提交 0123456789ab 存在，与关联 PR 的头提交或合并提交一致。 [来源: "node:machine-a"]
+
+2. 任务「Tidy the docs」（todo_2，signal=review）：待逐项复核，不代表完成（The Agent repeated one call 12 times.
+The docs are tidy）；在 Example computer session_id=2345bcde；已返工 1 轮
+   验收标准：未记录
+   交付证据（自动核验，未核实不代表通过）：
+   - pr: verified — PR 状态为 merged。 [来源: "https://example.com/o/r/pull/7"]
+   - commit: verified — 提交 0123456789ab 存在，与关联 PR 的头提交或合并提交一致。 [来源: "node:machine-a"]
+
+3. 任务「Move the reports」（todo_3，signal=report）：Agent 主动向你汇报：说做完了，交差；在 Example computer session_id=3456cdef
+   验收标准：1 met
+   1. [met] CI is green — agent 11-05 09:30Z: 312 passed
+   它说：
+   The reports are moved.
+   它给的证据：
+   - https://example.com/o/r/pull/7
+   交付证据（自动核验，未核实不代表通过）：
+   - pr: verified — PR 状态为 merged。 [来源: "https://example.com/o/r/pull/7"]
+   - commit: verified — 提交 0123456789ab 存在，与关联 PR 的头提交或合并提交一致。 [来源: "node:machine-a"]

@@ -111,6 +111,12 @@ func RunHook(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 		_, _ = stdout.Write(append(out, '\n'))
 		return
 	}
+	if out, done := silentFinishHook(input, os.Getenv); done && !readonlyFlag { // decided here: the node may be away
+		if out != nil {
+			_, _ = stdout.Write(append(out, '\n'))
+		}
+		return
+	}
 	if len(args) >= 2 && args[0] == GateWordsFlag && !mentionsGateWord(input, args[1]) {
 		return // an Agent's Bash command mentioning none of the gate's words: nothing to ask the node
 	}

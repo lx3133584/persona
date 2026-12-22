@@ -34,7 +34,18 @@ func JoinTurnReports(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
 		stop, had := joined[j]
 		if !had {
 			stop = list[j]
-			stop.Evidence = slices.Clone(stop.Evidence)
+			stop.Joined = []prompts.SuperviseEntry{stop}
+			stop.EvidenceTimes = nil // each of Joined has its own
+		}
+		stop.Joined = append(stop.Joined, e)
+		// Of one turn's reports, what waits on the supervisor most goes first, then the newest.
+		if d := ReportRank(e.Report) - ReportRank(stop.Reported); d < 0 || d == 0 && e.EvidenceAt.After(stop.EvidenceAt) {
+			stop.Evidence = joinEvidence(e.Evidence, stop.Evidence)
+		} else {
+			stop.Evidence = joinEvidence(stop.Evidence, e.Evidence)
+		}
+		if e.EvidenceAt.After(stop.EvidenceAt) {
+			stop.EvidenceAt = e.EvidenceAt
 		}
 		if stop.Reported == "" || ReportRank(e.Report) < ReportRank(stop.Reported) {
 			stop.Reported = e.Report
@@ -43,11 +54,6 @@ func JoinTurnReports(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
 			stop.Said += "\n—\n" + e.Said
 		} else if e.Said != "" {
 			stop.Said = e.Said
-		}
-		for _, x := range e.Evidence {
-			if !slices.Contains(stop.Evidence, x) {
-				stop.Evidence = append(stop.Evidence, x)
-			}
 		}
 		if e.Step > 0 {
 			stop.Step, stop.Steps = e.Step, e.Steps

@@ -61,7 +61,7 @@ func TestClaudePowerShellGeneratedHooksPreserveLegacyBash(t *testing.T) {
 		s := hookSettingsForOS("windows", "personad.exe", dir, assistant)
 		hooks := s["hooks"].(map[string]any)
 		pre := hooks["PreToolUse"].([]any)
-		want := []string{"AskUserQuestion", "Bash", secgate.ToolMatcher}
+		want := append([]string{"AskUserQuestion", "Bash", secgate.ToolMatcher}, map[bool][]string{true: {"mcp__persona__supervision_finish"}}[assistant]...)
 		if len(pre) != len(want) {
 			t.Fatalf("assistant=%v: wrong PreToolUse lifecycle: %v", assistant, pre)
 		}
@@ -71,7 +71,7 @@ func TestClaudePowerShellGeneratedHooksPreserveLegacyBash(t *testing.T) {
 				t.Fatal("PowerShell review added or legacy hook changed", h)
 			}
 			command := h["hooks"].([]any)[0].(map[string]any)
-			if command["command"] != "personad.exe" || command["timeout"] != 86400 ||
+			if command["command"] != "personad.exe" || command["timeout"] != map[bool]int{true: 86400, false: 10}[i < 3] ||
 				!reflect.DeepEqual(command["args"], []string{"hook", "--persona-home", dir}) || command["onFailure"] != nil {
 				t.Fatal("legacy native hook invocation changed", command)
 			}

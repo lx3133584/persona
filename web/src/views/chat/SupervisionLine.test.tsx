@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -290,6 +291,32 @@ describe("quiet supervision rendering", () => {
     await openTrace();
     expect(host.querySelectorAll("[data-supervision-input]")).toHaveLength(2);
     expect(host.querySelectorAll("[data-answer]")).toHaveLength(2);
+  });
+
+  it("shows the link and the failure that only the hidden criteria tell of", async () => {
+    await initI18n("en");
+    const letter = readFileSync("../server/internal/assistant/testdata/prompts/supervision_card.golden", "utf8");
+    draw([{ ...u, text: letter }, finish, receipt, answer]);
+    await openTrace();
+    const summary = host.querySelector("[data-supervision-summary]")!;
+    expect(summary.textContent).not.toContain("not_met] It is deployed");
+    const evidence = [...summary.querySelectorAll('[data-supervision-section="evidence"]')];
+    expect(evidence.map((section) => section.textContent).join("\n")).toContain("the deploy key was refused");
+    expect(evidence.map((section) => section.textContent).join("\n")).toContain("deploy failed: 403 from the registry");
+    expect(evidence.flatMap((section) => [...section.querySelectorAll<HTMLAnchorElement>("a[href]")]).map((a) => a.href)).toEqual(["https://example.com/o/r/runs/report(2)"]);
+  });
+
+  it.each([
+    ["as sent", "", ""], ["with no known section behind the reason", "\n   验收标准：未记录", ""],
+    ["with an earlier session in the reason", "one call 12 times.", "one call；在 Example computer session_id=0123cdef"],
+  ])("opens the session of every task in a letter with automatic delivery evidence, %s", async (_, from, to) => {
+    await initI18n("en");
+    act(() => seedMachines([{ id: "example-computer", name: "Example computer", online: true }]));
+    const letter = readFileSync("../server/internal/assistant/testdata/prompts/supervision_checked_card.golden", "utf8");
+    draw([{ ...u, text: letter.replaceAll(from, to) }, finish, receipt, answer]);
+    await openTrace();
+    const links = [...host.querySelectorAll<HTMLAnchorElement>("[data-supervision-summary] a[href]")].filter((a) => a.textContent === "Open session");
+    expect(links.map((a) => new URL(a.href).pathname)).toEqual(["1234abcd", "2345bcde", "3456cdef"].map((sid) => `/s/example-computer/${sid}`));
   });
 
   it("opens a compact report with evidence and links to the task, Agent and other conversation", async () => {

@@ -943,28 +943,30 @@ type Supervise struct {
 type SuperviseEntry struct {
 	ID, Title, Kind string
 	Audience        string
-	AgentReply      *DecisionAgentReply // decision_reply: a pending decision's owner message, not an inferred choice
-	Detail          string              // why: the judge's reason, the step it is stuck on, the model service's error, why it did not start
-	Minutes         int                 // how long it has waited (needs_you), not moved (stalled) or not progressed (no_progress)
-	Calls, Waits    int                 // no_progress: the tool calls the hub saw since the last progress, and how many were waits or repeats
-	Ask             string              // needs_you: what it asks
-	Recommend       string              // escalated: the option the leader recommends
-	LeaderGone      bool                // decide: its task leader agent cannot be reached, so the supervisor takes the task over
-	SupervisorGone  bool                // decide: its assigned Assistant supervisor cannot receive the relay, so main takes over
-	Background      bool                // escalated: by the background supervisor, not a leader conversation (#4927)
-	Held            bool                // escalated: the decision is still held for the briefing (can_wait, no push or card yet) (#33596)
-	HeldTimeout     bool                // escalated with Held: told by the 2h no-briefing fallback, not because it blocked the only work
-	DeliveryFailed  bool                // escalated: direct Needs you / card / push delivery to the owner failed; main fallback
-	DoneWhen        []string            // what done means
-	Round           int                 // reworks so far
-	Machine         string              // where its agent runs (a name)
-	Session         string              // its agent's session id (short)
-	AgentID         string              // full id for durable deduplication; not rendered
-	Last            string              // what its agent said last
-	LastAt          time.Time           // when the session supplying Last or Closeout was last updated
-	LastFromTurn    bool                // Last or Closeout came from the full turn answer rather than the session preview
-	Closeout        *SuperviseCloseout  // the closeout its agent ended the turn with (#3612), nil when it wrote none
-	Link            string              // the task's page ("" when the hub has no public_url)
+	AgentReply      *DecisionAgentReply  // decision_reply: a pending decision's owner message, not an inferred choice
+	Detail          string               // why: the judge's reason, the step it is stuck on, the model service's error, why it did not start
+	Minutes         int                  // how long it has waited (needs_you), not moved (stalled) or not progressed (no_progress)
+	Calls, Waits    int                  // no_progress: the tool calls the hub saw since the last progress, and how many were waits or repeats
+	Ask             string               // needs_you: what it asks
+	Recommend       string               // escalated: the option the leader recommends
+	LeaderGone      bool                 // decide: its task leader agent cannot be reached, so the supervisor takes the task over
+	SupervisorGone  bool                 // decide: its assigned Assistant supervisor cannot receive the relay, so main takes over
+	Background      bool                 // escalated: by the background supervisor, not a leader conversation (#4927)
+	Held            bool                 // escalated: the decision is still held for the briefing (can_wait, no push or card yet) (#33596)
+	HeldTimeout     bool                 // escalated with Held: told by the 2h no-briefing fallback, not because it blocked the only work
+	DeliveryFailed  bool                 // escalated: direct Needs you / card / push delivery to the owner failed; main fallback
+	DoneWhen        []string             // what done means
+	Criteria        []SuperviseCriterion // DoneWhen with what was reported or checked; empty when nothing tracks it
+	CriterionNews   []string             // each reported criterion in full, for durable deduplication; not rendered
+	Round           int                  // reworks so far
+	Machine         string               // where its agent runs (a name)
+	Session         string               // its agent's session id (short)
+	AgentID         string               // full id for durable deduplication; not rendered
+	Last            string               // what its agent said last
+	LastAt          time.Time            // when the session supplying Last or Closeout was last updated
+	LastFromTurn    bool                 // Last or Closeout came from the full turn answer rather than the session preview
+	Closeout        *SuperviseCloseout   // the closeout its agent ended the turn with (#3612), nil when it wrote none
+	Link            string               // the task's page ("" when the hub has no public_url)
 	// Origin conversation that dispatched the task, preserved across hand-overs (#13657).
 	OriginID, OriginTitle, OriginLink string
 	Quiet                             bool               // the user was not pushed about it
@@ -977,8 +979,14 @@ type SuperviseEntry struct {
 	Reported    string
 	Report      string
 	Said        string
-	Evidence    []string
+	Evidence    []string  // the newest report's first
+	EvidenceAt  time.Time // when the newest of it was reported
 	Step, Steps int
+	// Joined: on a turn's end told with the reports of that turn, the entries Evidence is from, each with its own kind and
+	// time. The letter chooses among the lines by these.
+	Joined []SuperviseEntry
+	// EvidenceTimes: when each line of Evidence was reported, where several reports are told as one (joinReports).
+	EvidenceTimes []time.Time
 	// Files: the files its agent handed over, with where each is on this conversation's computer (task_files.go,
 	// #10511). The manager copied them here when the agent's turn ended; they are kept out of Last's clip.
 	Files []TaskFile
@@ -1127,10 +1135,12 @@ type SuperviseAsk struct {
 }
 
 func RenderSupervise(s Supervise) string {
+	views, clipped := superviseViews(superviseTasks(s.Entries, s.PromptContextDedup))
 	return render("assistant/supervise", struct {
 		Supervise
-		Tasks [][]SuperviseEntry
-	}{s, superviseTasks(s.Entries, s.PromptContextDedup)})
+		Tasks   [][]superviseView
+		Clipped bool // some of the criteria or the evidence was left out
+	}{s, views, clipped})
 }
 
 type DraftPR struct {

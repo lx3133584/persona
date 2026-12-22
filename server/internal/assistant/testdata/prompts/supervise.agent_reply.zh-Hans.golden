@@ -4,4 +4,3 @@
 
 1. 任务「Example task」（todo_example，signal=decision_reply）：用户已在 box/agent-session 发话，默认执行已暂停；用 `agent_read` 核对，再 `task_decided` 或澄清。
 
-   验收标准：未记录

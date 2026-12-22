@@ -217,7 +217,9 @@ type superviseSignal struct {
 	// LatestReportAt preserves the newest Agent report time when At keeps a merged report's place in the queue.
 	LatestReportAt time.Time `json:"latest_report_at,omitzero"`
 	Evidence       []string
-	Step, Steps    int
+	// EvidenceTimes: when each line of Evidence was reported, on a report that joins several (joinReports).
+	EvidenceTimes []time.Time `json:"evidence_times,omitempty"`
+	Step, Steps   int
 	// no_progress: the tool calls the hub saw in the stretch, and how many were waits or repeats (supervise_progress.go).
 	Calls, Waits int
 	// Orphan: why nobody works on it (sigOrphaned): orphanError, orphanClosed or orphanOffline.
@@ -341,6 +343,14 @@ func (g superviseSignal) prConflictURL() string {
 		return url
 	}
 	return ""
+}
+
+func (g superviseSignal) evidenceAt() time.Time {
+	return supervisequeue.EvidenceTime(g.Key, g.LatestReportAt, g.At)
+}
+
+func (g superviseSignal) reportedLines() []supervisequeue.ReportedLine {
+	return supervisequeue.ReportedLines(g.Evidence, g.EvidenceTimes, g.evidenceAt())
 }
 
 // id names what a newer signal replaces while it waits: the task's signal of that kind (a report: of that kind of

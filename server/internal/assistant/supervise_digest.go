@@ -1641,7 +1641,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		}
 	}
 	e := prompts.SuperviseEntry{ID: t.ID, Title: t.Title, Kind: g.Kind, Detail: g.Detail, Minutes: g.Minutes, DoneWhen: v.DoneWhen,
-		Round: v.Round, Link: todoLink(web, t.ID), Quiet: t.Quiet, DriftCheck: driftCheck, UserStopped: g.UserStopped}
+		Round: v.Round, Link: todoLink(web, t.ID), Quiet: t.Quiet, DriftCheck: driftCheck, UserStopped: g.UserStopped, EvidenceAt: g.evidenceAt(), EvidenceTimes: g.EvidenceTimes}
 	if g.Kind == sigOutageRecovery {
 		e.Detail = ""
 		e.OutageRecovery = outageRecoveryText
@@ -1732,12 +1732,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 	}
 	// Progress reports stay quiet. Their persisted evidence accompanies the next
 	// real supervision event, even after restart or a report of a different kind.
-	for i, c := range v.Criteria {
-		if c.At != nil {
-			e.Evidence = append(e.Evidence, fmt.Sprintf("criterion %d [%s] %s — %s (%s at %s)",
-				i+1, c.State, c.Criterion, c.Evidence, c.By, c.At.UTC().Format(time.RFC3339)))
-		}
-	}
+	e.CriterionNews = prompts.CriterionNews(e.Criteria)
 	if g.Kind == sigOrphaned {
 		e.Orphan = g.Orphan
 	}
@@ -1914,6 +1909,11 @@ func (s *Service) originAttribution(ctx context.Context, t Todo, web string) (id
 func (s *Service) setEntryTaskContext(ctx context.Context, t Todo, web string, e *prompts.SuperviseEntry) {
 	e.Audience = t.Audience
 	e.OriginID, e.OriginTitle, e.OriginLink = s.originAttribution(ctx, t, web)
+	if t.Supervision != nil {
+		for _, c := range t.Supervision.Criteria {
+			e.Criteria = append(e.Criteria, prompts.NewSuperviseCriterion(c.Criterion, c.State, c.Evidence, c.By, c.At))
+		}
+	}
 }
 
 // ---- the main conversation's pushes ----

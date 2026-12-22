@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { capturePendingInput } from "./prompt-session.js";
-import { completedReply, modelWork } from "./map.js";
+import { completedReply, mayEndTurn, modelWork, silentReceipt, turnTip } from "./map.js";
 
 export const BG_WAIT_GRACE_MS = 5_000;
 export const TURN_COMPLETION = ".persona-turn-completion";
@@ -104,11 +104,14 @@ export function isRelevantTurnStep(step: TurnStep | undefined): boolean {
   return type === "USER_INPUT" || type === "PLANNER_RESPONSE" || type === "GENERIC" || type === "ERROR_MESSAGE";
 }
 
+// Behind a silently finished batch every record counts, a notice as much as an input: Persona's hook finds it there and lets
+// agy ask the model on (AgyEndsTurn), also while agy's own summary still ends at the batch. Only what a /compact leaves does
+// not. The list goes by turnTip too.
 export function lastRelevantStep(steps: readonly TurnStep[], after = -Infinity): TurnStep | undefined {
   for (let i = steps.length - 1; i >= 0; i--) {
     const step = steps[i];
     if ((step?.step_index ?? i) <= after) break;
-    if (isRelevantTurnStep(step)) return step;
+    if (isRelevantTurnStep(step)) return turnTip(steps, i);
   }
   return undefined;
 }
@@ -134,6 +137,11 @@ export function replyMatchesStep(step: TurnStep, reply: string, displayOnly = fa
   return (displayOnly || bytes === Buffer.byteLength(reply)) && reply.startsWith(head) && reply.endsWith(tail);
 }
 
+// A tool may answer nothing at all, and its result can still be what ends a silently finished turn.
+function stepText(step: TurnStep): string {
+  return typeof step.content === "string" ? step.content.trim() : "";
+}
+
 function normalizeStepStatus(status: string | undefined): string {
   return typeof status === "string" ? status.trim().toUpperCase().replace(/^CORTEX_STEP_STATUS_/, "") : "";
 }
@@ -152,9 +160,21 @@ function canSettle(turn: TurnActivity): boolean {
   return turn.bgSettledIndex === undefined && !turn.failed && !turn.cancelled && !turn.pendingDetach && !turn.compaction;
 }
 
+// A silent supervision finish is among the calls the live steps end on: agy may have stopped there, so no reply text
+// need follow. Only a reason to look: the export and agy's own state decide (selectForegroundCompletion).
+function mayEndSilently({ liveSteps }: Pick<TurnActivity, "liveSteps">): boolean {
+  if (liveSteps.at(-1)?.type !== "GENERIC") return false;
+  for (let i = liveSteps.length - 1; i >= 0; i--) {
+    const step = liveSteps[i]!;
+    if (silentReceipt(step)) return true;
+    if (step.type !== "GENERIC" && !step.tool_calls?.length) break;
+  }
+  return false;
+}
+
 export function completionDue(turn: TurnActivity, elapsed: number, grace: number, quiet: number) {
   return canSettle(turn) &&
-    (turn.latestPromptEndedAt !== undefined || quiet > 0 && elapsed >= quiet || elapsed >= grace && !!turn.streamingText.trim()) &&
+    (turn.latestPromptEndedAt !== undefined || quiet > 0 && elapsed >= quiet || elapsed >= grace && (!!turn.streamingText.trim() || mayEndSilently(turn))) &&
     !hasForegroundWork(turn);
 }
 
@@ -177,7 +197,9 @@ interface ForegroundCompletion {
   cursor: CompletionCursor;
   history: string;
   index: number;
+  /** What proves the completion: the reply, or the last result of a silently finished batch, which is not shown. */
   replyText: string;
+  silent?: boolean;
 }
 
 export function selectForegroundCompletion(turn: TurnActivity & { inputCount: number; exportBranch: string }, exported: ExportedTurn, options: {
@@ -188,6 +210,8 @@ export function selectForegroundCompletion(turn: TurnActivity & { inputCount: nu
   since: number;
   tasks: () => BackgroundTasks;
   nativeIdle?: (stepIndex: number) => boolean;
+  /** agy itself ended the turn after this step; a background task may still hold its prompt. */
+  nativeEnded?: (stepIndex: number) => boolean;
 }): ForegroundCompletion | undefined {
   const { now = Date.now(), graceMs, quietMs, since } = options;
   const base = turn.exportedBaseMax;
@@ -195,7 +219,9 @@ export function selectForegroundCompletion(turn: TurnActivity & { inputCount: nu
   const stream = turn.streamingText.trim();
   const silence = now - turn.foregroundAt;
   const latestEnded = turn.latestPromptEndedAt !== undefined;
-  const fastDue = !!stream && silence >= graceMs;
+  const last = lastRelevantStep(exported.steps);
+  const silent = last?.type === "GENERIC";
+  const fastDue = (!!stream || silent) && silence >= graceMs;
   const quietDue = options.forceAfter !== undefined || quietMs > 0 && silence >= quietMs;
   if (!latestEnded && !fastDue && !quietDue) return undefined;
 
@@ -204,21 +230,24 @@ export function selectForegroundCompletion(turn: TurnActivity & { inputCount: nu
     inputCount: turn.inputCount,
     branch: turn.exportBranch,
   };
-  const last = lastRelevantStep(exported.steps);
-  if (!last || !completedReply(last) ||
+  if (!last || !mayEndTurn(last) || silent && stream ||
       hasForegroundWork(turn) && !(Date.parse(last.created_at ?? "") > (options.forceAfter ?? Infinity)) ||
       !alignedStep(last, exported, cursor)) return undefined;
 
   const streamMatches = !!stream && replyMatchesStep(last, stream);
-  if (!quietDue && !latestEnded) {
+  if (silent) {
+    // The results of a batch look the same while agy asks the model about them. Silence does not tell, nor does a
+    // running background task: agy does.
+    if (!latestEnded && !options.nativeEnded?.(last.step_index)) return undefined;
+  } else if (!quietDue && !latestEnded) {
     if (!streamMatches) return undefined;
     if (!options.tasks().runningAll.some(task => Date.parse(task.started_at ?? "") >= since) &&
         !options.nativeIdle?.(last.step_index)) return undefined;
   }
 
   // Keep a complete stream that the truncated export proves. A complete export already has the authoritative text.
-  const replyText = streamMatches && last.truncated_fields?.includes("content") ? stream : last.content.trim();
-  return { cursor, history: exported.history, index: last.step_index, replyText };
+  const replyText = streamMatches && last.truncated_fields?.includes("content") ? stream : stepText(last);
+  return { cursor, history: exported.history, index: last.step_index, replyText, ...silent && { silent } };
 }
 
 interface LiveWake {
@@ -301,25 +330,24 @@ function edgeHash(history: string, index: number | undefined, bytes: number, pre
 }
 
 function idleHash(history: string, step: TurnStep): string {
-  const content = typeof step.content === "string" ? step.content.trim() : "";
-  return textHash([history, step.step_index, "GENERIC", step.created_at || "", content].join("|"));
+  return textHash([history, step.step_index, "GENERIC", step.created_at || "", stepText(step)].join("|"));
 }
 
-type CompletionEvidence = { idle: string; full?: never; edges?: never } | { idle?: never; full: string; edges?: string };
+// The last result of a silently finished batch is both: a tool result, and what completes the turn.
+type CompletionEvidence = { idle?: string; full?: string; edges?: string };
 
 export function turnCompletionEvidence(history: string, last: TurnStep | undefined): CompletionEvidence | null {
   if (!last) return null;
   const index = last.step_index;
-  if (last.type === "GENERIC" && isDoneStepStatus(last.status) && Number.isInteger(index)) {
-    return { idle: idleHash(history, last) };
-  }
-  if (!completedReply(last)) return null;
-  const text = last.content.trim();
+  const idle = last.type === "GENERIC" && isDoneStepStatus(last.status) && Number.isInteger(index)
+    ? { idle: idleHash(history, last) } : undefined;
+  if (!mayEndTurn(last)) return idle ?? null;
+  const text = stepText(last);
   const full = replyHash(history, index, text);
   const truncated = truncatedReply(last, text);
   return truncated?.bytes !== undefined
-    ? { full, edges: edgeHash(history, index, truncated.bytes, truncated.head, truncated.tail) }
-    : { full };
+    ? { ...idle, full, edges: edgeHash(history, index, truncated.bytes, truncated.head, truncated.tail) }
+    : { ...idle, full };
 }
 
 function countGenericAfter(steps: readonly TurnStep[], floor: number): number {
@@ -357,7 +385,7 @@ export function createTurnCompletions(markers: MarkerAccess) {
     if (!value) return "";
     const match = evidence();
     if (!match) return "";
-    if (value.startsWith("idle:")) return match.idle === value.slice(5) ? "idle" : "";
+    if (value.startsWith("idle:")) return match.idle !== value.slice(5) ? "" : match.full ? "done" : "idle";
     const [full, edges] = value.split(":");
     return match.full === full || (edges && match.edges === edges) ? "done" : "";
   }
@@ -383,9 +411,10 @@ export function createTurnCompletions(markers: MarkerAccess) {
       persistedKey: "",
     };
     const last = exported && lastRelevantStep(exported.steps);
-    const exportedReply = !hasForegroundWork(turn) &&
-      exported && last && completedReply(last) && alignedStep(last, exported, receipt) ? last : undefined;
-    const replyText = turn.streamingText.trim() || exportedReply?.content.trim() || "";
+    const streamed = turn.streamingText.trim();
+    const exportedReply = !hasForegroundWork(turn) && !(streamed && last?.type === "GENERIC") &&
+      exported && last && mayEndTurn(last) && alignedStep(last, exported, receipt) ? last : undefined;
+    const replyText = streamed || exportedReply && stepText(exportedReply) || "";
     if (replyText) {
       const history = exported?.history ?? turn.base.history;
       const replyIndex = index !== undefined && Number.isInteger(index) ? index : exportedReply?.step_index;
@@ -438,7 +467,7 @@ export function createTurnCompletions(markers: MarkerAccess) {
       const key = `${transcript.history}|${last.step_index}`;
       if (settled.kind === "cancelled") return "idle";
       if (settled.kind === "done" && (settled.index === undefined || settled.index === last.step_index) &&
-          completedReply(last) && replyMatchesStep(last, settled.replyText)) {
+          mayEndTurn(last) && replyMatchesStep(last, settled.replyText)) {
         if (settled.persistedKey !== key) {
           writeSettledMarker(rawId, transcript.history, last.step_index, settled.replyText);
           settled.persistedKey = key;
@@ -452,7 +481,7 @@ export function createTurnCompletions(markers: MarkerAccess) {
           markers.write(rawId, `idle:${idleHash(transcript.history, last)}`);
           settled.persistedKey = key;
         }
-        return "idle";
+        return mayEndTurn(last) ? "done" : "idle";
       }
     }
     return readTurnCompletion(rawId, () => turnCompletionEvidence(transcript.history, last));
@@ -473,7 +502,7 @@ export function createTurnCompletions(markers: MarkerAccess) {
       const key = `${meta.history}|${last.step_index}`;
       if (settled.kind === "cancelled") return "idle";
       if (settled.kind === "done" && (settled.index === undefined || settled.index === last.step_index) &&
-          completedReply(last) && replyMatchesStep(last, settled.replyText)) {
+          mayEndTurn(last) && replyMatchesStep(last, settled.replyText)) {
         if (settled.persistedKey !== key) {
           writeSettledMarker(rawId, meta.history, last.step_index, settled.replyText);
           settled.persistedKey = key;
@@ -487,7 +516,7 @@ export function createTurnCompletions(markers: MarkerAccess) {
           markers.write(rawId, `idle:${idleHash(meta.history, last)}`);
           settled.persistedKey = key;
         }
-        return "idle";
+        return mayEndTurn(last) ? "done" : "idle";
       }
     }
     return readTurnCompletion(rawId, () => turnCompletionEvidence(meta.history, last));

@@ -3,7 +3,6 @@
 <persona-supervision level="triage" />
 
 1. 任务「整理材料」（todo_3，signal=needs_you）：Agent 在等回答，等了 4 分钟（用户没收到推送，只有你知道）
-   验收标准：未记录
    它在问：
    - 用哪个分支？（选项：main / dev）
 
@@ -16,7 +15,6 @@
    - https://github.com/o/r/pull/902
 
 3. 任务「部署 hub」（todo_2，signal=idle）：Agent 停下了，但没做完（要用户决定：两种走法选一个）；在 box；已返工 1 轮
-   验收标准：未记录
    它自己填的收尾记录（它的说法，没人核对过）：卡住了，在等用户选走法；合并：是；部署：否
    - hub 自己查了它的 PR：已合并，线上正在跑的版本里没有它
    - 做了：部署脚本加了灰度开关
@@ -27,42 +25,38 @@
    A 先灰度，B 直接全量。选哪个？
 
 4. 任务「修崩溃」（todo_7，signal=failed）：Agent 没开起来，它的启动标签在电脑上保留到 10:12：新标签里的 shell 停在一个提问上「[oh-my-zsh] Would you like to update? [Y/n]」；在 box
-   验收标准：未记录
    启动标签最后几行：
    | Last login: Mon Nov  9 22:01:13 on ttys004
    | [oh-my-zsh] Would you like to update? [Y/n]
    还能重试 3 次。
 
 5. 任务「跑基准」（todo_8，signal=failed）：Agent 没开起来（终端运行不了「work」）；可换启动器：claude；在 box
-   验收标准：未记录
 
 6. 任务「整理日志」（todo_9，signal=started）：重试后 Agent 开起来了，之前没开起来是因为（新标签里的 shell 停在一个提问上）；在 box
-   验收标准：未记录
 
 7. 任务「升级依赖」（todo_10，signal=orphaned）：没有 Agent 在做了：它的 Agent 被模型服务报错打断，之后标签被关掉，hub 不会自己重试（API Error: 400 prompt is too long）；在 box session_id=c3d4e5f6
-   验收标准用 task_get 取原文
+   验收标准：1
+   1. CI 通过
    Agent 最后说的：
    API Error: 400 prompt is too long
 
 8. 任务「清理旧分支」（todo_11，signal=orphaned）：没有 Agent 在做了：它的 Agent 的标签已经关闭（用户关的，或闲置太久被关），也没有排定的唤醒；在 box session_id=d4e5f6a7
-   验收标准：未记录
    Agent 最后说的：
    删了 12 个，还剩 3 个要确认
 
 9. 任务「跑回归」（todo_12，signal=orphaned）：没有 Agent 在做了：它的 Agent 所在的电脑离线了；在 laptop
-   验收标准：未记录
 
 10. 任务「修登录崩溃」（todo_1，signal=review，链接 https://hub.example.com/todos?id=todo_1）：待逐项复核，不代表完成（PR 已合并）；在 box session_id=a1b2c3d4
-   验收标准用 task_get 取原文
+   验收标准：2
+   1. PR 合并到 master
+   2. 浅色 / 深色截图贴进 PR
    Agent 最后说的：
    修好了，PR https://github.com/o/r/pull/901 已合并
    独立评审（评审员只看了任务要求和改动，看不到 Agent 的推理）：没有阻断问题，1 条非阻断发现
    1. P2 login/view.swift:12 变量名可以更清楚
 
 11. 任务「跑 UI 测试」（todo_4，signal=stalled）：35 分钟没有进展（在等编译）
-   验收标准：未记录
 
 12. 任务「整理文档」（todo_6，signal=report）：Agent 主动向你汇报：进度
-   验收标准：未记录
    它说：
    写完了一半

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/transcript/silentfinish"
 )
 
 // AgyFlag marks the entries Persona puts in the Antigravity CLI's own hooks file (node/agyhooks.go):
@@ -81,7 +82,9 @@ func ParseAgyReport(event string, input []byte) (AgyReport, bool) {
 		report.InvocationSteps = in.Steps
 	}
 	if event == "Stop" && in.FullyIdle && in.Error == "" {
-		report.Settled = strings.EqualFold(in.Reason, "NO_TOOL_CALL") || strings.EqualFold(in.Reason, "model_stop")
+		// TERMINAL_CUSTOM_HOOK: a PreInvocation hook ended the turn (agySilentFinish).
+		report.Settled = strings.EqualFold(in.Reason, "NO_TOOL_CALL") || strings.EqualFold(in.Reason, "model_stop") ||
+			strings.EqualFold(in.Reason, "TERMINAL_CUSTOM_HOOK")
 	}
 	return report, true
 }
@@ -96,18 +99,45 @@ func AgyPromptDigest(prompt string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// agyGoesOn is the hook's usual answer; agyEndsTurn ends the turn before the model is asked again (agy 1.4.11 and
+// later: an older agy ignores it and goes on).
+const (
+	agyGoesOn   = "{}\n"
+	agyEndsTurn = `{"terminationBehavior":"terminate"}` + "\n"
+)
+
+// agySilentFinish reports whether this PreInvocation follows a successful supervision_finish(visibility="silent") that
+// leaves the model nothing to do. It reads only the conversation's own transcript, so an ACP session, which has no
+// pane, and a computer whose node is away get the same answer. A turn's first request (invocationNum 0) always goes
+// on: it carries a new message or a background task's wake.
+func agySilentFinish(event string, input []byte) bool {
+	var in struct {
+		Transcript string `json:"transcriptPath"`
+		Invocation int    `json:"invocationNum"`
+	}
+	if event != "PreInvocation" || json.Unmarshal(input, &in) != nil || in.Invocation <= 0 {
+		return false
+	}
+	for limit := int64(silentfinish.TailBytes); ; limit *= 4 { // the results of one reply can be longer
+		tail, cut, _ := fileTail(in.Transcript, limit)
+		if ends, more := silentfinish.AgyEndsTurn(tail, cut); !more {
+			return ends
+		}
+	}
+}
+
 // RunAgyHook is `<binary> hook --agy <Event>`: agy's hook input on stdin, `{}` on stdout whatever happens, so agy goes
-// on at once (no node, a pane no engine knows, input that is not agy's: nothing is reported).
+// on at once (no node, a pane no engine knows, input that is not agy's: nothing is reported). The one other answer is
+// agyEndsTurn, after a silent supervision finish.
 func RunAgyHook(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, getenv func(string) string) {
-	defer func() { _, _ = io.WriteString(stdout, "{}\n") }()
+	answer := agyGoesOn
+	defer func() { _, _ = io.WriteString(stdout, answer) }()
 	if len(args) == 0 {
 		return
 	}
 	pane := HookPane(getenv)
-	if pane == "" {
-		return
-	}
-	if !hasNodeSocket() {
+	reports := pane != "" && hasNodeSocket()
+	if !reports && args[0] != "PreInvocation" {
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, agyHookWait)
@@ -121,6 +151,12 @@ func RunAgyHook(ctx context.Context, args []string, stdin io.Reader, stdout io.W
 	select {
 	case input = <-read:
 	case <-ctx.Done():
+		return
+	}
+	if agySilentFinish(args[0], input) {
+		answer = agyEndsTurn
+	}
+	if !reports {
 		return
 	}
 	rep, ok := ParseAgyReport(args[0], input)

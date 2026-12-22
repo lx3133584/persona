@@ -26,6 +26,117 @@ describe("supervision prompt", () => {
     expect(rows[2].sections.at(-1)).toEqual({ kind: "latest", text: "A 先灰度，B 直接全量。选哪个？" });
   });
 
+  it("keeps the links and the failures behind the criteria, which the card leaves out, in its evidence", () => {
+    const [task, ...others] = parseSupervisionPrompt(golden("supervision_card"))!;
+    expect(others).toEqual([]);
+    const evidence = task.sections.filter(({ kind }) => kind === "evidence").map(({ text }) => text).join("\n");
+    expect(evidence).toContain("the deploy key was refused");
+    expect(evidence).toContain("https://example.com/o/r/runs/report(2)");
+    // Its words have this one only inside a context block, which the card takes out.
+    expect(evidence).toContain("deploy failed: 403 from the registry");
+    expect(task.sections.filter(({ kind }) => kind === "report").map(({ text }) => text)).toEqual(["Tests are running.", "The deploy stops."]);
+    expect(evidence).toContain("UI suite rerun: 40 passed");
+    expect(task.sections.map(({ text }) => text).join("\n")).not.toContain("[met] CI is green");
+  });
+
+  it("reads the computer and the session of an entry whatever section is behind its reason", () => {
+    const letter = golden("supervision_checked_card");
+    const without = letter.replace(/\n {3}验收标准：未记录/gu, ""); // then the delivery evidence, which is no section here, is next
+    expect(without).not.toBe(letter);
+    for (const raw of [letter, without]) {
+      const rows = parseSupervisionPrompt(raw)!;
+      expect(rows.map(({ machine, session }) => [machine, session])).toEqual([
+        ["Example computer", "1234abcd"], ["Example computer", "2345bcde"], ["Example computer", "3456cdef"],
+      ]);
+      expect(rows[2].sections).toEqual([{ kind: "report", text: "The reports are moved." }, { kind: "evidence", text: expect.stringContaining("- https://example.com/o/r/pull/7") }]);
+    }
+    // A computer alone, and an entry with neither.
+    const [first, second] = parseSupervisionPrompt(without.replace(" session_id=1234abcd", "").replace(/；在 Example computer session_id=2345bcde/u, ""))!;
+    expect([first.machine, first.session, second.machine, second.session]).toEqual(["Example computer", undefined, undefined, undefined]);
+  });
+
+  describe("the computer and the session at the end of a reason", () => {
+    const old = "The last attempt stopped；在 Earlier computer session_id=0123cdef";
+    const own = "；在 Example computer session_id=2345bcde；已返工 1 轮";
+    const letter = (reason: string, ...sections: string[]) => ["📋 督办：你派出去的任务有 1 个要你处理", "（这是 Persona 的督办消息，不是用户发的。）",
+      '<persona-supervision level="triage" />', "", `1. 任务「Tidy the docs」（todo_2，signal=review）：待逐项复核，不代表完成${reason}`, ...sections].join("\n");
+    const read = (raw: string) => parseSupervisionPrompt(raw)!.map(({ machine, session }) => [machine, session]);
+
+    it("are the current ones, not an earlier session that the reason tells of before", () => {
+      const card = golden("supervision_checked_card");
+      const raw = card.replace("The Agent repeated one call 12 times.", old);
+      expect(raw).not.toBe(card);
+      const rows = [["Example computer", "1234abcd"], ["Example computer", "2345bcde"], ["Example computer", "3456cdef"]];
+      expect(read(raw)).toEqual(rows);
+      expect(read(raw.replace(/\n {3}验收标准：未记录/gu, ""))).toEqual(rows);
+      const start = stored(raw, { bytes: raw.slice(raw.indexOf("1. 任务"), raw.indexOf("\n\n3. 任务")).length * 3 }); // cut in the last task
+      expect(readSupervisionPrompt(start)?.stored).toBe(true);
+      expect(read(start).slice(0, 2)).toEqual(rows.slice(0, 2));
+      expect(parseSupervisionPrompt(raw)!.map(({ sections }) => sections)).toEqual(parseSupervisionPrompt(card)!.map(({ sections }) => sections));
+    });
+
+    it.each([
+      "验收标准：未记录", "验收标准用 task_get 取原文", "验收标准用 todo_get 取原文", "前置结果：", "交付证据（自动核验，未核实不代表通过）：",
+      "納品の確認結果（自動確認。未確認は合格に含めません）：", "Delivery evidence (automatic; unverified is not a pass):",
+    ])("are read up to the section “%s”, whose words are none of the reason", (heading) => {
+      const section = ["   " + heading, "   - " + old];
+      expect(read(letter(own, ...section))).toEqual([["Example computer", "2345bcde"]]);
+      expect(read(letter(`（${old}\nThe docs are tidy）` + own, ...section))).toEqual([["Example computer", "2345bcde"]]);
+      // Both are of one place: what the server did not write is not taken from an earlier line or a later section.
+      expect(read(letter(`（${old}\nThe docs are tidy）；在 Example computer`, ...section))).toEqual([["Example computer", undefined]]);
+      expect(read(letter(`（${old}\nThe docs are tidy）`, ...section))).toEqual([[undefined, undefined]]);
+    });
+
+    describe("in a digest that was cut", () => {
+      const none = [undefined, undefined], current = ["Example computer", "2345bcde"];
+      /** The stored digest whose kept start ends right before, or with `through` right behind, the first `text`. */
+      const cut = (raw: string, text: string, through = false) => {
+        const from = raw.indexOf("1. 任务"), at = raw.indexOf(text, from);
+        expect(at).toBeGreaterThan(from);
+        const start = stored(raw, { bytes: new TextEncoder().encode(raw.slice(from, at + (through ? text.length : 0))).length });
+        expect(readSupervisionPrompt(start)?.stored).toBe(true);
+        return read(start);
+      };
+      const reason = `（The build failed.\n${old}\nThe docs are tidy）` + own;
+      const second = "2. 任务「Second task」（todo_two，signal=stalled，链接 https://example.com/todos/todo_two）：40 分钟没有进展；在 Example computer session_id=3456cdef";
+
+      it("are not read while the reason may go on behind the cut", () => {
+        const raw = letter(reason, "   验收标准：未记录", "   它说：", "   All tidy.");
+        // The second line ends with an earlier session, the third has the current one, and the cut is in the third.
+        for (const text of ["are tidy", "computer session_id=2345", "2345bcde", "；已返工", "\n   验收标准", "标准：未记录"]) expect(cut(raw, text)).toEqual([none]);
+        // The line before the cut one ends with an earlier session, be it the first line of the reason or a later one.
+        expect(cut(letter(`；${old}\nThe docs are tidy` + own), "docs are tidy")).toEqual([none]);
+        expect(cut(letter(`（It stopped twice.\n${old}\n\nThe docs are tidy）` + own), "docs are tidy")).toEqual([none]);
+        // A list in the reason is not the next task.
+        for (const list of ["2. 「Tests」 are missing", "\n3. 「Tests」 are missing"]) expect(cut(letter(`（${old}\n${list}）` + own), "are missing")).toEqual([none]);
+      });
+
+      it("are read once a section is known to have begun, also by the cut line itself", () => {
+        const raw = letter(reason, "   验收标准：未记录", "   它说：", "   All tidy.");
+        for (const text of ["未记录", "\n   它说：", "它说：", "tidy."]) expect(cut(raw, text)).toEqual([current]);
+        for (const heading of ["它说：", "前置结果：", "交付证据（自动核验，未核实不代表通过）："]) {
+          expect(cut(letter(reason, "   " + heading, "   - " + old), heading, true)).toEqual([current]);
+          expect(cut(letter(reason, "   " + heading, "   - " + old), "session_id=0123cdef\nThe")).toEqual([none]);
+        }
+      });
+
+      it("are read of every task before the one that was cut", () => {
+        const raw = letter(reason, "", second, "").replace("有 1 个", "有 2 个");
+        expect(read(raw)).toEqual([current, ["Example computer", "3456cdef"]]);
+        for (const text of ["Second task", "todo_two", "/todos/todo_two）"]) expect(cut(raw, text)).toEqual([current]);
+        for (const text of ["分钟没有", "3456cdef"]) expect(cut(raw, text)).toEqual([current, none]);
+        expect(cut(raw, "任务「Second")).toEqual([none]);
+      });
+
+      it("are read of a task with several signals by the same rule", () => {
+        const raw = letter("", "   - signal=report：Agent 主动向你汇报：进度", "").replace("，signal=review）：待逐项复核，不代表完成", "）：\n   - signal=review：待逐项复核，不代表完成" + reason + "\n");
+        expect(read(raw)).toEqual([current]);
+        expect(cut(raw, "are tidy")).toEqual([none]);
+        expect(cut(raw, "主动向你汇报")).toEqual([current]);
+      });
+    });
+  });
+
   it("keeps the contents of multiple held cards and omits their model-facing routing metadata", () => {
     const rows = parseSupervisionPrompt(golden("supervise.ask"))!;
     expect(rows[0].sections).toEqual([
@@ -219,6 +330,14 @@ describe("grouped supervision entries (prompt_context_dedup)", () => {
       }),
       expect.objectContaining({ title: "Second task", id: "todo_two", signal: "stalled", sections: [] }),
     ]);
+  });
+
+  it("reads the computer and the session at the end of a first signal's reason of two lines, and none of a later signal's", () => {
+    const own = "；在 Demo box session_id=beefbeef";
+    const read = (raw: string) => parseSupervisionPrompt(raw)!.map(({ machine, session }) => [machine, session]);
+    expect(read(grouped.replace(own, "（It repeated a call.\nThe build is done）" + own))).toEqual([["Demo box", "beefbeef"], [undefined, undefined]]);
+    expect(read(grouped.replace(own, "（It stopped；在 Other box session_id=cafecafe\nThe build is done）" + own))).toEqual([["Demo box", "beefbeef"], [undefined, undefined]]);
+    expect(read(grouped.replace(own, "").replace("汇报：进度", "汇报：进度；在 Other box session_id=cafecafe"))[0]).toEqual([undefined, undefined]);
   });
 
   it("does not read a task line without any signal", () => {

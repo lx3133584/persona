@@ -221,7 +221,9 @@ reads as a usage limit). Any other screen leaves the turn as it was (`no_output`
 Persona's own Antigravity hooks (#13729) work the way Moshi's do, so agy under herdr-core, Orca or Tern, or under herdr
 without its integration, is readable too. The node adds a group `persona` to agy's global hooks file (`hooks.json` in the
 agy config directory next to the data directory, `~/.gemini/config` by default; `ANTIGRAVITY_CLI_CONFIG_DIR` moves both)
-with two entries, `PreInvocation` and `Stop`, running `<personad> hook --agy <Event>`. Groups of other tools (herdr, Moshi,
+with two entries, `PreInvocation` and `Stop`, running `<personad> hook --agy <Event>`. They only report, with one exception: after a silent
+`supervision_finish`, `PreInvocation` answers `{"terminationBehavior":"terminate"}` (agy 1.4.11 and later), which ends the turn
+before another model request (`nodeclient.agySilentFinish`, from the transcript alone, so ACP sessions get it too). Groups of other tools (herdr, Moshi,
 Orca) are never touched; the write is additive, atomic and idempotent, and happens when the node starts and agy is
 installed. The hook reads agy's JSON input, finds its pane from the environment the engine gave it (`HERDR_PANE_ID`,
 `HC_TERMINAL_ID`, `ORCA_PANE_KEY`, `TERN_PANE`), reports `conversationId` to the node over its socket and always prints

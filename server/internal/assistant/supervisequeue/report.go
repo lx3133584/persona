@@ -1,6 +1,7 @@
 package supervisequeue
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -75,15 +76,74 @@ func laterReportTime(a, b time.Time) time.Time {
 	return a
 }
 
-// JoinReportEvidence appends distinct evidence to the older report's evidence up to the queue's limit.
-func JoinReportEvidence(old, next []string) []string {
-	evidence := slices.Clone(old)
-	for _, item := range next {
-		if !slices.Contains(evidence, item) && len(evidence) < 12 {
+// ReportedLine is a line of a signal's evidence with when it was last reported.
+type ReportedLine struct {
+	text string
+	at   time.Time
+}
+
+// ReportedLines is a signal's evidence; at is when all of it was reported if times does not tell for each line (a single
+// report, or a signal queued by an older hub).
+func ReportedLines(lines []string, times []time.Time, at time.Time) []ReportedLine {
+	out := make([]ReportedLine, len(lines))
+	for i, text := range lines {
+		if out[i] = (ReportedLine{text, at}); len(times) == len(lines) {
+			out[i].at = times[i]
+		}
+	}
+	return out
+}
+
+// JoinReportEvidence is the distinct evidence of two reports, the newest first: at the queue's limit the oldest goes.
+func JoinReportEvidence(old, next []ReportedLine) (lines []string, times []time.Time) {
+	all := slices.Concat(next, old)
+	slices.SortStableFunc(all, func(a, b ReportedLine) int { return b.at.Compare(a.at) })
+	for _, l := range all {
+		if len(lines) < 12 && !slices.Contains(lines, l.text) {
+			lines, times = append(lines, l.text), append(times, l.at)
+		}
+	}
+	return lines, times
+}
+
+func joinEvidence(first, then []string) []string {
+	evidence := slices.Clone(first)
+	for _, item := range then {
+		if !slices.Contains(evidence, item) {
 			evidence = append(evidence, item)
 		}
 	}
 	return evidence
+}
+
+// EvidenceTime is when a signal's evidence was reported: its latest report's time, else the signal's own.
+func EvidenceTime(key string, latest, at time.Time) time.Time {
+	return cmp.Or(reportTime(key, latest), at)
+}
+
+// ValidReportedGitBranch checks the branch that report_to_supervisor names, before it reaches a git command.
+func ValidReportedGitBranch(branch string) bool {
+	if branch == "" || len(branch) > 255 || branch == "@" {
+		return false
+	}
+	if strings.HasPrefix(branch, "-") || strings.HasPrefix(branch, "/") || strings.HasSuffix(branch, "/") ||
+		strings.HasSuffix(branch, ".") || strings.HasSuffix(branch, ".lock") {
+		return false
+	}
+	if strings.Contains(branch, "..") || strings.Contains(branch, "//") || strings.Contains(branch, "@{") || strings.Contains(branch, "\\") {
+		return false
+	}
+	for _, r := range branch {
+		if r <= 0x20 || r == 0x7f || strings.ContainsRune("~^:?*[", r) {
+			return false
+		}
+	}
+	for seg := range strings.SplitSeq(branch, "/") {
+		if seg == "" || strings.HasPrefix(seg, ".") || strings.HasSuffix(seg, ".lock") {
+			return false
+		}
+	}
+	return true
 }
 
 // ReportRate counts each session's recent reports. Its zero value is ready to use.

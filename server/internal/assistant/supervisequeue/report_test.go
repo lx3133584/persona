@@ -7,6 +7,35 @@ import (
 	"time"
 )
 
+// Reports waiting together keep the newer one's evidence first, whatever the queue's limit leaves out.
+func TestJoinReportEvidenceKeepsTheNewest(t *testing.T) {
+	at := time.Date(2026, 12, 22, 3, 0, 0, 0, time.UTC)
+	report := func(minute int, lines ...string) []ReportedLine {
+		return ReportedLines(lines, nil, at.Add(time.Duration(minute)*time.Minute))
+	}
+	old := report(1, "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l")
+	got, times := JoinReportEvidence(old, report(5, "deploy failed", "b"))
+	if len(got) != 12 || len(times) != 12 || got[0] != "deploy failed" || got[1] != "b" || got[2] != "a" || got[11] != "k" {
+		t.Fatalf("joined = %v at %v", got, times)
+	}
+	// Each line keeps the time of the last report that had it, also through the next join and in whichever order.
+	first := ReportedLines(got[:3], times[:3], at.Add(time.Hour))
+	for _, pair := range [][2][]ReportedLine{{first, report(3, "fixed")}, {report(3, "fixed"), first}} {
+		again, times := JoinReportEvidence(pair[0], pair[1])
+		if strings.Join(again, ",") != "deploy failed,b,fixed,a" {
+			t.Fatalf("joined again = %v", again)
+		}
+		for i, minute := range []int{5, 5, 3, 1} {
+			if !times[i].Equal(at.Add(time.Duration(minute) * time.Minute)) {
+				t.Errorf("%q was reported at %v", again[i], times[i])
+			}
+		}
+	}
+	if none, _ := JoinReportEvidence(nil, nil); old[0].text != "a" || none != nil {
+		t.Fatal("the reports' own evidence changed")
+	}
+}
+
 func TestReportRateAllowRetryAndRelease(t *testing.T) {
 	var rate ReportRate
 	base := time.Date(2026, 12, 9, 1, 0, 0, 0, time.UTC)

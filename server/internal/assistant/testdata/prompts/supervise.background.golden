@@ -4,11 +4,11 @@ Question routing: timeout_minutes=5, low_distraction=false.
 <persona-supervision level="triage" />
 
 1. 任务「补测试」（t2，signal=ask）：它的 Agent 有卡片在等，先交给你处理，用户还没收到
-   验收标准：未记录
    - 卡片 interaction_id=ix1（machine=Mac，问题，session_id=b2c3d4e5）：
      用哪个分支？
 
 2. 任务「修登录崩溃」（t1，signal=review）：待逐项复核，不代表完成；在 Mac session_id=a1b2c3d4
-   验收标准用 task_get 取原文
+   验收标准：1
+   1. PR 合并到 main
    Agent 最后说的：
    做完了，PR 已合并

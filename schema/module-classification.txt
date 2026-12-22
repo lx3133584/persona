@@ -1026,6 +1026,7 @@ go server/internal/toolschema core
 go server/internal/transcribejob core
 go server/internal/transcript core
 go server/internal/transcript/diskindex core
+go server/internal/transcript/silentfinish core
 go server/internal/tunnel core
 go server/internal/turnerr core
 go server/internal/tzguard core

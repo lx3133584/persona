@@ -114,6 +114,12 @@ rl.on('line', (line) => {
   await until('runtime registered', () => !!row())
   return {
     node, row, brainDir, transcriptPath, completionPath, initialExport,
+    // agy's own state of the conversation: whether its turn runs, up to which step, and whether a background task does.
+    native: (status, stepCount, background = false) => {
+      const states = new DatabaseSync(dbPath)
+      states.prepare('UPDATE conversation_summaries SET status = ?, step_count = ?, not_fully_idle = ?').run(`CASCADE_RUN_STATUS_${status}`, stepCount, background ? 1 : 0)
+      states.close()
+    },
     calls: () => readFileSync(callsPath, 'utf8').split('\n').filter(Boolean).map(JSON.parse),
     release: () => writeFileSync(transcriptPath + '.release', ''),
     restart: async () => {
@@ -128,7 +134,7 @@ rl.on('line', (line) => {
 // The native prompt stays open for the entire test, including when a second input is steered into it.
 function holdPrompt({ msg, idx, send, ctx }) {
   const sessionId = msg.params.sessionId
-  const { chunk, thought, ask, heartbeat } = ctx.scenario
+  const { chunk, thought, ask, heartbeat, tools, woken } = ctx.scenario
   if (idx !== 0) {
     if (heartbeat) send({ method: 'session/update', params: {
       sessionId, update: { sessionUpdate: 'session_info_update', title: 'Heartbeat received' },
@@ -141,6 +147,15 @@ function holdPrompt({ msg, idx, send, ctx }) {
   if (chunk) send({ method: 'session/update', params: {
     sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk } },
   } })
+  for (const [i, { name, text, failed }] of (tools ?? []).entries()) {
+    const tool = { toolCallId: `tool-${i}`, name, rawInput: {} }
+    const update = (update) => send({ method: 'session/update', params: { sessionId, update: { ...tool, ...update } } })
+    update({ sessionUpdate: 'tool_call', status: 'in_progress' })
+    update({ sessionUpdate: 'tool_call_update', status: failed ? 'failed' : 'completed', content: [{ type: 'content', content: { type: 'text', text: text ?? '' } }] })
+  }
+  if (woken) ctx.waitForRelease(() => send({ method: 'session/update', params: {
+    sessionId, update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: woken } },
+  } }))
   if (ask === 'permission') send({ id: 'perm-1', method: 'session/request_permission', params: {
     sessionId,
     toolCall: { toolCallId: 'call-1', title: 'Read notes', kind: 'read', rawInput: { path: 'notes.txt' } },
@@ -177,10 +192,10 @@ function backgroundFromEarlierTurn({ msg, idx, send, ctx }) {
 const input = (step_index, content = 'check') => ({ step_index, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', content })
 const reply = (step_index, content = REPLY) => ({ step_index, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', content })
 
-async function startHeldPrompt(t, { chunk, thought, ask, heartbeat, rewound, quietSettleMs = QUIET_MS, probe = 0, log, promptHandler = holdPrompt } = {}) {
+async function startHeldPrompt(t, { chunk, thought, ask, heartbeat, tools, woken, rewound, quietSettleMs = QUIET_MS, probe = 0, log, promptHandler = holdPrompt } = {}) {
   let elapsed = 0
   const fx = await setupRuntime(t, {
-    promptHandler, scenario: { chunk, thought, ask, heartbeat }, rewound,
+    promptHandler, scenario: { chunk, thought, ask, heartbeat, tools, woken }, rewound,
     options: { bgWaitGraceMs: 5_000, quietSettleMs, promptInactivityMs: probe, workClock: () => elapsed, ...(log && { log }) },
   })
   const { node, row, calls, transcriptPath, completionPath } = fx
@@ -192,6 +207,8 @@ async function startHeldPrompt(t, { chunk, thought, ask, heartbeat, rewound, qui
   await send('check')
   await until('ACP is holding the first prompt', () => calls().includes('session/prompt'))
   if (chunk) await until('runtime published the stream', () => node.last('session.delta')?.text === chunk)
+  if (tools) await until('runtime has the live results', async () => (await node.peer.call('session.items', { session_id: SESSION, turns: 2 }))
+    .items.filter((it) => it.kind === 'tool_result').length === tools.length)
   if (ask) {
     await until('open interaction', () => node.asked[0]?.kind === ask)
     await until('interaction is blocked', () => row()?.status === 'blocked')
@@ -299,6 +316,88 @@ test('a late reply separates two foreground deadlines on the same session (#3120
   fx.poll(FOREGROUND_LIMIT_MS)
   await until('another unknown outcome', () => fx.row()?.turn_error === unknownOutcomeText() && fx.row()?.status === 'idle')
   assert.equal(fx.row().turn_error_code, undefined)
+})
+
+const RECEIPT = JSON.stringify({ level: 'triage', summary: 'All quiet.', visibility: 'silent' })
+const FINISH = { name: 'mcp_persona_supervision_finish', text: RECEIPT }
+const LOOKUP = { name: 'mcp_persona_task_get', text: 'The task is fine.' }
+const CONFLICT = { name: 'mcp_persona_kb_edit', text: 'conflict: the page changed', failed: true }
+
+// A turn that starts a background command and then calls the tools of one reply together, live and in the export.
+async function startSilentTurn(t, tools) {
+  const fx = await startHeldPrompt(t, { tools, woken: 'The build passed.' })
+  fx.exportSteps(
+    input(2),
+    { step_index: 3, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', tool_calls: [{ name: 'run_command', args: { CommandLine: 'make build' } }] },
+    { step_index: 4, type: 'GENERIC', source: 'MODEL', status: 'RUNNING', content: `Created At: ${new Date().toISOString()}\nTool is running as a background task with task id: ${RAW}/task-4\nTask Description: build` },
+    { step_index: 5, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', tool_calls: tools.map(({ name }) => ({ name, args: name === FINISH.name ? { visibility: 'silent' } : {} })) },
+    ...tools.map(({ text, failed }, i) => ({ step_index: 6 + i, type: 'GENERIC', source: 'MODEL', status: failed ? 'ERROR' : 'DONE', content: text, ...failed && { error: text } })),
+  )
+  const count = 6 + tools.length
+  fx.native('RUNNING', count, true)
+  const page = async () => (await fx.node.peer.call('session.items', { session_id: SESSION, turns: 2 })).items
+  const texts = async () => (await page()).filter((it) => it.role === 'assistant' && it.kind === 'text').map((it) => it.text)
+  return { ...fx, count, page, texts }
+}
+
+for (const [name, tools] of [
+  ['alone', [FINISH]],
+  ['before the last call of its reply', [FINISH, LOOKUP]],
+  ['after another call of its reply', [LOOKUP, FINISH]],
+  ['before a call that answers nothing', [FINISH, { name: 'mcp_persona_task_get' }]],
+]) test(`a silent finish ${name} releases the turn once agy ended it, while a background command holds the prompt`, async (t) => {
+  const fx = await startSilentTurn(t, tools)
+  fx.native('IDLE', fx.count, true)
+  fx.poll(4_999)
+  assert.equal(fx.row().status, 'working', 'the same grace as after a reply')
+  fx.poll(1)
+  await until('the silent turn is over', () => fx.row()?.status === 'done')
+  assert.equal(fx.row().turn_error, undefined)
+  assert.equal(fx.row().last_text || '', '')
+  assert.ok(fx.receipt())
+  assert.ok(!(await fx.texts()).some((text) => /visibility|task is fine/.test(text)), 'no result is shown as a reply')
+
+  // The command ends and agy wakes the model in the same prompt: the turn goes on, and its reply is what ends it.
+  fx.exportSteps(
+    { step_index: fx.count, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', status: 'DONE', content: `[Message] sender=${RAW}/task-4 content=Task id "${RAW}/task-4" finished with result: ok` },
+    reply(fx.count + 1, 'The build passed.'),
+  )
+  fx.release()
+  await until('the reply streams', () => fx.node.last('session.delta')?.text === 'The build passed.')
+  await until('the turn is not over after all', () => fx.row()?.status === 'working')
+  fx.native('IDLE', fx.count + 2)
+  fx.poll(5_000)
+  await until('the reply ends the turn', () => fx.row()?.status === 'done')
+  assert.equal(fx.row().last_text, 'The build passed.')
+  assert.deepEqual((await fx.texts()).slice(-1), ['The build passed.'])
+  assert.ok(!(await fx.page()).some((it) => it.wake), 'one turn')
+  assert.ok(!(await fx.texts()).some((text) => /visibility|task is fine/.test(text)))
+  assert.equal(fx.calls().filter((method) => method === 'session/prompt').length, 1)
+})
+
+// agy's hook lets the next request go whenever the model has something left to see, so the results alone do not end the
+// turn: not with a background command running, and not after any silence.
+for (const [name, tools, noticed, stale] of [
+  ['a call that failed before the finish', [CONFLICT, FINISH]],
+  ['a call that failed after the finish', [FINISH, CONFLICT]],
+  ['a whole silent batch agy went on from', [FINISH, LOOKUP]],
+  ['a silent batch that an older notice was recorded behind', [FINISH], true],
+  ['a silent batch behind which the summary of agy does not have the notice yet', [FINISH], true, true],
+]) test(`${name} keeps the turn working until the reply agy asks for, while a background command runs`, async (t) => {
+  const fx = await startSilentTurn(t, tools)
+  if (noticed) fx.exportSteps({ step_index: fx.count++, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', status: 'DONE', content: `[Message] sender=${RAW}/task-1 content=Task id "${RAW}/task-1" finished with result: ok` })
+  if (stale) fx.native('IDLE', fx.count - 1, true) // as agy left it at the batch
+  else fx.native('RUNNING', fx.count, true)
+  fx.poll(5_000)
+  assert.equal(fx.receipt(), '')
+  fx.assertWaiting()
+  fx.exportSteps(reply(fx.count, 'The page changed, so the note was not saved.'))
+  fx.native('IDLE', fx.count + 1, true)
+  fx.poll(QUIET_MS)
+  await until('the reply ends the turn', () => fx.row()?.status === 'done')
+  assert.equal(fx.row().last_text, 'The page changed, so the note was not saved.')
+  assert.deepEqual(fx.statuses(), ['working', 'done'])
+  assert.ok(!(await fx.page()).some((it) => it.wake), 'one turn')
 })
 
 test('112 identical silent-shell observations release the foreground at 16 minutes without a cancel', async (t) => {

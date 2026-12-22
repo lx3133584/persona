@@ -201,8 +201,9 @@ func ClaudeNodeHook(goos, bin, dir, command, homeFlag string, timeout int) map[s
 	return h
 }
 
-// HookSettingsForOS builds the ordinary Persona Claude Code hooks settings map for a given OS.
-func HookSettingsForOS(goos, bin, dir, cmd, homeFlag, resultContextFlag, cuaMatcher, powerShellEnv string) map[string]any {
+// HookSettingsForOS builds the ordinary Persona Claude Code hooks settings map for a given OS. finishMatcher is the
+// assistant's supervision_finish, "" for an Agent: its hook answers at once, in the hook's own process.
+func HookSettingsForOS(goos, bin, dir, cmd, homeFlag, resultContextFlag, cuaMatcher, finishMatcher, powerShellEnv string) map[string]any {
 	hook := func(timeout int) map[string]any { return ClaudeNodeHook(goos, bin, dir, cmd, homeFlag, timeout) }
 	blocking := func(matcher string) map[string]any {
 		return map[string]any{"matcher": matcher, "hooks": []any{hook(86400)}}
@@ -215,6 +216,9 @@ func HookSettingsForOS(goos, bin, dir, cmd, homeFlag, resultContextFlag, cuaMatc
 		permission["command"] = cmd + " " + resultContextFlag
 	}
 	pre := []any{blocking("AskUserQuestion"), blocking("Bash"), blocking(ToolMatcher)}
+	if finishMatcher != "" {
+		pre = append(pre, map[string]any{"matcher": finishMatcher, "hooks": []any{hook(10)}})
+	}
 	if goos == "darwin" {
 		h := hook(60)
 		h["command"] = cmd

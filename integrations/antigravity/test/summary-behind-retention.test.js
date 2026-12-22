@@ -720,3 +720,120 @@ test('throttles repeated and minor-oscillation summary_behind unknown-status log
   await fx.refresh(ID1, 'All recovered')
   assert.equal(unknownLogs().at(-1), 'agy unknown status: none')
 })
+
+// A silent supervision finish ends the turn only as the last thing on disk. A notice behind it means that agy asks the
+// model on, which its summary does not tell yet: the list may show neither of the two states that say the turn is over.
+test('a notice behind a silent finish takes the session out of the finished ones before the summary has it', { timeout: 15_000 }, async (t) => {
+  const batch = [
+    { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', status: 'DONE', created_at: AT, content: 'Supervision check' },
+    { step_index: 1, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: AT, tool_calls: [{ name: 'mcp_persona_supervision_finish', args: { visibility: 'silent', summary: 'All quiet.' } }] },
+    { step_index: 2, type: 'GENERIC', source: 'MODEL', status: 'DONE', created_at: AT, content: JSON.stringify({ level: 'triage', summary: 'All quiet.', visibility: 'silent' }) },
+  ]
+  const notice = { step_index: 3, type: 'SYSTEM_MESSAGE', source: 'SYSTEM', status: 'DONE', created_at: AT2, content: '[Message] sender=a/task-1 content=Task id "a/task-1" finished with result: ok' }
+  const summary = { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 3 }
+  const fx = await setupRuntime(t, {
+    // The notice is there when the first session is read as a whole, and comes later to the second.
+    sessions: [{ rawId: ID1, steps: [...batch, notice], summary }, { rawId: ID2, steps: batch, summary }],
+    runtimeOptions: { summaryBehindGraceMs: 60, summaryBehindRetryMs: 20 },
+  })
+  const over = (id) => ['done', 'idle'].includes(fx.rowOf(id).status)
+  assert.equal(over(ID1), false, `read as a whole: ${fx.rowOf(ID1).status}`)
+  assert.equal(fx.rowOf(ID2).status, 'done')
+
+  appendFileSync(fx.transcriptPath(ID2), line(notice))
+  await fx.refresh(ID2, 'Noticed')
+  assert.equal(over(ID2), false, `read on from the batch: ${fx.rowOf(ID2).status}`)
+  await delay(200) // past the time for which a state is kept while the summary lags
+  await fx.refresh(ID2, 'Still behind')
+  assert.equal(over(ID2), false, `later: ${fx.rowOf(ID2).status}`)
+
+  for (const id of [ID1, ID2]) {
+    fx.upsert(id, { status: 'CASCADE_RUN_STATUS_RUNNING', step_count: 4 })
+    await fx.refresh(id, 'Asked')
+    assert.equal(fx.rowOf(id).status, 'working')
+    appendFileSync(fx.transcriptPath(id), line({ step_index: 4, type: 'PLANNER_RESPONSE', source: 'MODEL', status: 'DONE', created_at: AT3, content: 'The build is done.' }))
+    fx.upsert(id, { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 5, last_modified_time: AT3 })
+    await fx.refresh(id, 'Answered')
+    assert.equal(fx.rowOf(id).status, 'done')
+  }
+})
+
+const compactStep = (step_index, type, rest) => ({ step_index, type, source: 'SYSTEM', status: 'DONE', created_at: AT, ...rest })
+const silentBatch = [
+  compactStep(0, 'USER_INPUT', { source: 'USER_EXPLICIT', content: 'Supervision check' }),
+  compactStep(1, 'PLANNER_RESPONSE', { source: 'MODEL', tool_calls: [{ name: 'mcp_persona_supervision_finish', args: { visibility: 'silent', summary: 'All quiet.' } }] }),
+  compactStep(2, 'GENERIC', { source: 'MODEL', content: JSON.stringify({ level: 'triage', summary: 'All quiet.', visibility: 'silent' }) }),
+]
+const compacted = [
+  compactStep(3, 'USER_INPUT', { source: 'USER_EXPLICIT', created_at: AT2, content: '<USER_REQUEST>\n/compact\n</USER_REQUEST>' }),
+  compactStep(4, 'SYSTEM_MESSAGE', { created_at: AT2, content: `The following is a <SYSTEM_MESSAGE> not actually sent by the user. It is provided by the system as important information to pay attention to.\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=${AT2} sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to server restart. If you want a subagent to continue working, it needs to be revived by sending it a new message. If resuming work, please check on status and restart as needed.\n</SYSTEM_MESSAGE>` }),
+  compactStep(5, 'CHECKPOINT', { created_at: AT2, content: '# Resuming from compaction' }),
+]
+
+// A /compact leaves a finished session finished, but only while nothing else is on disk behind it: a background task can
+// report there as well, and its notice is what agy asks the model on for.
+test('a notice behind a /compact takes a silently finished session out of the finished ones', { timeout: 15_000 }, async (t) => {
+  const step = compactStep, batch = silentBatch
+  const notice = step(6, 'SYSTEM_MESSAGE', { created_at: AT3, content: `<SYSTEM_MESSAGE>\n[Message] timestamp=${AT3} sender=a/task-1 priority=MESSAGE_PRIORITY_HIGH content=Task id "a/task-1" finished with result: ok\n</SYSTEM_MESSAGE>` })
+  const summary = { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 6 }
+  const fx = await setupRuntime(t, {
+    // The first session is read as a whole with the notice, the second without it; the third grows record by record.
+    sessions: [{ rawId: ID1, steps: [...batch, ...compacted, notice], summary }, { rawId: ID2, steps: [...batch, ...compacted], summary },
+      { rawId: ID3, steps: batch, summary: { ...summary, step_count: 3 } }],
+    runtimeOptions: { summaryBehindGraceMs: 60, summaryBehindRetryMs: 20 },
+  })
+  const status = (id) => fx.rowOf(id).status
+  assert.ok(!['done', 'idle'].includes(status(ID1)), `read as a whole: ${status(ID1)}`)
+  assert.equal(status(ID2), 'done', 'nothing behind the checkpoint, read as a whole')
+  assert.equal(status(ID3), 'done')
+
+  for (const record of compacted) {
+    appendFileSync(fx.transcriptPath(ID3), line(record))
+    fx.upsert(ID3, { ...summary, step_count: record.step_index + 1, last_modified_time: AT2 })
+    await fx.refresh(ID3, `At ${record.step_index}`)
+    assert.equal(status(ID3), 'done', `read on to ${record.type}`)
+  }
+  for (const id of [ID2, ID3]) {
+    appendFileSync(fx.transcriptPath(id), line(notice))
+    await fx.refresh(id, 'Noticed')
+    assert.ok(!['done', 'idle'].includes(status(id)), `read on to the notice: ${status(id)}`)
+  }
+  await delay(200) // past the time for which a state is kept while the summary lags
+  for (const id of [ID1, ID2, ID3]) {
+    await fx.refresh(id, 'Still behind')
+    assert.ok(!['done', 'idle'].includes(status(id)), `later: ${status(id)}`)
+    appendFileSync(fx.transcriptPath(id), line(step(7, 'PLANNER_RESPONSE', { source: 'MODEL', created_at: AT3, content: 'The build is done.' })))
+    fx.upsert(id, { ...summary, step_count: 8, last_modified_time: AT3 })
+    await fx.refresh(id, 'Answered')
+    assert.equal(status(id), 'done')
+  }
+})
+
+// agy's notice of the restart is known by its whole text: with the same first sentence and other words behind it, it is a
+// record like any other.
+for (const whole of [true, false]) test(`a restart notice that ends in other words takes the session out of the finished ones, read ${whole ? 'as a whole' : 'record by record'}`, { timeout: 15_000 }, async (t) => {
+  const [command, restart, checkpoint] = compacted
+  const other = { ...restart, content: restart.content.replace(/If resuming work.*/, 'Two results came in meanwhile: read them and go on.') }
+  assert.notEqual(other.content, restart.content)
+  const summary = { status: 'CASCADE_RUN_STATUS_IDLE', step_count: 4 } // agy's summary ends at the command
+  const begin = [...silentBatch, command], known = [restart, checkpoint], changed = [other, checkpoint]
+  const fx = await setupRuntime(t, {
+    sessions: [{ rawId: ID1, steps: whole ? [...begin, ...known] : begin, summary }, { rawId: ID2, steps: whole ? [...begin, ...changed] : begin, summary }],
+    runtimeOptions: { summaryBehindGraceMs: 60, summaryBehindRetryMs: 20 },
+  })
+  const over = (id) => ['done', 'idle'].includes(fx.rowOf(id).status)
+  if (!whole) {
+    assert.deepEqual([ID1, ID2].map((id) => fx.rowOf(id).status), ['done', 'done'])
+    for (const [id, records] of [[ID1, known], [ID2, changed]]) for (const record of records) {
+      appendFileSync(fx.transcriptPath(id), line(record))
+      await fx.refresh(id, `At ${record.step_index}`)
+      assert.equal(over(id), id === ID1, `${record.type}: ${fx.rowOf(id).status}`)
+    }
+  }
+  for (const wait of [0, 200]) { // the second is past the time for which a state is kept while the summary lags
+    await delay(wait)
+    for (const id of [ID1, ID2]) await fx.refresh(id, `Behind ${wait}`)
+    assert.equal(fx.rowOf(ID1).status, 'done')
+    assert.ok(!over(ID2), `after ${wait} ms: ${fx.rowOf(ID2).status}`)
+  }
+})

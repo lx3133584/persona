@@ -91,13 +91,13 @@ func TestPromptContextDedupSuperviseWakeup(t *testing.T) {
 	legacy := render()
 	count(legacy, "todo_one", 2)
 	count(legacy, idle.Asked, 2)
-	count(legacy, "验收标准用 task_get 取原文", 2)
+	count(legacy, "1. Build passes", 1) // a task's criteria are on its first item
 	count(legacy, conflict.Last, 1)
 	count(legacy, idle.Last, 1)
 	setSettings(t, s, func(v *Settings) { v.PromptContextDedup = ptr(true) })
 	grouped := render()
 	for _, fragment := range []string{"1. 任务「Update the build」（todo_one）", "2. 任务「Another task」", "signal=pr_conflict", conflict.Detail, idle.Detail,
-		idle.Asked, "验收标准用 task_get 取原文", idle.Last, "Current criterion evidence", "Checkpoint evidence"} {
+		idle.Asked, "1. Build passes", idle.Last, "Current criterion evidence", "Checkpoint evidence"} {
 		count(grouped, fragment, 1)
 	}
 	count(grouped, "signal=idle", 2)

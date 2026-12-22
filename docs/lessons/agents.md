@@ -3013,3 +3013,59 @@ published idle row. Include that change in the session list key even when no rec
   footer changes between versions (2.1.325: `←/→ to adjust · Enter to confirm · s for this session only · Esc to
   cancel`), so recognise it by the `Effort` heading and the `←/→ … adjust … Esc … cancel` footer, not by the keys in
   between.
+
+## Ending a turn on a tool result (Claude Code 2.1.354, agy 1.6.0, Codex 0.179.0)
+
+After every batch of tool results a runtime asks its model again, over the whole context. A silent `supervision_finish`
+has nothing left to say, so that request bought one folded sentence. Each runtime can be stopped only in its own place
+(checked with the real programs against a fake model endpoint):
+
+- **agy rejects an empty final reply.** Its model step has to hold text or a tool call; otherwise it records `model output
+  error: model output must contain either output text or tool calls, these cannot both be empty, please try again` and asks
+  again, hundreds of times against a model that keeps answering nothing. Telling the model to say nothing is therefore not
+  a way to end a turn: the request itself must not be made. The `PreInvocation` hook runs before each request, after the
+  whole batch is in `transcript_full.jsonl`; `{"terminationBehavior":"terminate"}` ends the turn there. ACP answers
+  `end_turn`, `Stop` says `TERMINAL_CUSTOM_HOOK`, and the next message continues from a history that ends on the function
+  response. `invocationNum` counts from 0 in each turn, and a background task's wake starts at 0 again.
+- **No reply text means no completed reply.** The companion took a turn as over from the model's last text: the turn end
+  (`agy_turn_end`), the `done` status, and letting go of a prompt that a background command keeps open. The receipt alone
+  cannot stand in for it: a call before it may have failed, one after it may still run, and either way the last result looks
+  the same while agy asks the model again. Two things together do. The transcript shows the whole batch (for each call the
+  result at its own `step_index`, right after the reply's in call order; agy writes a step again when it changes, so lines
+  are not to be counted; all of them successful, a silent receipt in the place of a `supervision_finish` call, and none of
+  them shown to the owner), which `markSilentEnd` notes on the batch's last result as it is read. And agy's own state says
+  it stopped there: `conversation_summaries.db` goes from `CASCADE_RUN_STATUS_RUNNING` to `IDLE` with `step_count` past that
+  result, a second or two later, and stays `IDLE` with `not_fully_idle` while a background command runs. When agy asks the
+  model again it stays `RUNNING` until the reply is written. A running background command proves neither. This matters when
+  an earlier turn left one running: agy reports a call of the current turn that went to the background as `in_progress`
+  until it ends, which holds the turn anyway.
+- **The hook and the companion must hold one rule.** The hook (Go) decides whether agy stops, the companion (TypeScript)
+  where the turn was over. Both read `transcript/silentfinish/testdata/agy_batches.jsonl` in their tests: add a case there
+  first. A recorded call is not
+  always named for its tool: it can come through `call_mcp_tool` or the folded catalog, and agy adds a `toolSummary` to its
+  arguments, which a strict reader of the catalog's envelope refuses.
+- **A batch only may end the turn.** When something is recorded behind it before agy asks the hook (the notice of an older
+  background task, a queued input), the hook lets the next request go, and the transcript then reads like that of a turn
+  that stopped and was woken later. So the batch ends the turn only as its last step: whatever the model does behind it, up
+  to the next message, is of the same turn, also where agy had stopped and a background task woke it. A wake starts a
+  part of its own only behind a reply.
+- **Claude Code** ends the turn after the batch when an MCP result carries `_meta["claude/endTurn"]`. Alone, it also ends a
+  turn in which another call of the batch failed, and the model never sees that failure. With
+  `claude/endTurnHonorsStopHooks` a `Stop` hook may answer `{"decision":"block","reason":…}` and the model goes on, so
+  Persona's own hook holds such a turn (`nodeclient.silentFinishHook`). It reads the end of the transcript and lets a turn
+  end only when that proves the batch whole and clean; a batch can be larger than everything the hook reads. Which batch is
+  not to be guessed from the transcript: its end can still be the turn before, over and clean. So the `PreToolUse` hook below
+  leaves the call's id for the `Stop` hook (`silent-finish/` in the runtime home), and only the batch with that call, with
+  nothing typed after it, counts. `stop_hook_active` proves nothing by itself, since any hook may have held the turn; a
+  hold that this hook wrote down does, because the model was then asked again with the batch in front of it.
+  Neither key is documented: check them again on a major update. Without them the turn ends as before, with one sentence
+  more.
+- **The early end is only as safe as that hook**, and a launcher can turn hooks off (`disableAllHooks`,
+  `allowManagedHooksOnly`) without the MCP server knowing. So the server is told by the call itself: a `PreToolUse` hook of the
+  same settings adds the call's own id to its input (`updatedInput`), the server compares it with the request's
+  `_meta["claudecode/toolUseId"]` and takes it out, and only then sends the keys. The model never sees the field: the
+  conversation keeps its own input. A `PostToolBatch` hook looks like the better place (it sees the whole batch), but it is
+  given no failure flags, and a turn it stops runs no `Stop` hook, which the node's records of the turn need.
+- **Codex** has no such place. `PostToolUse` with `continue: false` only replaces the tool's output with the stop text, and the
+  model is asked all the same; result `_meta` is ignored. Interrupting the turn from outside records it as interrupted.
+  So Codex keeps the one short sentence, which the receipt's hint asks for only when the model is asked to go on.

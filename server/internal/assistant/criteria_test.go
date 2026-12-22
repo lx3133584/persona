@@ -75,8 +75,8 @@ func TestCriteriaReviewAndDecisionDigest(t *testing.T) {
 	waitFor(t, "the decision and criterion in the owner response digest", func() bool {
 		for _, n := range f.notices() {
 			if strings.Contains(n, "用户回答不了你发的决定") && strings.Contains(n, r.Reason) &&
-				strings.Contains(n, r.Options[1].LeadsTo) && strings.Contains(n, "criterion 1 [met]") &&
-				strings.Contains(n, c.Evidence) && strings.Contains(n, c.By) && strings.Contains(n, c.At.UTC().Format(time.RFC3339)) {
+				strings.Contains(n, r.Options[1].LeadsTo) && strings.Contains(n, "1. [met] ") &&
+				strings.Contains(n, " — supervisor "+c.At.UTC().Format("01-02 15:04Z")+": "+c.Evidence) {
 				return true
 			}
 		}

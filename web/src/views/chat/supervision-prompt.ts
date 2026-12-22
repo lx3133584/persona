@@ -50,6 +50,7 @@ const MARKER = /^<persona-supervision level="(?:info|triage|user)"\s*\/>$/;
 // A task with several signals in one digest (prompt_context_dedup, #24136) has no signal in its line: each comes on a
 // "   - signal=…：" line under it, with that signal's reason.
 const ENTRY = /^(?<index>\d+)\. (?:任务)?「(?<title>.+?)」（(?:(?<id>[\w:-]+)(?:，(?=signal=)|(?=[，）])))?(?:signal=(?<signal>[a-z][a-z0-9_]*)(?:\+report)?)?(?:，audience=[a-z_]+)?(?:，链接 (?<url>[^\s，]+?))?(?:，来源对话：(?:「(?<originTitle>.*?)」（(?<namedOrigin>[\w.:-]+)）|(?<origin>[\w.:-]+))(?:，链接 (?<originURL>[^\s，]+?))?)?）：(?<reason>.*)$/u; // i18n-ignore
+const ENTRY_START = /^(\d+)\. (?:任务)?「/u; // i18n-ignore
 const GROUPED_SIGNAL = /^   - signal=(?<signal>[a-z][a-z0-9_]*)(?:\+report)?：(?<reason>.*)$/u; // i18n-ignore
 const ROUND_MARKER = /^<persona-supervision-round\s*\/>$/;
 const AGENT_TAIL = /(?:；在 (?<machine>[^；\n]+?))?(?: session_id=(?<session>[\w.:-]+))?(?:；已返工 \d+ 轮)?$/u; // i18n-ignore
@@ -65,8 +66,10 @@ const SECTIONS: readonly [RegExp, SectionKind?, number?][] = [
   [/^它给的证据：/u, "evidence"], // i18n-ignore
   [/^它交回的文件（.*）：/u], // i18n-ignore
   [/^它自己填的收尾记录（.*?）：/u, "report"], // i18n-ignore
-  [/^(?:验收标准用 todo_get|验收标准：|所属需求：|已满足前置：|待办备注|这件事的由来|范围调整时已去掉的标准|上次结论|收件箱事件|后台督办对话推荐|leader 推荐|当时发给用户的决定|这个任务已经定下的事|启动标签最后几行|还能重试|独立评审|只读漂移检查参考)/u], // i18n-ignore
+  [/^(?:验收标准用 (?:todo|task)_get|验收标准：|所属需求：|已满足前置：|待办备注|这件事的由来|范围调整时已去掉的标准|上次结论|收件箱事件|后台督办对话推荐|leader 推荐|当时发给用户的决定|这个任务已经定下的事|启动标签最后几行|还能重试|独立评审|只读漂移检查参考)/u], // i18n-ignore
 ];
+// Sections that end a reason as well, but over which the card reads on in what it shows before them.
+const REASON_END = /^ {3}(?:前置结果：|交付证据（自动核验|納品の確認結果（自動確認|Delivery evidence \(automatic)/u; // i18n-ignore
 
 function sectionAt(line: string, index: number) {
   if (!line.startsWith("   ")) return [];
@@ -103,8 +106,8 @@ function readTasks(lines: string[], stored: boolean): SupervisionTask[] | undefi
   // four times the budget). A cut line is kept only for a task's title and signal; any other is dropped, so a half
   // link or a half report never shows. A task whose cut line misses even its signal is left out.
   let cut = -1;
+  const tail = stored ? lines.at(-1) ?? "" : "";
   if (stored) {
-    const tail = lines.at(-1) ?? "";
     if (ENTRY.test(tail) || GROUPED_SIGNAL.test(tail)) cut = lines.length - 1;
     else lines = lines.slice(0, -1);
   }
@@ -113,6 +116,9 @@ function readTasks(lines: string[], stored: boolean): SupervisionTask[] | undefi
     return fields ? [{ index, fields }] : [];
   });
   if (entries.some(({ fields }, i) => Number(fields.index) !== i + 1)) return undefined;
+  // The last task's reason may go on behind the cut, unless the dropped line is the start of a section or of the next task.
+  const ended = !stored || (cut < 0 && (sectionAt(tail, 0).length > 0 || REASON_END.test(tail)
+    || (lines.at(-1) === "" && Number(ENTRY_START.exec(tail)?.[1]) === entries.length + 1)));
 
   const tasks: SupervisionTask[] = [];
   for (const [position, { index, fields }] of entries.entries()) {
@@ -125,9 +131,14 @@ function readTasks(lines: string[], stored: boolean): SupervisionTask[] | undefi
     }
     const markers = body.flatMap(sectionAt);
     const reason = grouped ? grouped.reason : [fields.reason, ...(stored ? [] : body.slice(0, markers[0]?.index))].join("\n").trimEnd();
-    // A cut reason can end inside a computer's name, a session id or a pull request's number: none of them is read.
+    // A cut reason can end inside a pull request's number: it is not read.
     const whole = (grouped ? index + 1 : index) !== cut;
-    const agent = whole ? AGENT_TAIL.exec(reason)?.groups : undefined;
+    // The server writes the computer and the session at the very end of the reason, which can be of several lines and
+    // tell of an earlier session before that: they are read only where the reason is known to have ended.
+    const from = grouped ? 1 : 0;
+    const next = body.findIndex((line, i) => i === markers[from]?.index || REASON_END.test(line));
+    const own = [(grouped ?? fields).reason, ...body.slice(from, next < 0 ? undefined : next)].join("\n").trimEnd();
+    const agent = next >= 0 || position + 1 < entries.length || ended ? AGENT_TAIL.exec(own)?.groups : undefined;
     const estimate = signal === "estimate_due" ? ESTIMATE.exec(reason) : undefined;
     const origin = fields.namedOrigin || fields.origin;
     const sections = readSections(body, markers);

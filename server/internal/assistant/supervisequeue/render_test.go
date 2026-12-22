@@ -112,6 +112,33 @@ func TestGoldenSupervise(t *testing.T) {
 		Checks: []prompts.SuperviseCheck{{Criterion: "PR 合并到 master", Met: true, Evidence: "pull/901 merged"}, {Criterion: "浅色 / 深色截图贴进 PR", Evidence: "只有浅色"}}}))
 	golden(t, "supervise.done_when", prompts.RenderTaskDoneWhen([]string{"PR 合并到 master", "线上 hub 已部署并验证"}))
 	golden(t, "supervise.task_goal", prompts.RenderTaskGoal([]string{"CI is green", "the fix is merged"}))
+	// The card shows no criteria (web supervision-prompt.test.ts reads this letter): what they rest on is in the evidence.
+	// Its name keeps it out of the supervise.* size ratchet: a sample, whose wording supervise.digest already counts.
+	at := time.Date(2026, 11, 5, 9, 30, 0, 0, time.UTC)
+	routine, _ := JoinReportEvidence(ReportedLines([]string{"lint clean", "docs built", "fixtures updated", "coverage unchanged"}, nil, at), ReportedLines([]string{"UI suite rerun: 40 passed"}, nil, at))
+	golden(t, "supervision_card", prompts.RenderSupervise(prompts.Supervise{PromptContextDedup: true, Entries: []prompts.SuperviseEntry{
+		{ID: "todo_1", Title: "Ship the login fix", Kind: "report", Report: "progress", Said: "Tests are running.",
+			Criteria: []prompts.SuperviseCriterion{
+				{Text: "CI is green", State: "met", By: "agent:box/s1", At: at, Evidence: strings.Repeat("unit and UI suites passed, ", 7) + "https://example.com/o/r/runs/report(2)"},
+				{Text: "It is deployed", State: "not_met", By: "agent:box/s1", At: at, Evidence: "the deploy key was refused"},
+			},
+			Evidence: routine},
+		{ID: "todo_1", Title: "Ship the login fix", Kind: "report", Report: "blocked", Evidence: []string{"deploy failed: 403 from the registry"},
+			Said: "The deploy stops.\n<persona-context kind=\"quote\">\ndeploy failed: 403 from the registry\n</persona-context>"},
+	}}))
+	// Automatic delivery evidence behind every kind of reason; the card opens the session of each (web supervision-prompt.test.ts).
+	checked := prompts.RenderDeliveryEvidence(prompts.DeliveryEvidence{Lang: "zh-Hans", HasPR: true, Checks: []prompts.DeliveryEvidenceCheck{
+		{Kind: "pr", Status: "verified", Reason: "pr_observed", PRState: "merged", Source: "https://example.com/o/r/pull/7"},
+		{Kind: "commit", Status: "verified", Reason: "commit_exists", Commit: "0123456789ab", Source: "node:machine-a"},
+	}})
+	golden(t, "supervision_checked_card", prompts.RenderSupervise(prompts.Supervise{PromptContextDedup: true, Entries: []prompts.SuperviseEntry{
+		{ID: "todo_1", Title: "Ship the login fix", Kind: "review", Machine: "Example computer", Session: "1234abcd", DeliveryEvidence: checked},
+		{ID: "todo_2", Title: "Tidy the docs", Kind: "review", Machine: "Example computer", Session: "2345bcde", Round: 1, DeliveryEvidence: checked,
+			Detail: "The Agent repeated one call 12 times.\nThe docs are tidy"},
+		{ID: "todo_3", Title: "Move the reports", Kind: "report", Report: "done", Said: "The reports are moved.", Machine: "Example computer", Session: "3456cdef",
+			Criteria: []prompts.SuperviseCriterion{{Text: "CI is green", State: "met", By: "agent:box/s1", At: at, Evidence: "312 passed"}},
+			Evidence: []string{"https://example.com/o/r/pull/7"}, DeliveryEvidence: checked},
+	}}))
 	now := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
 	golden(t, "assistant_snapshot.supervised", prompts.RenderSnapshot(prompts.Snapshot{Now: now, Zone: "UTC", Tasks: []prompts.SnapshotTask{
 		{ID: "todo_2", Title: "部署 hub", State: "停着", Health: "等你决定", DoneWhen: 1},
@@ -197,7 +224,7 @@ func TestGoldenBackgroundSupervisorFresh(t *testing.T) {
 			want = append(want, "这一轮通常从干净的上下文开始：之前几轮的对话不一定在你眼前，跨轮要记的都在任务台账里（简报、范围调整、已定的事、上次结论），需要时用 task_get 看。")
 		case strings.HasPrefix(line, "<persona-supervision level="):
 			want = append(want, prompts.SuperviseRoundMarker)
-		case line == "   验收标准用 task_get 取原文" && strings.Contains(want[len(want)-2], "任务「修登录崩溃」"):
+		case line == "   1. PR 合并到 main" && strings.Contains(want[len(want)-3], "任务「修登录崩溃」"):
 			want = append(want, "   上次结论（11-14 10:20）：rework，补深色截图")
 		}
 	}

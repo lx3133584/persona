@@ -746,7 +746,11 @@ func TestDistBudget(t *testing.T) {
 	// state dir (PERSONA_HOME) and commit resume-key migrations atomically only after the whole queue
 	// validates. Exact combined ceiling 532,558 B as measured by CI (Go 1.27); the local Go 1.24
 	// toolchain packs the same tree at 532,504 B, which stays under the ceiling.
-	const budget = 532_558
+	// Antigravity completes a turn that a silent supervision_finish ended, by the same batch rule as the hook that stops
+	// agy (silent-finish.js), and not once anything but a compaction is recorded behind the batch (turnTip), with agy's
+	// notice of its restart held to its whole text. Main measured 532,421 B, 137 B under the ceiling before, which does not
+	// hold that rule: this adds 1,827 B for an exact ceiling of 534,248 B (Go 1.27.1).
+	const budget = 534_248
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

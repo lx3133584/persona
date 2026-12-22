@@ -2233,6 +2233,49 @@ test('short conversation rewrite exceeding byte cap emits a lightweight history-
   assert.equal(resetBatch.to_seq, 6)
 })
 
+// A batch that ended silently ends on a tool result, which may even come without content (a tool that answers nothing).
+for (const [name, said] of [['with a text of its own', 'Checking the tasks.'], ['without a text', undefined]]) {
+  test(`an input queued behind a silent end ${name} keeps its place`, { timeout: 20_000 }, async (t) => {
+    const { node, directory, update, chunk, promptCount } = await fixture(t, { exportPollMs: 20 })
+    const [request, steer, answer] = ['Supervision check.', 'Also check the tests.', 'The tests pass.']
+    await node.peer.call('session.send', { session_id: SESSION, text: request })
+    await promptCount(1)
+    if (said) await chunk(said)
+    for (const name of ['mcp_persona_supervision_finish', 'mcp_persona_task_get']) update({ sessionUpdate: 'tool_call', toolCallId: name, name, status: 'completed' })
+    // agy tells of a call before it records the result.
+    await until('the calls are shown', async () => (await node.peer.call('session.items', { session_id: SESSION })).items.filter((item) => item.kind === 'tool_use').length === 2)
+    if (!said) await chunk('The tests ')
+    await node.peer.call('session.send', { session_id: SESSION, text: steer, steer: true })
+    await promptCount(2)
+
+    const result = (index, rest) => ({ step_index: index, source: 'MODEL', type: 'GENERIC', status: 'DONE', ...rest })
+    const { content, ...calling } = replyStep(1, said)
+    const exported = [
+      userStep(0, request),
+      { ...calling, ...said && { content }, tool_calls: [
+        { name: 'mcp_persona_supervision_finish', args: { visibility: 'silent', summary: 'All quiet.' } }, { name: 'mcp_persona_task_get', args: {} },
+      ] },
+      result(2, { content: JSON.stringify({ level: 'triage', summary: 'All quiet.', visibility: 'silent' }) }),
+      result(3), // no content
+      userStep(4, steer),
+    ]
+    transcripts(directory, exported, exported)
+    const texts = async () => (await node.peer.call('session.items', { session_id: SESSION })).items
+      .filter((item) => item.kind === 'text').map(({ role, text }) => [role, text])
+    const shown = [['user', request], ...said ? [['assistant', said]] : [], ['user', steer]]
+    await until('the queued input is shown', async () => (await texts()).length === shown.length, 5000).catch(() => {})
+    assert.deepEqual(await texts(), shown)
+
+    update({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: said ? answer : 'pass.' } })
+    await until('the next reply streams by itself', () => node.last('session.delta')?.text === answer)
+    exported.push(replyStep(5, answer))
+    transcripts(directory, exported, exported)
+    update({ end: true })
+    await until('the steered prompt is done', () => sessionStatus(node) === 'done')
+    assert.deepEqual(await texts(), [...shown, ['assistant', answer]])
+  })
+}
+
 test('steer during a streamed reply preserves the native ordering', { timeout: 20_000 }, async (t) => {
   const { node, directory, update, chunk, promptCount } = await fixture(t, { exportPollMs: 20 })
   const request = 'Check the change.'

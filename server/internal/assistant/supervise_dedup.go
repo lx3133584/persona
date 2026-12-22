@@ -133,7 +133,7 @@ func digestFingerprint(e prompts.SuperviseEntry, g superviseSignal) (string, str
 	if text == "" {
 		text = g.Detail
 	}
-	fields := []any{strings.Join(strings.Fields(text), " "), strings.Join(strings.Fields(e.Ask), " "), e.Said, e.Evidence, e.Step, e.Steps}
+	fields := []any{strings.Join(strings.Fields(text), " "), strings.Join(strings.Fields(e.Ask), " "), e.Said, append(slices.Clip(e.Evidence), e.CriterionNews...), e.Step, e.Steps}
 	if g.Kind == sigDecide {
 		fields = append(fields, strings.Join(strings.Fields(e.Recommend), " "))
 	}

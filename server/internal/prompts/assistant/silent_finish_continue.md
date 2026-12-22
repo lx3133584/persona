@@ -1,0 +1,1 @@
+Another tool call you made together with `supervision_finish` failed or was shown to the owner, so this turn is not over. Read its result above: fix the failure, or write the short reply the owner should see. Then finish.

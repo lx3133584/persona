@@ -6072,7 +6072,7 @@ A turn-end record can produce a metadata item with `role: system`, `kind: turn_d
 | Source | Original record | Association fields |
 | --- | --- | --- |
 | `claude_turn_duration` | `durationMs` in a Claude Code line with `type: system`, `subtype: turn_duration` | `parent_uuid` preserves `parentUuid` as is, pointing to the UUID of the message that ends the turn (the part before `#` in the item id) |
-| `agy_turn_end` | Antigravity emits a completed reply with `duration_ms` of zero | `parent_uuid` is the reply line before `#`. When known, `user_item_id` identifies the opening input. Scheduled history recovery requires both. |
+| `agy_turn_end` | Antigravity emits a completed reply, or the last result of a reply whose silent `supervision_finish` ended the turn, with `duration_ms` of zero | `parent_uuid` is the reply (or result) line before `#`. When known, `user_item_id` identifies the opening input. Scheduled history recovery requires both. |
 | `codex_task_complete` | `duration_ms` in a Codex / compatible rollout's `event_msg` with `payload.type: task_complete` | `turn_id` preserves the native turn ID as is; if user input for the same turn has already been parsed, also carries `user_item_id`, pointing to that input's normalized item id |
 
 Only explicitly recorded non-negative integer milliseconds with a valid association identifier are accepted. Missing, negative, non-integer, overflowing values or mismatched known turn IDs produce no duration item. `0` is a valid recorded value. No value is filled from timestamps, the difference between `started_at` / `completed_at`, or a timeout, and durations of compaction, thinking, tools or subtasks are never treated as whole-turn duration.

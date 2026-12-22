@@ -11,6 +11,16 @@ final class TodoStore {
     static let shared = TodoStore(managers: .live, pushes: .live, followsScene: true)
     /// The app's own store once made, told when the tab in front changes (`frontChanged`) without being made for it.
     private static weak var sceneStore: TodoStore?
+    /// The app's model once it is made, for whose the to-dos are (`Managers.live`). Never `AppModel.shared` there: making
+    /// the model makes this store (its badges read `quiet`), and asking for the model again before it is made traps.
+    private static weak var launchModel: AppModel?
+
+    /// `AppModel.shared` is made and has restored its roster: the rows kept on disk, indexed before that as one manager's,
+    /// are each manager's own before any page reads them.
+    static func bindAfterLaunch(to model: AppModel) {
+        launchModel = model
+        sceneStore?.indexAfterLaunch()
+    }
 
     private(set) var todos: [TodoItem] = [] {
         didSet {
@@ -323,10 +333,11 @@ final class TodoStore {
         /// Whether the hub answered its roster in this run (`AppModel.rosterAsked`): before it has, a new to-do names
         /// no manager (`AppModel.namedAssistant`).
         var known: @MainActor () -> Bool = { true }
-        /// The app's, asked each time: the store is first made while `AppModel.shared` restores what it saved.
+        /// The app's, asked each time: as with one manager until `AppModel.shared` is made (`bindAfterLaunch`), since the
+        /// store is first made while it restores what it saved.
         static var live: Managers {
-            .init(scope: { AppModel.shared.assistantScope }, naming: { AppModel.shared.itemManager($0) },
-                  known: { AppModel.shared.rosterAsked })
+            .init(scope: { launchModel?.assistantScope }, naming: { launchModel?.itemManager($0) },
+                  known: { launchModel?.rosterAsked == true })
         }
         /// As `model` has them (the app's; a test's own model).
         static func of(_ model: AppModel) -> Managers {
@@ -446,6 +457,14 @@ final class TodoStore {
         countsSource.byRulesChanged = { [weak self] in self?.armRulesClock() }
         // Counted once the app is made: the current assistant is the app model's, which may be making this store now.
         Task { @MainActor [weak self] in self?.recount() }
+    }
+
+    /// The rows indexed again by the roster known since launch. A list the hub answers unchanged would not do it (`apply`).
+    func indexAfterLaunch() {
+        guard managers.scope() != nil else { return }
+        rebuildIndex(todos)
+        byID = todoIndex.byID
+        lastPushed = todoIndex.byScopedKey // the same rows under their managers' keys: no news (`hubListChanged`)
     }
 
     private func rebuildIndex(_ list: [TodoItem]) {

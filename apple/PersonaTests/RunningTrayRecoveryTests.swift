@@ -1080,7 +1080,9 @@ struct RunningTrayRecoveryTests {
             let mgr = request.headers[APIClient.managerHeader]
             requestedManagers.append(mgr)
             #expect(mgr == "work")
-            return try JSONSerialization.data(withJSONObject: ["todo": todoBJSON, "view": viewBJSON])
+            var row = todoBJSON
+            row["view"] = viewBJSON // the hub answers `{"todo": row}`, the row's view inside it
+            return try JSONSerialization.data(withJSONObject: ["todo": row])
         }
 
         let sessionA: Session = decode([

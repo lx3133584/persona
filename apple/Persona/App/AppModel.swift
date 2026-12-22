@@ -13,6 +13,7 @@ final class AppModel {
         NativeStateMigration.prepare()
         let model = AppModel()
         InboxStore.bindAfterLaunch(to: model)
+        TodoStore.bindAfterLaunch(to: model)
         return model
     }()
 

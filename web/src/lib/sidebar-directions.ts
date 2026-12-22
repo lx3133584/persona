@@ -2,6 +2,7 @@
 // Stored in localStorage in this browser only, synchronized across tabs via the `storage` event, and removed when at
 // default (0 = no automatic folding, matching lib/sidebar-display.ts and lib/sidebar-recent.ts).
 import { useMemo, useRef, useSyncExternalStore } from "react";
+import { pinnedDirectionsFirst } from "./assistant-conversation-pins";
 import type { SidebarDirectionEntry } from "./direction-conversations";
 import type { LeaderCounts } from "./direction-names";
 import { taskAgents, type DirectionTree } from "./direction-tree";
@@ -81,6 +82,7 @@ export function useDirectionsMaxVisible(): number {
 }
 
 const NO_PIN_ORDER: readonly string[] = [];
+const NO_PINS: ReadonlySet<string> = new Set();
 const pinOrderListeners = new Set<() => void>();
 let pinOrderCache: { key: string; raw: string | null; value: readonly string[] } = { key: "", raw: null, value: NO_PIN_ORDER };
 const notifyPinOrder = () => {
@@ -240,12 +242,14 @@ export function directionActivityTimeMs(
  * - `"recent"`: sorts by latest activity across the Direction session and its active subtree,
  *   using the shared stabilized time-bucket / refresh-cadence primitive when enabled, or exact-timestamp
  *   sorting layered with hover/focus hold when stabilization is off.
+ * Either way the directions in `pinned` come first.
  */
 export function useOrderedSidebarDirections(
   directions: readonly SidebarDirectionEntry[],
   directionTree: DirectionTree | null | undefined,
   agentSessions: readonly Session[],
   frozen: boolean,
+  pinned: ReadonlySet<string> = NO_PINS,
 ): readonly SidebarDirectionEntry[] {
   const orderMode = useDirectionsOrder();
   const timeSort = useSidebarTimeSort();
@@ -282,13 +286,12 @@ export function useOrderedSidebarDirections(
   const exactActivity = heldExactRef.current;
 
   return useMemo(() => {
-    if (!recentMode) return directions;
-    if (timeSortActive) return stabilized;
-    return directions
+    const ordered = !recentMode ? directions : timeSortActive ? stabilized : directions
       .map((entry, idx) => ({ entry, ms: exactActivity.get(entry.id) ?? liveActivity.get(entry.id) ?? 0, idx }))
       .sort((a, b) => (b.ms - a.ms) || (a.idx - b.idx))
       .map(({ entry }) => entry);
-  }, [recentMode, timeSortActive, directions, stabilized, exactActivity, liveActivity]);
+    return pinnedDirectionsFirst(ordered, pinned);
+  }, [recentMode, timeSortActive, directions, stabilized, exactActivity, liveActivity, pinned]);
 }
 
 // Sync across browser tabs (including storage.clear(), where e.key === null) and lazy local saves.

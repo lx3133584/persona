@@ -174,14 +174,23 @@ export type SidebarDirectionsSectionProps = {
   maxVisible?: number;
   /** Browser-local fold key for whole-section collapse (defaults to `"directions"`). */
   foldKey?: string;
-  /** Section container marker (`"directions"` default; `"pinned"` sets `data-pinned-conversations` for unified Pinned). */
-  dataAttr?: "directions" | "pinned";
-  /** Optional custom item renderer (used by orthogonal Pinned to mix direction rows and ordinary pinned chats with shared drag-and-drop). */
+  /** Optional custom item renderer (Pinned draws ordinary chat rows with the same drag-and-drop). */
   renderItem?: (entry: SidebarDirectionEntry, dragHeaderProps?: DirectionDragHeaderProps) => React.ReactNode;
+  /** The Pinned list right under Directions, where pinned chats can be dragged into order. */
+  pinned?: Pick<SidebarDirectionsSectionProps, "directions" | "renderItem" | "onReorder" | "activeId">;
 };
 
-/** Controlled pinned-directions section reusable across default sidebar and web_shells hosts. */
-export function SidebarDirectionsSection({
+const NO_PINNED = { directions: [] };
+
+/** Controlled directions section reusable across default sidebar and web_shells hosts, with the Pinned list under it. */
+export function SidebarDirectionsSection({ pinned = NO_PINNED, ...p }: SidebarDirectionsSectionProps) {
+  const directions = useDirectionList(p);
+  const chats = useDirectionList({ ...p, ...pinned, pinned: true, foldKey: "pinned-conversations", label: t("sidebar.pinned_section"), maxVisible: 0 });
+  return <>{directions}{chats}</>;
+}
+
+/** One list with its own fold, overflow and drag state, or nothing without rows. */
+function useDirectionList({
   directions,
   label = t("sidebar.directions"),
   nameOf,
@@ -199,9 +208,9 @@ export function SidebarDirectionsSection({
   counts,
   maxVisible,
   foldKey = DIRECTIONS_FOLD_KEY,
-  dataAttr = "directions",
+  pinned,
   renderItem,
-}: SidebarDirectionsSectionProps) {
+}: Omit<SidebarDirectionsSectionProps, "pinned"> & { pinned?: boolean }) {
   const storedMaxVisible = useDirectionsMaxVisible();
   const effectiveMaxVisible = maxVisible ?? storedMaxVisible;
   const holdsActive = Boolean(activeId && directions.some((d) => d.id === activeId));
@@ -251,7 +260,7 @@ export function SidebarDirectionsSection({
     ? <StateTally chats counts={sectionCounts} />
     : undefined;
   return (
-    <div {...(dataAttr === "pinned" ? { "data-pinned-conversations": "" } : { "data-directions-section": "" })}>
+    <div {...(pinned ? { "data-pinned-conversations": "" } : { "data-directions-section": "" })}>
       <SubHeading label={label} folded={sectionFolded} onToggle={toggleSection} tally={sectionTally} />
       <Collapse open={!sectionFolded} sidebarFold>
         <div

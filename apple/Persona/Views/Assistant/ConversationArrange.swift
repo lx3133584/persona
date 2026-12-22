@@ -143,7 +143,7 @@ extension AppModel {
     /// it landed on, and the whole order is saved while preserving temporarily pinned slots (#31269).
     func moveConversation(in shown: [String], from offsets: IndexSet, to destination: Int) {
         guard let move = ConversationOrder.move(in: shown, from: offsets, to: destination) else { return }
-        let hiddenPins = Set(conversationPinsSupported ? pinnedConversationIDs : [])
+        let hiddenPins = Set(shownPinnedConversationIDs)
         let order = ConversationArrange.orderAfterMove(arranged: arrangedConversationIDs, shown: shown,
                                                        saved: conversationOrder, pinnedHidden: hiddenPins,
                                                        from: move.from, to: move.to)
@@ -152,7 +152,7 @@ extension AppModel {
 
     /// Move Up (`by` -1) / Move Down (1) from a row's menu, past the row beside it in `shown`.
     func stepConversation(_ id: String, by step: Int, in shown: [String]) {
-        let hiddenPins = Set(conversationPinsSupported ? pinnedConversationIDs : [])
+        let hiddenPins = Set(shownPinnedConversationIDs)
         guard let order = ConversationArrange.orderAfterStep(arranged: arrangedConversationIDs, shown: shown,
                                                              saved: conversationOrder, pinnedHidden: hiddenPins,
                                                              id: id, by: step) else { return }

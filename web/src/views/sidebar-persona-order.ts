@@ -4,7 +4,7 @@
 // two keep one order when the sidebar changes.
 // No DOM, no hooks: what it reads (the count, the mutes, the tags just written) comes in as arguments.
 import { awaitsReply, type AgentMutes } from "../lib/agent-groups";
-import { conversationPinsOrthogonal, resolveSidebarPinnedConversations } from "../lib/assistant-conversation-pins";
+import { conversationPinsOrthogonal, directionsApart, resolveSidebarPinnedConversations } from "../lib/assistant-conversation-pins";
 import { isBackgroundSupervisor } from "../lib/background-supervisor";
 import { conversationGroups, groupConversations, withPendingTags, type ConversationTagGroup, type GroupPreview } from "../lib/conversation-groups";
 import { recentConversations, type TaskChatFallback } from "../lib/conversation-origins";
@@ -37,15 +37,13 @@ export function sidebarLeaders(assistant: Pick<AssistantInfo, "leaders" | "main"
 }
 
 export interface PersonaChatOrder {
-  /** Whether the Hub uses orthogonal pins + directions (2-section Pinned + Recent sidebar, #32533). */
-  orthogonal: boolean;
-  /** Directions (leaders), in the hub's order; an external one stands for an Agent and has no conversation. */
+  /** Directions (leaders), in the hub's order (their section then puts the pinned ones first, `pinnedDirectionsFirst`); an external one stands for an Agent and has no conversation. */
   directions: SidebarDirectionEntry[];
-  /** Pinned conversations in the hub's order (ordinary chats, plus pinned directions in orthogonal mode), resolved before Recent filters and caps. */
+  /** Pinned ordinary conversations in the hub's order, resolved before Recent filters and caps. A pinned direction is in `directions` alone. */
   pinned: Session[];
   /** Pinned conversations actually rendered in the Pinned section this turn (empty when the section is hidden). */
   displayedPins: Session[];
-  /** Non-displayed-pinned conversations in their order (also excluding leaders in legacy mode). */
+  /** The other conversations in their order: neither displayed pins nor the directions that have their own section (`directionsApart`). */
   own: Session[];
   /** `own` with the tags just written drawn in. */
   chats: readonly Session[];
@@ -87,7 +85,6 @@ export function personaChatOrder(o: {
   taskChats?: TaskChatFallback;
 }): PersonaChatOrder {
   const a = o.assistant;
-  const orthogonal = conversationPinsOrthogonal(a);
   const showPinnedSection = o.sections?.showPinnedSection ?? true;
   const showTagGroups = o.sections?.showTagGroups ?? true;
   const showWaiting = o.sections?.showWaitingSection ?? true;
@@ -106,9 +103,8 @@ export function personaChatOrder(o: {
     backgroundSupervisor: a?.background_supervisor,
     leaders,
     conversations: o.conversations,
-    orthogonal,
   });
-  // Only pins actually presented in the combined section this turn deduplicate downstream navigation sections.
+  // Only pins actually presented in the Pinned section this turn deduplicate downstream navigation sections.
   // If the user hid `core/navigation.conversation-pinned-section`, pinned chats fall back cleanly to their normal groups/Recent.
   const displayedPins = showPinnedSection ? pinned : NO_SESSIONS;
   const displayedPinIds = displayedPins.map((c) => c.session_id);
@@ -116,7 +112,7 @@ export function personaChatOrder(o: {
   const own = recentConversations(
     o.conversations,
     a?.main,
-    orthogonal ? [] : leaders,
+    directionsApart(conversationPinsOrthogonal(a), showPinnedSection) ? leaders : [],
     a?.background_supervisor,
     false,
     a?.conversation_order,
@@ -133,7 +129,6 @@ export function personaChatOrder(o: {
   const kindOf = o.kindOf ?? ((c: Session) => alwaysKind(c, o.mutes, o.treeRunningIds?.has(c.session_id), o.treeNeedsYouIds?.has(c.session_id)));
   const plan = o.codeProjects ? NO_PLAN : planRecent(ungrouped, o.recentCount, ALWAYS_SHOWN_CAP, kindOf, o.alwaysOpen ?? false, showWaiting);
   return {
-    orthogonal,
     directions,
     pinned,
     displayedPins,

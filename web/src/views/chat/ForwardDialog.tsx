@@ -23,6 +23,7 @@ import { forwardRuns } from "../../lib/forward-group";
 import { forwardLimit, forwardRef, forwardRoute } from "../../lib/forward-block";
 import { forwardBlocks, keyOf, targetDetail, targetTitle, type TargetBlock, type TargetGroup } from "../../lib/forward-targets";
 import { agentRowOrder } from "../../lib/agent-row-order";
+import { conversationPinIds } from "../../lib/assistant-conversation-pins";
 import { byUpdated, priorityOrder } from "../../lib/agent-sort";
 import { currentAgentSort } from "../../lib/agents-display";
 import { groupPreview } from "../../lib/conversation-groups";
@@ -87,6 +88,7 @@ export function sidebarOrderNow() {
   const persona = personaTargetGroups(
     personaChatOrder({ assistant: a, conversations, preview: groupPreview(a), recentCount: convPlacement.recentLimit, mutes: st.mutes, alwaysOpen: true, sections: convPlacement }),
     convPlacement,
+    conversationPinIds(a),
   );
   const machines = selectSidebarMachines(st);
   const rowOrder = agentRowOrder(currentAgentSort(), "machine", { structural: machineSessionOrder(machines), updated: byUpdated, priority: priorityOrder(), smart: smartAgentOrder({ pins: st.pins, mutes: st.mutes }) });

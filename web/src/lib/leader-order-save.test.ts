@@ -4,7 +4,7 @@ const { request, refreshAssistant, toast, state } = vi.hoisted(() => ({
   request: vi.fn(),
   refreshAssistant: vi.fn(() => Promise.resolve()),
   toast: vi.fn(),
-  state: { assistant: { manager: "m-1", leaders: ["a", "b", "c"] } as { manager?: string; leaders?: string[] } | null },
+  state: { assistant: { manager: "m-1", leaders: ["a", "b", "c"] } as Partial<AssistantInfo> | null },
 }));
 
 vi.mock("./api", () => ({
@@ -20,7 +20,8 @@ vi.mock("./store", () => ({
   refreshAssistant,
 }));
 
-import { leaderOrderAfterDrop, leaderOrderAfterStep, mergeHiddenLeaders, saveLeaderOrder } from "./leader-order-save";
+import { leaderOrderAfterDrop, leaderOrderAfterStep, mergeHiddenLeaders, saveDirectionOrder, saveLeaderOrder } from "./leader-order-save";
+import type { AssistantInfo } from "./types";
 
 describe("leader order pure helpers", () => {
   it("moves a pinned chat before or after a target and preserves hidden leaders", () => {
@@ -39,6 +40,34 @@ describe("leader order pure helpers", () => {
 
   it("deduplicates and appends hidden leaders cleanly", () => {
     expect(mergeHiddenLeaders(["b", "a", "b"], ["a", "c", "d"])).toEqual(["b", "a", "c", "d"]);
+  });
+});
+
+describe("saveDirectionOrder", () => {
+  // Shown as p1, p2, a, b: the pinned directions first, each part in the hub's order.
+  const drag = async (visible: string[], orthogonal = true) => {
+    request.mockReset().mockResolvedValue({ leaders: [] });
+    state.assistant = {
+      leaders: ["a", "p1", "hidden", "b", "p2"],
+      conversation_pins_orthogonal: orthogonal,
+      pinned_conversations: ["p2", "p1"].map((conversation_id) => ({ conversation_id, machine_id: "hub" })),
+    };
+    await saveDirectionOrder(visible);
+    return request.mock.calls.map(([, init]) => (init as { json: { leader_order: string[] } }).json.leader_order);
+  };
+
+  it("saves a drop within the pinned directions or within the others as dropped", async () => {
+    expect(await drag(["p2", "p1", "a", "b"])).toEqual([["p2", "p1", "a", "b", "hidden"]]);
+    expect(await drag(["p1", "p2", "b", "a"])).toEqual([["p1", "p2", "b", "a", "hidden"]]);
+  });
+
+  it("ends a drop across the pinned directions at their edge, and sends nothing when the list stays as it was", async () => {
+    expect(await drag(["b", "p1", "p2", "a"])).toEqual([["p1", "p2", "b", "a", "hidden"]]);
+    expect(await drag(["p1", "a", "p2", "b"])).toEqual([]);
+  });
+
+  it("has no such edge on a hub where a direction cannot be pinned", async () => {
+    expect(await drag(["b", "p1", "p2", "a"], false)).toEqual([["b", "p1", "p2", "a", "hidden"]]);
   });
 });
 

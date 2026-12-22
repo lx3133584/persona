@@ -4,6 +4,7 @@
 import { t } from "../i18n";
 import { toast } from "../ui/atoms";
 import { api, errorText } from "./api";
+import { conversationPinIds } from "./assistant-conversation-pins";
 import { PINNED_ORDER_EVENT, pinnedOrderKey } from "./sidebar-directions";
 import { getState, patchAssistant, refreshAssistant } from "./store";
 import type { AssistantInfo } from "./types";
@@ -71,7 +72,20 @@ export function leaderOrderAfterStep(
   return leaderOrderAfterDrop(visibleIds, saved, id, visibleIds[to], by > 0);
 }
 
-/** Persists mixed Pinned section drag-and-drop order locally (off first screen, #32533). */
+/**
+ * Saves the order a drag left the Directions list in. Pinned directions are always shown first, so a drop across that
+ * line lands at it, and nothing is sent when the list then looks as it did.
+ */
+export async function saveDirectionOrder(visibleIds: readonly string[]): Promise<void> {
+  const assistant = getState().assistant;
+  const pins = conversationPinIds(assistant);
+  const pinnedFirst = (ids: readonly string[]) => [...ids.filter((id) => pins.includes(id)), ...ids.filter((id) => !pins.includes(id))];
+  const next = pinnedFirst(visibleIds);
+  if (same(pinnedFirst((assistant?.leaders ?? []).filter((id) => next.includes(id))), next)) return;
+  await saveLeaderOrder(mergeHiddenLeaders(next, assistant?.leaders));
+}
+
+/** Persists the Pinned section's drag-and-drop order locally (off first screen, #32533). */
 export function savePinnedOrder(manager: string | undefined, order: readonly string[]): void {
   const k = pinnedOrderKey(manager);
   const clean = [...new Set(order.map((id) => id.trim()).filter(Boolean))];
@@ -80,6 +94,15 @@ export function savePinnedOrder(manager: string | undefined, order: readonly str
     else localStorage.removeItem(k);
   } catch {}
   if (typeof window !== "undefined") window.dispatchEvent(new Event(PINNED_ORDER_EVENT));
+}
+
+/**
+ * Saves a drag in the sidebar's Directions or Pinned list, which share no chat: directions (`moved`, the ones among
+ * `visibleIds`) keep their order on the hub, pinned chats in this browser. Here because the sidebar is on the first screen.
+ */
+export async function saveDraggedOrder(moved: readonly string[], visibleIds: readonly string[], manager: string | undefined): Promise<void> {
+  if (moved.length) await saveDirectionOrder(moved);
+  else savePinnedOrder(manager, visibleIds);
 }
 
 export async function saveLeaderOrder(order: string[]): Promise<void> {

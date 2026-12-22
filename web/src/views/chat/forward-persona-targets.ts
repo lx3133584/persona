@@ -1,6 +1,7 @@
 // The lazy forward dialog uses the same conversation order as the sidebar.
 // Keep its target headings and overflow calculation with the dialog.
 import { t } from "../../i18n";
+import { pinnedDirectionsFirst } from "../../lib/assistant-conversation-pins";
 import { keyOf, type TargetGroup } from "../../lib/forward-targets";
 import type { Session } from "../../lib/types";
 import type { PersonaChatOrder, PersonaChatSectionVisibility } from "../sidebar-persona-order";
@@ -17,13 +18,15 @@ type PersonaChatSectionPlacement = PersonaChatSectionVisibility & Pick<Projected
 
 /** Forward to's Persona groups (lib/forward-targets.ts): the block's, top to bottom, under the sidebar's own headings
  *  (Recent's only where the sidebar gives it one), honoring `core/navigation.sidebar-conversations` section order and
- *  visibility; and the chats it does not show. A direction outside Persona is an Agent's and is listed with the Agents. */
+ *  visibility; and the chats it does not show. A direction outside Persona is an Agent's and is listed with the Agents.
+ *  `pinnedIds`: the pinned conversations' ids; their directions come first in Directions, as in the sidebar. */
 export function personaTargetGroups(
   order: PersonaChatOrder,
   placement: PersonaChatSectionPlacement = DEFAULT_SIDEBAR_CONVERSATIONS,
+  pinnedIds: readonly string[] = [],
 ): { groups: TargetGroup[]; rest: Session[] } {
   const groups: TargetGroup[] = [];
-  const directionSessions = order.orthogonal ? [] : order.directions.flatMap((d) => d.conversation ?? []);
+  const directionSessions = pinnedDirectionsFirst(order.directions, new Set(pinnedIds)).flatMap((d) => d.conversation ?? []);
   const hasVisibleSubgroups =
     (placement.showPinnedSection && (directionSessions.length > 0 || order.pinned.length > 0)) ||
     (placement.showTagGroups && order.tagGroups.length > 0) ||
@@ -32,9 +35,7 @@ export function personaTargetGroups(
   for (const sectionId of placement.sectionOrder) {
     if (sectionId === NAV_CONVERSATION_PINNED_SECTION) {
       if (placement.showPinnedSection) {
-        if (!order.orthogonal) {
-          groups.push({ id: "directions", title: t("sidebar.directions"), sessions: directionSessions });
-        }
+        groups.push({ id: "directions", title: t("sidebar.directions"), sessions: directionSessions });
         if (order.pinned.length > 0) {
           groups.push({ id: "pinned", title: t("sidebar.pinned_section"), sessions: order.pinned });
         }
@@ -76,7 +77,6 @@ export function personaTargetGroups(
     ...order.plan.waiting,
     ...order.plan.recent,
     ...order.ungrouped,
-    ...order.directions.flatMap((d) => d.conversation ?? []),
   ];
   for (const chat of candidates) {
     const k = keyOf(chat);

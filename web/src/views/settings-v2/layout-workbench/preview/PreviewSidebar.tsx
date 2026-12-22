@@ -16,7 +16,6 @@ import {
   readSidebarOmitted,
   useSidebarOmitted,
 } from "../../../../lib/sidebar-pages";
-import { conversationPinsOrthogonal } from "../../../../lib/assistant-conversation-pins";
 import { hasSidebarVisibility, patchSidebarVisibility } from "../../../../lib/start-page";
 import { useStore } from "../../../../lib/store";
 import { IconButton, Menu, SidebarFoldChevron, cx, toast, useMenu } from "../../../../ui/atoms";
@@ -96,7 +95,6 @@ export function PreviewSidebar({
   const localRowDisplay = useSidebarRowDisplay();
   const sharedOmittedPages = useSidebarOmitted();
   const sidebarVisibilitySupported = useStore((s) => hasSidebarVisibility(s.features));
-  const orthogonalPins = useStore((s) => conversationPinsOrthogonal(s.assistant));
 
   const previewHiddenNavPages = useMemo<PreviewHiddenNavEntry[]>(() => {
     const canonicalLocal = localHiddenPages.size ? readSidebarOmitted([...localHiddenPages]) : localHiddenPages;
@@ -708,7 +706,7 @@ export function PreviewSidebar({
                     onClick={pickItem("core/navigation.sidebar-conversations", sectionEntry.item.id)}
                   >
                     <div data-conv-heading="" className="flex items-center gap-1 px-2 py-0.5 text-submeta font-semibold text-ink-3">
-                      <span className="truncate">{t(orthogonalPins ? "sidebar.pinned_section" : "sidebar.directions")}</span>
+                      <span className="truncate">{t("sidebar.directions")}</span>
                     </div>
                     <div data-conv-rows="" className="flex flex-col gap-px">
                       <div className="sidebar-direction">
@@ -801,11 +799,9 @@ export function PreviewSidebar({
                         )}
                       </div>
                     </div>
-                    {!orthogonalPins && (
-                      <div data-conv-heading="" className="mt-1 flex items-center gap-1 px-2 py-0.5 text-submeta font-semibold text-ink-3">
-                        <span className="truncate">{t("sidebar.pinned_section")}</span>
-                      </div>
-                    )}
+                    <div data-conv-heading="" className="mt-1 flex items-center gap-1 px-2 py-0.5 text-submeta font-semibold text-ink-3">
+                      <span className="truncate">{t("sidebar.pinned_section")}</span>
+                    </div>
                     <div data-conv-rows="" className="flex flex-col gap-px">
                       <div
                         data-preview-conv-row="pinned-plain"

@@ -426,5 +426,16 @@ describe("Sidebar pinned chat drag integration and ConversationRowMenu fallback"
     // Single pinned direction: no move items.
     renderFor("lead-a", ["lead-a"]);
     expect(captured!.items.some((i) => i.key === "leader-move-up" || i.key === "leader-move-down")).toBe(false);
+
+    // Pinned directions stay ahead of the others, so neither side steps over the line between them.
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(Response.json(new URL(url, "http://x").pathname === "/api/v1/assistant"
+      ? { machine_id: "hub", main: "main", leaders: ["lead-a", "lead-b", "lead-c"], conversations: [], conversation_pins_orthogonal: true, pinned_conversations: ["lead-a", "lead-b"].map((conversation_id) => ({ conversation_id, machine_id: "hub" })) }
+      : {}))));
+    await act(() => refresh());
+    const steps = () => ["leader-move-up", "leader-move-down"].map((key) => !captured!.items.find((i) => i.key === key)!.disabled);
+    renderFor("lead-b", ["lead-a", "lead-b", "lead-c"]);
+    expect(steps()).toEqual([true, false]);
+    renderFor("lead-c", ["lead-a", "lead-b", "lead-c"]);
+    expect(steps()).toEqual([false, false]);
   });
 });

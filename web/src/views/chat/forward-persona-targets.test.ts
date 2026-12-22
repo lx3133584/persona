@@ -132,7 +132,7 @@ describe("personaTargetGroups (#31269)", () => {
     expect(groups.some((g) => g.id === NAV_CONVERSATION_PINNED_SECTION || g.id === "pinned" || g.id === "directions")).toBe(false);
   });
 
-  it("merges Directions and Pinned into a single Pinned group in orthogonal mode and places unpinned directions in Recent (#32533)", () => {
+  it("lists Directions, Pinned and Recent apart on a Hub with orthogonal pins, each chat once (#32533)", () => {
     const conversations = [
       chat("main", 0),
       chat("dir-pinned", 40),
@@ -143,7 +143,7 @@ describe("personaTargetGroups (#31269)", () => {
     const assistant: AssistantInfo = {
       machine_id: "hub",
       main: "main",
-      leaders: ["dir-pinned", "dir-unpinned"],
+      leaders: ["dir-unpinned", "dir-pinned"],
       pinned_conversations: [
         { conversation_id: "dir-pinned", machine_id: "hub" },
         { conversation_id: "pin-plain", machine_id: "hub" },
@@ -161,11 +161,12 @@ describe("personaTargetGroups (#31269)", () => {
       alwaysOpen: true,
       sections: DEFAULT_SIDEBAR_CONVERSATIONS,
     });
-    const { groups, rest } = personaTargetGroups(order, DEFAULT_SIDEBAR_CONVERSATIONS);
+    const { groups, rest } = personaTargetGroups(order, DEFAULT_SIDEBAR_CONVERSATIONS, ["dir-pinned", "pin-plain"]);
 
-    expect(groups.map((g) => g.id)).toEqual(["pinned", "waiting", "recent"]);
-    expect(groups.find((g) => g.id === "pinned")?.sessions.map((s) => s.session_id)).toEqual(["dir-pinned", "pin-plain"]);
-    expect(groups.find((g) => g.id === "recent")?.sessions.map((s) => s.session_id)).toEqual(["r1", "dir-unpinned"]);
+    expect(groups.map((g) => g.id)).toEqual(["directions", "pinned", "waiting", "recent"]);
+    expect(groups.find((g) => g.id === "directions")?.sessions.map((s) => s.session_id)).toEqual(["dir-pinned", "dir-unpinned"]);
+    expect(groups.find((g) => g.id === "pinned")?.sessions.map((s) => s.session_id)).toEqual(["pin-plain"]);
+    expect(groups.find((g) => g.id === "recent")?.sessions.map((s) => s.session_id)).toEqual(["r1"]);
     expect(rest).toEqual([]);
   });
 });

@@ -108,11 +108,11 @@ describe("personaChatOrder with server-backed ordinary pins (#31269)", () => {
     expect(order.plan.recent.map((s) => s.session_id)).toEqual(["pin-recent", "r1"]);
   });
 
-  it("unifies pinned directions into Pinned and lets unpinned directions flow into Waiting / Recent in orthogonal mode (#32533)", () => {
+  describe("directions on a Hub whose pins are orthogonal (#32533)", () => {
     const conversations = [
       chat("main", 0),
+      chat("dir-quiet", 3),
       chat("dir-pinned", 40),
-      chat("dir-unpinned", 3),
       chat("dir-needs", 50),
       chat("pin-plain", 80),
       chat("r1", 1),
@@ -121,7 +121,7 @@ describe("personaChatOrder with server-backed ordinary pins (#31269)", () => {
     const assistant: AssistantInfo = {
       machine_id: "hub",
       main: "main",
-      leaders: ["dir-pinned", "dir-unpinned", "dir-needs"],
+      leaders: ["dir-quiet", "dir-pinned", "dir-needs"],
       pinned_conversations: [
         { conversation_id: "dir-pinned", machine_id: "hub" },
         { conversation_id: "pin-plain", machine_id: "hub" },
@@ -130,24 +130,59 @@ describe("personaChatOrder with server-backed ordinary pins (#31269)", () => {
       conversation_pins_orthogonal: true,
       conversations,
     };
-
-    const order = personaChatOrder({
-      assistant,
+    const orderOf = (over: Partial<AssistantInfo> = {}, showPinnedSection = true) => personaChatOrder({
+      assistant: { ...assistant, ...over },
       conversations,
       preview: groupPreview(assistant),
       recentCount: 5,
       mutes: EMPTY_MUTES,
       treeNeedsYouIds: new Set(["dir-needs"]),
-      sections: { showPinnedSection: true, showTagGroups: true, showWaitingSection: true, showRecentSection: true },
+      sections: { showPinnedSection, showTagGroups: true, showWaitingSection: true, showRecentSection: true },
+    });
+    const idsOf = (order: ReturnType<typeof orderOf>) => ({
+      directions: order.directions.map((d) => d.id),
+      pinned: order.displayedPins.map((s) => s.session_id),
+      waiting: order.plan.waiting.map((s) => s.session_id),
+      recent: order.plan.recent.map((s) => s.session_id),
     });
 
-    expect(order.orthogonal).toBe(true);
-    expect(order.displayedPins.map((s) => s.session_id)).toEqual(["dir-pinned", "pin-plain"]);
-    // Unpinned direction with needs_you surfaces into Waiting; quiet unpinned direction appears naturally in Recent.
-    expect(order.plan.waiting.map((s) => s.session_id)).toEqual(["dir-needs"]);
-    expect(order.plan.recent.map((s) => s.session_id)).toEqual(["r1", "r2", "dir-unpinned"]);
-    // Pinned direction never duplicates into own / waiting / recent.
-    expect(order.own.map((s) => s.session_id)).not.toContain("dir-pinned");
+    it("lists every direction once, in Directions, pinned or not", () => {
+      expect(idsOf(orderOf())).toEqual({
+        directions: ["dir-quiet", "dir-pinned", "dir-needs"],
+        pinned: ["pin-plain"],
+        waiting: [],
+        recent: ["r1", "r2"],
+      });
+    });
+
+    it("keeps Directions full when the Hub pinned them all, as it does on upgrade", () => {
+      const pins = [...assistant.leaders!, "pin-plain"].map((conversation_id) => ({ conversation_id, machine_id: "hub" }));
+      expect(idsOf(orderOf({ pinned_conversations: pins }))).toEqual({
+        directions: ["dir-quiet", "dir-pinned", "dir-needs"],
+        pinned: ["pin-plain"],
+        waiting: [],
+        recent: ["r1", "r2"],
+      });
+    });
+
+    it("keeps an unpinned direction in Directions, not in Recent", () => {
+      const ids = idsOf(orderOf({ pinned_conversations: [{ conversation_id: "pin-plain", machine_id: "hub" }] }));
+      expect(ids.directions).toEqual(["dir-quiet", "dir-pinned", "dir-needs"]);
+      expect([...ids.pinned, ...ids.waiting, ...ids.recent]).toEqual(["pin-plain", "r1", "r2"]);
+    });
+
+    it("lists the same sections as a Hub without the capability", () => {
+      const legacy = idsOf(orderOf({ conversation_pins_orthogonal: undefined, pinned_conversations: [{ conversation_id: "pin-plain", machine_id: "hub" }] }));
+      const upgraded = idsOf(orderOf());
+      expect(legacy).toEqual(upgraded);
+    });
+
+    it("puts directions back into the chat lists when the user hides the section", () => {
+      const ids = idsOf(orderOf({}, false));
+      expect(ids.pinned).toEqual([]);
+      expect(ids.waiting).toEqual(["dir-needs"]);
+      expect(ids.recent).toEqual(["r1", "r2", "dir-quiet", "dir-pinned", "pin-plain"]);
+    });
   });
 
   it("keeps fallback-identified scheduled task chats out of Recent even when recent_task_chats is enabled", () => {

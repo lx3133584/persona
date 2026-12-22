@@ -12,9 +12,11 @@ import {
 import {
   conversationPinIds,
   conversationPinsOrthogonal,
+  directionsApart,
   isConversationPinned,
   matchesDisplayedPinnedConversation,
   parseConversationPins,
+  pinnedDirectionsFirst,
   resolveSidebarPinnedConversations,
 } from "./assistant-conversation-pins";
 import { readAssistantSnapshot, writeAssistantSnapshot } from "./assistant-snapshot";
@@ -125,6 +127,22 @@ describe("assistant-conversation-pins pure helpers", () => {
     expect(canPinConversation(chat("bg-1"), { assistant, builtIn: true })).toBe(false);
     expect(canPinConversation(chat("ext", { assistant: false }), { assistant, leader: true })).toBe(false);
     expect(canConvertDirectionToPin(chat("dir-1"), { assistant, leader: true })).toBe(false);
+  });
+
+  it("gives directions their own section whatever the Hub's pins allow, unless the user hides it", () => {
+    expect(directionsApart(true, true)).toBe(true);
+    expect(directionsApart(false, true)).toBe(true);
+    // Hidden: an orthogonal Hub's directions go back to the chat lists; an older Hub keeps leaving them out.
+    expect(directionsApart(true, false)).toBe(false);
+    expect(directionsApart(false, false)).toBe(true);
+  });
+
+  it("puts pinned directions first and otherwise keeps the order", () => {
+    const list = ["a", "b", "c", "d"].map((id) => ({ id }));
+    const ids = (pinned: string[]) => pinnedDirectionsFirst(list, new Set(pinned)).map((d) => d.id);
+    expect(ids([])).toEqual(["a", "b", "c", "d"]);
+    expect(ids(["d", "b"])).toEqual(["b", "d", "a", "c"]);
+    expect(ids(["a", "b", "c", "d"])).toEqual(["a", "b", "c", "d"]);
   });
 
   it("resolves pinned conversations in hub order including pinned scheduled tasks, excluding archived/deleted/aside/leaders", () => {

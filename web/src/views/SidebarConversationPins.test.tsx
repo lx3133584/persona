@@ -5,6 +5,7 @@
 // - Expanded direction suppresses filed sessions already shown in Pinned while keeping tasks visible
 // - Real-time `assistant_settings` WS broadcast without `sidebar` refreshes pins across clients
 // - Neutral `waiting` direction tone (#31257) stays distinct from `needs_you`
+// - The same three sections on a Hub whose pins are orthogonal (#32533): each direction once, in Directions
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,6 +27,7 @@ vi.hoisted(() => {
 import { initI18n, t } from "../i18n";
 import { resetConversationPinMutations } from "../lib/assistant-conversation-pin-actions";
 import { resetDirectionNames } from "../lib/direction-names";
+import { writeSidebarDerivedNav } from "../lib/labs";
 import { resetManagerChoice } from "../lib/manager-choice";
 import { resetSidebarRowDisplay, setSidebarRowDisplayOption } from "../lib/sidebar-display";
 import { connect, flushPushes, refresh, reset } from "../lib/store";
@@ -71,6 +73,7 @@ let pinsSupported: boolean;
 let pinsOrthogonal: boolean;
 let conversations: Session[];
 let directionTree: { directions: unknown[] };
+let pinWrites: string[];
 
 const flush = async () => {
   await act(async () => { await vi.dynamicImportSettled(); });
@@ -106,12 +109,23 @@ beforeEach(async () => {
     ...Array.from({ length: 6 }, (_, i) => chat(`r${i + 1}`, 1 + i)),
   ];
   directionTree = { directions: [] };
+  pinWrites = [];
 
   vi.stubGlobal("WebSocket", FakeSocket);
   vi.stubGlobal(
     "fetch",
-    vi.fn((url: string) => {
+    vi.fn((url: string, init?: RequestInit) => {
       const path = new URL(url, "http://x").pathname;
+      const pinned = /^\/api\/v1\/assistant\/conversations\/([^/]+)\/pin$/.exec(path)?.[1];
+      if (pinned) {
+        pinWrites.push(`${init?.method} ${pinned}`);
+        const rest = pinnedConversations.filter((p) => p.conversation_id !== pinned);
+        pinnedConversations = init?.method === "POST" ? [{ conversation_id: pinned, machine_id: "hub" }, ...rest] : rest;
+        return json({ pinned: init?.method === "POST" });
+      }
+      if (path === "/api/v1/assistant" && init?.method === "PUT") {
+        leaders = (JSON.parse(String(init.body)) as { leader_order: string[] }).leader_order;
+      }
       if (path === "/api/v1/assistant") {
         return json({
           machine_id: "hub",
@@ -242,100 +256,127 @@ describe("Sidebar decoupled Directions & Pinned sections (#31269)", () => {
     });
   });
 
-  it("renders unified 2-section Pinned + Recent with direction indicators and disclosure trees in both sections when orthogonal (#32533)", async () => {
+});
+
+describe.each([["the classic sidebar", false], ["the derived sidebar", true]])("Directions, Pinned and Recent on a Hub with orthogonal pins (#32533), %s", (_name, derived) => {
+  const node = (id: string, name: string, todo: string) =>
+    ({ id, name, counts: { working: 0, needs_you: 0, stuck: 0, review: 0 }, running: false, tasks: [{ id: todo, title: todo, state: "waiting", agents: [] }], sessions: [] });
+
+  beforeEach(() => {
+    writeSidebarDerivedNav(derived);
     pinsOrthogonal = true;
-    leaders = ["dir-1", "dir-unpinned"];
+    leaders = ["dir-unpinned", "dir-1"];
+    // the unpinned direction is older than all of Recent's five, so a list that treats it as a chat would drop it
     conversations = [
       chat("main", 0),
       chat("dir-1", 30, { title: "Release Direction" }),
-      chat("dir-unpinned", 2, { title: "Design System Direction" }),
+      chat("dir-unpinned", 5000, { title: "Design System Direction" }),
       chat("pin-old", 900, { title: "Pinned Travel Notes" }),
-      chat("r1", 1, { title: "Quick Question" }),
+      chat("pin-new", 800, { title: "Pinned Recipes" }),
+      ...Array.from({ length: 7 }, (_, i) => chat(`r${i + 1}`, 1 + i)),
     ];
-    pinnedConversations = [
-      { conversation_id: "dir-1", machine_id: "hub" },
-      { conversation_id: "pin-old", machine_id: "hub" },
-    ];
+    pinnedConversations = ["dir-1", "pin-old", "pin-new"].map((conversation_id) => ({ conversation_id, machine_id: "hub" }));
     localStorage.setItem("fold:direction:dir-1", "0");
     localStorage.setItem("fold:direction:dir-unpinned", "0");
-    directionTree = {
-      directions: [
-        {
-          id: "dir-1",
-          name: "Release Direction",
-          counts: { working: 1, needs_you: 0, stuck: 0, review: 0 },
-          running: true,
-          tasks: [{ id: "todo-pinned", title: "Cut release tag", state: "working", agents: [] }],
-          sessions: [],
-        },
-        {
-          id: "dir-unpinned",
-          name: "Design System Direction",
-          counts: { working: 0, needs_you: 0, stuck: 0, review: 0 },
-          running: false,
-          tasks: [{ id: "todo-recent", title: "Audit sidebar contrast", state: "waiting", agents: [] }],
-          sessions: [],
-        },
-      ],
-    };
+    directionTree = { directions: [node("dir-unpinned", "Design System Direction", "todo-unpinned"), node("dir-1", "Release Direction", "todo-pinned")] };
+  });
 
+  afterEach(() => writeSidebarDerivedNav(false));
+
+  const section = (sel: string) => host.querySelector<HTMLElement>(sel);
+  const directionsBox = () => section("[data-directions-section]");
+  const pinsBox = () => section("[data-pinned-conversations]");
+  const recentBox = () => section('[data-ui-placement="core/navigation.conversation-recent-section"]');
+  const chatsIn = (box: HTMLElement | null) =>
+    [...(box?.querySelectorAll<HTMLAnchorElement>('a[href^="/persona/"]') ?? [])].map((a) => a.getAttribute("href")!.slice("/persona/".length));
+  const once = () => {
+    const all = personaRowHrefs().filter((href) => href !== "/persona/main");
+    expect(all).toHaveLength(new Set(all).size);
+  };
+  const menuItem = async (id: string, label: string) => {
+    act(() => void host.querySelector(`a[href="/persona/${id}"]`)!.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 10, clientY: 10 })));
+    await flush();
+    const find = () => [...document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')].find((el) => el.textContent?.startsWith(label));
+    await vi.waitFor(() => expect(find()).toBeDefined());
+    return find()!;
+  };
+  const drag = async (box: HTMLElement, from: string, onto: string) => {
+    const target = box.querySelector<HTMLElement>(`[data-direction-drag-item="${onto}"]`)!;
+    target.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 240, height: 32 });
+    act(() => void box.querySelector(`[data-direction-drag-handle="${from}"]`)!.dispatchEvent(new Event("dragstart", { bubbles: true, cancelable: true })));
+    act(() => void target.dispatchEvent(new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: 4 })));
+    act(() => void target.dispatchEvent(new MouseEvent("drop", { bubbles: true, cancelable: true, clientY: 4 })));
+    await flush();
+  };
+
+  it("shows all three sections, every direction once and in Directions, the pinned one first", async () => {
     await renderSidebar();
 
-    const box = pinnedContainer()!;
-    expect(box).not.toBeNull();
-    // Single Pinned section (no standalone Directions heading).
-    expect(box.textContent).toContain(t("sidebar.pinned_section"));
-    expect(box.textContent).not.toContain(t("sidebar.directions"));
-    expect(box.querySelector("[data-pinned-conversations]")).not.toBeNull();
-    expect(box.querySelector("[data-directions-section]")).toBeNull();
+    expect([directionsBox(), pinsBox(), recentBox()].map(Boolean)).toEqual([true, true, true]);
+    const headings = [directionsBox()!, pinsBox()!, recentBox()!];
+    expect(headings[0].textContent).toContain(t("sidebar.directions"));
+    expect(headings[1].textContent).toContain(t("sidebar.pinned_section"));
+    expect(headings[2].textContent).toContain(t("sidebar.recent_chats"));
+    expect(headings[0].compareDocumentPosition(headings[1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(headings[1].compareDocumentPosition(headings[2]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 
-    // Pinned contains both the pinned direction and the pinned ordinary chat.
-    expect(box.querySelector('a[href="/persona/dir-1"]')).not.toBeNull();
-    expect(box.querySelector('a[href="/persona/pin-old"]')).not.toBeNull();
-    // Unpinned direction sits in Recent (not inside Pinned), still keeping its direction indicator and disclosure tree!
-    expect(box.querySelector('a[href="/persona/dir-unpinned"]')).toBeNull();
-    const recentSection = host.querySelector<HTMLElement>('[data-ui-placement="core/navigation.conversation-recent-section"]')!;
-    expect(recentSection.querySelector('a[href="/persona/dir-unpinned"]')).not.toBeNull();
+    expect(chatsIn(directionsBox())).toEqual(["dir-1", "dir-unpinned"]);
+    expect(chatsIn(pinsBox())).toEqual(["pin-old", "pin-new"]);
+    expect(chatsIn(recentBox())).toEqual(["r1", "r2", "r3", "r4", "r5"]);
+    once();
+    // both fold open to their to-dos
+    expect(directionsBox()!.querySelector('a[href="/todos?id=todo-pinned"]')).not.toBeNull();
+    expect(directionsBox()!.querySelector('a[href="/todos?id=todo-unpinned"]')).not.toBeNull();
 
-    // Direction badge is hidden by default (#33332), while expanded task trees stay visible.
-    expect(box.querySelectorAll("[data-direction-indicator]")).toHaveLength(0);
-    expect(recentSection.querySelectorAll("[data-direction-indicator]")).toHaveLength(0);
-    expect(host.querySelector('a[href="/todos?id=todo-pinned"]')).not.toBeNull();
-    expect(host.querySelector('a[href="/todos?id=todo-recent"]')).not.toBeNull();
-
-    // Explicitly opting into directionBadge shows the indicator on both pinned and unpinned directions with narrow give-way.
+    // the badge stays opt-in (#33332)
+    expect(host.querySelectorAll("[data-direction-indicator]")).toHaveLength(0);
     act(() => setSidebarRowDisplayOption("directionBadge", true));
     await flush();
-    expect(box.querySelectorAll('[data-direction-indicator][data-ui-placement="core/navigation.conversation-row-direction-badge"]')).toHaveLength(1);
-    expect(recentSection.querySelectorAll('[data-direction-indicator][data-ui-placement="core/navigation.conversation-row-direction-badge"]')).toHaveLength(1);
-    expect(box.querySelector<HTMLElement>("[data-direction-indicator]")?.className).toContain("@max-[264px]:hidden");
+    expect(directionsBox()!.querySelectorAll("[data-direction-indicator]")).toHaveLength(2);
+    expect(host.querySelectorAll("[data-direction-indicator]")).toHaveLength(2);
     act(() => resetSidebarRowDisplay());
-    await flush();
+  });
 
-    // Every conversation renders at most once across the entire sidebar.
-    expect(personaRowHrefs().filter((h) => h === "/persona/dir-1")).toHaveLength(1);
-    expect(personaRowHrefs().filter((h) => h === "/persona/dir-unpinned")).toHaveLength(1);
-    expect(personaRowHrefs().filter((h) => h === "/persona/pin-old")).toHaveLength(1);
+  it("still has a full Directions section when the Hub pinned every direction, and Pinned only for other chats", async () => {
+    pinnedConversations = [...leaders].map((conversation_id) => ({ conversation_id, machine_id: "hub" }));
+    await renderSidebar();
+    expect(chatsIn(directionsBox())).toEqual(["dir-unpinned", "dir-1"]);
+    expect(pinsBox()).toBeNull();
+    once();
+  });
 
-    // Drag-and-drop reorder in mixed Pinned swaps pin-old before dir-1.
-    const dragItems = [...box.querySelectorAll<HTMLElement>("[data-direction-drag-item]")];
-    expect(dragItems.map((el) => el.getAttribute("data-direction-drag-item"))).toEqual(["dir-1", "pin-old"]);
-    const pinOldHandle = box.querySelector<HTMLElement>('[data-direction-drag-handle="pin-old"]')!;
-    const dirItem = dragItems[0];
-    dirItem.getBoundingClientRect = () => DOMRect.fromRect({ x: 0, y: 0, width: 240, height: 32 });
-    act(() => {
-      pinOldHandle.dispatchEvent(new Event("dragstart", { bubbles: true, cancelable: true }));
-    });
-    act(() => {
-      const over = new MouseEvent("dragover", { bubbles: true, cancelable: true, clientY: 4 });
-      dirItem.dispatchEvent(over);
-    });
-    act(() => {
-      const drop = new MouseEvent("drop", { bubbles: true, cancelable: true, clientY: 4 });
-      dirItem.dispatchEvent(drop);
-    });
+  it("pins and unpins a direction from its menu, and the direction stays in Directions", async () => {
+    await renderSidebar();
+
+    const unpin = await menuItem("dir-1", t("conversation-menu.unpin"));
+    act(() => unpin.click());
     await flush();
-    const reordered = [...box.querySelectorAll<HTMLElement>("[data-direction-drag-item]")].map((el) => el.getAttribute("data-direction-drag-item"));
-    expect(reordered).toEqual(["pin-old", "dir-1"]);
+    await vi.waitFor(() => expect(pinWrites).toEqual(["DELETE dir-1"]));
+    await vi.waitFor(() => expect(chatsIn(directionsBox())).toEqual(["dir-unpinned", "dir-1"]));
+    expect(chatsIn(pinsBox())).toEqual(["pin-old", "pin-new"]);
+    expect(chatsIn(recentBox())).not.toContain("dir-1");
+    once();
+
+    const pin = await menuItem("dir-1", t("conversation-menu.pin"));
+    act(() => pin.click());
+    await flush();
+    await vi.waitFor(() => expect(pinWrites).toEqual(["DELETE dir-1", "POST dir-1"]));
+    await vi.waitFor(() => expect(chatsIn(directionsBox())).toEqual(["dir-1", "dir-unpinned"]));
+    expect(chatsIn(pinsBox())).toEqual(["pin-old", "pin-new"]);
+    once();
+  });
+
+  it("reorders Pinned and Directions each on its own", async () => {
+    pinnedConversations = [...leaders, "pin-old", "pin-new"].map((conversation_id) => ({ conversation_id, machine_id: "hub" }));
+    await renderSidebar();
+
+    await drag(pinsBox()!, "pin-new", "pin-old");
+    expect(chatsIn(pinsBox())).toEqual(["pin-new", "pin-old"]);
+    expect(leaders).toEqual(["dir-unpinned", "dir-1"]);
+
+    await drag(directionsBox()!, "dir-1", "dir-unpinned");
+    await vi.waitFor(() => expect(leaders).toEqual(["dir-1", "dir-unpinned"]));
+    expect(chatsIn(directionsBox())).toEqual(["dir-1", "dir-unpinned"]);
+    expect(chatsIn(pinsBox())).toEqual(["pin-new", "pin-old"]);
   });
 });

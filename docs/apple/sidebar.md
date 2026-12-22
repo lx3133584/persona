@@ -92,6 +92,11 @@ they never set its height and the headings stand evenly apart, folded or not.
 **Pinned directions** in older versions are now **Directions** (`assistant.leaders`). The separate **Pinned**
 section holds ordinary chats in the manager's order (#31269). It appears only when there are pins to show;
 they take no slots in Waiting for You or Recent. Pin and Unpin change neither supervision nor filings.
+Where a direction can be pinned too (`conversation_pins_orthogonal`, #32533), it still has its one row in Directions:
+the hub pins every direction by default, so listing pinned ones under Pinned would empty Directions. The pinned ones come
+first there. That order follows the pins alone, never the capability (`AppModel.shownPinnedConversationIDs`): a snapshot
+is saved without it, so a cold start, also the first one after an update, draws the sections as the hub's answer will. A
+hub that cannot pin directions lists none of them as pins.
 
 A direction is usually its leader conversation; since #8236
 it can instead be an outside reporting direction with no Persona conversation. Both kinds stay in the hub's order under

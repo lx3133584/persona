@@ -54,21 +54,24 @@ nonisolated enum LeaderOrder {
     }
 
     /// Computes the complete leader ID order after `from` takes `to`'s place within `shown`, preserving any
-    /// hidden or unlisted IDs from `saved`. Returns `nil` for no-op or out-of-list inputs.
-    static func afterMove(_ shown: [String], saved: [String], from: String, to: String) -> [String]? {
+    /// hidden or unlisted IDs from `saved`. The `pinned` directions stay ahead of the others, so a move across that line
+    /// ends at it. Returns `nil` for out-of-list inputs and for a move that leaves `shown` as it is.
+    static func afterMove(_ shown: [String], saved: [String], pinned: [String] = [], from: String, to: String) -> [String]? {
         guard from != to, let source = shown.firstIndex(of: from), let target = shown.firstIndex(of: to) else { return nil }
         var reordered = shown
         reordered.insert(reordered.remove(at: source), at: target)
+        reordered = reordered.filter(pinned.contains) + reordered.filter { !pinned.contains($0) }
         let merged = mergeHidden(visible: reordered, saved: saved)
         let baseline = mergeHidden(visible: shown, saved: saved)
         return merged == baseline ? nil : merged
     }
 
     /// Move Up (`by` -1) or Move Down (`by` 1) one slot within `shown`, preserving hidden/unlisted IDs from `saved`.
-    /// Returns `nil` when `id` is missing or already at the boundary.
-    static func afterStep(_ shown: [String], saved: [String], id: String, by step: Int) -> [String]? {
+    /// Returns `nil` when `id` is missing or already at the boundary: an end of the list, or the line between the `pinned`
+    /// directions and the others.
+    static func afterStep(_ shown: [String], saved: [String], pinned: [String] = [], id: String, by step: Int) -> [String]? {
         guard step != 0, let at = shown.firstIndex(of: id), shown.indices.contains(at + step) else { return nil }
-        return afterMove(shown, saved: saved, from: id, to: shown[at + step])
+        return afterMove(shown, saved: saved, pinned: pinned, from: id, to: shown[at + step])
     }
 
     /// Mirrors server `reorderLeaders(current, requested)` so the client can detect an older hub that
@@ -160,14 +163,16 @@ extension AppModel {
     /// A direction row dropped in the sidebar (`List.onMove` over `shown`).
     func moveLeader(in shown: [String], from offsets: IndexSet, to destination: Int) {
         guard let move = LeaderOrder.move(in: shown, from: offsets, to: destination),
-              let order = LeaderOrder.afterMove(shown, saved: assistantLeaders, from: move.from, to: move.to) else { return }
+              let order = LeaderOrder.afterMove(shown, saved: assistantLeaders, pinned: shownPinnedConversationIDs,
+                                                from: move.from, to: move.to) else { return }
         Haptics.tap()
         Task { await saveLeaderOrder(order) }
     }
 
     /// Move Up (`by` -1) / Move Down (`by` 1) from a pinned direction row's context menu.
     func stepLeader(_ id: String, by step: Int, in shown: [String]) {
-        guard let order = LeaderOrder.afterStep(shown, saved: assistantLeaders, id: id, by: step) else { return }
+        guard let order = LeaderOrder.afterStep(shown, saved: assistantLeaders, pinned: shownPinnedConversationIDs,
+                                                id: id, by: step) else { return }
         Haptics.tap()
         Task { await saveLeaderOrder(order) }
     }
@@ -202,23 +207,25 @@ extension AppModel {
 }
 
 /// Move Up / Move Down for a pinned direction row in the Assistant sidebar (#26887).
-/// Reuses the same labels, icons, and disabled-at-boundary behavior as `ConversationOrderMenu`.
+/// Reuses the same labels, icons, and disabled-at-boundary behavior as `ConversationOrderMenu`
+/// (`LeaderOrder.afterStep`).
 struct LeaderOrderMenu: View {
     @Environment(AppModel.self) private var model
     let id: String
     let shown: [String]
 
     var body: some View {
-        if shown.count >= 2, let at = shown.firstIndex(of: id) {
+        if shown.count >= 2, shown.contains(id) {
+            let pinned = model.shownPinnedConversationIDs
             Section {
                 Button { model.stepLeader(id, by: -1, in: shown) } label: {
                     Label("Move Up", systemImage: Theme.Icon.up)
                 }
-                .disabled(at == shown.startIndex)
+                .disabled(LeaderOrder.afterStep(shown, saved: shown, pinned: pinned, id: id, by: -1) == nil)
                 Button { model.stepLeader(id, by: 1, in: shown) } label: {
                     Label("Move Down", systemImage: Theme.Icon.down)
                 }
-                .disabled(at == shown.index(before: shown.endIndex))
+                .disabled(LeaderOrder.afterStep(shown, saved: shown, pinned: pinned, id: id, by: 1) == nil)
             }
         }
     }

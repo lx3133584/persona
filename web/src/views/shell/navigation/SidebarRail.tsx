@@ -121,7 +121,7 @@ export function SidebarRail({ route, onSearch, onNewAgent, hideCollapse = false,
   const { isFolded } = useTagGroupFolds(order.tagGroups, activeKey);
   const [recentFolded] = useFolded("recent-chats", false, { holds: order.plan.recent.some((c) => activeKey === `j:${c.session_id}`) });
   const derived = useSidebarDerivedNav();
-  const directions = convPlacement.showPinnedSection ? order.directions.filter((d) => !order.orthogonal || !d.conversation) : [];
+  const directions = convPlacement.showPinnedSection ? order.directions : [];
   // A saved fold only hides rows when the expanded sidebar draws a Recent heading.
   const hasSubgroups = directions.length || order.displayedPins.length || order.tagGroups.length ||
     (!derived && order.plan.waiting.length);

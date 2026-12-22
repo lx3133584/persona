@@ -19,6 +19,17 @@ export function conversationPinsOrthogonal(
   return assistant?.conversation_pins_orthogonal === true;
 }
 
+/**
+ * Whether directions keep a section of their own, above Pinned, so that no chat list repeats them. This is how the
+ * sidebar is laid out, on every Hub; `orthogonal` only says that a direction may hold a pin. The one exception is the
+ * user hiding that part of the sidebar: an orthogonal Hub's directions then go back to the chat lists.
+ */
+export const directionsApart = (orthogonal: boolean, showSection: boolean): boolean => showSection || !orthogonal;
+
+/** A direction stays in the Directions section when it is pinned, ahead of the ones that are not. */
+export const pinnedDirectionsFirst = <T extends { id: string }>(directions: readonly T[], pinned: ReadonlySet<string>): readonly T[] =>
+  pinned.size ? [...directions].sort((a, b) => +pinned.has(b.id) - +pinned.has(a.id)) : directions;
+
 /** Ordered pinned conversation IDs (excluding main, background supervisor, and in legacy mode active directions). */
 export function conversationPinIds(
   assistant: Pick<AssistantInfo, "pinned_conversations" | "main" | "background_supervisor" | "leaders" | "conversation_pins_orthogonal"> | null | undefined,

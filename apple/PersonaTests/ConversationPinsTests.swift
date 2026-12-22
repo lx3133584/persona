@@ -559,59 +559,168 @@ struct ConversationPinsTests {
         #expect(hub.sent("POST", "/api/v1/assistant/conversations/dir-1/pin").isEmpty)
     }
 
-    // MARK: - 2-Section Sidebar Projection, Direction Membership Logic & All Chats (#32533)
+    // MARK: - Directions, Pinned and Recent, Direction Membership Logic & All Chats (#32533)
 
-    @Test func orthogonalSidebarProjectionCollapsesToTwoSectionsAndSurfacesUnpinnedDirections() async throws {
+    /// What the sidebar lists under each heading, by session id.
+    private struct Layout: Equatable {
+        var directions: [String]
+        var pinned: [String]
+        var waiting: [String] = []
+        var recent: [String]
+
+        var all: [String] { directions + pinned + waiting + recent }
+    }
+
+    private static func layout(_ all: [Session], _ model: AppModel) -> Layout {
+        let chats = AssistantSidebarGroups.chats(all, model: model, tasks: .none, open: false)
+        return Layout(directions: chats.directions.map(\.id), pinned: chats.pinned.map(\.sessionID),
+                      waiting: chats.sections.waiting.map(\.sessionID), recent: chats.sections.recent.map(\.sessionID))
+    }
+
+    /// More ordinary chats than Recent holds, all newer than the directions: a direction listed as a chat would drop out.
+    private static func sidebarChats() throws -> [Session] {
+        try [
+            session("main", updated: 500), session("bg", updated: 490),
+            session("dir-quiet", title: "Quiet dir", updated: 90), session("dir-pin", title: "Roadmap raw", updated: 100),
+            session("dir-wait", title: "Release ops", updated: 120), session("chat-pin", title: "Trip plan", updated: 150),
+        ] + (1...6).map { try session("rec-\($0)", updated: 400 - TimeInterval($0)) }
+    }
+
+    private static func sidebarState(pinned: [String], orthogonal: Bool = true) -> String {
+        let pins = pinned.map { #"{"conversation_id":"\#($0)","machine_id":"hub"}"# }.joined(separator: ",")
+        return """
+        {"machine_id":"hub","launcher":"claude","cwd":"/work","main":"main","background_supervisor":"bg",
+         "leaders":["dir-quiet","dir-pin","dir-wait","outside-dir"],
+         "conversation_pins_supported":true,"conversation_pins_orthogonal":\(orthogonal),
+         "pinned_conversations":[\(pins)],"conversations":[]}
+        """
+    }
+
+    private static let sidebarTree = """
+    {"directions":[
+        {"id":"main","secretary":true,"tasks":[]},
+        {"id":"dir-quiet","name":"Quiet dir","counts":{"working":0,"needs_you":0},"running":false,"tasks":[]},
+        {"id":"dir-pin","name":"Roadmap","counts":{"working":1,"needs_you":0},"running":true,"tasks":[]},
+        {"id":"dir-wait","name":"Release ops","counts":{"working":0,"needs_you":2},"running":false,"tasks":[]},
+        {"id":"outside-dir","name":"External","external":true,"machine_id":"box","session_id":"ext","tasks":[]}
+    ]}
+    """
+
+    private static func save(_ json: String, in model: AppModel) throws {
+        model.assistantSettingsSaved(try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(json.utf8)))
+    }
+
+    @Test func orthogonalSidebarKeepsDirectionsPinnedAndRecentApart() async throws {
         let hub = FakeHub()
         let model = try Self.makeModel(hub)
-        let main = try Self.session("main", updated: 500)
-        let bg = try Self.session("bg", updated: 490)
-        let dirPin = try Self.session("dir-pin", title: "Roadmap raw", updated: 100)
-        let chatPin = try Self.session("chat-pin", title: "Trip plan", updated: 150)
-        let dirWaiting = try Self.session("dir-wait", title: "Release ops", updated: 120)
-        let dirQuiet = try Self.session("dir-quiet", title: "Quiet dir", updated: 200)
-        let rec1 = try Self.session("rec-1", title: "Recent chat", updated: 400)
-        let all = [main, bg, dirPin, chatPin, dirWaiting, dirQuiet, rec1]
-
-        let stateJSON = """
-        {"machine_id":"hub","launcher":"claude","cwd":"/work","main":"main","background_supervisor":"bg",
-         "leaders":["dir-pin","dir-wait","dir-quiet","outside-dir"],
-         "conversation_pins_supported":true,"conversation_pins_orthogonal":true,
-         "pinned_conversations":[
-            {"conversation_id":"dir-pin","machine_id":"hub"},
-            {"conversation_id":"chat-pin","machine_id":"hub"}
-         ],"conversations":[]}
-        """
-        let treeJSON = """
-        {"directions":[
-            {"id":"main","secretary":true,"tasks":[]},
-            {"id":"dir-pin","name":"Roadmap","counts":{"working":1,"needs_you":0},"running":true,"tasks":[]},
-            {"id":"dir-wait","name":"Release ops","counts":{"working":0,"needs_you":2},"running":false,"tasks":[]},
-            {"id":"dir-quiet","name":"Quiet dir","counts":{"working":0,"needs_you":0},"running":false,"tasks":[]},
-            {"id":"outside-dir","name":"External","external":true,"machine_id":"box","session_id":"ext","tasks":[]}
-        ]}
-        """
-        model.assistantSettingsSaved(try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(stateJSON.utf8)))
-        hub.on("GET", "/api/v1/assistant/directions/tree", json: treeJSON)
+        let all = try Self.sidebarChats()
+        hub.on("GET", "/api/v1/assistant/directions/tree", json: Self.sidebarTree)
+        try Self.save(Self.sidebarState(pinned: ["dir-pin", "chat-pin"]), in: model)
         await model.refreshDirectionTree(followLeaders: false)
+        #expect(model.conversationPinsOrthogonal)
 
-        let chats = AssistantSidebarGroups.chats(all, model: model, tasks: .none, open: false)
-        // Standalone Directions section is omitted.
-        #expect(chats.directions.isEmpty)
-        // Pinned includes both pinned direction lead and pinned ordinary chat in server order.
-        #expect(chats.pinned.map(\.sessionID) == ["dir-pin", "chat-pin"])
-        // Outside direction stays accessible in Pinned.
-        #expect(chats.pinnedOutside.map(\.id) == ["outside-dir"])
-        // Unpinned direction with needs_you > 0 surfaces in Waiting for You without opening any fold.
-        #expect(chats.sections.waiting.map(\.sessionID) == ["dir-wait"])
-        // Unpinned quiet direction flows naturally into Recent alongside ordinary chats.
-        #expect(chats.sections.recent.map(\.sessionID) == ["rec-1", "dir-quiet"])
+        let recent = ["rec-1", "rec-2", "rec-3", "rec-4", "rec-5"]
+        // Every direction is in Directions, the pinned one first; one that waits on you says so there, not in Waiting for You.
+        let mixed = Self.layout(all, model)
+        #expect(mixed == Layout(directions: ["dir-pin", "dir-quiet", "dir-wait", "outside-dir"], pinned: ["chat-pin"], recent: recent))
+        #expect(Set(mixed.all).count == mixed.all.count, "every chat is listed once")
 
-        // Single-navigation uniqueness invariant across every section.
-        let seenEverywhere = [main.sessionID] + chats.directions.map(\.id) + chats.pinned.map(\.sessionID)
-            + chats.pinnedOutside.map(\.id) + chats.sections.waiting.map(\.sessionID)
-            + chats.sections.recent.map(\.sessionID)
-        #expect(Set(seenEverywhere).count == seenEverywhere.count)
+        // On upgrade the hub pins every direction: Directions still lists them all, in the hub's order.
+        try Self.save(Self.sidebarState(pinned: ["chat-pin", "dir-quiet", "dir-pin", "dir-wait"]), in: model)
+        #expect(Self.layout(all, model) == Layout(directions: ["dir-quiet", "dir-pin", "dir-wait", "outside-dir"], pinned: ["chat-pin"], recent: recent))
+
+        // With no direction pinned they stay in Directions, out of Recent.
+        try Self.save(Self.sidebarState(pinned: ["chat-pin"]), in: model)
+        let unpinned = Self.layout(all, model)
+        #expect(unpinned == Layout(directions: ["dir-quiet", "dir-pin", "dir-wait", "outside-dir"], pinned: ["chat-pin"], recent: recent))
+
+        // The capability changes what may be pinned, not the sections.
+        try Self.save(Self.sidebarState(pinned: ["chat-pin"], orthogonal: false), in: model)
+        #expect(Self.layout(all, model) == unpinned)
+    }
+
+    @Test func unpinningADirectionMovesItWithinDirections() async throws {
+        let hub = FakeHub()
+        let model = try Self.makeModel(hub)
+        let all = try Self.sidebarChats()
+        try Self.save(Self.sidebarState(pinned: ["dir-pin", "chat-pin"]), in: model)
+        #expect(Self.layout(all, model).directions.first == "dir-pin")
+
+        hub.on("DELETE", "/api/v1/assistant/conversations/dir-pin/pin", json: #"{"conversation_id":"dir-pin","pinned":false,"changed":true}"#)
+        hub.on("GET", "/api/v1/assistant", json: Self.sidebarState(pinned: ["chat-pin"]))
+        await model.unpinConversation("dir-pin")
+        #expect(!model.isConversationPinned("dir-pin"))
+        let unpinned = Self.layout(all, model)
+        #expect(unpinned.directions == ["dir-quiet", "dir-pin", "dir-wait"])
+        #expect(unpinned.pinned == ["chat-pin"])
+        #expect(!unpinned.recent.contains("dir-pin"))
+
+        hub.on("POST", "/api/v1/assistant/conversations/dir-pin/pin", json: #"{"conversation_id":"dir-pin","pinned":true,"changed":true}"#)
+        hub.on("GET", "/api/v1/assistant", json: Self.sidebarState(pinned: ["dir-pin", "chat-pin"]))
+        await model.pinConversation("dir-pin", machineID: "hub")
+        #expect(model.isConversationPinned("dir-pin"))
+        #expect(Self.layout(all, model).directions == ["dir-pin", "dir-quiet", "dir-wait"])
+        #expect(Self.layout(all, model).pinned == ["chat-pin"])
+    }
+
+    /// A hub that cannot pin directions drops the pin of a chat made one, so the row takes its place at once: last, not
+    /// ahead of the others until the hub is read again.
+    @Test func aPinnedChatMadeADirectionGoesLastWhereDirectionsCannotBePinned() async throws {
+        let hub = FakeHub()
+        let model = try Self.makeModel(hub)
+        let all = try Self.sidebarChats()
+        try Self.save(Self.sidebarState(pinned: ["chat-pin"], orthogonal: false), in: model)
+        #expect(Self.layout(all, model).pinned == ["chat-pin"])
+
+        hub.on("POST", "/api/v1/assistant/directions/chat-pin/make", json: #"{"ok":true}"#)
+        await model.setDirectionLead("chat-pin", true) // the read after it fails: what shows is what the app made of it
+        #expect(!hub.sent("GET", "/api/v1/assistant").isEmpty)
+        #expect(Self.layout(all, model).directions == ["dir-quiet", "dir-pin", "dir-wait", "chat-pin"])
+        #expect(Self.layout(all, model).pinned.isEmpty)
+    }
+
+    /// What a version without these sections (45021fac0a) wrote to disk for `sidebarState(pinned: ["dir-pin", "chat-pin"])`,
+    /// line breaks added. It is the same for both kinds of hub: the pins as they came, and neither capability.
+    private static let earlierSnapshot = #"""
+    {"assistant":{"cwd":"\/work","machine_id":"hub","background_supervisor":"bg",
+     "pinned_conversations":[{"conversation_id":"dir-pin","machine_id":"hub"},{"conversation_id":"chat-pin","machine_id":"hub"}],
+     "conversation_pins_supported":false,"main":"main","launcher":"claude","conversation_pins_orthogonal":false,
+     "leaders":["dir-quiet","dir-pin","dir-wait","outside-dir"],"conversations":[]},
+     "sessions":[],"interactions":[],"machines":[]}
+    """#
+
+    enum Writer: CaseIterable { case thisVersion, earlierVersion }
+
+    /// A cold start draws the saved snapshot, which never carries the pin capabilities, until the hub answers. The
+    /// sections must be the same on both sides of that answer, whichever version saved it, also on a hub that lists an old
+    /// pin of a direction but does not let directions be pinned.
+    @Test(arguments: [true, false], Writer.allCases)
+    func coldStartSectionsStayTheSameWhenTheHubAnswers(orthogonal: Bool, writer: Writer) throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "cold-sections-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let answer = Self.sidebarState(pinned: ["dir-pin", "chat-pin"], orthogonal: orthogonal)
+        let saved = switch writer {
+        case .thisVersion: try JSON.encoder.encode(AppModel.DevSnapshot(
+            machines: [], sessions: [], interactions: [],
+            assistant: try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(answer.utf8))))
+        case .earlierVersion: Data(Self.earlierSnapshot.utf8)
+        }
+        try saved.write(to: folder.appending(path: AppModel.snapshotName("") + ".json"))
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
+        model.connectOnly(.demo)
+        model.restoreSaved()
+
+        let all = try Self.sidebarChats()
+        #expect(!model.conversationPinsSupported)
+        let cold = Self.layout(all, model)
+        #expect(cold == Layout(directions: ["dir-pin", "dir-quiet", "dir-wait"], pinned: ["chat-pin"],
+                               recent: ["rec-1", "rec-2", "rec-3", "rec-4", "rec-5"]))
+
+        try Self.save(answer, in: model)
+        #expect(model.conversationPinsSupported)
+        #expect(model.conversationPinsOrthogonal == orthogonal)
+        #expect(Self.layout(all, model) == cold)
     }
 
     @Test func directionMembershipLogicSupportsThreeStatesSearchAndSubmissionGuards() {

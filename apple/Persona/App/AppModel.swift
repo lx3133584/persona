@@ -2379,6 +2379,16 @@ final class AppModel {
 
     var pinnedConversationIDs: [String] { pinnedConversations.map(\.conversationId) }
 
+    /// The pins the sidebar's sections are drawn from: the list as the hub gave it, whatever the capabilities say. A saved
+    /// snapshot, also one an earlier version wrote, keeps the pins but not the capabilities, so an order that depended on
+    /// them would change when the hub answers. A hub that cannot pin directions lists none. For drawing only; pinning
+    /// waits for `conversationPinsSupported`.
+    var shownPinnedConversationIDs: [String] {
+        let reserved = Set([assistantConfig?.main, assistantConfig?.backgroundSupervisor].compactMap { $0 })
+        return conversationPinsPending.effectivePins(assistantConfig?.pinnedConversations ?? [], in: conversationOrderScope,
+                                                     excluding: reserved).map(\.conversationId)
+    }
+
     func isConversationPinned(_ id: String) -> Bool {
         !id.isEmpty && pinnedConversations.contains { $0.conversationId == id }
     }
@@ -2513,6 +2523,9 @@ final class AppModel {
                     var leaders = cfg.leaders ?? []
                     if !leaders.contains(id) { leaders.append(id) }
                     cfg.leaders = leaders
+                    if conversationPinsSupported, !orthogonal { // such a hub drops the pin of a chat made a direction
+                        cfg.pinnedConversations.removeAll { $0.conversationId == id }
+                    }
                     if let optimisticPin,
                        !cfg.pinnedConversations.contains(where: { $0.conversationId == id }) {
                         cfg.pinnedConversations.insert(optimisticPin, at: 0)

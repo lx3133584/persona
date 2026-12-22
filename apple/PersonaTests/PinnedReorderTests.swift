@@ -77,6 +77,29 @@ struct PinnedReorderTests {
         #expect(LeaderOrder.move(in: shown, from: [9], to: 0) == nil)
     }
 
+    @Test func movesAcrossThePinnedDirectionsEndAtTheirEdge() {
+        // Shown with the pinned directions first; the hub's own order mixes them.
+        let shown = ["pin-a", "pin-b", "dir-a", "dir-b"]
+        let saved = ["dir-a", "pin-a", "hidden", "pin-b", "dir-b"]
+        let pinned = ["pin-b", "pin-a", "chat"]
+        func drag(_ from: String, _ to: String) -> [String]? {
+            LeaderOrder.afterMove(shown, saved: saved, pinned: pinned, from: from, to: to)?.filter { $0 != "hidden" }
+        }
+        #expect(drag("pin-b", "pin-a") == ["pin-b", "pin-a", "dir-a", "dir-b"])
+        #expect(drag("dir-b", "pin-a") == ["pin-a", "pin-b", "dir-b", "dir-a"])
+        #expect(drag("pin-a", "dir-b") == ["pin-b", "pin-a", "dir-a", "dir-b"])
+        // The list would look the same, so nothing is saved.
+        #expect(drag("dir-a", "pin-b") == nil)
+        #expect(drag("pin-b", "dir-a") == nil)
+
+        func steps(_ pinned: [String]) -> [[Bool]] {
+            shown.map { id in [-1, 1].map { LeaderOrder.afterStep(shown, saved: shown, pinned: pinned, id: id, by: $0) != nil } }
+        }
+        #expect(steps(pinned) == [[false, true], [true, false], [false, true], [true, false]])
+        // Without pinned directions only the ends stop a step.
+        #expect(steps(["chat"]) == [[false, true], [true, true], [true, true], [true, false]])
+    }
+
     @Test func leaderOrderMergeHiddenDeduplicatesAndIgnoresBlanks() {
         let merged = LeaderOrder.mergeHidden(
             visible: ["b", " ", "a", "b"],

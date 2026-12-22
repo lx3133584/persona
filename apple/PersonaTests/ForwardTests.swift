@@ -345,21 +345,28 @@ struct ForwardTests {
         #expect(withoutPins.map(\.title) == ["Directions", "Recent", "MacBook Pro", "Mac Studio", String(localized: "Other Persona Chats")])
     }
 
-    @Test func orthogonalForwardConsolidatesDirectionsIntoPinnedAndRecentWithoutDuplication() {
-        let extra = Self.all + [
-            Self.session("server", "dir-pin", updated: 350, #","assistant":true"#),
-            Self.session("server", "pin-1", updated: 250, #","assistant":true"#),
-            Self.session("server", "dir-unpinned", updated: 200, #","assistant":true"#),
-        ]
-        // Orthogonal mode omits the standalone Directions section; pinned direction & ordinary pin sit in Pinned,
-        // and unpinned direction flows into Recent.
-        let s = Self.sections(
-            persona: [("Pinned", ["dir-pin", "pin-1"]), ("Recent", ["notes", "dir-unpinned", "dir-pin"])],
-            agents: [("MacBook Pro", ["tests"])],
-            sessions: extra
-        )
-        #expect(s.map(\.title) == ["Pinned", "Recent", "MacBook Pro", "Mac Studio"])
-        #expect(Self.ids(s) == ["dir-pin", "pin-1", "notes", "dir-unpinned", "tests", "photos"])
-        #expect(Self.ids(s).filter { $0 == "dir-pin" }.count == 1)
+    /// Forward To lists Persona's chats as the sidebar does, on a hub with orthogonal pins too (#32533).
+    @MainActor @Test func forwardKeepsDirectionsPinnedAndRecentApartWithOrthogonalPins() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: "forward-sections-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let chats = [("main", 5), ("dir-unpinned", 1), ("dir-pin", 2), ("pin-1", 3), ("notes", 4)].map { id, minute in
+            #"{"machine_id":"server","session_id":"\#(id)","title":"\#(id)","status":"idle","state":"idle","assistant":true,"updated_at":"2026-12-10T00:0\#(minute):00Z"}"#
+        }.joined(separator: ",")
+        let state = """
+        {"machine_id":"server","launcher":"claude","cwd":"/work","main":"main","leaders":["dir-unpinned","dir-pin"],
+         "conversation_pins_supported":true,"conversation_pins_orthogonal":true,
+         "pinned_conversations":[{"conversation_id":"dir-pin","machine_id":"server"},{"conversation_id":"pin-1","machine_id":"server"}],
+         "conversations":[\(chats)]}
+        """
+        try Data(#"{"machines":[],"sessions":[\#(chats)],"interactions":[],"assistant":\#(state)}"#.utf8)
+            .write(to: folder.appending(path: AppModel.snapshotName("") + ".json"))
+        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(HubRegistry()) })
+        model.connectOnly(.demo)
+        model.restoreSaved()
+        model.assistantSettingsSaved(try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(state.utf8)))
+        let sections = ForwardTargets.lists(model, group: "").persona
+        #expect(sections.map(\.id) == ["directions", "pinned", "waiting", "recent"])
+        #expect(sections.map { $0.sessions.map(\.sessionID) } == [["dir-pin", "dir-unpinned"], ["pin-1"], [], ["notes"]])
     }
 }

@@ -1136,14 +1136,17 @@ function useLeaderOrderItems(
   const index = leaderOrder.indexOf(s.session_id);
   if (index < 0) return [];
   const tip = t("conversation-order.drag_pinned_hint");
+  const { assistant } = getState();
+  // pinned directions stay ahead of the others, so a step past that line would change nothing on screen
+  const stays = (at: number) => at < 0 || at >= leaderOrder.length || isConversationPinned(assistant, leaderOrder[at]) !== isConversationPinned(assistant, s.session_id);
   const moveBy = (by: -1 | 1) => {
     const next = leaderOrderAfterStep(leaderOrder, getState().assistant?.leaders, s.session_id, by);
     void getSave()(next).catch(() => {});
   };
   return [
     // host-owned keyboard and touch fallback for pinned direction reordering
-    { key: "leader-move-up", label: t("conversation-order.menu_move_up"), icon: "up", tip, disabled: index === 0, onSelect: () => moveBy(-1) },
+    { key: "leader-move-up", label: t("conversation-order.menu_move_up"), icon: "up", tip, disabled: stays(index - 1), onSelect: () => moveBy(-1) },
     // host-owned keyboard and touch fallback for pinned direction reordering
-    { key: "leader-move-down", label: t("conversation-order.menu_move_down"), icon: "arrowDown", tip, disabled: index === leaderOrder.length - 1, onSelect: () => moveBy(1) },
+    { key: "leader-move-down", label: t("conversation-order.menu_move_down"), icon: "arrowDown", tip, disabled: stays(index + 1), onSelect: () => moveBy(1) },
   ];
 }

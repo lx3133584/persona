@@ -59,7 +59,7 @@ enum DirectionBadgeSettingsState {
     static func unavailableReason(orthogonalPinsAvailable: Bool) -> String? {
         orthogonalPinsAvailable
             ? nil
-            : String(localized: "Update the Persona server to mix directions into Pinned and Recent chats. Until then, directions stay in their own section and this badge is unavailable. [Direction Badge Settings]")
+            : String(localized: "Update the Persona server to show this badge on direction chats. Until then, it is unavailable. [Direction Badge Settings]")
     }
 
     @MainActor

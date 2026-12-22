@@ -1,6 +1,6 @@
 import XCTest
 
-/// Verifies orthogonal conversation pins, 2-section sidebar, All Chats Directions filter,
+/// Verifies orthogonal conversation pins, the Directions / Pinned / Recent sidebar, All Chats Directions filter,
 /// consolidated row menu, and the unified 3-state Direction membership sheet (#32533).
 /// When `TEST_RUNNER_PERSONA_SHOTS_DIR` is set, also captures Light/Dark review screenshots.
 final class OrthogonalPinsUITests: XCTestCase {
@@ -54,11 +54,11 @@ final class OrthogonalPinsUITests: XCTestCase {
     }
 
     @MainActor
-    func testTwoSectionSidebarDirectionsFilterAndUnifiedDirectionSheet() {
+    func testThreeSectionSidebarDirectionsFilterAndUnifiedDirectionSheet() {
         launchDemoOrthogonalAndOpenSidebar()
 
-        // 1. Sidebar opens with 2 sections (Pinned + Recent) and NO standalone Directions heading.
-        // Scroll the sidebar list up so Pinned, Recent (including ordinary recent chat), and All Chats are all in view.
+        // 1. Sidebar opens with 3 sections: Directions, Pinned and Recent.
+        // Scroll the sidebar list up so all three (including the ordinary recent chat) and All Chats are in view.
         let sidebarList = app.collectionViews["assistant-sidebar"].firstMatch
         XCTAssertTrue(sidebarList.waitForExistence(timeout: 10), "sidebar list missing:\n\(app.debugDescription)")
         sidebarList.swipeUp()
@@ -68,22 +68,26 @@ final class OrthogonalPinsUITests: XCTestCase {
         let pinnedOrdinary = conversation("帮我约周五") // i18n-ignore
         XCTAssertTrue(pinnedOrdinary.exists, "pinned ordinary chat missing:\n\(app.debugDescription)")
         let unpinnedDirection = conversation("发布节奏规划") // i18n-ignore
-        XCTAssertTrue(unpinnedDirection.exists, "unpinned direction missing in Recent:\n\(app.debugDescription)")
+        XCTAssertTrue(unpinnedDirection.exists, "unpinned direction missing in Directions:\n\(app.debugDescription)")
         let recentOrdinary = conversation("周末旅行准备清单") // i18n-ignore
         XCTAssertTrue(recentOrdinary.exists, "ordinary recent chat missing:\n\(app.debugDescription)")
 
-        // Standalone Directions header must NOT exist in orthogonal mode.
-        XCTAssertFalse(app.staticTexts["方向"].exists, "legacy standalone Directions header should be hidden in orthogonal mode") // i18n-ignore
-        XCTAssertTrue(app.staticTexts["置顶"].exists, "Pinned header should be visible") // i18n-ignore
+        // Both directions are under Directions, the pinned one first; Pinned holds the ordinary pinned chat.
+        let directionsHeading = app.staticTexts["方向"].firstMatch // i18n-ignore
+        XCTAssertTrue(directionsHeading.exists, "Directions header should be visible:\n\(app.debugDescription)")
+        let pinnedHeading = app.staticTexts["置顶"].firstMatch // i18n-ignore
+        XCTAssertTrue(pinnedHeading.exists, "Pinned header should be visible")
+        let order = [directionsHeading, pinnedDirection, unpinnedDirection, pinnedHeading, pinnedOrdinary, recentOrdinary].map(\.frame.minY)
+        XCTAssertEqual(order, order.sorted(), "Directions, Pinned and Recent are out of order")
 
-        // Expand the pinned direction's disclosure chevron to confirm its task tree expands inside Pinned.
+        // Expand the pinned direction's disclosure chevron to confirm its task tree expands inside Directions.
         let directionToggles = app.buttons.matching(identifier: "sidebar-direction-toggle")
         XCTAssertGreaterThanOrEqual(directionToggles.count, 2, "both pinned and unpinned directions should expose disclosure chevrons")
         let taskRow = app.buttons["sidebar-direction-task"].firstMatch
         if !taskRow.exists {
             directionToggles.element(boundBy: 0).tap()
         }
-        XCTAssertTrue(taskRow.waitForExistence(timeout: 5), "direction task row should expand under Pinned")
+        XCTAssertTrue(taskRow.waitForExistence(timeout: 5), "direction task row should expand under Directions")
         saveShot("orthogonal-sidebar")
 
         // 2. Consolidated row menu on ordinary pinned chat -> Pin/Unpin + Direction… (no Convert to Pinned / Move To).

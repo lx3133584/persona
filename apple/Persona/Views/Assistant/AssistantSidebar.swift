@@ -2686,8 +2686,8 @@ extension AssistantSidebar {
             }
             .onMove { model.moveLeader(in: directionIDs, from: $0, to: $1) }
         }
-        // Pinned conversations sit directly after Main (orthogonal mode) or after Directions (legacy mode), hidden when empty (#31269, #32533).
-        pinnedSection(chats.pinned, outside: chats.pinnedOutside, tree: tree).stackSegment()
+        // Pinned conversations sit directly after Directions, hidden when empty (#31269).
+        pinnedSection(chats.pinned, tree: tree).stackSegment()
         let sections = chats.sections
         // A segment of its own (#28975): unoptimized, every slot of the list's chain above holds a copy of what is here,
         // and this section put the sidebar and the shell over their stack ceilings (`MainPagesStackTests`).
@@ -2861,24 +2861,12 @@ extension AssistantSidebar {
         .padding(.bottom, Theme.Space.xs)
     }
 
-    /// Pinned conversations (#31269, #32533): ordered newest-pinned-first by the hub, hidden when empty or unsupported.
-    /// In orthogonal mode, also hosts pinned conversation-backed directions and outside directions.
-    @ViewBuilder private func pinnedSection(
-        _ pinned: [Session], outside: [AssistantSidebarGroups.DirectionEntry] = [], tree: DirectionTree?
-    ) -> some View {
-        if !pinned.isEmpty || !outside.isEmpty {
+    /// Pinned conversations (#31269): ordered newest-pinned-first by the hub, hidden when empty. A pinned direction stays
+    /// in Directions, ahead of the ones that are not pinned.
+    @ViewBuilder private func pinnedSection(_ pinned: [Session], tree: DirectionTree?) -> some View {
+        if !pinned.isEmpty {
             heading(String(localized: "Pinned [Conversation Pins]")) { EmptyView() }
             ForEach(pinned) { conversationRow($0, tree: tree) }
-            ForEach(outside) { entry in
-                let selected = entry.target.map { model.inHub($0) == current } ?? false
-                let name = model.directionNames[entry.id] ?? entry.outside?.name ?? ""
-                AssistantSidebarDirection(
-                    direction: entry.canDisclose ? model.directionTree?.leader(entry.id) : nil,
-                    id: entry.id, name: name, isShell: isShell, openAgent: openDirectionAgent,
-                    selected: selected, selectedFill: Self.selectedFill, lead: nil, canMove: false) { shades in
-                    outsideRow(entry, named: name, selected: selected, drawsShade: shades)
-                }
-            }
         }
     }
 
@@ -2942,24 +2930,7 @@ extension AssistantSidebar {
     }
 
     @ViewBuilder private func conversationRow(_ session: Session, among: [String]? = nil, tree: DirectionTree?) -> some View {
-        if model.conversationPinsOrthogonal && model.assistantLeaders.contains(session.sessionID) {
-            let directionName = model.directionNames[session.sessionID]
-            let displayName = directionName.flatMap { $0.isEmpty ? nil : $0 } ?? session.displayTitle
-            AssistantSidebarDirection(
-                direction: model.directionTree?.leader(session.sessionID),
-                id: session.sessionID,
-                name: displayName,
-                isShell: isShell,
-                openAgent: openDirectionAgent,
-                selected: session.key == current,
-                selectedFill: Self.selectedFill,
-                lead: session.key,
-                canMove: among != nil,
-                home: .pinned
-            ) { shades in
-                row(session, named: directionName, drawsShade: shades, among: among)
-            }
-        } else if let node = tree?.conversation(session.sessionID) {
+        if let node = tree?.conversation(session.sessionID) {
             let shown = SidebarConversationTaskPresentation.hasChildren(node) ? node : nil
             AssistantSidebarDirection(direction: shown, id: node.id, name: session.displayTitle, isShell: isShell,
                                       openAgent: openDirectionAgent, selected: session.key == current,
@@ -3546,13 +3517,13 @@ nonisolated enum AssistantSidebarGroups {
     /// otherwise a current outside direction can stand on its own. An id described by neither stays omitted (#8236).
     static func directions(
         _ sessions: [Session], leaders: [String], main: SessionKey?,
-        outside: [String: DirectionTree.Direction] = [:]
+        outside: [String: DirectionTree.Direction] = [:], pinnedIDs: [String] = []
     ) -> [DirectionEntry] {
         var conversations: [String: Session] = [:]
         for session in sessions where conversations[session.sessionID] == nil {
             conversations[session.sessionID] = session
         }
-        return leaders.compactMap { id in
+        let entries: [DirectionEntry] = leaders.compactMap { id in
             if id == main?.sessionID { return nil }
             if let session = conversations[id] { return DirectionEntry(id: id, session: session) }
             if let direction = outside[id], direction.isExternal {
@@ -3560,16 +3531,17 @@ nonisolated enum AssistantSidebarGroups {
             }
             return nil
         }
+        let pinned = Set(pinnedIDs)
+        return entries.filter { pinned.contains($0.id) } + entries.filter { !pinned.contains($0.id) }
     }
 
     /// Pinned conversations in server order (newest-pinned-first), excluding main, background supervisor,
-    /// archived/deleted sessions, and (on legacy non-orthogonal hubs) active directions (#31269, #32533).
+    /// archived/deleted sessions, and active directions, which Directions lists whether pinned or not (#31269, #32533).
     static func pinned(
-        _ sessions: [Session], pinnedIDs: [String], leaders: [String], main: SessionKey?, background: String?,
-        orthogonal: Bool = false
+        _ sessions: [Session], pinnedIDs: [String], leaders: [String], main: SessionKey?, background: String?
     ) -> [Session] {
         guard !pinnedIDs.isEmpty else { return [] }
-        let lead = orthogonal ? Set<String>() : Set(leaders)
+        let lead = Set(leaders)
         var byID: [String: Session] = [:]
         for session in sessions where session.archived != true && session.deleted != true && byID[session.sessionID] == nil {
             byID[session.sessionID] = session
@@ -3624,21 +3596,16 @@ nonisolated enum AssistantSidebarGroups {
     /// `open`: the rows past the limit are shown too (a tap on the fold row).
     static func sections(_ sessions: [Session], leaders: [String], pinned: [String] = [], main: SessionKey?, background: String?,
                          tasks: AssistantTaskChats = .none, withTasks: Bool = false, order: [String] = [],
-                         limit: Int = attentionLimit, open: Bool = false, runningConversationHomes: Set<String> = [],
-                         needsYouConversationHomes: Set<String> = []) -> Sections {
+                         limit: Int = attentionLimit, open: Bool = false, runningConversationHomes: Set<String> = []) -> Sections {
         let listed = ordered(sessions, leaders: leaders, pinned: pinned, main: main, background: background, tasks: tasks,
                              withTasks: withTasks, order: order)
-        func rowAttention(_ s: Session) -> Attention? {
-            if needsYouConversationHomes.contains(s.sessionID) { return .waiting }
-            return attention(of: s)
-        }
-        let waiting = listed.filter { rowAttention($0) == .waiting }
-        let rest = listed.filter { rowAttention($0) != .waiting }
+        let waiting = listed.filter { attention(of: $0) == .waiting }
+        let rest = listed.filter { attention(of: $0) != .waiting }
         let over = Array((waiting + rest.filter {
-            !runningConversationHomes.contains($0.sessionID) && rowAttention($0) != nil
+            !runningConversationHomes.contains($0.sessionID) && attention(of: $0) != nil
         }).dropFirst(limit))
         var out = Sections()
-        for s in over { if let kind = rowAttention(s) { out.folded[kind, default: 0] += 1 } }
+        for s in over { if let kind = attention(of: s) { out.folded[kind, default: 0] += 1 } }
         let hidden = open ? Set<String>() : Set(over.map(\.sessionID))
         out.waiting = waiting.filter { !hidden.contains($0.sessionID) }
         var ordinary = 0
@@ -3683,12 +3650,12 @@ nonisolated enum AssistantSidebarGroups {
 
     /// The sidebar's Persona chats as it lists them (#28723, #31269): Directions, then Pinned, then Waiting for You
     /// and Recent (`sections`), then the rest of Recent's list (`ordered`, All Chats' only). The sidebar draws
-    /// Directions, Pinned, Waiting for You and Recent from it, and Forward To lists Persona's chats by it.
+    /// Directions, Pinned, Waiting for You and Recent from it, and Forward To lists Persona's chats by it. A direction is
+    /// in Directions alone, on every hub: `conversationPinsOrthogonal` only says that it may hold a pin, which puts it
+    /// ahead of the directions that do not.
     struct Chats {
         var directions: [DirectionEntry]
         var pinned: [Session]
-        /// Outside (external) directions folded into Pinned in orthogonal mode (#32533); empty on legacy hubs.
-        var pinnedOutside: [DirectionEntry] = []
         var sections: Sections
         var rest: [Session]
     }
@@ -3698,30 +3665,19 @@ nonisolated enum AssistantSidebarGroups {
     @MainActor static func chats(_ all: [Session], model: AppModel, tasks: AssistantTaskChats, open: Bool) -> Chats {
         let main = model.assistantMain
         let background = model.assistantConfig?.backgroundSupervisor
-        let orthogonal = model.conversationPinsOrthogonal
-        var running = Set((model.sidebarConversationTree?.conversations ?? []).lazy.filter(\.running).map(\.id))
-        var needsYou = Set<String>()
-        if orthogonal, let treeLeaders = model.directionTree?.leaders {
-            for node in treeLeaders {
-                if node.running { running.insert(node.id) }
-                if node.counts.needsYou > 0 { needsYou.insert(node.id) }
-            }
-        }
-        let pinnedIDs = model.conversationPinsSupported ? model.pinnedConversationIDs : []
-        let pinnedRows = Self.pinned(all, pinnedIDs: pinnedIDs, leaders: model.assistantLeaders, main: main,
-                                     background: background, orthogonal: orthogonal)
+        let running = Set((model.sidebarConversationTree?.conversations ?? []).lazy.filter(\.running).map(\.id))
+        let leaders = model.assistantLeaders
+        let pinnedIDs = model.shownPinnedConversationIDs
+        let pinnedRows = Self.pinned(all, pinnedIDs: pinnedIDs, leaders: leaders, main: main, background: background)
         let shownPinnedIDs = pinnedRows.map(\.sessionID)
-        let excludedLeaders = orthogonal ? [] : model.assistantLeaders
-        let drawn = Self.sections(all, leaders: excludedLeaders, pinned: shownPinnedIDs, main: main, background: background, tasks: tasks,
+        let drawn = Self.sections(all, leaders: leaders, pinned: shownPinnedIDs, main: main, background: background, tasks: tasks,
                                   withTasks: false, order: model.conversationOrder, open: open,
-                                  runningConversationHomes: running, needsYouConversationHomes: needsYou)
+                                  runningConversationHomes: running)
         let shown = Set((drawn.waiting + drawn.recent).map(\.sessionID))
-        let list = ordered(all, leaders: excludedLeaders, pinned: shownPinnedIDs, main: main, background: background, tasks: tasks,
+        let list = ordered(all, leaders: leaders, pinned: shownPinnedIDs, main: main, background: background, tasks: tasks,
                            withTasks: false, order: model.conversationOrder)
-        let allDirections = directions(all, leaders: model.assistantLeaders, main: main, outside: model.outsideDirections)
-        return Chats(directions: orthogonal ? [] : allDirections,
+        return Chats(directions: directions(all, leaders: leaders, main: main, outside: model.outsideDirections, pinnedIDs: pinnedIDs),
                      pinned: pinnedRows,
-                     pinnedOutside: orthogonal ? allDirections.filter { $0.session == nil } : [],
                      sections: drawn,
                      rest: list.filter { !shown.contains($0.sessionID) })
     }

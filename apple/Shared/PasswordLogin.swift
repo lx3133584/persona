@@ -37,6 +37,14 @@ nonisolated struct PasswordLoginRequest: Sendable {
         enum CodingKeys: String, CodingKey { case token, id; case hubID = "hub_id" }
     }
 
+    func exchangeRequest(code: String) throws -> URLRequest {
+        var request = HubRequestFactory.makeUnauthenticated(url: server.appending(path: "api/v1/auth/password/exchange"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(["code": code, "verifier": verifier])
+        return request
+    }
+
     func exchange(_ callback: URL) async throws -> Credential {
         guard let parts = URLComponents(url: callback, resolvingAgainstBaseURL: false),
               parts.scheme == "persona", parts.host == "password-login",
@@ -46,10 +54,7 @@ nonisolated struct PasswordLoginRequest: Sendable {
               let code = parts.queryItems?.first(where: { $0.name == "code" })?.value,
               code.range(of: "^[A-Za-z0-9_-]{43}$", options: .regularExpression) != nil
         else { throw APIError(status: 0, message: interfaceText("Invalid sign-in callback. Try again")) }
-        var request = URLRequest(url: server.appending(path: "api/v1/auth/password/exchange"))
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try JSONEncoder().encode(["code": code, "verifier": verifier])
+        let request = try exchangeRequest(code: code)
         let session = URLSession(configuration: .ephemeral, delegate: PasswordLoginRedirectGuard(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         let (data, response) = try await session.data(for: request)

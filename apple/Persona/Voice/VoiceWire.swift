@@ -614,8 +614,7 @@ nonisolated enum VoiceEndpoint {
     }
 
     static func request(_ api: APIClient, extensionID: String) -> URLRequest {
-        var req = URLRequest(url: url(api, extensionID: extensionID), timeoutInterval: 15)
-        api.config.authorize(&req)
+        var req = api.makeRequest(url: url(api, extensionID: extensionID), timeoutInterval: 15)
         for (name, value) in api.routing(api.extensionPath("/\(extensionID)/ws"), [:]) { req.setValue(value, forHTTPHeaderField: name) }
         return req
     }

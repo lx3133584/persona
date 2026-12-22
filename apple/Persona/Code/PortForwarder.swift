@@ -221,14 +221,17 @@ final class PortForwarder {
         forwards = [:]
     }
 
-    static func connectRequest(_ key: Key, config: ServerConfig) -> URLRequest {
+    static func connectRequest(_ key: Key, config: ServerConfig, clientMetadata: RequestClientMetadata = .current) -> URLRequest {
         var comps = URLComponents(url: config.url, resolvingAgainstBaseURL: false)!
         var base = comps.percentEncodedPath
         if base.hasSuffix("/") { base.removeLast() }
         comps.percentEncodedPath = base + "/api/v1/machines/\(key.machine)/ports/\(key.port)/connect"
         comps.scheme = config.url.scheme == "https" ? "wss" : "ws"
-        var req = URLRequest(url: HubTransport.resolve(comps.url!, hub: config.url), timeoutInterval: PortForward.handshakeTimeout)
-        config.authorize(&req)
+        var req = config.makeRequest(
+            url: HubTransport.resolve(comps.url!, hub: config.url),
+            timeoutInterval: PortForward.handshakeTimeout,
+            clientMetadata: clientMetadata
+        )
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         return req
     }
@@ -404,7 +407,7 @@ nonisolated final class PortForward: @unchecked Sendable {
 
     private func accept(_ conn: NWConnection) {
         Task { @MainActor [self] in
-            guard let request = currentRequest() else {
+            guard let request: URLRequest = currentRequest() else {
                 recordError(.hubUnreachable)
                 conn.cancel() // the group is gone: nothing to carry the bytes to
                 return

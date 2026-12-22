@@ -101,9 +101,8 @@ nonisolated enum IntegrationsTransport {
         var prepared = request
         // Preserve X-Persona-Manager and other headers supplied by PersonaIntegrations.
         let managerHeader = prepared.value(forHTTPHeaderField: APIClient.managerHeader)
-        config.authorize(&prepared)
+        config.authorize(&prepared, clientMetadata: clientMetadata)
         prepared.setValue(locale, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &prepared)
         if prepared.value(forHTTPHeaderField: "X-Client-Request-Id") == nil {
             prepared.setValue(String(UUID().uuidString.prefix(8)).lowercased(), forHTTPHeaderField: "X-Client-Request-Id")
         }

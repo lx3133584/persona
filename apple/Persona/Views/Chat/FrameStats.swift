@@ -232,24 +232,22 @@ import UIKit
             stats.start()
         } else if name == stop, stats.running {
             let result = stats.stop(label: "probe")
-            guard let hub = AppModel.shared.api?.config,
+            guard let api = AppModel.shared.api,
                   let body = try? JSONSerialization.data(withJSONObject: result) else { return }
-            var r = URLRequest(url: hub.url.appending(path: "mock/frames"))
+            var r = api.makeRequest(url: api.config.url.appending(path: "mock/frames"))
             r.httpMethod = "POST"
             r.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            hub.authorize(&r)
             r.httpBody = body
-            Task { _ = try? await URLSession.shared.data(for: r) }
+            Task { _ = try? await URLSession.shared.data(for: r, delegate: api.redirects) }
         }
     }
 
     /// Holds the actual UIKit scroll view for the entire run. The UI test only polls the mock; it never requests
     /// accessibility snapshots while frames are recorded. Tagged results are custom display-link cadence, not GPU FPS.
     private static func runGlide() async {
-        guard let hub = AppModel.shared.api?.config else { return }
-        var request = URLRequest(url: hub.url.appending(path: "mock/frames_glide_context"), timeoutInterval: 10)
-        hub.authorize(&request)
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
+        guard let api = AppModel.shared.api else { return }
+        let request = api.makeRequest(url: api.config.url.appending(path: "mock/frames_glide_context"), timeoutInterval: 10)
+        guard let (data, response) = try? await URLSession.shared.data(for: request, delegate: api.redirects),
               (response as? HTTPURLResponse)?.statusCode == 200,
               var context = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               context["run_id"] is String, context["name"] is String else { return }
@@ -278,12 +276,11 @@ import UIKit
             context["error"] = "no visible, vertically scrollable main view"
         }
         guard let body = try? JSONSerialization.data(withJSONObject: context) else { return }
-        var upload = URLRequest(url: hub.url.appending(path: "mock/frames"), timeoutInterval: 10)
+        var upload = api.makeRequest(url: api.config.url.appending(path: "mock/frames"), timeoutInterval: 10)
         upload.httpMethod = "POST"
         upload.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        hub.authorize(&upload)
         upload.httpBody = body
-        _ = try? await URLSession.shared.data(for: upload)
+        _ = try? await URLSession.shared.data(for: upload, delegate: api.redirects)
     }
 }
 

@@ -48,11 +48,69 @@ nonisolated struct ServerConfig: Codable, Hashable, Sendable {
         return spkiPin.session
     }
 
-    /// What every request to the hub carries: this device's credential and, to the hub's own address only, its
-    /// Cloudflare Access service token.
-    func authorize(_ request: inout URLRequest) {
-        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-        CloudflareAccess.apply(access, to: &request, hub: url)
+    /// True when `targetURL` points at this hub's own origin or at the loopback tunnel currently routing this hub.
+    func targetsHub(_ targetURL: URL?) -> Bool {
+        HubRequestFactory.targetsHub(targetURL, hub: url)
+    }
+
+    /// True when `targetURL` carries self-authenticating URL signature parameters (such as the Hub's `?sig=v1...`
+    /// signed media URLs or pre-signed object-storage URLs), which must keep their own auth and exact query intact.
+    static func isSignedURL(_ targetURL: URL?) -> Bool {
+        HubRequestFactory.isSignedURL(targetURL)
+    }
+
+    /// Returns the hub-relative percent-encoded path for an unsigned absolute URL targeting this hub (or its active
+    /// tunnel) under this hub's configured base path; returns `nil` for external hosts, signed URLs, or unrelated paths.
+    func hubRelativePath(for targetURL: URL) -> String? {
+        guard targetsHub(targetURL), !Self.isSignedURL(targetURL),
+              let targetComps = URLComponents(url: targetURL, resolvingAgainstBaseURL: false) else {
+            return nil
+        }
+        var base = URLComponents(url: url, resolvingAgainstBaseURL: false)?.percentEncodedPath ?? ""
+        while base.hasSuffix("/") { base.removeLast() }
+        let rawPath = targetComps.percentEncodedPath.isEmpty ? "/" : targetComps.percentEncodedPath
+        if base.isEmpty {
+            return rawPath.hasPrefix("/") ? rawPath : "/" + rawPath
+        }
+        if rawPath == base { return "/" }
+        if rawPath.hasPrefix(base + "/") {
+            return String(rawPath.dropFirst(base.count))
+        }
+        return nil
+    }
+
+    /// True when `targetURL` is an unsigned URL belonging to this hub that must carry device credentials and client
+    /// protocol admission headers.
+    func requiresHubAuth(for targetURL: URL) -> Bool {
+        hubRelativePath(for: targetURL) != nil
+    }
+
+    /// What every authenticated request to the hub carries: this device's credential, the client's protocol/surface
+    /// metadata (required for Hub admission), and — to the hub's own address only — its Cloudflare Access service token.
+    func authorize(_ request: inout URLRequest, clientMetadata: RequestClientMetadata = .current) {
+        HubRequestFactory.authorize(&request, hub: url, token: token, access: access, clientMetadata: clientMetadata)
+    }
+
+    /// Constructs a `URLRequest` and authorizes it atomically when `targetURL` targets this hub (or its active tunnel).
+    /// Normal authenticated Hub APIs keep credentials even if query parameters share names like `sig`; only media/download
+    /// call sites that accept pre-signed URLs pass `skipAuthIfSigned: true`. External hosts always remain clean.
+    func makeRequest(
+        url targetURL: URL,
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy,
+        timeoutInterval: TimeInterval = 60,
+        clientMetadata: RequestClientMetadata = .current,
+        skipAuthIfSigned: Bool = false
+    ) -> URLRequest {
+        HubRequestFactory.makeAuthenticated(
+            url: targetURL,
+            hub: url,
+            token: token,
+            access: access,
+            cachePolicy: cachePolicy,
+            timeoutInterval: timeoutInterval,
+            clientMetadata: clientMetadata,
+            skipAuthIfSigned: skipAuthIfSigned
+        )
     }
 
     /// Demo Mode: the made-up hub inside the app (Persona/App/DemoHub.swift). Its host can never resolve, so nothing
@@ -224,7 +282,7 @@ nonisolated struct APIClient: Sendable {
     var session: URLSession = .shared
     var pairing = false
     private var sameOriginOnly: Bool { pairing || config.spkiPin != nil }
-    private var redirects: HubRedirects { sameOriginOnly ? HubOriginRedirects.strict : .shared }
+    var redirects: HubRedirects { sameOriginOnly ? HubOriginRedirects.strict : .shared }
     /// Answers every request in place of the network: unit tests' `FakeHub`. The demo config uses `local`.
     var transport: Transport?
     /// A live hub link's route attempt, when one is in progress. Standalone clients and the direct health probes
@@ -310,6 +368,26 @@ nonisolated struct APIClient: Sendable {
     var sessionsCrossMachineHierarchy = false
     /// Execution surface is diagnostic only; authorization still uses the paired hub credential.
     var clientMetadata: RequestClientMetadata = .current
+
+    /// Authorizes a hub request with this client's credential, same-origin Cloudflare Access token, and explicit
+    /// execution-surface/protocol metadata (preserving overrides such as `IntentSupport`'s `.intent`).
+    func authorize(_ request: inout URLRequest) {
+        config.authorize(&request, clientMetadata: clientMetadata)
+    }
+
+    /// Constructs an authorized Hub `URLRequest` preserving this client's explicit `clientMetadata`.
+    func makeRequest(
+        url targetURL: URL,
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy,
+        timeoutInterval: TimeInterval = 60
+    ) -> URLRequest {
+        config.makeRequest(
+            url: targetURL,
+            cachePolicy: cachePolicy,
+            timeoutInterval: timeoutInterval,
+            clientMetadata: clientMetadata
+        )
+    }
     /// Called when any HTTP request receives 409 `app_too_old` or `hub_too_old` from Hub admission so the link
     /// retains the update prompt and stops automatic reconnects.
     var onIncompatibility: (@Sendable (_ compat: HubCompat, _ message: String?) -> Void)?
@@ -522,11 +600,9 @@ nonisolated struct APIClient: Sendable {
             return data
         }
         if config.isDemo { throw APIError(status: 503, message: String(localized: "Demo mode isn't available")) }
-        var req = URLRequest(url: url(path, query: query, repeated: repeated), timeoutInterval: timeout)
+        var req = makeRequest(url: url(path, query: query, repeated: repeated), timeoutInterval: timeout)
         req.httpMethod = method
-        config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
         // The caller's own id when it names one (a page that shows it, to match the hub's log), else a new one.
         let requestID = headers["X-Client-Request-Id"] ?? String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
@@ -628,11 +704,9 @@ nonisolated struct APIClient: Sendable {
             }
         }
         if config.isDemo { throw APIError(status: 503, message: String(localized: "Demo mode isn't available")) }
-        var req = URLRequest(url: url(path, query: query, repeated: []), timeoutInterval: timeout)
+        var req = makeRequest(url: url(path, query: query, repeated: []), timeoutInterval: timeout)
         req.httpMethod = "POST"
-        config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
         let requestID = headers["X-Client-Request-Id"] ?? String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
         for (name, value) in headers { req.setValue(value, forHTTPHeaderField: name) }
@@ -692,10 +766,8 @@ nonisolated struct APIClient: Sendable {
             if let etag { q["If-None-Match"] = etag }
             do { return (try await request("GET", path, query: q), nil, [:]) } catch let e as APIError where e.status == 304 { return (nil, etag, [:]) }
         }
-        var req = URLRequest(url: url(path, query: query), timeoutInterval: 30)
-        config.authorize(&req)
+        var req = makeRequest(url: url(path, query: query), timeoutInterval: 30)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
         let requestID = String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
         if let etag { req.setValue(etag, forHTTPHeaderField: "If-None-Match") }
@@ -721,11 +793,9 @@ nonisolated struct APIClient: Sendable {
         }
         try Self.refuseReplayed(path, [:])
         if transport != nil || config.isDemo { throw APIError(status: 501, message: "Streaming isn't available here") }
-        var req = URLRequest(url: url(path, query: [:]), timeoutInterval: timeout)
+        var req = makeRequest(url: url(path, query: [:]), timeoutInterval: timeout)
         req.httpMethod = method
-        config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
         let requestID = String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
         for (name, value) in routing(path, [:]) { req.setValue(value, forHTTPHeaderField: name) }
@@ -769,12 +839,10 @@ nonisolated struct APIClient: Sendable {
                 throw error
             }
         }
-        var req = URLRequest(url: url(path, query: query), timeoutInterval: timeout)
+        var req = makeRequest(url: url(path, query: query), timeoutInterval: timeout)
         req.httpMethod = "PUT"
         req.keepOnWiFi(wifiOnly)
-        config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
         let requestID = String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
@@ -802,11 +870,9 @@ nonisolated struct APIClient: Sendable {
         // Go's form query parser turns a bare plus into a space, including in titles and file names.
         var uploadURL = URLComponents(url: url(path, query: query), resolvingAgainstBaseURL: false)!
         uploadURL.percentEncodedQuery = uploadURL.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%2B")
-        var req = URLRequest(url: uploadURL.url!, timeoutInterval: timeout)
+        var req = makeRequest(url: uploadURL.url!, timeoutInterval: timeout)
         req.httpMethod = "POST"
-        config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
         req.setValue(contentType, forHTTPHeaderField: "Content-Type")
         let requestID = String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
@@ -840,11 +906,9 @@ nonisolated struct APIClient: Sendable {
             progress(Int64(body.count))
             return try JSON.decoder.decode(UploadedFile.self, from: out)
         }
-        var req = URLRequest(url: url("/api/v1/machines/\(machine)/files", query: query), timeoutInterval: 120)
+        var req = makeRequest(url: url("/api/v1/machines/\(machine)/files", query: query), timeoutInterval: 120)
         req.httpMethod = "POST"
-        config.authorize(&req)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
         let requestID = String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
         req.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
@@ -868,10 +932,8 @@ nonisolated struct APIClient: Sendable {
             progress(Int64(data.count), Int64(data.count))
             return
         }
-        var req = URLRequest(url: url(path, query: query), timeoutInterval: 120)
-        config.authorize(&req)
+        var req = makeRequest(url: url(path, query: query), timeoutInterval: 120)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
         let requestID = String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
         for (name, value) in routing(path, query) { req.setValue(value, forHTTPHeaderField: name) }
@@ -1620,10 +1682,8 @@ nonisolated struct APIClient: Sendable {
         let parts = ref.split(separator: "/", maxSplits: 2).map(String.init)
         guard parts.count == 3 else { throw APIError(status: 0, message: "bad image ref") }
         if config.isDemo { return try await request("GET", "/api/v1/sessions/\(parts[0])/\(parts[1])/items/\(parts[2])/image") }
-        var req = URLRequest(url: itemURL(machine: parts[0], session: parts[1], item: parts[2], "image"), timeoutInterval: 60)
-        config.authorize(&req)
+        var req = makeRequest(url: itemURL(machine: parts[0], session: parts[1], item: parts[2], "image"), timeoutInterval: 60)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
         let (data, resp) = try await config.session(for: req, otherwise: Self.uncachedSession).data(for: req, delegate: redirects) // ChatImageLoader keeps it on disk
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
@@ -1644,10 +1704,8 @@ nonisolated struct APIClient: Sendable {
             let segment = id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? id
             return try JSON.decoder.decode(Item.self, from: try await request("GET", sp(k) + "/items/\(segment)/full"))
         }
-        var req = URLRequest(url: itemURL(machine: k.machineID, session: k.sessionID, item: id, "full"), timeoutInterval: 60)
-        config.authorize(&req)
+        var req = makeRequest(url: itemURL(machine: k.machineID, session: k.sessionID, item: id, "full"), timeoutInterval: 60)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        clientMetadata.apply(to: &req)
         let (data, resp) = try await config.session(for: req, otherwise: Self.uncachedSession).data(for: req, delegate: redirects)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {

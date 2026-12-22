@@ -925,14 +925,21 @@ nonisolated extension APIClient {
         return try JSONDecoder().decode(List.self, from: try await request("GET", "/api/v1/personas")).personas
     }
 
+    /// Builds the authorized Hub request for a persona package file, preserving `clientMetadata`.
+    func personaFileRequest(_ id: String, _ file: String) -> URLRequest {
+        let path = "/api/v1/personas/\(id)/\(file)"
+        var req = makeRequest(url: url(path), timeoutInterval: 60)
+        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
+        return req
+    }
+
     /// A file of a package (`PersonaManifest.files`), past the system's URL cache: the store keeps it on disk.
     func personaFile(_ id: String, _ file: String) async throws -> Data {
         let path = "/api/v1/personas/\(id)/\(file)"
         if transport != nil || config.isDemo { return try await request("GET", path) }
-        var req = URLRequest(url: url(path), timeoutInterval: 60)
-        config.authorize(&req)
-        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        let (data, resp) = try await Self.uncachedSession.data(for: req)
+        let req = personaFileRequest(id, file)
+        let baseSession = session === URLSession.shared ? Self.uncachedSession : session
+        let (data, resp) = try await config.session(for: req, otherwise: baseSession).data(for: req, delegate: redirects)
         try CloudflareAccessError.check(resp, body: data, access: config.access)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {

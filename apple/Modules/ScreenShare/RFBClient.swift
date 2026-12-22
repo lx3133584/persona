@@ -41,8 +41,8 @@ nonisolated final class RFBWebSocket: RFBTransport, @unchecked Sendable {
     ///   which the hub selected once the socket is open.
     /// - Parameter attach: rejoin the live screen session of `pair` (#6398) instead of opening a new stream.
     init(api: APIClient, path: String, pair: String?, protocols: [String] = [], attach: Bool = false) {
-        let req = Self.request(url: api.url(path), config: api.config, metadata: api.clientMetadata,
-                               language: LanguageStore.shared.launched, pair: pair, protocols: protocols, attach: attach)
+        let req: URLRequest = Self.request(url: api.url(path), config: api.config, metadata: api.clientMetadata,
+                                           language: LanguageStore.shared.launched, pair: pair, protocols: protocols, attach: attach)
         task = api.session.webSocketTask(with: req)
         task.delegate = HubRedirects.shared
         task.maximumMessageSize = 64 << 20
@@ -52,12 +52,9 @@ nonisolated final class RFBWebSocket: RFBTransport, @unchecked Sendable {
     /// The Hub admits this socket by the same compatibility rules as the Apple client's HTTP requests.
     static func request(url http: URL, config: ServerConfig, metadata: RequestClientMetadata, language: String,
                         pair: String?, protocols: [String], attach: Bool) -> URLRequest {
-        var req = URLRequest(url: url(http, pair: pair, attach: attach))
+        var req = config.makeRequest(url: url(http, pair: pair, attach: attach), timeoutInterval: 15, clientMetadata: metadata)
         if !protocols.isEmpty { req.setValue(protocols.joined(separator: ", "), forHTTPHeaderField: "Sec-WebSocket-Protocol") }
-        config.authorize(&req)
-        metadata.apply(to: &req)
         req.setValue(language, forHTTPHeaderField: "Accept-Language")
-        req.timeoutInterval = 15
         return req
     }
 

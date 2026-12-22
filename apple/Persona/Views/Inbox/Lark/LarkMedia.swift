@@ -1,3 +1,4 @@
+import AVFoundation
 import AVKit
 import CryptoKit
 import ImageIO
@@ -5,6 +6,7 @@ import QuickLook
 import SwiftUI
 import PersonaWire
 import UIKit
+import UniformTypeIdentifiers
 
 /// Loads Feishu media through the hub (`/api/v1/lark/media/...`, bearer auth) or straight from a CDN URL.
 /// Media keys never change content, so decoded images live in memory and the raw bytes on disk.
@@ -32,38 +34,69 @@ final class LarkMedia {
     @ObservationIgnored private var emojiImages: [String: UIImage] = [:]
     @ObservationIgnored private var emojiLoading = Set<String>()
     @ObservationIgnored private var catalogTasks: [String: Task<Void, Never>] = [:]
-    @ObservationIgnored private let dir = URL.cachesDirectory.appending(path: "lark-media", directoryHint: .isDirectory)
+    @ObservationIgnored private let session: URLSession
+    @ObservationIgnored private let dir: URL
 
     /// The app uses `shared` only; tests make their own.
-    init() { images.totalCostLimit = 120 << 20 }
+    init(session: URLSession = APIClient.uncachedSession,
+         directory: URL = URL.cachesDirectory.appending(path: "lark-media", directoryHint: .isDirectory)) {
+        self.session = session
+        self.dir = directory
+        images.totalCostLimit = 120 << 20
+    }
 
     /// Settings › Storage cleared the files: drop the decoded copies too (emoji stay, they are tiny and on every page).
     func clearMemory() { images.removeAllObjects() }
 
     // MARK: Bytes
 
+    /// Splits query items into single-value dictionary entries (for `APIClient.larkScoped` / `APIClient.request`) and
+    /// any remaining repeated or empty-value items, applying an optional `size` override.
+    nonisolated static func splitQueryItems(_ items: [URLQueryItem], size: Int?) -> (query: [String: String], repeated: [URLQueryItem]) {
+        var query: [String: String] = [:]
+        var repeated: [URLQueryItem] = []
+        for item in items {
+            if size != nil, item.name == "size" { continue }
+            if query[item.name] == nil, let value = item.value, !value.isEmpty {
+                query[item.name] = value
+            } else {
+                repeated.append(item)
+            }
+        }
+        if let size { query["size"] = String(size) }
+        return (query, repeated)
+    }
+
     /// Raw bytes of a media URL (hub-relative or absolute), from disk when seen before.
+    /// Unsigned absolute URLs pointing at the active hub (or its active tunnel) route through `APIClient.request` so
+    /// device credentials, protocol admission headers, and cross-origin redirect stripping apply consistently; signed
+    /// URLs and external CDN URLs remain unauthenticated and unmodified.
     func data(_ url: String, size: Int? = nil, using origin: APIClient? = nil) async throws -> Data {
         let key = Self.cacheKey(url, size: size, origin: origin)
         let file = dir.appending(path: key)
         if let d = await Task.detached(priority: .userInitiated, operation: { try? Data(contentsOf: file) }).value { return d }
         let d: Data
-        if url.hasPrefix("http://") || url.hasPrefix("https://") {
+        let lower = url.lowercased()
+        if lower.hasPrefix("http://") || lower.hasPrefix("https://") {
             guard let u = URL(string: url) else { throw URLError(.badURL) }
-            let (body, resp) = try await APIClient.uncachedSession.data(from: u) // kept in `dir`, not twice
-            guard ((resp as? HTTPURLResponse)?.statusCode ?? 200) < 400 else { throw URLError(.badServerResponse) }
-            d = body
+            if var api = origin ?? AppModel.shared.api,
+               let relativePath = api.config.hubRelativePath(for: u) {
+                if api.session === URLSession.shared { api.session = session }
+                let items = URLComponents(url: u, resolvingAgainstBaseURL: false)?.queryItems ?? []
+                let (query, repeated) = Self.splitQueryItems(items, size: size)
+                d = try await api.request("GET", relativePath, query: query, repeated: repeated, timeout: 120)
+            } else {
+                let (body, resp) = try await session.data(from: u) // kept in `dir`, not twice
+                guard ((resp as? HTTPURLResponse)?.statusCode ?? 200) < 400 else { throw URLError(.badServerResponse) }
+                d = body
+            }
         } else {
             guard var api = origin ?? AppModel.shared.api else { throw URLError(.userAuthenticationRequired) }
-            api.session = APIClient.uncachedSession
-            var path = url
-            var query: [String: String] = [:]
-            if let q = url.firstIndex(of: "?") {
-                path = String(url[..<q])
-                for item in URLComponents(string: url)?.queryItems ?? [] { query[item.name] = item.value ?? "" }
-            }
-            if let size { query["size"] = String(size) }
-            d = try await api.request("GET", path, query: query, timeout: 120)
+            if api.session === URLSession.shared { api.session = session }
+            let path = url.firstIndex(of: "?").map { String(url[..<$0]) } ?? url
+            let items = URLComponents(string: url)?.queryItems ?? []
+            let (query, repeated) = Self.splitQueryItems(items, size: size)
+            d = try await api.request("GET", path, query: query, repeated: repeated, timeout: 120)
         }
         let dir = dir
         await Task.detached(priority: .utility) {
@@ -156,6 +189,27 @@ final class LarkMedia {
         c.percentEncodedPath = base + named.percentEncodedPath
         c.percentEncodedQuery = named.percentEncodedQuery
         return HubTransport.resolve(c.url ?? hub.appending(path: url), hub: hub)
+    }
+
+    /// Builds an `AVURLAsset` for streaming `fullURL`. Unsigned Hub URLs (direct or tunneled) stream through
+    /// `LarkMediaStreamLoader` (`URLSession` + `HubRedirects`) so protocol admission headers and credentials are sent
+    /// to the Hub and stripped or blocked on cross-origin redirects; external CDN and signed URLs use a bare asset.
+    nonisolated static func makeStreamAsset(
+        for fullURL: URL,
+        config: ServerConfig,
+        clientMetadata: RequestClientMetadata = .current,
+        session: URLSession = APIClient.uncachedSession
+    ) -> (asset: AVURLAsset, loader: LarkMediaStreamLoader?) {
+        guard config.requiresHubAuth(for: fullURL) else {
+            return (AVURLAsset(url: fullURL), nil)
+        }
+        let loader = LarkMediaStreamLoader(
+            sourceURL: fullURL,
+            config: config,
+            clientMetadata: clientMetadata,
+            session: session
+        )
+        return (loader.asset, loader)
     }
 
     private nonisolated static let unreserved = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~")
@@ -339,13 +393,380 @@ struct LarkAvatarImage: View {
 
 // MARK: - Viewers
 
-/// Plays a Feishu video or voice message through the hub (the bearer header rides on the asset request), in a chat
-/// through the chat's manager (`larkManager`).
+/// Streams Hub-authenticated Lark media for `AVPlayer` over `URLSession` + `HubRedirects` instead of
+/// `AVURLAssetHTTPHeaderFieldsKey`, ensuring Hub credentials and Persona/Jarvis protocol headers never leak on
+/// cross-origin HTTP redirects.
+nonisolated final class LarkMediaStreamLoader: NSObject, AVAssetResourceLoaderDelegate, @unchecked Sendable {
+    let asset: AVURLAsset
+    let sourceURL: URL
+    private let config: ServerConfig
+    private let clientMetadata: RequestClientMetadata
+    private let session: URLSession
+    private let queue = DispatchQueue(label: "persona.lark.media.stream")
+    private let queueKey = DispatchSpecificKey<Bool>()
+    private var jobs: [ObjectIdentifier: StreamJob] = [:]
+    private var closed = false
+
+    nonisolated private final class StreamJob: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+        private weak var loader: LarkMediaStreamLoader?
+        let id: ObjectIdentifier
+        let loadingRequest: AVAssetResourceLoadingRequest
+        let hasContentInfo: Bool
+        let hasDataRequest: Bool
+        let startOffset: Int64
+        var remaining: Int64?
+        var skip: Int64 = 0
+        var task: URLSessionDataTask?
+        var finished = false
+
+        init(
+            loader: LarkMediaStreamLoader,
+            loadingRequest: AVAssetResourceLoadingRequest,
+            hasContentInfo: Bool,
+            hasDataRequest: Bool,
+            startOffset: Int64,
+            remaining: Int64?
+        ) {
+            self.loader = loader
+            self.id = ObjectIdentifier(loadingRequest)
+            self.loadingRequest = loadingRequest
+            self.hasContentInfo = hasContentInfo
+            self.hasDataRequest = hasDataRequest
+            self.startOffset = startOffset
+            self.remaining = remaining
+            super.init()
+        }
+
+        /// Must run on `loader.queue`.
+        func finish(with error: Error?) {
+            guard !finished else { return }
+            finished = true
+            loader?.jobs.removeValue(forKey: id)
+            if !loadingRequest.isFinished && !loadingRequest.isCancelled {
+                if let error {
+                    loadingRequest.finishLoading(with: error)
+                } else {
+                    loadingRequest.finishLoading()
+                }
+            }
+        }
+
+        /// Must run on `loader.queue`.
+        func cancel(finishWithError error: Error?) {
+            guard !finished else { return }
+            finished = true
+            let activeTask = task
+            task = nil
+            activeTask?.cancel()
+            if let error, !loadingRequest.isFinished && !loadingRequest.isCancelled {
+                loadingRequest.finishLoading(with: error)
+            }
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            task: URLSessionTask,
+            willPerformHTTPRedirection response: HTTPURLResponse,
+            newRequest request: URLRequest,
+            completionHandler: @escaping @Sendable (URLRequest?) -> Void
+        ) {
+            guard let loader else {
+                completionHandler(nil)
+                return
+            }
+            loader.redirectDelegate.urlSession(
+                session,
+                task: task,
+                willPerformHTTPRedirection: response,
+                newRequest: request,
+                completionHandler: completionHandler
+            )
+        }
+
+        func urlSession(
+            _ session: URLSession,
+            dataTask: URLSessionDataTask,
+            didReceive response: URLResponse,
+            completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+        ) {
+            guard let loader else {
+                completionHandler(.cancel)
+                return
+            }
+            let access = loader.config.access
+            let sourceURL = loader.sourceURL
+            let failure: Error?
+            var httpResponse: HTTPURLResponse?
+            do {
+                try CloudflareAccessError.check(response, access: access)
+                guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+                    throw URLError(.badServerResponse)
+                }
+                httpResponse = http
+                failure = nil
+            } catch {
+                failure = error
+            }
+
+            loader.queue.async { [weak self, weak loader] in
+                guard let self, let loader, !loader.closed, !self.finished, loader.jobs[self.id] === self else {
+                    completionHandler(.cancel)
+                    return
+                }
+                if let failure {
+                    self.finish(with: failure)
+                    completionHandler(.cancel)
+                    return
+                }
+                guard let http = httpResponse else {
+                    self.finish(with: URLError(.badServerResponse))
+                    completionHandler(.cancel)
+                    return
+                }
+                if self.hasContentInfo, let info = self.loadingRequest.contentInformationRequest {
+                    info.contentType = LarkMediaStreamLoader.contentType(for: http, fallbackURL: sourceURL)
+                    let total = LarkMediaStreamLoader.totalLength(from: http)
+                    if total >= 0 { info.contentLength = total }
+                    info.isByteRangeAccessSupported = http.statusCode == 206
+                        || (http.value(forHTTPHeaderField: "Accept-Ranges") ?? "").lowercased().contains("bytes")
+                }
+                if !self.hasDataRequest || self.remaining == 0 {
+                    self.finish(with: nil)
+                    completionHandler(.cancel)
+                    return
+                }
+                let responseStart = http.statusCode == 206 ? LarkMediaStreamLoader.contentRangeStart(from: http) : 0
+                guard responseStart <= self.startOffset else {
+                    self.finish(with: URLError(.badServerResponse))
+                    completionHandler(.cancel)
+                    return
+                }
+                self.skip = self.startOffset - responseStart
+                completionHandler(.allow)
+            }
+        }
+
+        func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+            guard let loader else { return }
+            loader.queue.async { [weak self, weak loader] in
+                guard let self, let loader, !loader.closed, !self.finished, loader.jobs[self.id] === self else { return }
+                var slice = data[...]
+                if self.skip > 0 {
+                    let count = Int64(slice.count)
+                    if count <= self.skip {
+                        self.skip -= count
+                        return
+                    }
+                    slice = slice.dropFirst(Int(self.skip))
+                    self.skip = 0
+                }
+                if let rem = self.remaining {
+                    if rem <= 0 {
+                        self.finish(with: nil)
+                        dataTask.cancel()
+                        return
+                    }
+                    if Int64(slice.count) > rem {
+                        slice = slice.prefix(Int(rem))
+                    }
+                    self.remaining = rem - Int64(slice.count)
+                }
+                if !slice.isEmpty {
+                    self.loadingRequest.dataRequest?.respond(with: Data(slice))
+                }
+                if self.remaining == 0 {
+                    self.finish(with: nil)
+                    dataTask.cancel()
+                }
+            }
+        }
+
+        func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+            guard let loader else { return }
+            loader.queue.async { [weak self, weak loader] in
+                guard let self, let loader else { return }
+                self.task = nil
+                guard !self.finished, !loader.closed, loader.jobs[self.id] === self else { return }
+                self.finish(with: error)
+            }
+        }
+    }
+
+    init(
+        sourceURL: URL,
+        config: ServerConfig,
+        clientMetadata: RequestClientMetadata = .current,
+        session: URLSession = APIClient.uncachedSession
+    ) {
+        self.sourceURL = sourceURL
+        self.config = config
+        self.clientMetadata = clientMetadata
+        self.session = session
+        self.asset = AVURLAsset(url: Self.customAssetURL(for: sourceURL))
+        super.init()
+        queue.setSpecific(key: queueKey, value: true)
+        asset.resourceLoader.setDelegate(self, queue: queue)
+    }
+
+    var redirectDelegate: HubRedirects {
+        config.spkiPin != nil ? HubOriginRedirects.strict : .shared
+    }
+
+    func makeRequest(rangeHeader: String?) -> URLRequest {
+        var req = config.makeRequest(
+            url: sourceURL,
+            timeoutInterval: 60,
+            clientMetadata: clientMetadata,
+            skipAuthIfSigned: true
+        )
+        req.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
+        if let rangeHeader {
+            req.setValue(rangeHeader, forHTTPHeaderField: "Range")
+        }
+        return req
+    }
+
+    func resourceLoader(
+        _ resourceLoader: AVAssetResourceLoader,
+        shouldWaitForLoadingOfRequestedResource loadingRequest: AVAssetResourceLoadingRequest
+    ) -> Bool {
+        guard !closed else {
+            if !loadingRequest.isFinished && !loadingRequest.isCancelled {
+                loadingRequest.finishLoading(with: CancellationError())
+            }
+            return true
+        }
+        let hasContentInfo = loadingRequest.contentInformationRequest != nil
+        let dataRequest = loadingRequest.dataRequest
+        let hasDataRequest = dataRequest != nil
+        let start = dataRequest.map { max($0.currentOffset, $0.requestedOffset) } ?? 0
+        let openEnded = dataRequest?.requestsAllDataToEndOfResource ?? false
+        let remainingRequested: Int64? = {
+            guard let dataRequest, !openEnded else { return nil }
+            let (endExclusive, overflow) = dataRequest.requestedOffset.addingReportingOverflow(Int64(dataRequest.requestedLength))
+            guard !overflow else { return nil }
+            return max(Int64(0), endExclusive - start)
+        }()
+        if !hasContentInfo, hasDataRequest, remainingRequested == 0 {
+            if !loadingRequest.isFinished && !loadingRequest.isCancelled {
+                loadingRequest.finishLoading()
+            }
+            return true
+        }
+
+        let rangeHeader: String?
+        if !hasDataRequest {
+            rangeHeader = "bytes=0-1"
+        } else if openEnded {
+            rangeHeader = "bytes=\(start)-"
+        } else if let rem = remainingRequested, rem > 0 {
+            rangeHeader = "bytes=\(start)-\(start + rem - 1)"
+        } else if remainingRequested == 0 {
+            rangeHeader = "bytes=0-1"
+        } else {
+            rangeHeader = "bytes=\(start)-"
+        }
+
+        let req: URLRequest = makeRequest(rangeHeader: rangeHeader)
+        let job = StreamJob(
+            loader: self,
+            loadingRequest: loadingRequest,
+            hasContentInfo: hasContentInfo,
+            hasDataRequest: hasDataRequest,
+            startOffset: start,
+            remaining: remainingRequested
+        )
+        let dataTask = config.session(for: req, otherwise: session).dataTask(with: req)
+        job.task = dataTask
+        dataTask.delegate = job
+        jobs[job.id] = job
+        dataTask.resume()
+        return true
+    }
+
+    func resourceLoader(_ resourceLoader: AVAssetResourceLoader, didCancel loadingRequest: AVAssetResourceLoadingRequest) {
+        jobs.removeValue(forKey: ObjectIdentifier(loadingRequest))?.cancel(finishWithError: nil)
+    }
+
+    func close() {
+        asset.resourceLoader.setDelegate(nil, queue: nil)
+        asset.cancelLoading()
+        let stop = { [self] in
+            guard !closed else { return }
+            closed = true
+            let active = Array(jobs.values)
+            jobs.removeAll()
+            for job in active {
+                job.cancel(finishWithError: CancellationError())
+            }
+        }
+        if DispatchQueue.getSpecific(key: queueKey) == true { stop() } else { queue.sync(execute: stop) }
+    }
+
+    deinit { close() }
+
+    private static func customAssetURL(for sourceURL: URL) -> URL {
+        var components = URLComponents()
+        components.scheme = "persona-lark-media"
+        components.host = UUID().uuidString.lowercased()
+        let ext = sourceURL.pathExtension
+        components.path = ext.isEmpty ? "/media" : "/media." + ext
+        return components.url ?? URL(string: "persona-lark-media://stream/media")!
+    }
+
+    static func contentType(for response: HTTPURLResponse, fallbackURL: URL) -> String {
+        if let mime = response.mimeType, !mime.isEmpty,
+           let ut = UTType(mimeType: mime), ut.conforms(to: .audiovisualContent) {
+            return ut.identifier
+        }
+        let ext = fallbackURL.pathExtension
+        if !ext.isEmpty, let ut = UTType(filenameExtension: ext), ut.conforms(to: .audiovisualContent) {
+            return ut.identifier
+        }
+        if let mime = response.mimeType, !mime.isEmpty, let ut = UTType(mimeType: mime) {
+            return ut.identifier
+        }
+        return UTType.mpeg4Movie.identifier
+    }
+
+    static func totalLength(from response: HTTPURLResponse) -> Int64 {
+        if response.statusCode == 206,
+           let header = response.value(forHTTPHeaderField: "Content-Range"),
+           header.lowercased().hasPrefix("bytes "),
+           let slash = header.lastIndex(of: "/"),
+           let total = Int64(header[header.index(after: slash)...].trimmingCharacters(in: .whitespaces)),
+           total > 0 {
+            return total
+        }
+        if response.expectedContentLength >= 0 {
+            return response.expectedContentLength
+        }
+        if let raw = response.value(forHTTPHeaderField: "Content-Length"),
+           let length = Int64(raw.trimmingCharacters(in: .whitespaces)),
+           length >= 0 {
+            return length
+        }
+        return -1
+    }
+
+    static func contentRangeStart(from response: HTTPURLResponse) -> Int64 {
+        guard response.statusCode == 206,
+              let header = response.value(forHTTPHeaderField: "Content-Range"),
+              header.lowercased().hasPrefix("bytes ") else { return 0 }
+        let spec = header.dropFirst(6).split(separator: "/", maxSplits: 1).first ?? ""
+        let first = spec.split(separator: "-", maxSplits: 1).first ?? ""
+        return Int64(first.trimmingCharacters(in: .whitespaces)) ?? 0
+    }
+}
+
+/// Plays a Feishu video or voice message through the hub (carrying bearer auth and protocol admission headers through
+/// `LarkMediaStreamLoader` so cross-origin redirects never leak them), in a chat through the chat's manager (`larkManager`).
 struct LarkPlayerView: View {
     var url: String
     @Environment(\.dismiss) private var dismiss
     @Environment(\.larkManager) private var manager
     @State private var player: AVPlayer?
+    @State private var streamLoader: LarkMediaStreamLoader?
 
     var body: some View {
         ZStack(alignment: .topLeading) {
@@ -366,15 +787,21 @@ struct LarkPlayerView: View {
         }
         .task {
             guard let cfg = AppModel.shared.config else { return }
+            let clientMetadata = AppModel.shared.api?.clientMetadata ?? .current
             let full = LarkMedia.streamURL(url, hub: cfg.url, manager: manager)
-            var auth = URLRequest(url: full)
-            cfg.authorize(&auth) // the Access token only when `full` is on the hub's own address
-            let asset = AVURLAsset(url: full, options: ["AVURLAssetHTTPHeaderFieldsKey": auth.allHTTPHeaderFields ?? [:]])
+            let (asset, loader) = LarkMedia.makeStreamAsset(for: full, config: cfg, clientMetadata: clientMetadata)
+            streamLoader = loader
             let p = AVPlayer(playerItem: AVPlayerItem(asset: asset))
             player = p
             p.play()
         }
-        .onDisappear { player?.pause() }
+        .onDisappear {
+            player?.pause()
+            player?.replaceCurrentItem(with: nil)
+            player = nil
+            streamLoader?.close()
+            streamLoader = nil
+        }
     }
 }
 

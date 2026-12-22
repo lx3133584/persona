@@ -63,6 +63,22 @@ nonisolated struct ExtensionSurfaceClient: Sendable {
     var helloTransport: HelloTransport? = nil
     var clientMetadata: RequestClientMetadata = .current
 
+    private func makeRequest(
+        url: URL,
+        cachePolicy: URLRequest.CachePolicy = .useProtocolCachePolicy,
+        timeoutInterval: TimeInterval = 60
+    ) -> URLRequest {
+        HubRequestFactory.makeAuthenticated(
+            url: url,
+            hub: credential.url,
+            token: credential.token,
+            access: credential.access,
+            cachePolicy: cachePolicy,
+            timeoutInterval: timeoutInterval,
+            clientMetadata: clientMetadata
+        )
+    }
+
     func request<T: Decodable>(_ path: String, body: (any Encodable & Sendable)? = nil, method: String? = nil,
                                query: [URLQueryItem] = []) async throws -> T {
         guard ["https", "http"].contains(credential.url.scheme?.lowercased() ?? ""),
@@ -73,11 +89,8 @@ nonisolated struct ExtensionSurfaceClient: Sendable {
         if !components.path.hasPrefix("/") { components.path = "/" + components.path }
         components.queryItems = query.isEmpty ? nil : query; components.fragment = nil
         guard let url = components.url else { throw URLError(.badURL) }
-        var request = URLRequest(url: url)
+        var request = makeRequest(url: url)
         request.httpMethod = method ?? (body == nil ? "GET" : "POST")
-        request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
-        CloudflareAccess.apply(credential.access, to: &request, hub: credential.url)
-        clientMetadata.apply(to: &request)
         request.setValue(ExtensionUIContext.appLocale, forHTTPHeaderField: "Accept-Language")
         if let body {
             request.httpBody = try JSONEncoder().encode(body)
@@ -155,10 +168,7 @@ nonisolated struct ExtensionSurfaceClient: Sendable {
         if url.path.hasPrefix("//") { url.path.removeFirst() }
         url.queryItems = nil; url.fragment = nil
         guard let endpoint = url.url else { throw URLError(.badURL) }
-        var request = URLRequest(url: endpoint, timeoutInterval: 15)
-        request.setValue("Bearer \(credential.token)", forHTTPHeaderField: "Authorization")
-        CloudflareAccess.apply(credential.access, to: &request, hub: credential.url)
-        clientMetadata.apply(to: &request)
+        let request: URLRequest = makeRequest(url: endpoint, timeoutInterval: 15)
         if let helloTransport { return try await helloTransport(request) }
         let socket = ExtensionSurfaceSession.session.webSocketTask(with: request)
         socket.resume()

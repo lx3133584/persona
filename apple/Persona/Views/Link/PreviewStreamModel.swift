@@ -620,7 +620,8 @@ nonisolated enum PreviewStreamLogic {
         port: Int,
         path: String,
         viewport: PreviewViewport,
-        config: ServerConfig
+        config: ServerConfig,
+        clientMetadata: RequestClientMetadata = .current
     ) -> URLRequest {
         var comps = URLComponents(url: config.url, resolvingAgainstBaseURL: false)!
         var base = comps.percentEncodedPath
@@ -640,8 +641,11 @@ nonisolated enum PreviewStreamLogic {
             items.append(URLQueryItem(name: "mobile", value: "1"))
         }
         comps.queryItems = items
-        var req = URLRequest(url: HubTransport.resolve(comps.url!, hub: config.url), timeoutInterval: 40)
-        config.authorize(&req)
+        var req = config.makeRequest(
+            url: HubTransport.resolve(comps.url!, hub: config.url),
+            timeoutInterval: 40,
+            clientMetadata: clientMetadata
+        )
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         return req
     }

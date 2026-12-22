@@ -62,11 +62,45 @@ public nonisolated enum CloudflareAccess {
         return host == "cloudflareaccess.com" || host.hasSuffix(".cloudflareaccess.com")
     }
 
-    /// The redirect to follow, nil to stop at the redirect's own answer: never to Access's login page, and a request
-    /// carrying the token never leaves its origin (the token would go along).
-    public static func follow(_ next: URLRequest, from original: URLRequest?) -> URLRequest? {
+    /// True for headers that carry hub credentials, Cloudflare Access tokens, or Persona/Jarvis protocol and routing
+    /// metadata and must never be forwarded across origins on HTTP redirects.
+    public static func isHubHeader(_ name: String) -> Bool {
+        let lower = name.lowercased()
+        return lower == "authorization"
+            || lower == idHeader.lowercased()
+            || lower == secretHeader.lowercased()
+            || lower == "x-client-request-id"
+            || lower.hasPrefix("x-persona-")
+            || lower.hasPrefix("x-jarvis-")
+    }
+
+    /// Returns `request` with all hub credentials and Persona/Jarvis custom headers removed, leaving requests without
+    /// such headers untouched.
+    public static func stripHubHeaders(from request: URLRequest) -> URLRequest {
+        guard let fields = request.allHTTPHeaderFields, !fields.isEmpty else { return request }
+        let toRemove = fields.keys.filter(isHubHeader)
+        guard !toRemove.isEmpty else { return request }
+        var sanitized = request
+        for name in toRemove {
+            sanitized.setValue(nil, forHTTPHeaderField: name)
+        }
+        return sanitized
+    }
+
+    /// The redirect to follow, nil to stop at the redirect's own answer: never to Access's login page; a request
+    /// carrying a Cloudflare Access service token never leaves its origin; any other cross-origin redirect strips
+    /// credentials and all Persona/Jarvis custom headers so Foundation never forwards them to third parties.
+    public static func follow(_ next: URLRequest, from original: URLRequest?, responseURL: URL? = nil) -> URLRequest? {
         if isLogin(next.url) { return nil }
-        if original?.value(forHTTPHeaderField: secretHeader) != nil, !sameOrigin(next.url, original?.url) { return nil }
+        let sameAsOriginal = sameOrigin(next.url, original?.url)
+        let sameAsResponse = responseURL.map { sameOrigin(next.url, $0) } ?? true
+        if !(sameAsOriginal && sameAsResponse) {
+            if original?.value(forHTTPHeaderField: secretHeader) != nil
+                || next.value(forHTTPHeaderField: secretHeader) != nil {
+                return nil
+            }
+            return stripHubHeaders(from: next)
+        }
         return next
     }
 
@@ -117,7 +151,7 @@ open nonisolated class HubRedirects: NSObject, URLSessionTaskDelegate, @unchecke
 
     open func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
-        completionHandler(CloudflareAccess.follow(request, from: task.originalRequest))
+        completionHandler(CloudflareAccess.follow(request, from: task.originalRequest, responseURL: response.url))
     }
 
     /// Each finished request to the hub with its timings and sizes, for the app's on-device diagnostics (Settings ›

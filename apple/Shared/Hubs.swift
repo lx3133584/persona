@@ -862,11 +862,14 @@ nonisolated enum HubRoute {
     static func healthInspect(_ candidate: Candidate, direct: Bool = true, session: URLSession = .shared)
         async -> (outcome: HubOutcome, identity: HealthIdentity?) {
         let config = candidate.config
-        var req = URLRequest(url: APIClient(config: config).url("/api/v1/health", direct: direct),
-                             cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 3)
+        var req = HubRequestFactory.makeUnauthenticated(
+            url: APIClient(config: config).url("/api/v1/health", direct: direct),
+            cachePolicy: .reloadIgnoringLocalCacheData,
+            timeoutInterval: 3,
+            access: config.access,
+            hub: config.url // Access in front would answer with its login
+        )
         req.httpMethod = "GET"
-        RequestClientMetadata.current.apply(to: &req)
-        CloudflareAccess.apply(config.access, to: &req, hub: config.url) // Access in front would answer with its login
         let data: Data, resp: URLResponse
         do {
             (data, resp) = try await config.session(for: req, otherwise: session).data(for: req, delegate: HubOriginRedirects.strict)

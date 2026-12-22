@@ -5,14 +5,19 @@ import PersonaWire
 // MARK: - API
 
 extension APIClient {
+    /// Builds the authorized Hub request for a Feishu document gateway read, preserving `clientMetadata` and manager routing.
+    func feishuDocsRequest(_ path: String, query: [String: String] = [:]) -> URLRequest {
+        let fullPath = "/api/v1/lark/raw/" + path
+        var req = makeRequest(url: url(fullPath, query: query), timeoutInterval: 60)
+        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
+        for (name, value) in routing(fullPath, query) { req.setValue(value, forHTTPHeaderField: name) }
+        return req
+    }
+
     /// Like `larkRaw`, with the gateway's nested error code for format fallback or the hub's flat error for lark-cli.
     func feishuDocsGet<T: Decodable>(_ path: String, query: [String: String] = [:], as: T.Type = T.self) async throws -> T {
-        let path = "/api/v1/lark/raw/" + path
-        var req = URLRequest(url: url(path, query: query), timeoutInterval: 60)
-        config.authorize(&req)
-        req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        for (name, value) in routing(path, query) { req.setValue(value, forHTTPHeaderField: name) }
-        let (data, resp) = try await session.data(for: req, delegate: HubRedirects.shared)
+        let req = feishuDocsRequest(path, query: query)
+        let (data, resp) = try await config.session(for: req, otherwise: session).data(for: req, delegate: redirects)
         try CloudflareAccessError.check(resp, body: data, access: config.access)
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else { throw FeishuDocsFailure.decode(status: status, from: data) }

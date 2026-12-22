@@ -248,9 +248,10 @@ nonisolated protocol AgentSharingTransport: AgentSharingSiteTransport, Sendable 
 /// Hub-scoped sharing site client used by Settings › Hub › Sharing links (`GET`/`PUT /api/v1/sharing/site`).
 nonisolated struct HTTPSharingSiteClient: AgentSharingSiteTransport, Sendable {
     let api: APIClient
+    var session: URLSession? = nil
 
     private var executor: AgentSharingHTTPExecutor {
-        AgentSharingHTTPExecutor(api: api, manager: "", mapMissingRouteToHubOutdated: false, scopeValid: { true })
+        AgentSharingHTTPExecutor(api: api, manager: "", mapMissingRouteToHubOutdated: false, scopeValid: { true }, session: session)
     }
 
     func site() async throws -> AgentSharingSite {
@@ -297,6 +298,7 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
     let manager: String
     let mapMissingRouteToHubOutdated: Bool
     let scopeValid: @Sendable () -> Bool
+    var session: URLSession? = nil
 
     func isScopeValid(hubRoute: Bool = false) -> Bool {
         (hubRoute || !manager.isEmpty) && scopeValid()
@@ -380,12 +382,13 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
         let rawData: Data
         if let transport = api.transport {
             do {
+                let localHeaders = api.clientMetadata.headers.merging(headers) { _, explicit in explicit }
                 let req = LocalRequest(
                     method: method,
                     path: path,
                     query: query.filter { !$0.value.isEmpty },
                     body: body,
-                    headers: headers,
+                    headers: localHeaders,
                     timeout: Self.requestTimeout
                 )
                 rawData = try await transport(req)
@@ -408,11 +411,13 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
             }
         } else {
             let url = api.url(path, query: query)
-            var request = URLRequest(url: url, timeoutInterval: Self.requestTimeout)
+            var request = api.makeRequest(
+                url: url,
+                cachePolicy: .reloadIgnoringLocalCacheData,
+                timeoutInterval: Self.requestTimeout
+            )
             request.httpMethod = method
-            request.cachePolicy = .reloadIgnoringLocalCacheData
             request.httpShouldHandleCookies = false
-            api.config.authorize(&request)
             for (name, value) in headers {
                 request.setValue(value, forHTTPHeaderField: name)
             }
@@ -423,7 +428,7 @@ private nonisolated struct AgentSharingHTTPExecutor: Sendable {
             let data: Data
             let response: URLResponse
             do {
-                let session = api.config.session(for: request, otherwise: Self.ephemeralSession)
+                let session = api.config.session(for: request, otherwise: self.session ?? Self.ephemeralSession)
                 (data, response) = try await session.data(for: request, delegate: Self.noRedirectDelegate)
             } catch is CancellationError {
                 throw CancellationError()
@@ -514,9 +519,10 @@ nonisolated struct HTTPAgentSharingClient: AgentSharingTransport, Sendable {
     let sessionID: String
     var isAssistant: Bool = false
     let scopeValid: @Sendable () -> Bool
+    var session: URLSession? = nil
 
     private var executor: AgentSharingHTTPExecutor {
-        AgentSharingHTTPExecutor(api: api, manager: manager, mapMissingRouteToHubOutdated: false, scopeValid: scopeValid)
+        AgentSharingHTTPExecutor(api: api, manager: manager, mapMissingRouteToHubOutdated: false, scopeValid: scopeValid, session: session)
     }
 
     func isScopeValid() -> Bool {
@@ -794,9 +800,10 @@ nonisolated struct HTTPAssistantSharingClient: AgentSharingTransport, Sendable {
     let machineID: String
     let sessionID: String
     let scopeValid: @Sendable () -> Bool
+    var session: URLSession? = nil
 
     private var executor: AgentSharingHTTPExecutor {
-        AgentSharingHTTPExecutor(api: api, manager: manager, mapMissingRouteToHubOutdated: true, scopeValid: scopeValid)
+        AgentSharingHTTPExecutor(api: api, manager: manager, mapMissingRouteToHubOutdated: true, scopeValid: scopeValid, session: session)
     }
 
     func isScopeValid() -> Bool {

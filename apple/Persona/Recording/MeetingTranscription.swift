@@ -1050,8 +1050,7 @@ nonisolated enum MeetingAudioEndpoint {
     /// `wifiOnly`: **Hub transcription on Wi-Fi only**; the system then opens it over neither cellular data nor an
     /// expensive network (`URLRequest.keepOnWiFi`), whatever the network looked like a moment ago.
     static func request(_ api: APIClient, recording: UUID, wifiOnly: Bool) -> URLRequest {
-        var req = URLRequest(url: url(api, recording: recording), timeoutInterval: 15)
-        api.config.authorize(&req)
+        var req = api.makeRequest(url: url(api, recording: recording), timeoutInterval: 15)
         req.keepOnWiFi(wifiOnly)
         return req
     }

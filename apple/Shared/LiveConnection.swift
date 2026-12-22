@@ -953,11 +953,8 @@ final class LiveConnection {
         comps.queryItems = Self.queryItems(cursor, sessionList: usesSessionList, extensionStream: usesExtensionUIStream, sessionLive: true,
                                            todoReceipts: Self.asksTodoReceipts(RequestClientMetadata.current), countsView: usesCountsView,
                                            uiPlacements: usesUIPlacements)
-        var req = URLRequest(url: HubTransport.resolve(comps.url!, hub: config.url))
-        config.authorize(&req)
+        var req: URLRequest = config.makeRequest(url: HubTransport.resolve(comps.url!, hub: config.url), timeoutInterval: 15)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        RequestClientMetadata.current.apply(to: &req)
-        req.timeoutInterval = 15
         resumed = false // until this socket's hello says so
         let t = config.session(for: req, otherwise: session).webSocketTask(with: req)
         t.delegate = config.spkiPin == nil ? HubRedirects.shared : HubOriginRedirects.strict
@@ -980,11 +977,8 @@ final class LiveConnection {
         comps.percentEncodedPath = base + "/api/v1/ws"
         comps.scheme = config.url.scheme?.lowercased() == "https" ? "wss" : "ws"
         comps.queryItems = Self.queryItems(EventCursor())
-        var req = URLRequest(url: HubTransport.resolve(comps.url!, hub: config.url))
-        config.authorize(&req)
+        var req: URLRequest = config.makeRequest(url: HubTransport.resolve(comps.url!, hub: config.url), timeoutInterval: 15)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
-        RequestClientMetadata.current.apply(to: &req)
-        req.timeoutInterval = 15
         let task = config.session(for: req, otherwise: .shared).webSocketTask(with: req)
         task.delegate = HubOriginRedirects.strict
         task.maximumMessageSize = 64 << 20

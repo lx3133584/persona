@@ -218,10 +218,9 @@ final class InAppTunnels {
         await cleanup?.value
         try await InAppTunnel.connect(route, timeout: Self.connectTimeout)
         let local = try await InAppTunnel.forward(route.target, port: 0, probe: route)
-        var req = URLRequest(url: local.appending(path: "api/v1/health"), timeoutInterval: 10)
+        var req = HubRequestFactory.makeUnauthenticated(url: local.appending(path: "api/v1/health"), timeoutInterval: 10)
         req.httpMethod = "GET"
-        RequestClientMetadata.current.apply(to: &req)
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await URLSession.shared.data(for: req, delegate: HubRedirects.shared)
         guard (resp as? HTTPURLResponse)?.statusCode == 200,
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any], obj["ok"] as? Bool == true else {
             throw InAppTunnel.Failure(message: String(localized: "Reached \(route.target), but it doesn't look like a hub (/api/v1/health didn't answer properly)"))

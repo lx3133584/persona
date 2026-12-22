@@ -89,11 +89,10 @@ nonisolated enum TasksKernelTransportAdapter {
            let rewritten = Self.rewrittenURL(currentURL, to: config.url) {
             request.url = HubTransport.resolve(rewritten, hub: config.url)
         }
-        config.authorize(&request)
+        config.authorize(&request, clientMetadata: clientMetadata)
         if request.value(forHTTPHeaderField: "Accept-Language") == nil {
             request.setValue(acceptLanguage, forHTTPHeaderField: "Accept-Language")
         }
-        clientMetadata.apply(to: &request)
         if request.value(forHTTPHeaderField: "X-Client-Request-Id") == nil {
             request.setValue(String(UUID().uuidString.prefix(8)).lowercased(), forHTTPHeaderField: "X-Client-Request-Id")
         }

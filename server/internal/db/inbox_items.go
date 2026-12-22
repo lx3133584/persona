@@ -10,14 +10,28 @@ import (
 
 // ---- inbox ----
 
-const putInboxItemSQL = `INSERT INTO inbox_items (id, data, updated_at, done_at) VALUES ($1, $2, $3, $4)
-	ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = $3, done_at = $4`
+// putInboxItemSQL stores an item and, when that closes it or opens it again (done, or merged into another), marks the
+// message cards about it that did not go out as changed, for a feed read that asks what did (Feed): the same commit
+// keeps both or neither. The cards are locked after the item's row, as every writer of both does, and only then is the
+// time taken: a decision on a card may have come while this waited, and its time is never set back. It is the database's
+// clock, but not before $5, the caller's: the reads compare with that one, as the decisions are stored with it.
+const putInboxItemSQL = `WITH was AS (
+		SELECT done_at IS NULL AND COALESCE(data->>'merged_into', '') = '' AS open FROM inbox_items WHERE id = $1
+	), item AS (
+		INSERT INTO inbox_items (id, data, updated_at, done_at) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (id) DO UPDATE SET data = $2, updated_at = $3, done_at = $4 RETURNING id
+	), cards AS (
+		SELECT f.id FROM assistant_feed f, was, item WHERE f.kind = 'message' AND f.ref = item.id AND NOT f.body ? 'sent_at'
+			AND was.open <> ($4::timestamptz IS NULL AND COALESCE($2::json->>'merged_into', '') = '')
+		FOR NO KEY UPDATE OF f
+	)
+	UPDATE assistant_feed f SET updated_at = GREATEST(clock_timestamp(), $5, f.updated_at) FROM cards WHERE f.id = cards.id`
 
 // PutInboxItem stores one inbox item (the manager's inbox, assistant/inbox.go, owns the JSON). data is stored as json,
 // the bytes as written (0471: every reader unmarshals them). It must still be valid JSON with no \u0000 in a string, as
 // jsonb required: Postgres computes the source column from it, and that refuses the write.
 func (d *DB) PutInboxItem(ctx context.Context, id string, data []byte, updatedAt time.Time, doneAt *time.Time) error {
-	_, err := d.pool.Exec(ctx, putInboxItemSQL, id, data, updatedAt, doneAt)
+	_, err := d.pool.Exec(ctx, putInboxItemSQL, id, data, updatedAt, doneAt, time.Now())
 	return err
 }
 
@@ -43,7 +57,7 @@ func (d *DB) PutInboxItems(ctx context.Context, rows []InboxRow) error {
 func WriteInboxItems(ctx context.Context, tx pgx.Tx, rows []InboxRow) error {
 	var batch pgx.Batch
 	for _, row := range rows {
-		batch.Queue(putInboxItemSQL, row.ID, row.Data, row.UpdatedAt, row.DoneAt)
+		batch.Queue(putInboxItemSQL, row.ID, row.Data, row.UpdatedAt, row.DoneAt, time.Now())
 	}
 	return tx.SendBatch(ctx, &batch).Close()
 }

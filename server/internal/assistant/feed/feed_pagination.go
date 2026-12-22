@@ -57,7 +57,13 @@ func (s *Component) Page(ctx context.Context, conversation string, since time.Ti
 		feedwindow.SortItems(items)
 	}
 	items, next := c.Page(items, feedPage)
-	return s.host.Shown(ctx, conversation, items), next, nil
+	// Among what changed there may be a card that was archived long ago, which the app would take for one of the
+	// conversation.
+	items, err := s.host.Shown(ctx, conversation, items, !c.Since().IsZero())
+	if err != nil {
+		return nil, "", err
+	}
+	return items, next, nil
 }
 
 // OpenFeed is page with what a bounded feed read adds from before its window: the cards in (floor, before] that
@@ -96,5 +102,6 @@ func (s *Component) OpenFeed(ctx context.Context, conversation string, before ti
 		feedwindow.SortItems(items)
 		items = items[max(0, len(items)-feedPage):]
 	}
-	return feedwindow.MergeOpen(s.host.Shown(ctx, conversation, items), page), nil
+	items, _ = s.host.Shown(ctx, conversation, items, false) // picked by when they came: as in a read of the whole feed
+	return feedwindow.MergeOpen(items, page), nil
 }

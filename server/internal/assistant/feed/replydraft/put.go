@@ -53,6 +53,8 @@ func (c *Component) Put(ctx context.Context, itemID, id string, body Card) error
 		}
 		if err != nil {
 			c.h.Logf("task %s: message card: %v", body.TodoID, err)
+		} else if _, closed := c.h.ClosedAt(ctx, []string{itemID})[itemID]; closed {
+			c.h.Tell(id) // the item was closed as the card came, and the apps have it waiting
 		}
 		return err
 	}

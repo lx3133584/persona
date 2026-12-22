@@ -31,11 +31,14 @@ func newDeskFromTheStart(t *testing.T, words string, change ...func(*assistant.I
 }
 
 // collected is Kim writing text in a thread, as a round over the sources brings it in.
-func (d *desk) collected(thread, text string) {
+func (d *desk) collected(thread, text string) { d.collectedLate(thread, text, time.Now()) }
+
+// collectedLate is collected for what Kim wrote at at.
+func (d *desk) collectedLate(thread, text string, at time.Time) {
 	d.t.Helper()
 	must(d.t, d.svc.InboxCollected(d.t.Context(), assistantwire.InboxRound{Round: "r-" + text, Sources: []assistantwire.InboxSource{{
 		ID: "example", Name: "Example", Things: []connectorwire.InboxThing{{Thread: thread, Kind: assistant.KindDM, Title: "Release",
-			Sender: "Kim", Preview: text, Context: "Kim: " + text, At: time.Now().UTC(), Last: "at " + text, CanReply: true}}}}}))
+			Sender: "Kim", Preview: text, Context: "Kim: " + text, At: at.UTC(), Last: "at " + text, CanReply: true}}}}}))
 }
 
 // requestPass has a pass over the Inbox come by, without waiting for it.

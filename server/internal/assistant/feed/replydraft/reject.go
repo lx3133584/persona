@@ -20,10 +20,11 @@ type Answered struct {
 	rewrites    bool // whether anybody would write another reply
 	holds       func(version string) bool
 	suggestions int
-	card, words string // the last rejection it was told of
-	suggests    bool   // whether it has a suggestion now
-	reply       *reply // that suggestion, when it is a reply the draft may be
-	confirmed   error  // why its last suggestion can no longer be turned down, nil when it can
+	card, words string    // the last rejection it was told of
+	suggests    bool      // whether it has a suggestion now
+	reply       *reply    // that suggestion, when it is a reply the draft may be
+	confirmed   error     // why its last suggestion can no longer be turned down, nil when it can
+	joined      time.Time // when a row merged into it last got a message
 }
 
 type reply struct {
@@ -52,6 +53,13 @@ func (a *Answered) Replies(version int, at time.Time, text string, bound bool) {
 	a.suggests, a.reply = true, &reply{version, at, text, bound}
 }
 
+// Joined notes when a row merged into it got its last message, which leaves the item's own version as it is.
+func (a *Answered) Joined(at time.Time) {
+	if at.After(a.joined) {
+		a.joined = at
+	}
+}
+
 // Confirmed notes that its last suggestion was confirmed as it is: it went out, or doubt says that nobody can tell yet.
 func (a *Answered) Confirmed(doubt error) { a.confirmed = cmp.Or(doubt, errStale) }
 
@@ -67,8 +75,12 @@ func refused(card Item, b Card, reason string, it *Answered) error {
 	if !it.rewrites {
 		return errNoRewrite
 	}
-	current := false
+	current, written := false, card.At
+	if g := it.reply; g != nil && g.at.Before(written) { // the card may come later, with the item's task
+		written = g.at
+	}
 	switch g := it.reply; {
+	case it.joined.After(written):
 	case b.MessageVersion != "" && !it.holds(b.MessageVersion):
 	case b.MessageVersion == "" && (g == nil || !g.bound): // nothing tells which message it answers
 	case !it.suggests: // taken back, and nothing took its place: its conversation hears the words all the same

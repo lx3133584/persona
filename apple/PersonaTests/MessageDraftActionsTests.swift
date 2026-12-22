@@ -5,8 +5,9 @@ import PersonaWire
 
 @MainActor
 struct MessageDraftActionsTests {
-    private func card(_ id: String = "feed_1", dismissed: Bool = false) -> FeedItem {
+    private func card(_ id: String = "feed_1", dismissed: Bool = false, filed: Bool = false) -> FeedItem {
         var body: [String: JSONValue] = ["todo_id": .string("todo_1"), "draft": .string("Original draft")]
+        if filed { body["filed_at"] = .string("2026-11-01T08:00:00Z") }
         if dismissed {
             body["dismissed_at"] = .string("2026-11-01T08:00:00Z")
             body["dismissal_id"] = .string("receipt_1")
@@ -31,6 +32,31 @@ struct MessageDraftActionsTests {
         #expect(!store.isLater(card("feed_2")), "another card on the same Inbox item stays")
         store.unlater(draft.id)
         #expect(!store.isLater(draft))
+    }
+
+    /// The hub's push alone puts away a card whose message was dealt with elsewhere, here one this phone's Inbox list
+    /// does not have (merged into another), and brings it back with the message.
+    @Test func aPushPutsAwayACardWhoseMessageWasHandledAndBringsItBack() {
+        let store = TasksStore(toast: { _ in })
+        let shown = card()
+        store.received(shown)
+        #expect(store.messageState(shown, itemID: "lark:item_1") == .open)
+        store.received(card(filed: true))
+        #expect(store.messageState(shown, itemID: "lark:item_1") == .filed)
+        store.received(shown)
+        #expect(store.messageState(shown, itemID: "lark:item_1") == .open)
+    }
+
+    @Test func aReconnectPutsAwayACardWhoseMessageWasHandledMeanwhile() async throws {
+        let hub = FakeHub()
+        let store = TasksStore(toast: { _ in })
+        let shown = card()
+        try loads(hub, shown)
+        await store.load("c1", refreshTodos: false, api: hub.client)?.value
+        #expect(store.messageState(shown, itemID: "lark:item_1") == .open)
+        try loads(hub, card(filed: true))
+        for refresh in store.reconnected(api: hub.client) { await refresh.value }
+        #expect(store.messageState(shown, itemID: "lark:item_1") == .filed)
     }
 
     @Test func dismissUsesOriginalDraftAndReceiptUndoClearsTheWholeBody() async throws {

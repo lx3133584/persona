@@ -68,13 +68,26 @@ func (s *Service) openFeed(ctx context.Context, conversation string, before time
 }
 
 // shownFeed is items as the apps read them: task notices and plan snapshots worked out, message cards settled and
-// filed, archived cards left out.
-func (s *Service) shownFeed(ctx context.Context, conversation string, items []FeedItem) []FeedItem {
+// filed, archived cards left out. While nobody can say which are archived, they are all in it; with sure it fails
+// (logicalhistory.Component.FilterArchivedFeed).
+func (s *Service) shownFeed(ctx context.Context, conversation string, items []FeedItem, sure bool) ([]FeedItem, error) {
 	for i, item := range items {
 		items[i] = s.presentFeedItem(ctx, readTaskNotice(item), nil)
 	}
 	draftsOf(s).Show(ctx, items)
-	return s.logicalHistory().FilterArchivedFeed(ctx, conversation, items)
+	return s.logicalHistory().FilterArchivedFeed(ctx, conversation, items, sure)
+}
+
+// changedFeed is feedItems for an app that reads what came or changed after since, as feed.Component.Page is.
+func (s *Service) changedFeed(ctx context.Context, conversation string, since time.Time) ([]FeedItem, error) {
+	items, err := s.rawFeed(ctx, conversation, since)
+	if err == nil {
+		items, err = s.shownFeed(ctx, conversation, items, true)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return s.resolveInterruptions(ctx, conversation, items), nil
 }
 
 // extensionFeed is what of a feed's items and of the plans they name an extension's token is shown
@@ -235,8 +248,8 @@ func (h feedHost) SessionTodos(want map[[2]string]bool) map[[2]string][]string {
 	return held
 }
 
-func (h feedHost) Shown(ctx context.Context, conversation string, items []FeedItem) []FeedItem {
-	return h.s.shownFeed(ctx, conversation, items)
+func (h feedHost) Shown(ctx context.Context, conversation string, items []FeedItem, sure bool) ([]FeedItem, error) {
+	return h.s.shownFeed(ctx, conversation, items, sure)
 }
 
 func (h feedHost) TodoOpen(id string) bool {

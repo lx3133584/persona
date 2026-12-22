@@ -1185,6 +1185,9 @@ func (s *Service) inboxCardDoneAt(ctx context.Context, ids []string, sentOnly bo
 	record := func(it *InboxItem) {
 		b.mu.Lock()
 		defer b.mu.Unlock()
+		if !sentOnly {
+			it = b.kept(it)
+		}
 		if it.DoneAt != nil && (!sentOnly || it.DoneBy == "replied" && it.hasChainEventAt(ChainSent, *it.DoneAt)) {
 			out[it.ID] = *it.DoneAt
 		}

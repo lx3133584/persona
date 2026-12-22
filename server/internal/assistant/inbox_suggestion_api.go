@@ -290,7 +290,7 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		b.mu.Unlock()
 		return InboxItem{}, errInboxItemDone
 	case in.refused != nil:
-		if err := in.refused(answeredByDraft(it, g, enabled)); err != nil {
+		if err := in.refused(b.answeredByDraft(it, g, enabled)); err != nil {
 			return unlockListed(err)
 		}
 	case g == nil && (in.Version != 0 || in.Action != suggestInstruct), g != nil && g.Version != in.Version:

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -206,4 +207,209 @@ func TestFeedOpenKeepsOnlyCardsThatStillAsk(t *testing.T) {
 	if got := ids(d.FeedOpen(ctx, "window-chat", old, since, 500)); got != "" {
 		t.Fatalf("cards at the clear floor are after it: %q", got)
 	}
+}
+
+// A message card is among what changed once its Inbox item is stored as closed, or as open again, and not before: the
+// feed read that asks what changed since shows the card's new state only when it gets the card (feed/replydraft).
+func TestFeedHasTheCardsOfAnItemThatClosesOrReopens(t *testing.T) {
+	d, err := Open(t.Context(), migratedDatabase(t, AllSets), AllSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	ctx, at := t.Context(), time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	for _, card := range []FeedRow{
+		{ID: "waits", Kind: "message", Ref: "item", Body: []byte(`{"draft":"Got it."}`)},
+		{ID: "dismissed", Kind: "message", Ref: "item", Body: []byte(`{"draft":"On it.","dismissed_at":"2026-01-02T03:04:05Z"}`)},
+		{ID: "sent", Kind: "message", Ref: "item", Body: []byte(`{"draft":"Hi.","sent_at":"2026-01-02T03:04:05Z"}`)},
+		{ID: "other", Kind: "message", Ref: "another", Body: []byte(`{"draft":"Hello."}`)},
+		{ID: "status", Kind: "status", Ref: "item", Body: []byte(`{}`)},
+	} {
+		card.Conversation, card.At = "conversation", at
+		if err := d.AppendFeed(ctx, card); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const open, merged = `{"id":"item"}`, `{"id":"item","merged_into":"another"}`
+	put := func(data string, done *time.Time) func() error {
+		return func() error { return d.PutInboxItem(ctx, "item", []byte(data), at, done) }
+	}
+	if err := put(open, nil)(); err != nil {
+		t.Fatal(err)
+	}
+	within := func(data string, done *time.Time, commit bool) func() error {
+		return func() error {
+			tx, err := d.pool.Begin(ctx)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = tx.Rollback(ctx) }()
+			if err := WriteInboxItems(ctx, tx, []InboxRow{{ID: "none", Data: []byte(`{}`), UpdatedAt: at, DoneAt: done},
+				{ID: "item", Data: []byte(data), UpdatedAt: at, DoneAt: done}}); err != nil || !commit {
+				return err
+			}
+			return tx.Commit(ctx)
+		}
+	}
+	for _, step := range []struct {
+		name    string
+		write   func() error
+		changed bool
+	}{
+		{"written, open as before", put(`{"id":"item","read":true}`, nil), false},
+		{"closed, rolled back", within(open, &at, false), false},
+		{"closed", put(open, &at), true},
+		{"written, closed as before", put(`{"id":"item","read":true}`, &at), false},
+		{"open again", put(open, nil), true},
+		{"merged into another", put(merged, nil), true},
+		{"the row it is in closes too", put(merged, &at), false},
+		{"open again, from both", put(open, nil), true},
+		{"closed with others", within(open, &at, true), true},
+	} {
+		since := time.Now().Add(-time.Microsecond) // as Postgres keeps it: before this write, and after the last one
+		if err := step.write(); err != nil {
+			t.Fatalf("%s: %v", step.name, err)
+		}
+		want := ""
+		if step.changed {
+			want = "dismissed waits"
+		}
+		page, err := d.FeedPage(ctx, "conversation", since, time.Now(), time.Time{}, "", 50)
+		rows, err2 := d.Feed(ctx, "conversation", since, 50)
+		for read, rows := range map[string][]FeedRow{"a page": page, "the feed": rows} {
+			var ids []string
+			for _, r := range rows {
+				ids = append(ids, r.ID)
+				if !r.At.Equal(at) {
+					t.Errorf("%s: %s has %s moved to %v", step.name, read, r.ID, r.At)
+				}
+			}
+			slices.Sort(ids)
+			if got := strings.Join(ids, " "); got != want || err != nil || err2 != nil {
+				t.Errorf("%s: %s has %q (%v %v), want %q", step.name, read, got, err, err2, want)
+			}
+		}
+	}
+}
+
+// A closing that waited for a lock marks the item's cards as changed when it got it, and never sets back what a decision
+// on one marked meanwhile, nor does a decision set back what a closing marked: an app that read the feed in between has
+// to get the card when it asks what changed.
+func TestFeedHasACardThatChangedWhileItsItemWaitedToClose(t *testing.T) {
+	d, err := Open(t.Context(), migratedDatabase(t, AllSets), AllSets)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(d.Close)
+	ctx := t.Context()
+	card, decision := draftRows(t, d)
+	open := []byte(`{"id":"synthetic-item","last":"message-1"}`)
+	single := func(done *time.Time) error { return d.PutInboxItem(ctx, card.Ref, open, card.At, done) }
+	among := func(done *time.Time) error {
+		return d.PutInboxItems(ctx, []InboxRow{{ID: card.Ref, Data: open, UpdatedAt: card.At, DoneAt: done}})
+	}
+	changed := func(t *testing.T, since time.Time) {
+		t.Helper()
+		page, err := d.FeedPage(ctx, card.Conversation, since, time.Now(), time.Time{}, "", 10)
+		rows, err2 := d.Feed(ctx, card.Conversation, since, 10)
+		if err != nil || err2 != nil || len(page) != 1 || len(rows) != 1 {
+			t.Fatalf("what changed since %v: %v %v, %v %v", since, page, err, rows, err2)
+		}
+	}
+	reopen := func(t *testing.T) {
+		t.Helper()
+		if _, err := d.pool.Exec(ctx, `UPDATE assistant_feed SET body = $2, updated_at = NULL WHERE id = $1`, card.ID, card.Body); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := d.pool.Exec(ctx, `DELETE FROM inbox_items`); err != nil {
+			t.Fatal(err)
+		}
+		if err := single(nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name  string
+		gate  string // takes the lock it waits for
+		close func(*time.Time) error
+	}{
+		{"for the item's row", `SELECT pg_backend_pid() FROM inbox_items WHERE id = 'synthetic-item' FOR SHARE`, single},
+		{"for the item's row, with others", `SELECT pg_backend_pid() FROM inbox_items WHERE id = 'synthetic-item' FOR SHARE`, among},
+		{"for the card", `SELECT pg_backend_pid() FROM assistant_feed WHERE id = 'draft-card' FOR SHARE`, single},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reopen(t)
+			gate, err := d.pool.Begin(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = gate.Rollback(ctx) }()
+			var holder int32
+			if err := gate.QueryRow(ctx, tc.gate).Scan(&holder); err != nil {
+				t.Fatal(err)
+			}
+			done, closed := time.Now(), make(chan error, 1)
+			go func() { closed <- tc.close(&done) }()
+			for end, waits := time.Now().Add(20*time.Second), false; !waits; time.Sleep(5 * time.Millisecond) { // sleep-ok: poll interval of a deadline loop
+				if err := d.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+					AND $1::int = ANY(pg_blocking_pids(pid)))`, holder).Scan(&waits); err != nil {
+					t.Fatal(err)
+				}
+				if time.Now().After(end) {
+					t.Fatal("the closing does not wait")
+				}
+			}
+			since := time.Now().Add(-time.Microsecond) // as Postgres keeps it
+			if tc.name != "for the card" {
+				at := time.Now().UTC().Truncate(time.Microsecond)
+				decision.ID, decision.SourceMessage, decision.CreatedAt = "decision "+tc.name, "draft:"+tc.name, at
+				if ok, err := d.ApplyFeedDecision(ctx, card, dismissedBody(t, card, decision.ID, at), decision, at); err != nil || !ok {
+					t.Fatalf("dismiss: %v %v", ok, err)
+				}
+				changed(t, since)
+			}
+			if err := gate.Commit(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if err := <-closed; err != nil {
+				t.Fatal(err)
+			}
+			changed(t, since)
+		})
+	}
+	t.Run("with clocks that differ", func(t *testing.T) {
+		at := func() (at time.Time) {
+			if err := d.pool.QueryRow(ctx, `SELECT updated_at FROM assistant_feed WHERE id = $1`, card.ID).Scan(&at); err != nil {
+				t.Fatal(err)
+			}
+			return at
+		}
+		done, ahead := time.Now(), time.Now().Truncate(time.Microsecond).Add(time.Hour)
+		reopen(t) // the decisions and the reads are ahead of the database
+		if _, err := d.pool.Exec(ctx, putInboxItemSQL, card.Ref, open, card.At, &done, ahead); err != nil {
+			t.Fatal(err)
+		}
+		if got := at(); !got.Equal(ahead) {
+			t.Fatalf("changed at %v, and it is %v", got, ahead)
+		}
+		if err := single(nil); err != nil { // and so was an earlier change
+			t.Fatal(err)
+		}
+		if got := at(); !got.Equal(ahead) {
+			t.Fatalf("set back from %v to %v", ahead, got)
+		}
+	})
+	t.Run("a decision made before it and stored after it", func(t *testing.T) {
+		reopen(t)
+		at := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Second)
+		done, since := time.Now(), time.Now().Add(-time.Microsecond)
+		if err := single(&done); err != nil {
+			t.Fatal(err)
+		}
+		decision.ID, decision.SourceMessage, decision.CreatedAt = "decision before", "draft:before", at
+		if ok, err := d.ApplyFeedDecision(ctx, card, dismissedBody(t, card, decision.ID, at), decision, at); err != nil || !ok {
+			t.Fatalf("dismiss: %v %v", ok, err)
+		}
+		changed(t, since)
+	})
 }

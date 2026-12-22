@@ -21,7 +21,8 @@ func lockFeedRef(ctx context.Context, tx pgx.Tx, kind, ref string) error {
 
 // ApplyFeedDecision compares and replaces one message body's exact stored version.
 // A superseding decision (Undo) additionally requires the latest card for its ref
-// in this conversation. Its audit commits with the body; false changes neither.
+// in this conversation. Its audit commits with the body; false changes neither. The card may have been marked as changed
+// after at (putInboxItemSQL), and stays so.
 func (d *DB) ApplyFeedDecision(ctx context.Context, before FeedRow, body json.RawMessage, decision TodoDecisionRow, at time.Time) (bool, error) {
 	changed := false
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
@@ -36,7 +37,7 @@ func (d *DB) ApplyFeedDecision(ctx context.Context, before FeedRow, body json.Ra
 		if err != nil {
 			return err
 		}
-		tag, err := tx.Exec(ctx, `UPDATE assistant_feed f SET body = $3, updated_at = $4
+		tag, err := tx.Exec(ctx, `UPDATE assistant_feed f SET body = $3, updated_at = GREATEST($4, f.updated_at)
 			WHERE f.id = $1 AND f.kind = 'message' AND f.body = $2::jsonb
 			AND f.body->>'todo_id' = $5
 			AND ($6 = '' OR NOT EXISTS (SELECT 1 FROM assistant_feed n

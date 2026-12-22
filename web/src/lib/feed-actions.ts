@@ -230,7 +230,7 @@ export async function sendMessage(card: FeedItem, text: string, selectedSender?:
 const DRAFT_GONE = new Set(["task_draft_stale", "task_draft_dismissed", "inbox_item_done"]);
 
 /** Whether `e` says the card is gone (`dismissing`: any conflict does, Don't handle has no other), which puts it away
- *  here at once (`filed_at`, as the hub says it on the next read), dated by its Inbox item when this client knows that
+ *  here at once (`filed_at`, as the hub's push or the next read says it), dated by its Inbox item when this client knows that
  *  one was filed. The feed is read again for what really became of it, sent or dismissed elsewhere included. */
 export function putAwayGoneDraft(card: FeedItem, e: unknown, dismissing = false): boolean {
   if (!(e instanceof ApiError) || e.status !== 409 || !dismissing && !DRAFT_GONE.has(String(e.body?.code))) return false;
@@ -260,8 +260,8 @@ function fileDraft(card: FeedItem, at: string) {
  *  then does an open item mean it is back, and not that the list here is behind the hub. */
 const filedWithItem = new Map<string, boolean>();
 
-/** Keeps a conversation's waiting drafts in step with their Inbox items as this client has them: the hub says
- *  `filed_at` only when the feed is read, not when an item is filed. */
+/** Keeps a conversation's waiting drafts in step with their Inbox items as this client has them: an older hub says
+ *  `filed_at` only when the feed is read, and does not push it when an item is filed. */
 export function followFiledDrafts(conversation: string): void {
   for (const card of getFeedState().feeds[conversation] ?? []) {
     if (card.kind !== "message") continue;

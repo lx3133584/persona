@@ -95,6 +95,7 @@ func (b *inboxBook) confirm(id string, row []byte) {
 	if it := new(InboxItem); json.Unmarshal(row, it) == nil && it.ID == id {
 		b.stored(it)
 		b.publishItem(id, it)
+		b.cards.follow(id, !it.open())
 	}
 }
 
@@ -314,6 +315,17 @@ func joinChain(row any) {
 
 func everyChange(*inboxChange) bool { return true }
 
+// kept is the item without the changes that are taken back should their save fail. Under b.mu.
+func (b *inboxBook) kept(it *InboxItem) *InboxItem {
+	l, stays := b.ledgers[it], func(c *inboxChange) bool { return c.by == nil }
+	if l == nil || !slices.ContainsFunc(l.changes, func(c *inboxChange) bool { return !stays(c) }) {
+		return it
+	}
+	row := *it
+	takeRow(&row, l.with(stays), false)
+	return &row
+}
+
 // encode is the item's row for a save of own (nil: a save that is no filing) and the changes the row carries. It
 // leaves out the other filings still waiting: an unrelated save (such as a delivery acknowledgement) must not make a
 // filing durable before that request reaches its own write. The row is the item itself when there are none. The item
@@ -395,6 +407,10 @@ func (b *inboxBook) takeBack(it *InboxItem, ws []*inboxWrite, row []byte, read b
 		}
 		l.row, l.known = row, true
 		delete(b.doubt, it.ID)
+		var stored InboxItem
+		if json.Unmarshal(row, &stored) == nil {
+			b.cards.follow(it.ID, !stored.open())
+		}
 	} else if tried != nil {
 		b.leaveInDoubt(it, tried)
 	}

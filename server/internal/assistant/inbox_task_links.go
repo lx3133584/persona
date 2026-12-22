@@ -391,7 +391,9 @@ func (s *Service) validateFollowTaskTarget(ctx context.Context, itemID, currentT
 
 func (s *Service) waitInboxTaskTerminal() {
 	s.inbox.deliveryWake.Stop()
+	s.inbox.cards.Close() // no telling of the apps about cards begins any more, a try again included
 	s.inbox.taskTerm.CloseAndWait()
+	s.inbox.cards.CloseAndWait()
 }
 
 func followTaskID(it *InboxItem) string {

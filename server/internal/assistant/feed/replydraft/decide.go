@@ -145,12 +145,11 @@ func (c *Component) shown(ctx context.Context, card Item) Item {
 	return items[0]
 }
 
-// decided tells the clients about a card whose decision was stored, and returns the card as they see it.
+// decided tells the clients about a card whose decision was stored, and returns the card as that left it.
 func (c *Component) decided(ctx context.Context, card Item, todoID string, at time.Time) Item {
-	card = c.shown(ctx, card)
-	c.h.Tell(ctx, card)
+	c.h.Tell(card.ID)
 	c.h.Decided(ctx, todoID, at)
-	return card
+	return c.shown(ctx, card)
 }
 
 // decisionStore is optional for older test stores; a configured store lacking

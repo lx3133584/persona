@@ -133,6 +133,8 @@ type InboxItem struct {
 	MergedFrom   []InboxMergeRef `json:"merged_from,omitempty"`
 	MergedInto   string          `json:"merged_into,omitempty"`
 	PreMergeTier string          `json:"pre_merge_tier,omitempty"`
+	// MergedAt is since when it is part of MergedInto; zero for a row merged before this was kept.
+	MergedAt time.Time `json:"merged_at,omitzero"`
 	// PreMergeTitle and PreMergeTitleBy are the title this row had before the model wrote one for the merged row
 	// (MergeTitle), so Undo puts it back (inbox_merge_title.go, #7229). Kept, not listed.
 	PreMergeTitle   string `json:"pre_merge_title,omitempty"`
@@ -392,7 +394,7 @@ func (it *InboxItem) listed() InboxItem {
 	c.VisibilityContentRefs = nil
 	c.ReplyInstruction, c.RejectedReplyDraft = nil, ""
 	c.RejectedReplyDrafts = nil
-	c.ArrivedAt = time.Time{}
+	c.ArrivedAt, c.MergedAt = time.Time{}, time.Time{}
 	c.Meta, c.Group, c.MailReceipts = nil, nil, nil
 	if c.Connector != nil && c.Connector.OwnerPromise != nil {
 		connector := *c.Connector

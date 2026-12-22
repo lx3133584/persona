@@ -68,7 +68,7 @@ func (b *inboxBook) mergeReleaseMembers(items []*InboxItem, now time.Time, sv *I
 		took = append(took, it)
 		for _, ref := range it.MergedFrom { // a survivor merged again: its members follow it
 			if m := b.items[ref.ID]; m != nil && m.MergedInto == it.ID {
-				b.mergeMember(m, sv.ID)
+				b.mergeMember(m, sv.ID, now)
 				took = append(took, m)
 				sv.MergedFrom = append(sv.MergedFrom, ref)
 			}
@@ -79,7 +79,7 @@ func (b *inboxBook) mergeReleaseMembers(items []*InboxItem, now time.Time, sv *I
 		it.ReplyContextTruncated = replyPolicyContextTruncated(it)
 		it.VisibilityContentRefs = inboxVisibilityRefUnion(it.VisibilityContentRefs, it.MergedFrom)
 		it.MergedFrom = nil
-		b.mergeMember(it, sv.ID)
+		b.mergeMember(it, sv.ID, now)
 		sv.MergedFrom = append(sv.MergedFrom, InboxMergeRef{ID: it.ID, Source: it.Source, AccountName: it.AccountName, Title: it.Title})
 		sv.VisibilityContentRefs = inboxVisibilityRefUnion(sv.VisibilityContentRefs, sv.MergedFrom, it.VisibilityContentRefs)
 		sv.ReplyContentSources = replyPolicySourceUnion(replyPolicySourceSet(sv), replyPolicySourceSet(it))
@@ -192,7 +192,7 @@ func (b *inboxBook) replaceContextKeepingMergedMembers(it *InboxItem, context st
 
 // Only the member loses its turn. Keep its draft and receipts for Undo;
 // a merge does not settle tasks or stop a downstream Agent.
-func (b *inboxBook) mergeMember(it *InboxItem, survivor string) {
+func (b *inboxBook) mergeMember(it *InboxItem, survivor string, now time.Time) {
 	if a := it.Agent; a != nil && it.open() {
 		b.closing.Begin(it, inboxConversationRunning(it))
 		if a.SessionID != "" {
@@ -201,7 +201,7 @@ func (b *inboxBook) mergeMember(it *InboxItem, survivor string) {
 	}
 	it.detachTurn()
 	it.retireTurn(false)
-	it.MergedInto = survivor
+	it.MergedInto, it.MergedAt = survivor, now.UTC()
 }
 
 // unmerge gives the members of survivor sv their rows back. Under b.mu. It returns the rows that changed.
@@ -214,7 +214,7 @@ func (b *inboxBook) unmerge(sv *InboxItem, now time.Time) []*InboxItem {
 		}
 		m.detachTurn()
 		m.retireTurn(true)
-		m.MergedInto = ""
+		m.MergedInto, m.MergedAt = "", time.Time{}
 		restoreMergeTitle(m) // a row that was itself a merged row's survivor: its own title comes back too
 		sv.Count = max(sv.Count-m.Count, 1)
 		out = append(out, m)
@@ -255,7 +255,7 @@ func (b *inboxBook) followMerged(changed []*InboxItem, now time.Time) []*InboxIt
 		sv := b.items[it.MergedInto]
 		if sv == nil || sv.MergedInto != "" {
 			it.retireTurn(true)
-			it.MergedInto = ""
+			it.MergedInto, it.MergedAt = "", time.Time{}
 			continue
 		}
 		baseline, seen := roundStart[sv]
@@ -308,7 +308,7 @@ func (b *inboxBook) releaseMembers() []*InboxItem {
 	for _, it := range b.items {
 		if it.MergedInto != "" && b.items[it.MergedInto] == nil {
 			it.retireTurn(true)
-			it.MergedInto = ""
+			it.MergedInto, it.MergedAt = "", time.Time{}
 			out = append(out, it)
 		}
 	}

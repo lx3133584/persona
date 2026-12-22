@@ -162,14 +162,14 @@ func (b *inboxBook) mergeMigratedDocumentInto(survivor, it *InboxItem, now time.
 			continue
 		}
 		b.roundWrite(member)
-		b.mergeMember(member, survivor.ID)
+		b.mergeMember(member, survivor.ID, now)
 		addRef(ref)
 		if !containsItem(changed, member) {
 			changed = append(changed, member)
 		}
 	}
 	it.MergedFrom = nil
-	b.mergeMember(it, survivor.ID)
+	b.mergeMember(it, survivor.ID, now)
 	if it.DoneAt == nil {
 		b.file(it, now, "superseded")
 	}

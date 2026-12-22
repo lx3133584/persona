@@ -146,6 +146,7 @@ type inboxBook struct {
 	hardBrakes         inboxautoagent.HardBrakeQueue // post-commit interrupt / auto-agent stop queue & approval suppression
 	sessionReuses      inboxautoagent.ChatSessionReuseTracker
 	draftAgentStarting inboxcontext.DraftAgentTracker
+	cards              inboxCards // what the task conversations' cards hear of the items' rows (inbox_drafts.go)
 }
 
 // inboxVia is what the last round said a subscription reads (the connector's id and the source's name), for the AI
@@ -230,6 +231,7 @@ func (b *inboxBook) drop(id string) {
 	b.closing.Finish(b.items[id], false, nil)
 	delete(b.ledgers, b.items[id])
 	delete(b.items, id)
+	delete(b.cards.closed, id)
 	b.listMemo.forget(id)
 	delete(b.autoStarting, id)
 	b.draftAgentStarting.Drop(id)

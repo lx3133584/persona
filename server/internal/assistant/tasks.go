@@ -967,14 +967,22 @@ func (s *Service) appendFeedItem(ctx context.Context, id string, once bool, conv
 // broadcastFeedItem tells the apps of a feed item, unless its conversation is deleted (as event does). The message is a
 // literal with its event type, so the hub's TestBroadcastTypes reads it.
 func (s *Service) broadcastFeedItem(ctx context.Context, conversation string, item FeedItem) {
-	if s.conversationIDAvailable(ctx, conversation) != nil {
-		return
+	_ = s.tellFeedItem(ctx, conversation, item)
+}
+
+// tellFeedItem is broadcastFeedItem with an error when nobody can say now whether the conversation is deleted.
+func (s *Service) tellFeedItem(ctx context.Context, conversation string, item FeedItem) error {
+	if err := s.conversationIDAvailable(ctx, conversation); isConversationDeletedErr(err) {
+		return nil
+	} else if err != nil {
+		return err
 	}
 	s.broadcastEvent(ctx, assistantwire.FeedEvent{
 		Conversation: conversation,
 		Item:         item,
 		Type:         assistantwire.FeedItemChanged,
 	})
+	return nil
 }
 
 const feedPage = 500
@@ -1018,7 +1026,8 @@ func (s *Service) feedItems(ctx context.Context, conversation string, since time
 	if err != nil {
 		return nil, err
 	}
-	return s.resolveInterruptions(ctx, conversation, s.shownFeed(ctx, conversation, items)), nil
+	items, _ = s.shownFeed(ctx, conversation, items, false)
+	return s.resolveInterruptions(ctx, conversation, items), nil
 }
 
 // rawFeed is feedItems as stored, with nothing worked out on reading.
@@ -1615,13 +1624,15 @@ func (s *Service) taskRoutes() {
 		if read.Tail() {
 			tail, err = feedwindow.LoadTail(ctx, store, id, read, window.at, main)
 			if err == nil {
-				items = s.shownFeed(ctx, id, tail.Items())
+				items, _ = s.shownFeed(ctx, id, tail.Items(), false)
 			}
 		} else if paginated || window.at != nil || read.Incremental() && (store == nil || supportsPages) {
 			items, nextCursor, err = s.pagedFeed(context.WithValue(ctx, feedClearWindowKey{}, window), id, since, read.Cursor())
 			if err == nil && !paginated && window.at == nil {
 				items = s.resolveInterruptions(ctx, id, items)
 			}
+		} else if !since.IsZero() {
+			items, err = s.changedFeed(ctx, id, since)
 		} else {
 			items, err = s.feedItems(ctx, id, since)
 		}

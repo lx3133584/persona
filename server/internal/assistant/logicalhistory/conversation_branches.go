@@ -1148,14 +1148,20 @@ func (c *Component) ArchivedItem(ctx context.Context, machine string, raw json.R
 }
 
 // FilterArchivedFeed removes assistant_feed cards attributed to committed historical branches from the
-// active conversation feed so they appear only when viewing the corresponding historical branch (#18238).
-func (c *Component) FilterArchivedFeed(ctx context.Context, conversation string, items []assistantwire.FeedItem) []assistantwire.FeedItem {
+// active conversation feed so they appear only when viewing the corresponding historical branch (#18238). While it
+// cannot be read which those are, all of them come back; with sure it asks again (archivedFeedIDsAgain), then fails.
+func (c *Component) FilterArchivedFeed(ctx context.Context, conversation string, items []assistantwire.FeedItem, sure bool) ([]assistantwire.FeedItem, error) {
 	if len(items) == 0 || conversation == "" {
-		return items
+		return items, nil
 	}
 	archived, err := c.archivedFeedIDs(ctx, conversation)
-	if err != nil || len(archived) == 0 {
-		return items
+	if err != nil && sure {
+		if archived, err = c.archivedFeedIDsAgain(ctx, conversation, err); err != nil {
+			return nil, err
+		}
+	}
+	if len(archived) == 0 {
+		return items, nil
 	}
 	out := make([]assistantwire.FeedItem, 0, len(items))
 	for _, it := range items {
@@ -1164,7 +1170,13 @@ func (c *Component) FilterArchivedFeed(ctx context.Context, conversation string,
 		}
 		out = append(out, it)
 	}
-	return out
+	return out, nil
+}
+
+// FeedArchived is whether FilterArchivedFeed leaves card id out.
+func (c *Component) FeedArchived(ctx context.Context, conversation, id string) (bool, error) {
+	archived, err := c.archivedFeedIDs(ctx, conversation)
+	return archived[proto.FeedID(id)], err
 }
 
 func (c *Component) branchFeedItems(ctx context.Context, conversation string, ids []proto.FeedID) []assistantwire.FeedItem {
@@ -1749,6 +1761,24 @@ func (c *Component) archivedFeedIDs(ctx context.Context, conversation string) (m
 		}
 	}
 	return out, nil
+}
+
+// archivedFeedIDsAgain is archivedFeedIDs after that failed with err: tried again for two seconds at the most, at
+// growing intervals, and no longer than ctx lasts. The apps do not repeat a read that was answered with an error.
+func (c *Component) archivedFeedIDsAgain(ctx context.Context, conversation string, err error) (map[proto.FeedID]bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	for wait := 50 * time.Millisecond; ; wait *= 2 {
+		select {
+		case <-ctx.Done():
+			return nil, err
+		case <-time.After(wait):
+		}
+		var archived map[proto.FeedID]bool
+		if archived, err = c.archivedFeedIDs(ctx, conversation); err == nil {
+			return archived, nil
+		}
+	}
 }
 
 func clipBranchPreviewText(text string) string {

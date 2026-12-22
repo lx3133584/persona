@@ -19,6 +19,8 @@ func (b *inboxBook) publishItem(id string, it *InboxItem) {
 	if prev := b.items[id]; prev != nil && prev != it {
 		b.closing.Finish(prev, false, nil)
 		delete(b.ledgers, prev)
+	} else if prev == nil {
+		b.cards.know(id, !it.open())
 	}
 	b.items[id] = it
 	b.listMemo.forget(id)

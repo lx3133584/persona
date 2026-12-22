@@ -36,6 +36,12 @@ func TestRebase(t *testing.T) {
 			`{"parent":"b","chain":[{"id":"c1"},{"id":"c2"}]}`, `{"parent":"b","chain":[{"id":"c1"},{"id":"c2"}]}`},
 		{"a connector's document is one value", `{"connector":{"thread":"t","meta":{"a":1}}}`, `{"connector":{"thread":"t","meta":{"a":0}}}`,
 			`{"connector":{"thread":"t","meta":{"b":2}}}`, `{"connector":{"thread":"t","meta":{"b":2}}}`},
+		{"a note told meanwhile takes no other's place", `{"pending":[{"name":"instructed","text":"told"}]}`,
+			`{"pending":[{"name":"instructed","text":"told"},{"name":"instructed","text":"taken back","card":"c"}]}`,
+			`{"pending":[{"name":"instructed","text":"taken back","card":"c"}]}`, `{}`},
+		{"a note queued meanwhile brings no told one back", `{"pending":[{"name":"closed"}]}`, `{"pending":[{"name":"new_messages","text":"told"}]}`,
+			`{"pending":[{"name":"new_messages","text":"told"},{"name":"instructed","text":"mine"}]}`, `{"pending":[{"name":"closed"},{"name":"instructed","text":"mine"}]}`},
+		{"notes nobody can tell apart are one value", `{"pending":[{"name":"closed"},{"name":"closed"}]}`, `{"pending":[{"name":"closed"}]}`, `{}`, `{}`},
 		{"no row yet", `null`, `null`, `{"id":"x"}`, `{"id":"x"}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -40,8 +40,8 @@ type Host interface {
 	// (looked for only when once) or its draft was dismissed (Fence, db.AppendDraftFeed). db.ErrFeedRewriteCame when the
 	// card it rewrites has its rewrite.
 	Append(ctx context.Context, id string, once bool, conversation, ref string, body Card) error
-	// Tell tells the apps of a card that changed.
-	Tell(ctx context.Context, it Item)
+	// Tell has the apps told of a card that changed, by the goroutine that tells of the cards (Queue): it does not wait.
+	Tell(id string)
 	// FeedItem is one item by its id; nil when there is none.
 	FeedItem(ctx context.Context, id string) (*Item, error)
 	// Kept runs do with the feeds the assistant keeps without a database, by conversation, under their lock.
@@ -64,13 +64,13 @@ type Host interface {
 	// LastMessage is the version of the last message Inbox item id holds; "" when there is none.
 	LastMessage(id string) string
 	// SentAt is when the replies to the Inbox items ids that Persona sent went out, ClosedAt since when those that take
-	// no reply from a card any more take none.
+	// no reply from a card any more take none, by what is stored: a closing on its way there may not come about.
 	SentAt(ctx context.Context, ids []string) map[string]time.Time
 	ClosedAt(ctx context.Context, ids []string) map[string]time.Time
 	// Instruct hands reason to the conversation that wrote itemID's reply, as said on card cardID, and returns once the
 	// Inbox has stored it: nobody is told a reason that was not. refused is asked first, with the item as it is taken.
 	Instruct(ctx context.Context, itemID, cardID, reason string, refused func(*Answered) error) error
-	// StoreItem stores Inbox item id as it is now.
+	// StoreItem stores Inbox item id as it is now, and has its conversation told what it was not told yet.
 	StoreItem(ctx context.Context, id string) error
 	// RewriteAwaited is whether itemID's suggestion is version, written after the owner turned card's draft down.
 	RewriteAwaited(itemID, card string, version int) bool

@@ -209,6 +209,22 @@ describe("dismiss a task-progress reply draft", () => {
     expect(needs()).toHaveLength(0);
   });
 
+  it("leaves by the hub's push alone when its message is dealt with elsewhere, and waits again when that is back", async () => {
+    await openDraft();
+    await vi.waitFor(async () => {
+      await act(async () => {});
+      expect(button("发送")).toBeDefined();
+    });
+    act(() => push({ ...draft, body: { ...draft.body, filed_at: "2026-11-10T08:03:00Z" } }));
+    expect(needs()).toHaveLength(0);
+    expect(host.querySelector("textarea")).toBeNull();
+    act(() => push(draft));
+    expect(needs()).toHaveLength(1);
+    expect(host.querySelector("textarea")).not.toBeNull();
+    expect(api).not.toHaveBeenCalled();
+    expect(toast).not.toHaveBeenCalled();
+  });
+
   it("a late Dismiss response cannot erase a newer filed receipt", async () => {
     let finish!: (value: unknown) => void;
     api.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));

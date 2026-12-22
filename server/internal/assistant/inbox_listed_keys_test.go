@@ -34,6 +34,7 @@ var listedDrops = map[string]string{
 	"replied_of":              "bookkeeping: Last when a state report recorded the owner's reply",
 	"arrived_of":              "bookkeeping: what ArrivedAt stamps",
 	"arrived_at":              "bookkeeping: when it first held Last",
+	"merged_at":               "bookkeeping: since when it is part of merged_into",
 	"meta":                    "the connector's event meta, kept and handed back as it is",
 	"group":                   "the event's conversation (inbox_group.go)",
 	"chain_seq":               "bookkeeping: numbers the chain's entries",

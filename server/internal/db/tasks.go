@@ -584,6 +584,17 @@ func (d *DB) MarkFeedSent(ctx context.Context, kind, ref string, at time.Time, p
 	return scanFeed(rows)
 }
 
+// UnsentMessageCards lists the message cards about refs that did not go out, whatever conversation they are in, oldest
+// first, through assistant_feed_unsent as markFeedSentSQL is.
+func (d *DB) UnsentMessageCards(ctx context.Context, refs []string) ([]FeedRow, error) {
+	rows, err := d.pool.Query(ctx, `SELECT id, conversation, at, kind, ref, body FROM assistant_feed
+		WHERE kind = 'message' AND ref = ANY($1) AND NOT body ? 'sent_at' ORDER BY at, id`, refs)
+	if err != nil {
+		return nil, err
+	}
+	return scanFeed(rows)
+}
+
 // feedByRefSQL is FeedByRef's query. Its WHERE matches the partial index assistant_feed_unsent (migrations/0392), as
 // markFeedSentSQL's does: only a message card ever gets sent_at, so for every other kind the predicate leaves nothing
 // out, and a to-do's history is read off the index instead of the whole feed, which is never pruned.

@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -24,13 +25,13 @@ type draftSource struct {
 	Sender   string `json:"sender,omitempty"`
 	Text     string `json:"text,omitempty"`
 	Original string `json:"original,omitempty"`
-	// Last is the item's version when the reply was handed in: what may still be done with the card goes by it.
+	// Last is the version of the message that turn was told: the draft is one of that message, whatever came since.
 	Last string `json:"last,omitempty"`
 }
 
 // draftSourceOf is what the item holds now, for the prompt or the note made of it under the same lock.
 func draftSourceOf(it *InboxItem) draftSource {
-	return draftSource{Sender: it.Sender, Text: clip(strings.TrimSpace(it.Preview), 400), Original: newMessagesText(it)}
+	return draftSource{Sender: it.Sender, Text: clip(strings.TrimSpace(it.Preview), 400), Original: newMessagesText(it), Last: it.Last}
 }
 
 // newMessagesNote tells the item's conversation what the item holds now.
@@ -51,7 +52,7 @@ func (a *InboxAgent) reads(notes []inboxNote) {
 // drafted is what a reply handed in now, by the turn under way, answers.
 func (it *InboxItem) drafted() *draftSource {
 	from := it.Agent.TurnSource
-	from.Last = it.Last
+	from.Last = cmp.Or(from.Last, it.Last) // a turn from before Last was kept with it
 	return &from
 }
 
@@ -162,14 +163,26 @@ func (s *Service) rejectDraftRoute(w http.ResponseWriter, r *http.Request, in su
 }
 
 // answeredByDraft is it as a draft that is turned down finds it. Under b.mu.
-func answeredByDraft(it *InboxItem, g *InboxSuggestion, enabled bool) *replydraft.Answered {
-	out := replydraft.NewAnswered(enabled, it.SuggestSeq, it.holdsLast)
+func (b *inboxBook) answeredByDraft(it *InboxItem, g *InboxSuggestion, enabled bool) *replydraft.Answered {
+	stands := g != nil && !replySuggestionTargetChanged(it, g)
+	out := replydraft.NewAnswered(enabled, it.SuggestSeq, func(version string) bool {
+		// A turn may hand in what answers the message it was told when a newer one is there already.
+		return it.holdsLast(version) || stands && g.Drafted != nil && g.Drafted.Last == version
+	})
+	for _, ref := range it.MergedFrom {
+		if m := b.items[ref.ID]; m != nil && m.MergedInto == it.ID {
+			m.arrived(time.Now())
+			if at := m.MergedAt; !at.IsZero() && m.UpdatedAt.After(at) && m.ArrivedAt.After(at) { // written since, and taken in since
+				out.Joined(m.ArrivedAt)
+			}
+		}
+	}
 	if said := it.ReplyInstruction; said != nil {
 		out.Told(said.Card, said.Detail)
 	}
 	if g != nil {
 		out.Suggests()
-		if g.Kind == SuggestReply && !g.Handback && g.Conversation == nil && !replySuggestionTargetChanged(it, g) {
+		if g.Kind == SuggestReply && !g.Handback && g.Conversation == nil && stands {
 			out.Replies(g.Version, g.At, g.Text, g.SourceOf != "")
 		}
 	}
@@ -216,7 +229,7 @@ func (h draftHost) ClosedAt(ctx context.Context, ids []string) map[string]time.T
 			continue
 		}
 		h.item(id, func(it *InboxItem) {
-			if it.open() {
+			if h.s.inbox.kept(it).open() {
 				return
 			}
 			out[id] = it.UpdatedAt
@@ -230,6 +243,43 @@ func (h draftHost) ClosedAt(ctx context.Context, ids []string) map[string]time.T
 		})
 	}
 	return out
+}
+
+// inboxCards is what the drafts' cards have to hear of the Inbox's rows: which items storage holds as closed, or as open
+// again. closed is under inboxBook.mu.
+type inboxCards struct {
+	replydraft.Queue
+	closed map[string]bool // the items in memory whose rows are closed
+}
+
+// follow notes that storage holds item id, closed or open. Whoever calls it wakes the telling (tellCards).
+func (c *inboxCards) follow(id string, closed bool) {
+	if c.closed[id] != closed {
+		c.know(id, closed)
+		c.Item(id)
+	}
+}
+
+// know is follow for an item whose cards have nothing to hear: it was just read.
+func (c *inboxCards) know(id string, closed bool) {
+	if c.closed == nil {
+		c.closed = map[string]bool{}
+	}
+	if c.closed[id] = closed; !closed {
+		delete(c.closed, id)
+	}
+}
+
+// tellCards has the apps told of the cards that are due (replydraft.Queue).
+func (s *Service) tellCards() {
+	s.inbox.cards.Wake(func(due replydraft.Due) replydraft.Due {
+		return draftsOf(s).TellDue(s.runCtx(), due, draftHost{s, s}.push)
+	})
+}
+
+func (h draftHost) Tell(id string) {
+	h.s.inbox.cards.Card(id)
+	h.s.tellCards()
 }
 
 func (h draftHost) Instruct(ctx context.Context, itemID, cardID, reason string, refused func(*replydraft.Answered) error) error {
@@ -246,6 +296,7 @@ func (h draftHost) StoreItem(ctx context.Context, id string) error {
 	if h.s.saveInbox(ctx, []*InboxItem{stored})[id] {
 		return errInboxNotPersisted
 	}
+	h.s.tellSoon(ctx, stored) // its conversation has not heard yet what was in memory alone
 	return nil
 }
 

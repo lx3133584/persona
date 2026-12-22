@@ -1,5 +1,6 @@
 import { expect, it, vi } from "vitest";
-import { getFeedState } from "./feed";
+import { messageWaits } from "./assistant-entries";
+import { getFeedState, loadFeed, type FeedItem } from "./feed";
 import { credentialOwner } from "./api";
 
 const handlers = vi.hoisted(() => new Map<string, (event: Record<string, unknown>) => void>());
@@ -34,6 +35,28 @@ it("limits simultaneous conversation catch-ups across repeated reconnects", asyn
     expect(peak).toBeLessThanOrEqual(4);
   } finally {
     resume();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("takes away a waiting draft whose message was dealt with while the connection was gone", async () => {
+  const card: FeedItem = { id: "demo-draft", conversation: "demo-main", at: "2026-11-10T08:00:00Z", kind: "message", ref: "demo-inbox", body: { draft: "It is ready." } };
+  const filed = { ...card, body: { ...card.body, filed_at: "2026-11-10T08:03:00Z" } };
+  const reads: string[] = [];
+  credentialOwner();
+  Object.assign(getFeedState(), { feeds: {} });
+  vi.stubGlobal("fetch", async (url: string) => {
+    if (url.includes("/feed")) reads.push(new URL(url, "http://hub.test").searchParams.get("since") ?? "");
+    return Response.json({ items: reads.length > 1 ? [filed] : [card] });
+  });
+  try {
+    await loadFeed(card.conversation);
+    expect(getFeedState().feeds[card.conversation].map((it) => messageWaits(it))).toEqual([true]);
+    handlers.get("hello")!({});
+    await vi.waitFor(() => expect(getFeedState().feeds[card.conversation]).toEqual([filed]));
+    expect(messageWaits(getFeedState().feeds[card.conversation][0])).toBe(false);
+    expect(reads).toEqual(["", card.at]); // what changed since, not the whole feed
+  } finally {
     vi.unstubAllGlobals();
   }
 });

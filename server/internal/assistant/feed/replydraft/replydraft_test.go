@@ -30,6 +30,9 @@ type host struct {
 	item    *Answered // the item as a rejection finds it
 	told    []string  // the reasons handed over
 	saving  error     // what storing the item answers
+	pushed  []Item    // what the apps were told
+	deaf    bool      // nobody can say now whether the apps have a card
+	changed []string  // the cards they are to be told of
 }
 
 var errAway = errors.New("away")
@@ -37,14 +40,24 @@ var errAway = errors.New("away")
 func (h *host) Store() platform.Store                      { return nil }
 func (h *host) Lang(context.Context) i18n.Lang             { return "en" }
 func (h *host) Logf(string, ...any)                        {}
-func (h *host) Tell(context.Context, Item)                 {}
+func (h *host) Tell(id string)                             { h.changed = append(h.changed, id) }
 func (h *host) Kept(do func(map[string][]Item))            { do(h.feeds) }
 func (h *host) Leads(_ context.Context, id string) bool    { return id == "direction" }
-func (h *host) Hold(id string) func()                      { h.holds = append(h.holds, id); return func() {} }
 func (h *host) Decided(context.Context, string, time.Time) {}
 func (h *host) InboxReady(context.Context) error           { return nil }
 func (h *host) LastMessage(string) string                  { return "m1" }
 func (h *host) StoreItem(context.Context, string) error    { return h.saving }
+func (h *host) Hold(id string) func() {
+	h.holds = append(h.holds, id)
+	return func() {}
+}
+func (h *host) push(_ context.Context, card Item) error {
+	if h.deaf {
+		return errAway
+	}
+	h.pushed = append(h.pushed, card)
+	return nil
+}
 func (h *host) Instruct(_ context.Context, _, cardID, reason string, refused func(*Answered) error) error {
 	if err := refused(h.item); err != nil {
 		return err
@@ -123,6 +136,9 @@ func TestRefused(t *testing.T) {
 		return func(it *Answered) { it.Replies(version, at, text, true) }
 	}
 	none := func(*Answered) {}
+	joined := func(at time.Time, now replies) replies {
+		return func(it *Answered) { now(it); it.Joined(at); it.Joined(t0.Add(-time.Hour)) }
+	}
 	for _, tc := range []struct {
 		name string
 		card Card
@@ -143,6 +159,11 @@ func TestRefused(t *testing.T) {
 		{"no message named, the suggestion says which", body(noMessage), 3, reply(3, "Got it.", t0), nil},
 		{"no message named, and nothing says which", body(noMessage), 3, func(it *Answered) { it.Replies(3, t0, "Got it.", false) }, errStale},
 		{"no message named, and none", body(noMessage), 3, none, errStale},
+		{"a merged row's newer message", body(), 3, joined(t0.Add(time.Second), reply(3, "Got it.", t0)), errStale},
+		{"a merged row's, before its card and after the draft", body(), 3, joined(t0.Add(-time.Second), reply(3, "Got it.", t0.Add(-time.Minute))), errStale},
+		{"a merged row's, before the draft", body(), 3, joined(t0.Add(-time.Second), reply(3, "Got it.", t0)), nil},
+		{"a merged row's, no message named", body(noMessage), 3, joined(t0.Add(time.Second), reply(3, "Got it.", t0)), errStale},
+		{"a merged row's, taken back", body(), 3, joined(t0.Add(time.Second), none), errStale},
 		{"told already", body(), 9, func(it *Answered) { it.Told("card", "vague") }, errTold},
 		{"told with other words", body(), 3, func(it *Answered) { it.Told("card", "wrong") }, nil},
 		{"told of another card", body(), 3, func(it *Answered) { it.Told("other", "vague") }, nil},
@@ -330,5 +351,81 @@ func TestKeptCards(t *testing.T) {
 	}
 	if sent, err := c.Sent(t.Context(), "waits", "another"); sent || err != nil {
 		t.Errorf("a card of another item: %v %v", sent, err)
+	}
+}
+
+// The apps are told of the cards of an item that was closed or opened again, as a feed read shows them by then, and
+// without a database the next read that asks what changed has them too. What went out is told of by MarkSent.
+func TestMovedCards(t *testing.T) {
+	ahead := now().Add(time.Hour) // a mark is never set back
+	h := newHost(
+		item("waits", "item", t0, map[string]any{"todo_id": "todo", "draft": "Got it."}),
+		item("away", "item", t0, map[string]any{"todo_id": "todo", "draft": "On it.", "dismissed_at": t0, "dismissal_id": "dec", "dismissal_updated_at": ahead}),
+		item("sent", "item", t0, map[string]any{"todo_id": "todo", "draft": "Hi.", "sent_at": t0}),
+		item("other", "another", t0, map[string]any{"todo_id": "todo", "draft": "Hello."}),
+		Item{ID: "status", Conversation: "conv1", At: t0, Kind: "status", Ref: "item", Body: json.RawMessage(`{}`)})
+	c := New(h)
+	moved := func(name string, filed bool, want ...string) {
+		t.Helper()
+		since := now()
+		for now().Equal(since) { // what is marked now is after it
+		}
+		h.pushed = nil
+		if left := c.TellDue(t.Context(), dueItems("item", "none"), h.push); len(left.items)+len(left.cards) != 0 {
+			t.Fatalf("%s: not told of %v", name, left)
+		}
+		if got := ids(h.pushed); !slices.Equal(got, slices.Sorted(slices.Values(want))) {
+			t.Fatalf("%s: told of %v, want %v", name, got, want)
+		}
+		for _, it := range h.pushed {
+			if _, says := fields(it.Body)["filed_at"]; says != filed {
+				t.Errorf("%s: %s says filed %v: %s", name, it.ID, says, it.Body)
+			}
+		}
+		for _, it := range h.feeds["conv1"] {
+			if marked := ChangedSince(it, since); marked != (it.ID == "waits" || it.ID == "away") {
+				t.Errorf("%s: %s is in the next read: %v", name, it.ID, marked)
+			}
+			if fields(it.Body)["filed_at"] != nil {
+				t.Errorf("%s: %s is stored as filed: %s", name, it.ID, it.Body)
+			}
+			if it.ID == "away" && !stateOf(it).ChangedAt.Equal(ahead) {
+				t.Errorf("%s: %s was marked at %v, and is at %v", name, it.ID, ahead, stateOf(it).ChangedAt)
+			}
+		}
+	}
+	h.closed = map[string]time.Time{"item": t0.Add(time.Hour)}
+	moved("closed", true, "waits", "away")
+	h.closed = nil
+	moved("opened again", false, "waits", "away")
+	h.closed, h.sent = map[string]time.Time{"item": t0.Add(time.Hour)}, map[string]time.Time{"item": t0.Add(time.Hour)}
+	moved("replied from here", true, "away")
+}
+
+func dueItems(ids ...string) (due Due) {
+	for _, id := range ids {
+		note(&due.items, id)
+	}
+	return due
+}
+
+// What cannot be told is what is left, card by card, and each is told as it is by then, once however it is due. A card
+// that is gone is told to nobody.
+func TestToldLater(t *testing.T) {
+	h := newHost(item("card", "item", t0, map[string]any{"todo_id": "todo", "draft": "Got it."}))
+	c := New(h)
+	h.deaf = true
+	left := c.TellDue(t.Context(), Due{items: map[string]bool{"item": true}, cards: map[string]bool{"gone": true}}, h.push)
+	if len(h.pushed) != 0 || len(left.items) != 0 || len(left.cards) != 1 || !left.cards["card"] {
+		t.Fatalf("told of %v, left %v", ids(h.pushed), left)
+	}
+	c.MarkSent(t.Context(), "item", t0.Add(time.Hour), "Got it.", true)
+	if len(h.pushed) != 0 || !slices.Equal(h.changed, []string{"card"}) {
+		t.Fatalf("told of %v itself, to be told of %v", ids(h.pushed), h.changed)
+	}
+	h.deaf = false
+	left.items = map[string]bool{"item": true}
+	if left = c.TellDue(t.Context(), left, h.push); len(left.items)+len(left.cards) != 0 || len(h.pushed) != 1 || stateOf(h.pushed[0]).SentAt == nil {
+		t.Fatalf("told of %+v, left %v", h.pushed, left)
 	}
 }

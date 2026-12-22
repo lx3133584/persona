@@ -308,6 +308,7 @@ func (s *Service) recoverInbox(ctx context.Context) {
 	b.saving.Unlock()
 	if confirmed {
 		s.inboxChanged(ctx, nil)
+		s.tellCards()
 	}
 }
 
@@ -351,6 +352,7 @@ type inboxSavedRow struct {
 	carried []*inboxChange
 	events  []assistantwire.ExternalInboxEvent
 	cursor  string
+	closed  bool // the row takes no reply from a card
 }
 
 // commitInbox is the only way an Inbox change reaches storage. Under b.saving it takes the rows (b.mu), writes them,
@@ -372,6 +374,7 @@ func (s *Service) commitInbox(ctx context.Context, c inboxSave) map[string]bool 
 		s.logf("inbox: %d changed items not saved: what is stored was not read", len(changed))
 		return nil
 	}
+	defer s.tellCards()
 	var told []assistantwire.InboxChangedItem
 	b.saving.Lock()
 	unread := b.unread()
@@ -511,6 +514,9 @@ func (s *Service) commitInbox(ctx context.Context, c inboxSave) map[string]bool 
 			live = x.it
 		}
 		ws := writesOf(c.undo, it)
+		if x != nil && !failed[it.ID] {
+			b.cards.follow(x.row.ID, x.closed)
+		}
 		switch {
 		case b.items[live.ID] != live && !post:
 			delete(b.ledgers, live)
@@ -646,7 +652,7 @@ func (b *inboxBook) inboxSaveRow(c *inboxSave, it *InboxItem, now time.Time) (*I
 		l.seq = max(l.seq, row.ChainSeq)
 	}
 	raw, _ := json.Marshal(row)
-	x.row = db.InboxRow{ID: row.ID, Data: raw, UpdatedAt: row.UpdatedAt, DoneAt: row.DoneAt}
+	x.row, x.closed = db.InboxRow{ID: row.ID, Data: raw, UpdatedAt: row.UpdatedAt, DoneAt: row.DoneAt}, !row.open()
 	return row, x
 }
 
@@ -679,7 +685,7 @@ func (s *Service) retryInboxReceiptConflict(ctx context.Context, st inboxStore, 
 		}
 		_, next := b.inboxSaveRow(c, it, now)
 		b.mu.Unlock()
-		x.row, x.carried, x.events = next.row, next.carried, remaining
+		x.row, x.closed, x.carried, x.events = next.row, next.closed, next.carried, remaining
 
 		var err error
 		if len(remaining) == 0 {

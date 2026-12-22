@@ -468,7 +468,8 @@ func TestInboxJSONMigrationKeepsStoredItems(t *testing.T) {
 			done := at.Add(it.done)
 			doneAt = &done
 		}
-		if err := d.PutInboxItem(ctx, it.id, []byte(it.data), at, doneAt); err != nil {
+		// As a hub of that schema did: PutInboxItem now marks the item's cards too, in a column from after it.
+		if _, err := d.pool.Exec(ctx, `INSERT INTO inbox_items (id, data, updated_at, done_at) VALUES ($1, $2, $3, $4)`, it.id, it.data, at, doneAt); err != nil {
 			t.Fatal(err)
 		}
 	}

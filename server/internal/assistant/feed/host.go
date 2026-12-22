@@ -70,8 +70,8 @@ type Host interface {
 	// SessionTodos is, for each Agent session in want (machine, session), the to-dos it works on.
 	SessionTodos(want map[[2]string]bool) map[[2]string][]string
 	// Shown is items as the apps read them: task notices and plan snapshots worked out, message cards settled and
-	// filed, archived cards left out.
-	Shown(ctx context.Context, conversation string, items []assistantwire.FeedItem) []assistantwire.FeedItem
+	// filed, archived cards left out. While nobody can say which are archived, they are all in it; with sure it fails.
+	Shown(ctx context.Context, conversation string, items []assistantwire.FeedItem, sure bool) ([]assistantwire.FeedItem, error)
 	// TodoOpen says whether to-do id is in memory and not done.
 	TodoOpen(id string) bool
 	// TodosHidden is which of the to-dos ids (and others it had to decide too) an extension's token is not shown, by

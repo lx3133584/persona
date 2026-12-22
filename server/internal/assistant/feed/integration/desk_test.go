@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	"github.com/nwverse/persona/server/internal/modapi"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 const (
@@ -64,14 +65,28 @@ type deskHub struct {
 	reply   func()            // once, while a reply goes out
 	enabled bool
 	reads   map[string]func(context.Context, *assistantwire.InboxConfig) // what happens as a method of the Service reads the Inbox's settings
+	pushed  []assistantwire.FeedItem                                     // the message cards the apps were told of, oldest first
+	pushing func(assistantwire.FeedItem)                                 // what happens as they are told of one
 }
 
 func (h *deskHub) Hello(context.Context) (assistant.Hello, error) {
 	return assistant.Hello{Owner: "Alex", Locale: "en", Assistant: assistant.Placement{MachineID: machine, Machines: []string{machine}}}, nil
 }
-func (h *deskHub) Broadcast(context.Context, assistant.Broadcast)           {}
 func (h *deskHub) Tell(string, any) error                                   { return nil }
 func (h *deskHub) InboxChanged(context.Context, assistantwire.InboxChanged) {}
+func (h *deskHub) Broadcast(_ context.Context, b assistant.Broadcast) {
+	var ev assistantwire.FeedEvent
+	if json.Unmarshal(b.Message, &ev) != nil || ev.Type != assistantwire.FeedItemChanged || ev.Item.Kind != "message" {
+		return
+	}
+	h.mu.Lock()
+	h.pushed = append(h.pushed, ev.Item)
+	pushing := h.pushing
+	h.mu.Unlock()
+	if pushing != nil {
+		pushing(ev.Item)
+	}
+}
 func (h *deskHub) Snapshot(context.Context, assistant.Snapshot) (assistant.SnapshotResult, error) {
 	return assistant.SnapshotResult{}, nil
 }
@@ -195,17 +210,83 @@ var errAway = errors.New("the database is away")
 // deskStore is the database as one manager reaches it, away for a while: for the Inbox's items, or for the next cards.
 type deskStore struct {
 	*repositorystore.Store
-	writing    sync.RWMutex // held to read by a write under way
-	gone       bool         // another manager took over: this one stores nothing any more (under writing)
-	mu         sync.Mutex
-	itemsAway  bool
-	afterCard  bool   // the items go away once a card is stored
-	cardsAway  int    // how many cards are not stored
-	marksAway  bool   // no card is marked as sent
-	whileSaved func() // once, while an item is being stored
-	beforeCard func() // once, when a card is about to be stored
+	writing     sync.RWMutex // held to read by a write under way
+	gone        bool         // another manager took over: this one stores nothing any more (under writing)
+	mu          sync.Mutex
+	itemsAway   bool
+	afterCard   bool   // the items go away once a card is stored
+	cardsAway   int    // how many cards are not stored
+	marksAway   bool   // no card is marked as sent
+	whileSaved  func() // once, while an item is being stored
+	answerLost  bool   // saves of items are stored, and their answers lost
+	readsAway   bool   // no item can be read back after a save that failed
+	beforeCard  func() // once, when a card is about to be stored
+	cut         string // the read that fails: cutList, cutCard, cutArchive or cutDeleted
+	cutFor      int    // how often it still fails; 0 is every time
+	missed      int    // how often it did
+	slow        string // the card that no read gets an answer about
+	archiveRead int    // how often what was rewound could be read
 	// decide runs once, when a decision on a card is about to be stored; its error is the store's.
 	decide func() error
+}
+
+// What is read to tell the apps of a card.
+const (
+	cutList    = "the cards of the items"
+	cutCard    = "the card"
+	cutArchive = "what was rewound"
+	cutDeleted = "whether the conversation is deleted"
+)
+
+func (s *deskStore) read(what string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cut != what {
+		return nil
+	}
+	if s.cutFor--; s.cutFor == 0 {
+		s.cut = ""
+	}
+	s.missed++
+	return errAway
+}
+
+func (s *deskStore) UnsentMessageCards(ctx context.Context, itemIDs []string) ([]db.FeedRow, error) {
+	if err := s.read(cutList); err != nil {
+		return nil, err
+	}
+	return any(s.Store).(interface {
+		UnsentMessageCards(context.Context, []string) ([]db.FeedRow, error)
+	}).UnsentMessageCards(ctx, itemIDs)
+}
+
+func (s *deskStore) FeedItem(ctx context.Context, id string) (*db.FeedRow, error) {
+	if err := s.read(cutCard); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	slow := s.slow == id
+	s.mu.Unlock()
+	if slow {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return s.Store.FeedItem(ctx, id)
+}
+
+func (s *deskStore) ArchivedFeedIDs(ctx context.Context, id wireids.SessionID) (map[proto.FeedID]bool, error) {
+	if err := s.read(cutArchive); err != nil {
+		return nil, err
+	}
+	s.set(func() { s.archiveRead++ })
+	return s.Store.ArchivedFeedIDs(ctx, id)
+}
+
+func (s *deskStore) ConversationDeletedID(ctx context.Context, id string) (bool, error) {
+	if err := s.read(cutDeleted); err != nil {
+		return false, err
+	}
+	return s.Store.ConversationDeletedID(ctx, id)
 }
 
 func (s *deskStore) set(change func()) {
@@ -243,14 +324,34 @@ func (s *deskStore) PutInboxItem(ctx context.Context, id string, data []byte, up
 	if err := s.items(); err != nil {
 		return err
 	}
-	return s.write(func() error { return s.Store.PutInboxItem(ctx, id, data, updatedAt, doneAt) })
+	return s.answer(s.write(func() error { return s.Store.PutInboxItem(ctx, id, data, updatedAt, doneAt) }))
+}
+
+// answer is what a save of items that ended with err answers.
+func (s *deskStore) answer(err error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.answerLost {
+		return errAway
+	}
+	return err
+}
+
+func (s *deskStore) InboxItemsByID(ctx context.Context, ids []string) (map[string][]byte, error) {
+	s.mu.Lock()
+	away := s.readsAway
+	s.mu.Unlock()
+	if away {
+		return nil, errAway
+	}
+	return s.Store.InboxItemsByID(ctx, ids)
 }
 
 func (s *deskStore) PutInboxItems(ctx context.Context, rows []db.InboxRow) error {
 	if err := s.items(); err != nil {
 		return err
 	}
-	return s.write(func() error { return s.Store.PutInboxItems(ctx, rows) })
+	return s.answer(s.write(func() error { return s.Store.PutInboxItems(ctx, rows) }))
 }
 
 func (s *deskStore) MarkFeedSent(ctx context.Context, kind, ref string, at time.Time, patch json.RawMessage) ([]db.FeedRow, error) {
@@ -544,7 +645,13 @@ type card struct {
 // cards are the task's message cards as the apps read them.
 func (d *desk) cards() (out []card) {
 	d.t.Helper()
-	code, page := d.call("GET", "/api/v1/assistant/conversations/"+chat+"/feed", nil)
+	return d.cardsOf("")
+}
+
+// cardsOf are the message cards of a feed read with query.
+func (d *desk) cardsOf(query string) (out []card) {
+	d.t.Helper()
+	code, page := d.call("GET", "/api/v1/assistant/conversations/"+chat+"/feed"+query, nil)
 	if code != 200 {
 		d.t.Fatalf("feed: %d %v", code, page)
 	}

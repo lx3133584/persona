@@ -122,9 +122,9 @@ func (h *fakeHost) SessionTodos(map[[2]string]bool) map[[2]string][]string {
 	return map[[2]string][]string{}
 }
 
-func (h *fakeHost) Shown(_ context.Context, conversation string, items []assistantwire.FeedItem) []assistantwire.FeedItem {
+func (h *fakeHost) Shown(_ context.Context, conversation string, items []assistantwire.FeedItem, _ bool) ([]assistantwire.FeedItem, error) {
 	h.shown = append(h.shown, conversation)
-	return items
+	return items, nil
 }
 
 func (h *fakeHost) TodoOpen(id string) bool { return h.openTodos[id] }

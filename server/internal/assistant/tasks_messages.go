@@ -30,8 +30,15 @@ func (h draftHost) Append(ctx context.Context, id string, once bool, conversatio
 	return err
 }
 
-func (h draftHost) Tell(ctx context.Context, it FeedItem) {
-	h.s.broadcastFeedItem(ctx, it.Conversation, it)
+// push tells the apps of a card; an error when nobody can say now whether they have it.
+func (h draftHost) push(ctx context.Context, it FeedItem) error {
+	// One in a part of the conversation that was rewound is in no app's feed, and stays out; so does one of which nobody
+	// can say so now.
+	archived, err := h.s.logicalHistory().FeedArchived(ctx, it.Conversation, it.ID)
+	if err != nil || archived {
+		return err
+	}
+	return h.s.tellFeedItem(ctx, it.Conversation, it)
 }
 
 func (h draftHost) FeedItem(ctx context.Context, id string) (*FeedItem, error) {

@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -505,4 +506,219 @@ func TestCardDecisionValidation(t *testing.T) {
 	if got := d.card(c.ID); string(got.stored.Body) != string(c.stored.Body) {
 		t.Fatalf("an invalid request changed the card: %s", got.stored.Body)
 	}
+}
+
+// A merged row's newer message makes the item's older draft out of date as its own does, though the item itself does
+// not move on: the draft answers what was there before. Merging alone does not, and neither is a later draft.
+func TestRejectOfADraftOlderThanAMergedRowsMessage(t *testing.T) {
+	d, turn := newDeskFromTheStart(t, firstMsg)
+	d.mustDraft(turn, firstTry)
+	c := d.lastCard()
+	d.mergeOther()
+	d.collected(otherThread, later)
+	was := d.item()
+	if was.Last != "m1" || was.Preview != later || was.Suggestion == nil {
+		t.Fatalf("the merged row's message is not in the item, or its suggestion is gone: %+v", was)
+	}
+	if code, out := d.reject(c, reason); code != 409 || out["code"] != "task_draft_stale" {
+		t.Fatalf("reject: %d %v", code, out)
+	}
+	if now := d.item(); now.Suggestion == nil || now.Suggestion.Version != was.Suggestion.Version || now.ReplyInstruction != nil {
+		t.Fatalf("a refused rejection took the suggestion: %+v", now)
+	}
+	if _, times := d.hub.turnOf(reason); times != 0 {
+		t.Fatal("a refused reason went out")
+	}
+	d.inInbox("instruct", "Shorter.")
+	d.mustDraft(d.heard("Shorter."), rewritten)
+	d.mustReject(d.lastCard(), reason)
+}
+
+func TestRejectOfADraftWhoseItemTookARowIn(t *testing.T) {
+	d, turn := newDeskFromTheStart(t, firstMsg)
+	d.mustDraft(turn, firstTry)
+	d.mergeOther()
+	d.mustReject(d.lastCard(), reason)
+}
+
+// member is the row of otherThread as it is stored.
+func (d *desk) member() (member *assistant.InboxItem) {
+	d.t.Helper()
+	must(d.t, d.db.InboxItems(d.t.Context(), time.Time{}, func(raw []byte) error {
+		it := &assistant.InboxItem{}
+		err := json.Unmarshal(raw, it)
+		if it.Connector != nil && it.Connector.Thread == otherThread {
+			member = it
+		}
+		return err
+	}))
+	if member == nil {
+		d.t.Fatal("the other row is not stored")
+	}
+	return member
+}
+
+// Only what was written after a row was merged in makes the older draft out of date, not what was there before and came
+// in late: before the merge, or after it.
+func TestRejectOfADraftWhoseItemTookALateRowIn(t *testing.T) {
+	for name, ahead := range map[string]time.Duration{"collected before the merge": 0, "collected before the merge, from a clock ahead": time.Hour} {
+		t.Run(name, func(t *testing.T) {
+			d, turn := newDeskFromTheStart(t, firstMsg, func(it *assistant.InboxItem) { it.UpdatedAt = it.UpdatedAt.Add(ahead) })
+			d.mustDraft(turn, firstTry)
+			c := d.lastCard()
+			d.collectedLate(otherThread, later, d.item().UpdatedAt.Add(-time.Minute))
+			m := d.member()
+			if !m.ArrivedAt.After(c.stored.At) || m.UpdatedAt.After(time.Now()) != (ahead > 0) {
+				t.Fatalf("the other row, written at %v, came in at %v, and the card at %v", m.UpdatedAt, m.ArrivedAt, c.stored.At)
+			}
+			d.mustCall("POST", "/api/v1/inbox/merge", map[string]any{"items": []map[string]string{{"id": itemID}, {"id": m.ID}}})
+			if it := d.item(); it.MergedInto != "" || len(it.MergedFrom) != 1 {
+				t.Fatalf("the item did not take the other row in: %+v", it)
+			}
+			d.mustReject(c, reason)
+		})
+	}
+	t.Run("collected after the merge", func(t *testing.T) {
+		d, turn := newDeskFromTheStart(t, firstMsg)
+		d.mustDraft(turn, firstTry)
+		c, before := d.lastCard(), time.Now()
+		d.mergeOther()
+		merged := time.Now()
+		d.collectedLate(otherThread, later, before)
+		if m := d.member(); m.Last != "at "+later || m.MergedInto != itemID || !m.ArrivedAt.After(merged) {
+			t.Fatalf("the merged row did not get the message after the merge at %v: %+v", merged, m)
+		}
+		d.mustReject(c, reason)
+	})
+}
+
+// Nobody knows since when a row merged by an older version is part of the item: what it gets does not make a draft out
+// of date, as it did not then.
+func TestRejectOfADraftWhoseItemTookARowInLongAgo(t *testing.T) {
+	d, turn := newDeskFromTheStart(t, firstMsg)
+	d.mustDraft(turn, firstTry)
+	c := d.lastCard()
+	d.mergeOther()
+	raw, err := json.Marshal(d.member())
+	must(t, err)
+	var row map[string]json.RawMessage
+	must(t, json.Unmarshal(raw, &row))
+	delete(row, "merged_at")
+	raw, err = json.Marshal(row)
+	must(t, err)
+	must(t, d.db.PutInboxItem(t.Context(), otherID, raw, d.member().UpdatedAt, nil))
+	d.restart()
+	d.collected(otherThread, later)
+	if it := d.item(); it.Preview != later {
+		t.Fatalf("the merged row's message is not in the item: %+v", it)
+	}
+	d.mustReject(c, reason)
+}
+
+// A newer message is in already when the turn before it hands its reply in. Not handling that draft says nothing of
+// the draft for the newer message, though the task has not moved on in between.
+func TestDraftAfterALateOneThatWasNotHandled(t *testing.T) {
+	d, turn := newDeskFromTheStart(t, firstMsg)
+	_, release := d.hub.holdDelivery(t)
+	d.collected(itsThread, later)
+	d.mustDraft(turn, firstTry)
+	late := d.lastCard()
+	d.quotes(late, firstTry, "Sam", firstMsg)
+	d.dismiss(late)
+	d.mustDraft(turn, "The fix is on its way.") // the same message at the same progress: this is what they want no draft for
+	same(t, "waiting", d.waiting())
+	release()
+	d.pass()
+	d.mustDraft(d.heard(later), rewritten)
+	same(t, "waiting", d.waiting(), rewritten)
+	d.quotes(d.lastCard(), rewritten, "Kim", later)
+}
+
+// The late draft itself can still be turned down: its suggestion stands, and the conversation hears why.
+func TestRejectOfALateDraft(t *testing.T) {
+	d, turn := newDeskFromTheStart(t, firstMsg)
+	_, release := d.hub.holdDelivery(t)
+	d.collected(itsThread, later)
+	d.mustDraft(turn, firstTry)
+	if code, out := d.reject(d.lastCard(), reason); code != 200 {
+		t.Fatalf("reject: %d %v", code, out)
+	}
+	release()
+	d.pass()
+	d.heard(reason)
+}
+
+// An earlier note arrives at the conversation while, or right after, the owner's reason cannot be stored, and storage
+// stays away: the conversation must not hear the reason with what comes next, as the owner was told it failed.
+func TestReasonNotStoredWhileAnEarlierNoteArrives(t *testing.T) {
+	const before = "Shorter."
+	for _, during := range []bool{true, false} {
+		t.Run(map[bool]string{true: "during the save", false: "after it"}[during], func(t *testing.T) {
+			d := newDesk(t)
+			d.mustDraft(oldTurn, firstTry)
+			drafted, arrive := make(chan string, 1), make(chan struct{})
+			d.hub.onSaid(before, func(turn string) { // it answers at once, and the hub's word that it was told comes later
+				out, refused := d.draft(turn, rewritten)
+				if !refused {
+					out = ""
+				}
+				drafted <- out
+				<-arrive
+			})
+			d.inInbox("instruct", before)
+			if out := <-drafted; out != "" {
+				t.Fatalf("draft: %s", out)
+			}
+			c := d.lastCard()
+			d.st.set(func() {
+				d.st.itemsAway, d.st.readsAway = true, true
+				if during {
+					d.st.whileSaved = func() {
+						close(arrive)
+						time.Sleep(200 * time.Millisecond) // sleep-ok: nothing shows that the note was taken as told; without it this is the other case
+					}
+				}
+			})
+			if code, out := d.reject(c, reason); code < 500 {
+				t.Fatalf("reject: %d %v", code, out)
+			}
+			if !during {
+				close(arrive)
+			}
+			d.pass()
+			d.pass()
+			if _, times := d.hub.turnOf(reason); times != 0 {
+				t.Fatal("the conversation was told a reason that is not stored")
+			}
+			d.st.set(func() { d.st.itemsAway, d.st.readsAway = false, false })
+			d.pass()
+			if _, times := d.hub.turnOf(reason); times != 0 {
+				t.Fatal("the conversation was told a reason that was refused")
+			}
+			same(t, "waiting", d.waiting(), firstTry, rewritten)
+			d.mustReject(c, reason)
+			if _, times := d.hub.turnOf(reason); times != 1 {
+				t.Fatalf("told %d times", times)
+			}
+		})
+	}
+}
+
+// The reason was stored, and neither that answer nor what storage holds could be read: the owner hears that it failed
+// and says it again. That one tells the conversation, without waiting for a pass over the Inbox, and once.
+func TestReasonStoredUnheardIsToldWhenSaidAgain(t *testing.T) {
+	d := newDesk(t)
+	d.mustDraft(oldTurn, firstTry)
+	c := d.lastCard()
+	d.st.set(func() { d.st.answerLost, d.st.readsAway = true, true })
+	if code, out := d.reject(c, reason); code < 500 {
+		t.Fatalf("reject: %d %v", code, out)
+	}
+	d.st.set(func() { d.st.answerLost, d.st.readsAway = false, false })
+	d.mustDraft(d.mustReject(c, reason), rewritten)
+	d.pass()
+	if _, times := d.hub.turnOf(reason); times != 1 || d.told() != 1 {
+		t.Fatalf("told %d times, recorded %d times", times, d.told())
+	}
+	same(t, "waiting", d.waiting(), rewritten)
 }

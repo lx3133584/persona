@@ -780,10 +780,40 @@ read-only roles return `403`. Sending a dismissed card from a stale client retur
 `409 task_draft_dismissed`, with `delivered: "none"`.
 
 One rule says whether a card's item is closed, for what the card shows and for what may
-still be done on it: a filed or merged item puts `filed_at` on the card when the feed is
-read, and Send is refused with `409 inbox_item_done`. Nothing pushes the feed when an item
-is filed, so a client may still show the card. Such a client puts the card away by itself
-when its own copy of the item is done, and when an action on the card is refused as gone:
+still be done on it: a filed or merged item puts `filed_at` on the card as a client gets it,
+and Send is refused with `409 inbox_item_done`. `filed_at` is stored nowhere. When an item is
+closed (replied to in its source, done by hand, settled by the AI twin, merged into another
+row, or in any other way), or opened again, the hub pushes its unsent cards as
+`assistant_feed`, under the same card IDs, with `filed_at` or without it. It does so
+once the item's row is stored, and by what is stored: a closing that is not stored, or is
+taken back, is never told, and one whose answer was lost is told once the row was read back.
+The write that stores the item marks those cards as changed in the same transaction, so a
+client that was away gets them with its next incremental read ("How decisions are stored").
+A reply that Persona sent itself is told as `sent_at` instead.
+
+A change to a card (its item closed or opened again, Don't handle, Undo, a rejection, a
+reply that went out) only notes the card as due (`replydraft.Queue`). One goroutine tells
+the clients of what is due, reading each card as it is by then, so no request waits for a
+push and a card's last push is its last state. When something it needs cannot be read (the
+item's cards, the card, whether it was rewound or its conversation deleted), nothing is
+guessed: the card is tried again by itself, after a second and then after twice as long each
+time, up to a minute, ten times in all. Then it is forgotten: clients get it with their next
+incremental read, or with the next change to that card, which is due anew. Each card has three
+seconds of its own, new ones go before those that are tried again, and these go one at a time,
+so a card that is slow or fails keeps no other from being told. What is due is kept in memory
+alone. A stopping manager calls off the reads under way, tries nothing again and drops the
+rest, which clients get with their next incremental read.
+
+The write above marks the cards of a rewound part of the conversation as changed too, and a
+read leaves those out. When an incremental read (`since`), or one of the last day, cannot
+find out which cards were rewound, it asks again for up to two seconds, because clients do not
+repeat a read by themselves that the hub answered with an error. After that it answers `503`
+with no items and no `watermark`: the client keeps what it has, and its next read starts from
+where it was. A read of the whole feed or of its tail picks cards by when they came, and still
+answers.
+
+A client of an older hub, which pushed none of this, puts the card away by itself
+when its own copy of the item is done, and any client does when an action on the card is refused as gone:
 any `409` to Don't handle; `task_draft_stale`, `task_draft_dismissed` or `inbox_item_done`
 to Send and to a rejection. It says so without an error and reads the feed again.
 
@@ -828,8 +858,15 @@ same words. `409 task_draft_stale` when the card was sent or dismissed, when ano
 suggestion took its place, or when there is no suggestion now and a later one or a newer
 message came since (a card from before `suggestion_version` cannot tell, so it is refused
 whenever there is none). A newer message makes the card out of date though its suggestion
-still stands. So does a confirmation from the Inbox once the draft went out, also when the
-card does not say so yet; until that is known the answer is `502 assistant_in_doubt` and the
+still stands. So does one that a row merged into the item got after the draft was written,
+though the item's own version stays as it is. It has to be a message written and collected
+after the merge (`merged_at` on the merged row): neither the merge alone nor an older message
+that is collected late makes the card out of date, nor does anything on a row that was merged
+before `merged_at` was kept. The card itself is not
+put away by it, as it is not by a newer message of an ordinary item. A draft handed in
+after a newer message, by a turn that was told only the older one, can be turned down as
+long as its suggestion stands. A confirmation from the Inbox also makes the card out of date once the draft went out,
+though the card does not say so yet; until that is known the answer is `502 assistant_in_doubt` and the
 card stays. All of that is judged as the suggestion is taken, not when the card was read.
 `409 inbox_item_done` when its item is closed; `422 inbox_agent_off` when the
 AI twin is off for the Inbox, so nobody would write it again; `404` and `403` as above.
@@ -861,8 +898,9 @@ message rather than one that may be another, and the card can be asked about all
 The manager stores the body change and the task's `todo_decisions` audit (`source:
 card`) in one Postgres transaction. It broadcasts the same `assistant_feed` item ID
 only after commit. Incremental feed reads also return older cards whose dismissal or
-Undo changed after `since`, in original `at, id` order. The indexed `updated_at`
-column and retained `body.dismissal_updated_at` recover Undo after its dismissal
+Undo changed after `since`, or whose Inbox item was closed or opened again since, in original `at, id` order. The indexed `updated_at`
+column never goes back: a closing that waited for a lock takes the time when it got it, and
+keeps a later one that is there. It and the retained `body.dismissal_updated_at` recover Undo after its dismissal
 fields have been removed; the original card's conversation position never moves.
 
 Clients opt into stable feed pagination with `GET /api/v1/assistant/conversations/{id}/feed?paginate=1&since=<RFC3339Nano>`
@@ -879,7 +917,8 @@ from another conversation, or `cursor` combined with `since` returns `400`.
 Legacy requests without `paginate=1` or a cursor retain their existing response;
 clients that receive no `next_cursor` from an older server can use legacy paging.
 
-Draft submission records `message_version` and an opaque `progress_version` based
+Draft submission records `message_version`, the message that the turn which wrote the draft
+was told, also when a newer one is in the item by then, and an opaque `progress_version` based
 on the active task Agents' transcript revision, last output and tool activity. It
 never uses polling timestamps or the task's decision-update timestamp. Submitting
 another draft for a dismissed source message and the same progress generation is

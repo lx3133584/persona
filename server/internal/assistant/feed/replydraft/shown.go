@@ -3,13 +3,16 @@ package replydraft
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"slices"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/db"
 )
 
 // MarkSent records on the cards about an inbox item put in by at that its reply went out (text: what it said; empty:
-// not known) and tells the clients (tell), which draw them sent; the cards it changed. The inbox says when a reply went
-// out. A card the owner put away was not what went out, a rejected one least of all: its rewrite was.
+// not known) and has the clients told (tell), which draw them sent; the cards it changed. The inbox says when a reply
+// went out. A card the owner put away was not what went out, a rejected one least of all: its rewrite was.
 func (c *Component) MarkSent(ctx context.Context, itemID string, at time.Time, text string, tell bool) []Item {
 	at = at.UTC()
 	patch, _ := json.Marshal(struct {
@@ -45,10 +48,100 @@ func (c *Component) MarkSent(ctx context.Context, itemID string, at time.Time, t
 	}
 	if tell {
 		for _, it := range out {
-			c.h.Tell(ctx, it)
+			c.h.Tell(it.ID)
 		}
 	}
 	return out
+}
+
+// unsentStore lists the cards about Inbox items that did not go out (db.UnsentMessageCards).
+type unsentStore interface {
+	UnsentMessageCards(ctx context.Context, itemIDs []string) ([]db.FeedRow, error)
+}
+
+// tellIn is how long it may take to find an item's cards, and to tell of one card. The reads take milliseconds, and the
+// cards after it wait.
+const tellIn = 3 * time.Second
+
+// TellDue tells the apps of the cards that are due, as a read of the feed shows them now, with push, and returns those
+// it could not tell of (Queue). Each has its own time: one that is slow leaves the others theirs.
+func (c *Component) TellDue(ctx context.Context, due Due, push func(context.Context, Item) error) (left Due) {
+	inTime := func(do func(context.Context) error) error {
+		ctx, cancel := context.WithTimeout(ctx, tellIn)
+		defer cancel()
+		return do(ctx)
+	}
+	cards := due.cards
+	for _, id := range slices.Sorted(maps.Keys(due.items)) {
+		if err := inTime(func(ctx context.Context) error {
+			about, err := c.about(ctx, []string{id})
+			for _, id := range about {
+				note(&cards, id)
+			}
+			return err
+		}); err != nil {
+			c.h.Logf("inbox: read the cards of item %s, closed or reopened: %v", id, err)
+			note(&left.items, id)
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(cards)) {
+		if err := inTime(func(ctx context.Context) error {
+			card, err := c.h.FeedItem(ctx, id)
+			if err != nil || card == nil {
+				return err
+			}
+			return push(ctx, c.shown(ctx, *card))
+		}); err != nil {
+			c.h.Logf("card %s: tell of it: %v", id, err)
+			note(&left.cards, id)
+		}
+	}
+	return left
+}
+
+// about are the cards to tell of when storage holds the Inbox items itemIDs as closed now, or as open again. The write
+// that stored an item marked its cards as changed for the next read of the feed (db.PutInboxItem); without a database
+// that is done here. A card whose reply went out is left to MarkSent, which knows what it said.
+func (c *Component) about(ctx context.Context, itemIDs []string) (ids []string, err error) {
+	var cards []Item
+	if st := c.h.Store(); st == nil {
+		c.h.Kept(func(feeds map[string][]Item) {
+			for _, list := range feeds {
+				for i, it := range list {
+					s := stateOf(it)
+					if it.Kind != feedMessage || !slices.Contains(itemIDs, it.Ref) || s.SentAt != nil {
+						continue
+					}
+					at := now()
+					if s.ChangedAt != nil && s.ChangedAt.After(at) {
+						at = *s.ChangedAt
+					}
+					body := fields(it.Body)
+					body["dismissal_updated_at"], _ = json.Marshal(at)
+					list[i].Body, _ = json.Marshal(body)
+					cards = append(cards, list[i])
+				}
+			}
+		})
+	} else if us, ok := st.(unsentStore); ok {
+		rows, err := us.UnsentMessageCards(ctx, itemIDs)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			cards = append(cards, Item{ID: r.ID, Kind: r.Kind, Ref: r.Ref, Body: r.Body})
+		}
+	}
+	if len(cards) == 0 {
+		return nil, nil
+	}
+	sent := c.h.SentAt(ctx, itemIDs)
+	for _, it := range cards {
+		if _, out := sent[it.Ref]; !out || stateOf(it).settled() {
+			ids = append(ids, it.ID)
+		}
+	}
+	return ids, nil
 }
 
 // refs are the Inbox items of the message cards among items that say nothing of what for, each once.

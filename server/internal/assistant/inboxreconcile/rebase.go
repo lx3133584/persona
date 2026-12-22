@@ -17,6 +17,9 @@ var listKeys = map[string][]string{
 	"merged_from":         {"id"},
 	"handoffs":            {"op", "machine_id", "session_id", "at"},
 	"suggestion_attempts": {"version", "client_id"},
+	// The notes queued for the item's conversation. Told ones go while others are on their way to storage: one that is
+	// taken back must not come back with them.
+	"pending": {"name", "text", "context", "machine", "session", "task_id", "card"},
 }
 
 // Rebase puts on dst what changed between from and to. All three are decoded JSON of one Inbox row (nil: no row), and

@@ -42,8 +42,10 @@ func TestMessageCardStaysSent(t *testing.T) {
 	}
 	// The clients hear the card changed; a reload draws it sent, with what went out; so does a client that has it
 	// already and asks for what came since.
-	if !slices.Contains(strings.Fields(h.f.eventTypes())[eventsBefore:], "assistant_feed") {
-		t.Fatal("the clients were not told the card was sent")
+	for end := time.Now().Add(20 * time.Second); !slices.Contains(strings.Fields(h.f.eventTypes())[eventsBefore:], "assistant_feed"); time.Sleep(time.Millisecond) { // sleep-ok: poll interval of a deadline loop
+		if time.Now().After(end) {
+			t.Fatal("the clients were not told the card was sent")
+		}
 	}
 	for _, since := range []time.Time{{}, loaded} {
 		got := cards(t, h, since)

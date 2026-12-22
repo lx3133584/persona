@@ -27,6 +27,7 @@ PROCESSES = ("CoreSimulatorService", "launchd_sim", "runningboardd", "SpringBoar
              "installd", "assertiond", "debugserver", "Persona")
 RUNTIME_PROCESSES = ("simdiskimaged", "cryptexd")
 SECRET = re.compile(r"environment|DYLD_|bearer\s|token=|password|secret|credential", re.I)
+COMPACT_OFFSET = re.compile(r"(:[\d.]+[+-]\d{2})(\d{2})$")
 COLLECTION_ERRORS = (OSError, subprocess.SubprocessError, ValueError)
 
 
@@ -198,7 +199,8 @@ def relevant(entry, udid, bundle, start, end, pids=()):
     try:
         message = entry["eventMessage"]
         process = Path(entry["processImagePath"]).name
-        stamp = datetime.fromisoformat(entry["timestamp"])
+        # `log` writes offsets as +0000, which fromisoformat accepts only from Python 3.11 (local runs support 3.9+).
+        stamp = datetime.fromisoformat(COMPACT_OFFSET.sub(r"\1:\2", entry["timestamp"]))
     except (KeyError, TypeError, ValueError):
         return None
     if stamp.utcoffset() is None or not start <= stamp <= end or SECRET.search(message):

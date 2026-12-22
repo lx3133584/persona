@@ -3109,6 +3109,8 @@ ASSISTANT_CONFIG = {"machine_id": "server", "launcher": "claude", "timezone": "A
                     "task_lessons": False,
                     # Memory dreaming (#18472), off by default.
                     "memory_dreaming": False,
+                    # The main switch of automatic code review, on by default. Left out with MOCK_LEGACY_HUB.
+                    "auto_review_enabled": True,
                     # Task orchestration policy: guided (default) or model_led.
                     "orchestration_policy": "guided",
                     # The manager's next-message suggestions (#4644), off by default; MOCK_NEXT_SUGGESTIONS=1 starts on.
@@ -3176,6 +3178,7 @@ def assistant_state(space="", archived=False):
         out.update(agent_tasks=cfg["agent_tasks"], task_lessons=cfg["task_lessons"], memory_dreaming=cfg["memory_dreaming"], orchestration_policy=cfg["orchestration_policy"], close_ended_terminals=cfg["close_ended_terminals"], inbox_signals=cfg["inbox_signals"], archive_closed_days=cfg["archive_closed_days"],
                    idle_close_hours=cfg["idle_close_hours"], done_close_minutes=cfg["done_close_minutes"], kb_topics=cfg["kb_topics"],
                    main_supervises_own_tasks=cfg["main_supervises_own_tasks"], next_suggestions=cfg["next_suggestions"],
+                   auto_review_enabled=cfg["auto_review_enabled"],
                    auto_supervision_mode=cfg["auto_supervision_mode"], auto_supervision_messages=cfg["auto_supervision_mode"] != "off",
                    claude_interactive=cfg["claude_interactive"],
                    start_requested_tasks=cfg["start_requested_tasks"], task_workspace_preference=cfg["task_workspace_preference"],
@@ -5257,6 +5260,8 @@ def assistant_for_manager(h):
         st["memory_dreaming"] = MANAGER_MEMORY_DREAMING.get(mid, False)
     if "orchestration_policy" in st:
         st["orchestration_policy"] = MANAGER_ORCHESTRATION_POLICY.get(mid, "guided")
+    if "auto_review_enabled" in st:
+        st["auto_review_enabled"] = MANAGER_AUTO_REVIEW.get(mid, True)
     return (dict(st, manager=mid, conversations=[], tasks=[], notes=notes, notes_effective=notes), 200)
 
 
@@ -5310,6 +5315,20 @@ MANAGER_LABS_LOCK = threading.Lock()
 MANAGER_NOTES = {"m-3fa21c": "这是「工作」管理者：只管工作电脑上的事和工作邮箱。"}
 MANAGER_MEMORY_DREAMING = {}
 MANAGER_ORCHESTRATION_POLICY = {}
+MANAGER_AUTO_REVIEW = {}
+
+
+def validate_auto_review_put(h, body):
+    """As the hub takes auto_review_enabled: an explicit manager, a full credential and a boolean (null is refused)."""
+    if "auto_review_enabled" not in body or os.environ.get("MOCK_LEGACY_HUB"):
+        return None
+    if not h.headers.get("X-Persona-Manager"):
+        return ({"error": "Name the assistant this setting is for.", "code": "manager_required"}, 400)
+    if is_read_only(h):
+        return ({"error": "only devices with full credentials can do this", "code": "forbidden"}, 403)
+    if type(body["auto_review_enabled"]) is not bool:
+        return ({"error": "auto_review_enabled must be true or false.", "code": "bad_request"}, 400)
+    return None
 
 
 def validate_orchestration_policy_put(h, body):
@@ -30453,12 +30472,14 @@ class H(BaseHTTPRequestHandler):
             if error := update_labs(self, body): return self.send_json(*error)
             if error := validate_memory_dreaming_put(self, body): return self.send_json(*error)
             if error := validate_orchestration_policy_put(self, body): return self.send_json(*error)
+            if error := validate_auto_review_put(self, body): return self.send_json(*error)
             mid = other[0]["manager"]
             if body.get("notes") is not None: MANAGER_NOTES[mid] = body["notes"]
             if body.get("memory_dreaming") is not None and not os.environ.get("MOCK_LEGACY_HUB"):
                 MANAGER_MEMORY_DREAMING[mid] = body["memory_dreaming"]
             if body.get("orchestration_policy") is not None and not os.environ.get("MOCK_LEGACY_HUB"):
                 MANAGER_ORCHESTRATION_POLICY[mid] = body["orchestration_policy"]
+            if "auto_review_enabled" in body: MANAGER_AUTO_REVIEW[mid] = body["auto_review_enabled"]
             return self.send_json(assistant_for_manager(self)[0])
         if p == "/api/v1/assistant" and self.command == "PUT":  # Settings › Assistant: only the fields sent change
             body = json.loads(self.last_body or b"{}")
@@ -30507,6 +30528,8 @@ class H(BaseHTTPRequestHandler):
                 return self.send_json(*error)
             if error := validate_orchestration_policy_put(self, body):
                 return self.send_json(*error)
+            if error := validate_auto_review_put(self, body):
+                return self.send_json(*error)
             for key, (low, high) in (("agent_auto_naming_max", (1, 1000)), ("agent_auto_naming_interval_hours", (0, 8760))):
                 if key in body and (type(body[key]) is not int or not low <= body[key] <= high):
                     return self.send_json({"error": "%s must be %d–%d" % (key, low, high)}, 400)
@@ -30524,7 +30547,7 @@ class H(BaseHTTPRequestHandler):
             for key in ("idle_close_hours", "done_close_minutes", "archive_closed_days", "default_permission_mode"):
                 if key in body:
                     ASSISTANT_CONFIG[key] = body[key]
-            for key in ("start_requested_tasks", "agent_auto_naming"):
+            for key in ("start_requested_tasks", "agent_auto_naming", "auto_review_enabled"):
                 if isinstance(body.get(key), bool):
                     ASSISTANT_CONFIG[key] = body[key]
             for key in ("agent_auto_naming_max", "agent_auto_naming_interval_hours", "task_workspace_preference"):

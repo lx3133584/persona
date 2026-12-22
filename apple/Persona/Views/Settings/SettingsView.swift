@@ -432,6 +432,8 @@ enum SettingsPage: Hashable {
     case standingAuthorizations
     /// Assistant Profile › Agent Follow-Up (#7005): how Persona starts and follows up the work it hands out.
     case agentFollowUp
+    /// Settings › Automation & Safety › Automatic Code Review: its main switch.
+    case autoReview
     /// Settings › Appearance › Layout (#2530): how the Agents list draws its agents.
     case layout
     case conversationLayout
@@ -604,7 +606,7 @@ private extension SettingsPage {
             .connectors
         #endif
         case .module, .messages, .notifications, .storage, .translation, .triage, .standingAuthorizations,
-             .agentFollowUp, .modelConfiguration:
+             .agentFollowUp, .autoReview, .modelConfiguration:
             .behavior
         case .hubs, .sshTunnel, .inAppTunnel, .localProxy, .cloudflareAccess, .hubAddresses, .managers, .manager,
              .integrations, .connectors:
@@ -752,6 +754,7 @@ private struct SettingsBehaviorDestinationView: View {
         case .triage: TriageSettingsView()
         case .standingAuthorizations: StandingAuthorizationsView()
         case .agentFollowUp: AgentFollowUpView()
+        case .autoReview: AutoReviewSettingsView()
         case .modelConfiguration: ModelConfigurationView()
         default: EmptyView()
         }

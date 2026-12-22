@@ -24,6 +24,15 @@ import SwiftUI
                         saved: { state in if AssistantSettingsRequestScope(app) == scope { app.assistantSettingsSaved(state) } },
                         toast: { app.toast = $0 })
         }
+
+        /// The automatic code review page: what the app holds shows at once only when it has the switch, so "this server
+        /// has no such switch" is only ever said from the page's own read.
+        @MainActor static var autoReview: Deps {
+            var deps = live
+            let held = deps.held
+            deps.held = { held().flatMap { $0.autoReviewEnabled == nil ? nil : $0 } }
+            return deps
+        }
     }
 
     /// One field of the page, as it is written.
@@ -37,6 +46,7 @@ import SwiftUI
         /// One of the three prompt-slimming switches (#29028), saved on its own.
         case promptSlim(AgentFollowUpText.PromptSlim, Bool)
         case mainSupervises(Bool)
+        case autoReview(Bool)
         case digestEnabled(Bool)
         case digestBatch(Int)
         case digestTodoInterval(Int)
@@ -52,7 +62,7 @@ import SwiftUI
         case namingMax(Int)
         case namingInterval(Int)
 
-        enum Field: Hashable { case startRequested, defaultPermission, workspace, orchestrationPolicy, promptSlim(AgentFollowUpText.PromptSlim), mainSupervises, digestEnabled, digestBatch, digestTodoInterval, digestDedupWindow, agentTasks, waitUntil, closeEndedTerminals, herdrTerminalReclaim, herdrTerminalGrace, idleHours, archiveDays, naming, namingMax, namingInterval }
+        enum Field: Hashable { case startRequested, defaultPermission, workspace, orchestrationPolicy, promptSlim(AgentFollowUpText.PromptSlim), mainSupervises, autoReview, digestEnabled, digestBatch, digestTodoInterval, digestDedupWindow, agentTasks, waitUntil, closeEndedTerminals, herdrTerminalReclaim, herdrTerminalGrace, idleHours, archiveDays, naming, namingMax, namingInterval }
 
         var field: Field {
             switch self {
@@ -62,6 +72,7 @@ import SwiftUI
             case .orchestrationPolicy: .orchestrationPolicy
             case .promptSlim(let which, _): .promptSlim(which)
             case .mainSupervises: .mainSupervises
+            case .autoReview: .autoReview
             case .digestEnabled: .digestEnabled
             case .digestBatch: .digestBatch
             case .digestTodoInterval: .digestTodoInterval
@@ -96,6 +107,7 @@ import SwiftUI
                 case .worker: b.promptWorkerSlim = on
                 }
             case .mainSupervises(let on): b.mainSupervisesOwnTasks = on
+            case .autoReview(let on): b.autoReviewEnabled = on
             case .digestEnabled(let on): b.supervisionDigestEnabled = on
             case .digestBatch(let n): b.supervisionBatchMinutes = n
             case .digestTodoInterval(let n): b.supervisionTodoIntervalMinutes = n
@@ -122,6 +134,7 @@ import SwiftUI
             case .orchestrationPolicy(let value, _): s.orchestrationPolicy = value
             case .promptSlim(let which, let on): which.set(on, in: &s)
             case .mainSupervises(let on): s.mainSupervisesOwnTasks = on
+            case .autoReview(let on): s.autoReviewEnabled = on
             case .digestEnabled(let on): s.supervisionDigestEnabled = on
             case .digestBatch(let n): s.supervisionBatchMinutes = n
             case .digestTodoInterval(let n): s.supervisionTodoIntervalMinutes = n
@@ -153,6 +166,7 @@ import SwiftUI
             target.orchestrationPolicyNotice = source.orchestrationPolicyNotice
         case .promptSlim(let which): if let v = which.value(in: source) { which.set(v, in: &target) }
         case .mainSupervises: if let v = source.mainSupervisesOwnTasks { target.mainSupervisesOwnTasks = v }
+        case .autoReview: if let v = source.autoReviewEnabled { target.autoReviewEnabled = v }
         case .digestEnabled: if let v = source.supervisionDigestEnabled { target.supervisionDigestEnabled = v }
         case .digestBatch: if let v = source.supervisionBatchMinutes { target.supervisionBatchMinutes = v }
         case .digestTodoInterval: if let v = source.supervisionTodoIntervalMinutes { target.supervisionTodoIntervalMinutes = v }
@@ -218,7 +232,7 @@ import SwiftUI
     static func offered(_ s: APIClient.AssistantState?) -> Bool {
         guard let s else { return false }
         return s.startRequestedTasks != nil || s.taskWorkspacePreference != nil || !(s.orchestrationPolicy ?? "").isEmpty || s.mainSupervisesOwnTasks != nil || s.agentTasks != nil
-            || s.supervisionDigestEnabled != nil || s.idleCloseHours != nil || s.archiveClosedDays != nil || s.agentAutoNaming != nil || s.closeEndedTerminals != nil
+            || s.autoReviewEnabled != nil || s.supervisionDigestEnabled != nil || s.idleCloseHours != nil || s.archiveClosedDays != nil || s.agentAutoNaming != nil || s.closeEndedTerminals != nil
     }
 
     func load() async {
@@ -268,13 +282,27 @@ import SwiftUI
                     throw APIError(status: 0, message: String(localized: "The assistant did not confirm the task orchestration policy. Reload before trying again."))
                 }
             }
+            if case .autoReview(let on) = change, !Self.confirms(answer, autoReview: on, for: before) {
+                throw APIError(status: 0, message: String(localized: "The server did not confirm this change. Try again."))
+            }
             if var now = state { Self.copy(change.field, from: answer, to: &now); state = now }
             deps.saved(answer)
         } catch {
+            // The write may have reached the server though its answer was lost: this switch shows what the server has.
+            if case .autoReview(let on) = change, let fresh = try? await api.assistant(), Self.confirms(fresh, autoReview: on, for: before) {
+                if var now = state { Self.copy(change.field, from: fresh, to: &now); state = now }
+                deps.saved(fresh)
+                return
+            }
             if var now = state { Self.copy(change.field, from: before, to: &now); state = now }
             let text = error.shown ?? String(localized: "Can't reach the hub")
             deps.toast(Toast(String(localized: "Couldn't save: \(text) [Agent Follow-Up]"), style: .error))
         }
+    }
+
+    /// Whether the server says the main switch of automatic code review is now as asked, for the page's assistant.
+    private static func confirms(_ answer: APIClient.AssistantState, autoReview on: Bool, for page: APIClient.AssistantState) -> Bool {
+        ((page.manager ?? "").isEmpty || answer.manager == page.manager) && answer.autoReviewEnabled == on
     }
 
     /// Picks an orchestration policy from the settings UI. Two tiers since #29028: Guided saves at once; Autonomous
@@ -379,6 +407,55 @@ struct DefaultPermissionsView: View {
             .themedGroupedPage()
             .detailTitle(String(localized: "Default Permissions"))
             .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The main switch of automatic code review, shown on Agent Follow-Up and on its own page with the same model: one
+/// setting in two places. Which model reviews is chosen in Models and is not touched here.
+struct AutoReviewSwitchSection: View {
+    let page: AgentFollowUpModel
+    let on: Bool
+
+    var body: some View {
+        Section {
+            SettingsSwitchRow(title: String(localized: "Automatic Code Review (Main Switch)"), symbol: Theme.Icon.reviewChanges, titleLines: 2,
+                              accessibilityID: "assistant-auto-review",
+                              isOn: Binding(get: { on }, set: { value in Task { await page.set(.autoReview(value)) } }))
+                .disabled(page.saving.contains(.autoReview))
+        } footer: {
+            Text("When a task finishes, its code changes are checked automatically and sent back if there are problems. While this is off, no direction starts a new automatic review or sends work back automatically; a review that has already started still finishes. Reviews you start yourself aren't affected, and the review model you chose is kept.")
+        }
+    }
+}
+
+/// Settings › Automation & Safety › Automatic Code Review: where Settings search opens the switch.
+struct AutoReviewSettingsView: View {
+    @State private var page = AgentFollowUpModel(deps: .autoReview)
+
+    var body: some View {
+        SettingsForm {
+            if let on = page.state?.autoReviewEnabled {
+                AutoReviewSwitchSection(page: page, on: on)
+            } else if page.state != nil {
+                // Neither on nor off: a server from before the switch has nothing to show here.
+                Section {
+                    Text("This server doesn't have this switch yet. Update the server, then you can turn automatic review on or off here.")
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("assistant-auto-review-unsupported")
+                }
+            } else if let error = page.error {
+                EmptyStateView(symbol: Theme.Icon.error, title: String(localized: "Couldn't load [Agent Follow-Up]"), message: error,
+                               action: (title: String(localized: "Retry [Components b8784c]"), run: { Task { await page.load() } }))
+                    .listRowBackground(Color.clear)
+            }
+        }
+        .overlay { if page.state == nil && page.error == nil { ProgressView() } }
+        .themedGroupedPage()
+        .detailTitle(String(localized: "Automatic Code Review"))
+        .navigationBarTitleDisplayMode(.inline)
+        .task { await page.load() }
+        .refreshable { await page.load() }
     }
 }
 
@@ -555,6 +632,7 @@ struct AgentFollowUpView: View {
                 startingSection(s)
                 orchestrationSection(s)
                 followUpSection(s)
+                if let on = s.autoReviewEnabled { AutoReviewSwitchSection(page: page, on: on) }
                 digestSection(s)
                 ParkWatchAutoApproveSection(state: s)
                 tidyingSection(s)

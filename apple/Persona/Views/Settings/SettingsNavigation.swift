@@ -4,7 +4,7 @@ import PersonaModuleAPI
 extension SettingsPage {
     @MainActor func belongsToCurrentAssistant(in model: AppModel) -> Bool {
         switch self {
-        case .models, .agents, .labs, .assistantProfile, .defaultPermissions, .claude, .codex, .agy, .modelConfiguration, .triage, .standingAuthorizations, .agentFollowUp,
+        case .models, .agents, .labs, .assistantProfile, .defaultPermissions, .claude, .codex, .agy, .modelConfiguration, .triage, .standingAuthorizations, .agentFollowUp, .autoReview,
              .integrations, .connectors, .plugins, .channels, .extensionSlot,
              .mail, .feishuBot, .sent, .skills,
              .knowledgeSelection, .pluginMarket, .marketExtension, .pluginMarkets, .inboxSources, .sourcesGraph, .computers:
@@ -167,6 +167,8 @@ enum SettingsCatalog {
                   group: .assistant, page: .standingAuthorizations, aliases: String(localized: "settings.search.standing_authorizations")),
             .init(id: "agent-follow-up", title: String(localized: "Agent Follow-Up"), symbol: Theme.Icon.supervised, group: .assistant,
                   page: .agentFollowUp, aliases: String(localized: "settings.search.agent_follow_up")),
+            .init(id: "auto-review", title: String(localized: "Automatic Code Review (Main Switch)"), symbol: Theme.Icon.reviewChanges,
+                  group: .assistant, page: .autoReview, aliases: String(localized: "settings.search.auto_review"), shown: .pairedHub),
             .init(id: "claude", title: String(localized: "Claude Code Settings"), symbol: Theme.Icon.options, group: .assistant, page: .claude,
                   aliases: "Claude Code"),
             .init(id: "codex", title: String(localized: "Codex Settings"), symbol: Theme.Icon.options, group: .assistant, page: .codex,

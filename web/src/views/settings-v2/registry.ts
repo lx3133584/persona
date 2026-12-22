@@ -199,6 +199,7 @@ export function detectModifiedCategories(
     if (assistant.kb_topics === true) modified.add("knowledge");
     if (assistant.auto_supervision_mode && assistant.auto_supervision_mode !== "all") modified.add("automation");
     if (assistant.supervision_digest_enabled === true) modified.add("automation");
+    if (assistant.auto_review_enabled === false) modified.add("automation");
     if (assistant.stale_todo_enabled === false
       || assistant.stale_todo_after_minutes !== undefined && assistant.stale_todo_after_minutes !== 1440
       || assistant.stale_todo_brief_after_minutes !== undefined && assistant.stale_todo_brief_after_minutes !== 4320

@@ -37,6 +37,7 @@ const owners: readonly [tab: Tab, route: SettingsV2Route, anchors: readonly stri
     // where upstream keeps appending anchors, so those appends merge without touching this block.
     "accept-goal-landing-check", "accept-unlanded-followup", "handoff-requires-structure",
     "stale-todo-enabled", "stale-todo-after-minutes", "stale-todo-brief-after-minutes", "stale-todo-owner-after-minutes",
+    "auto-review",
   ]],
   ["persona", { category: "models" }, ["main-compact-window", "idle-auto-compact", "agy-idle-auto-compact", "idle-release"]],
   ["persona", { category: "safety" }, [

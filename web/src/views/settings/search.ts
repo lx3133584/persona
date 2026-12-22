@@ -241,6 +241,12 @@ const SHARED_INDEX: SearchGroup[] = [
   })),
   {
     tab: "persona",
+    group: path(t("settings-assistantsettings.advanced_automation"), t("settings-assistantsettings.auto_review")),
+    hint: t("settings-assistantsettings.auto_review_search"),
+    anchor: "auto-review",
+  },
+  {
+    tab: "persona",
     group: path(t("settings-assistantsettings.advanced_automation"), t("settings-assistantsettings.orchestration_policy")),
     hint: words(
       t("settings-assistantsettings.orchestration_policy_guided"),

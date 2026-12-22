@@ -3103,6 +3103,7 @@ hub sends (`GET /api/v1/assistant`, the value in effect). Who it is for: people 
 | | Shorter Assistant Instructions, Fewer Repeated Context, Shorter Task Worker Instructions | `prompt_runtime_slim`, `prompt_context_dedup`, `prompt_worker_slim` (effective values) | switch each; read-only while on under Full Autonomy |
 | Follow-up | Main Chat Supervises Its Own Tasks | `main_supervises_own_tasks` (off) | switch |
 | | Follow Up Every Agent Persona Starts | `agent_tasks` (off) | switch |
+| Code review | Automatic Code Review (Main Switch) | `auto_review_enabled` (on) | switch; also its own page, see below |
 | Tidying up | Stop Idle Agents After | `idle_close_hours` (12; 0 never; at most 8760) | menu: Never, 1, 2, 4, 8, 12, 24, 48 hours, 1 week, Custom… |
 | | Archive Closed Sessions After | `archive_closed_days` (3; 0 never; at most 3650) | menu: Never, 1, 3, 7, 14, 30, 90 days, Custom… |
 | Terminals | Close an Agent's Terminal When It Ends | `close_ended_terminals` (off; #10355) | switch |
@@ -3131,6 +3132,13 @@ hub sends (`GET /api/v1/assistant`, the value in effect). Who it is for: people 
 - **Prompt-slimming switches** (#29028): each row shows the value the hub reports and saves only its own field. Under
   Full Autonomy a switch the hub reports on is read-only and says so; a hub from before the series that lets a saved
   `false` win there keeps that switch editable. A hub without the fields shows no rows.
+- **Automatic code review** (`AutoReviewSwitchSection`): the switch says what off means: no new automatic review and nothing
+  sent back automatically, while a review that has begun finishes and reviews started by hand, and the reviewer's
+  model, stay as they are (`docs/operations/config.md`, `assistant.auto_review_enabled`). It is also a page of its own,
+  Settings › Automation & Safety › **Automatic Code Review (Main Switch)** (`AutoReviewSettingsView`,
+  `SettingsPage.autoReview`), so Settings search for "code review" or "automatic review" lands on the switch itself. A
+  hub that does not send the field has no row, and the page says so in words instead of showing a switch that looks
+  off. A failed save reads the settings again and shows what the hub has.
 - **Not here**: `inbox_signals` (Tell supervisors about new messages) moves to the Inbox's own settings (#4524).
 - **Mock hub**: the default mock sends every field with the hub's defaults and checks a `PUT` as the hub does;
   `MOCK_LEGACY_HUB=1` has none of them. Debug launch: `-openAssistantPage agentFollowUp`.

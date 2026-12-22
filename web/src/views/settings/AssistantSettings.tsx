@@ -50,6 +50,7 @@ import { AutonomousConfirmDialog, OrchestrationPolicyRow, type OrchestrationPoli
 import { hasPromptSlim, PromptSlimRows, promptSlimOf, type PromptSlimField, type PromptSlimInfo } from "./PromptSlimSwitches";
 import { resolveWorkspaceCleanupRetention, WorkspaceCleanupRetentionRow } from "./WorkspaceCleanupRetention";
 import { ParkWatchAutoApprove } from "./ParkWatchAutoApprove";
+import { AutoReviewRow, saveAutoReview } from "./AutoReviewSwitch";
 import { WatchStallSettings } from "./WatchStallSettings";
 import { SupervisionDigestRows, supportsSupervisionDigest, type SupervisionDigestPatch } from "./SupervisionDigestRows";
 
@@ -171,6 +172,7 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile, Todos
   stale_todo_after_minutes?: number;
   stale_todo_brief_after_minutes?: number;
   stale_todo_owner_after_minutes?: number;
+  auto_review_enabled?: boolean;
   /** Three-tier PR/Issue delivery closeout gate (#12034): "off", "merged" (default), or "live"; unset from a hub before it. */
   delivery_gate?: string;
   /** Optional Hub GitHub authentication status for PR delivery checks (read-only; omitted on older hubs). */
@@ -243,7 +245,7 @@ const LEGACY_AGENT_CARD_SUPERVISION_SCOPES = ["all", "off"] as const;
 const ADVANCED_AUTOMATION_ANCHORS = new Set([
   "advanced-automation", "main-supervises", "auto-supervision-mode", "supervision-triage",
   "supervision-digest", "supervision-batch-minutes", "supervision-todo-interval-minutes", "supervision-dedup-window-minutes",
-  "delivery-gate", "orchestration-policy", "claude-interactive", "cache-keepalive", "work-guide",
+  "auto-review", "delivery-gate", "orchestration-policy", "claude-interactive", "cache-keepalive", "work-guide",
   "stale-todo-enabled", "stale-todo-after-minutes", "stale-todo-brief-after-minutes", "stale-todo-owner-after-minutes",
 ]);
 const CACHE_KEEPALIVE_DEFAULTS = { cache_keepalive: false, cache_keepalive_minutes: 55, cache_keepalive_max: 24 } as const;
@@ -601,6 +603,19 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
       toast(t("settings-assistantsettings.save_failed", { error: errorText(e) }), "error");
     } finally { setStaleTodoBusy(false); }
   };
+
+  const [autoReviewBusy, setAutoReviewBusy] = useState(false);
+  const setAutoReview = async (on: boolean) => {
+    const before = info?.auto_review_enabled;
+    setAutoReviewBusy(true);
+    setInfo((i) => i ? { ...i, auto_review_enabled: on } : i);
+    const saved = await saveAutoReview(scopedApi, manager, on);
+    setInfo((i) => i ? { ...i, auto_review_enabled: saved.value ?? before } : i);
+    setAutoReviewBusy(false);
+    if (saved.error) toast(t("settings-assistantsettings.save_failed", { error: errorText(saved.error) }), "error");
+  };
+  // These three put back or take over the whole profile, so only one of them saves at a time.
+  const profileBusy = digestBusy || staleTodoBusy || autoReviewBusy;
 
   const [guardBusy, setGuardBusy] = useState(false);
   // The meeting reminders (#22603), confirmed by the hub's echo as the other meeting settings.
@@ -1023,11 +1038,11 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
     (typeof info?.cache_keepalive_max === "number" && info.cache_keepalive_max !== CACHE_KEEPALIVE_DEFAULTS.cache_keepalive_max);
   const workGuideCustomized = info?.work_guide === false;
   const hasAdvancedAutomation = typeof info?.main_supervises_own_tasks === "boolean" || supervisionMode !== undefined ||
-    typeof info?.supervision_triage === "boolean" || supportsSupervisionDigest(info) || typeof info?.stale_todo_enabled === "boolean" || typeof info?.delivery_gate === "string" ||
+    typeof info?.supervision_triage === "boolean" || supportsSupervisionDigest(info) || typeof info?.stale_todo_enabled === "boolean" || typeof info?.auto_review_enabled === "boolean" || typeof info?.delivery_gate === "string" ||
     typeof info?.orchestration_policy === "string" || hasPromptSlim(info) || typeof info?.claude_interactive === "boolean" ||
     cacheKeepaliveCustomized || workGuideCustomized;
   const advancedAutomationCustomized = info?.main_supervises_own_tasks === true ||
-    (supervisionMode !== undefined && supervisionMode !== "all") || info?.supervision_triage === true || info?.supervision_digest_enabled === true ||
+    (supervisionMode !== undefined && supervisionMode !== "all") || info?.supervision_triage === true || info?.supervision_digest_enabled === true || info?.auto_review_enabled === false ||
     (typeof info?.delivery_gate === "string" && info.delivery_gate !== "merged") ||
     (typeof info?.orchestration_policy === "string" && info.orchestration_policy !== "guided") || info?.claude_interactive === true ||
     cacheKeepaliveCustomized || workGuideCustomized;
@@ -1365,13 +1380,13 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
               )}
               <SupervisionDigestRows
                 info={info}
-                disabled={info.manager !== manager || digestBusy}
+                disabled={info.manager !== manager || profileBusy}
                 onSave={(patch) => void saveDigest(patch)}
               />
               {supportsStaleTodo && (
                 <Row label={t("settings-assistantsettings.stale_todo_enabled")} hint={t("settings-assistantsettings.stale_todo_enabled_hint")} wrapHint wrapLabel stackOnNarrow anchor="stale-todo-enabled">
                   <Switch on={info.stale_todo_enabled === true} onChange={(on) => void saveStaleTodo({ stale_todo_enabled: on })}
-                    disabled={info.manager !== manager || staleTodoBusy} label={t("settings-assistantsettings.stale_todo_enabled")} />
+                    disabled={info.manager !== manager || profileBusy} label={t("settings-assistantsettings.stale_todo_enabled")} />
                 </Row>
               )}
               {supportsStaleTodo && info.stale_todo_enabled && ([
@@ -1383,12 +1398,17 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
                 const anchor = field.replaceAll("_", "-");
                 return (
                   <Row key={field} label={label} hint={t(`settings-assistantsettings.${labelKey}_hint`)} wrapHint wrapLabel stackOnNarrow anchor={anchor}>
-                    <IntegerSettingField value={info[field] ?? fallback} min={1} max={10080} disabled={info.manager !== manager || staleTodoBusy}
+                    <IntegerSettingField value={info[field] ?? fallback} min={1} max={10080} disabled={info.manager !== manager || profileBusy}
                       label={label} largeTarget onCommit={(minutes) => void saveStaleTodo({ [field]: minutes })} />
                     <span className="whitespace-nowrap">{t("settings-assistantsettings.supervision_digest_minutes")}</span>
                   </Row>
                 );
               })}
+              <AutoReviewRow
+                on={info.auto_review_enabled}
+                disabled={info.manager !== manager || profileBusy}
+                onChange={(on) => void setAutoReview(on)}
+              />
               {typeof info.delivery_gate === "string" && (
                 <>
                   <Row label={t("settings-assistantsettings.delivery_gate")} hint={t("settings-assistantsettings.delivery_gate_hint")} wrapHint stackOnNarrow anchor="delivery-gate">

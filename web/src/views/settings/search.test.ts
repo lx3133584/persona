@@ -23,6 +23,7 @@ const PAGES = [
   "./SidebarPages.tsx",
   "./AssistantSettings.tsx",
   "./PromptSlimSwitches.tsx",
+  "./AutoReviewSwitch.tsx",
   "./WorkspaceCleanupRetention.tsx",
   "./InboxTwinSettings.tsx",
   "./AgentAutoNaming.tsx",
@@ -396,6 +397,12 @@ describe("the settings search's index", () => {
       }
       const label = t(`settings-assistantsettings.${field}`);
       expect(searchSettings(label).groups, label).toContainEqual(expect.objectContaining({ tab: "persona", anchor }));
+    }
+  });
+
+  it.each(languages)("finds the main switch of automatic code review by everyday words in $lang", ({ t, searchSettings }) => {
+    for (const query of [t("settings-assistantsettings.auto_review"), "自动审查", "自动评审", "代码审查", "auto review", "automatic review", "code review", "コードレビュー"]) {
+      expect(searchSettings(query).groups, query).toContainEqual(expect.objectContaining({ tab: "persona", anchor: "auto-review" }));
     }
   });
 

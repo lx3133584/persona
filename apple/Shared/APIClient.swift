@@ -2349,6 +2349,9 @@ nonisolated struct APIClient: Sendable {
         /// value in effect. Off (the default) means the built-in background supervisor follows up the tasks no leader
         /// supervises; nil from a hub without the background supervisor, which hides the switch.
         var mainSupervisesOwnTasks: Bool?
+        /// The main switch of automatic code review: the value in effect, true when it was never set. nil from a hub
+        /// without the switch, which is neither on nor off.
+        var autoReviewEnabled: Bool?
         /// Opt-in routine supervision digest and its minute windows (#24025); nil from an older hub.
         var supervisionDigestEnabled: Bool?
         var supervisionBatchMinutes: Int?
@@ -2466,6 +2469,7 @@ nonisolated struct APIClient: Sendable {
             case conversationOrder = "conversation_order"
             case meetingAttendanceDefault = "meeting_attendance_default", timezonePicked = "timezone_picked"
             case mainSupervisesOwnTasks = "main_supervises_own_tasks", backgroundSupervisor = "background_supervisor"
+            case autoReviewEnabled = "auto_review_enabled"
             case supervisionDigestEnabled = "supervision_digest_enabled", supervisionBatchMinutes = "supervision_batch_minutes"
             case supervisionTodoIntervalMinutes = "supervision_todo_interval_minutes", supervisionDedupWindowMinutes = "supervision_dedup_window_minutes"
             case parkWatchAutoApprove = "park_watch_auto_approve"
@@ -2699,6 +2703,8 @@ nonisolated struct APIClient: Sendable {
         var leaderOrder: [String]?
         var meetingAttendanceDefault: String?
         var mainSupervisesOwnTasks: Bool?
+        /// The main switch of automatic code review; nil leaves it as it is.
+        var autoReviewEnabled: Bool?
         /// Routine supervision digest switch and minute windows (#24025); nil leaves each unchanged.
         var supervisionDigestEnabled: Bool?
         var supervisionBatchMinutes: Int?
@@ -2761,6 +2767,7 @@ nonisolated struct APIClient: Sendable {
             case machineID = "machine_id", mainTasksQuiet = "main_tasks_quiet", meetingAttendanceDefault = "meeting_attendance_default"
             case foldRoutineRelayReplies = "fold_routine_relay_replies"
             case mainBackgroundFolded = "main_background_folded", mainSupervisesOwnTasks = "main_supervises_own_tasks"
+            case autoReviewEnabled = "auto_review_enabled"
             case supervisionDigestEnabled = "supervision_digest_enabled", supervisionBatchMinutes = "supervision_batch_minutes"
             case supervisionTodoIntervalMinutes = "supervision_todo_interval_minutes", supervisionDedupWindowMinutes = "supervision_dedup_window_minutes"
             case parkWatchAutoApprove = "park_watch_auto_approve"

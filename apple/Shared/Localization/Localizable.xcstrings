@@ -38344,6 +38344,52 @@
         }
       }
     },
+    "Automatic Code Review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic Code Review"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動コードレビュー"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动代码审查"
+          }
+        }
+      }
+    },
+    "Automatic Code Review (Main Switch)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic Code Review (Main Switch)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動コードレビュー（メインスイッチ）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动代码审查（总开关）"
+          }
+        }
+      }
+    },
     "Automatic Memory Organization": {
       "localizations": {
         "en": {
@@ -235837,6 +235883,52 @@
       },
       "extractionState": "manual"
     },
+    "The server did not confirm this change. Try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server did not confirm this change. Try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーでこの変更を確認できませんでした。もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "服务端没有确认这次修改，请重试。"
+          }
+        }
+      }
+    },
+    "This server doesn't have this switch yet. Update the server, then you can turn automatic review on or off here.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This server doesn't have this switch yet. Update the server, then you can turn automatic review on or off here."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このサーバーにはまだこのスイッチがありません。サーバーを更新すると、ここで自動レビューのオン・オフを切り替えられます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前服务端版本还没有这个开关。更新服务端后，就能在这里开启或关闭自动审查。"
+          }
+        }
+      }
+    },
     "The hub did not confirm these approval phrases.": {
       "extractionState": "manual",
       "localizations": {
@@ -277213,6 +277305,29 @@
       },
       "extractionState": "manual"
     },
+    "When a task finishes, its code changes are checked automatically and sent back if there are problems. While this is off, no direction starts a new automatic review or sends work back automatically; a review that has already started still finishes. Reviews you start yourself aren't affected, and the review model you chose is kept.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When a task finishes, its code changes are checked automatically and sent back if there are problems. While this is off, no direction starts a new automatic review or sends work back automatically; a review that has already started still finishes. Reviews you start yourself aren't affected, and the review model you chose is kept."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスクが完了すると、コードの変更を自動で確認し、問題があれば差し戻します。オフの間は、どの方向でも新しい自動レビューや自動の差し戻しは始まりません。すでに始まったレビューは最後まで実行されます。自分で始めるレビューには影響せず、選んだレビュー用モデルもそのまま残ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务完工后，自动检查这次的代码改动，发现问题就退回去改。关闭后，所有方向都不再发起新的自动审查和自动退回；已经开始的那一次会照常跑完。你手动发起的审查不受影响，选好的审查模型也会保留。"
+          }
+        }
+      }
+    },
     "When a to-do needs your answer, it shows up here. [To-dos List]": {
       "extractionState": "manual",
       "localizations": {
@@ -292859,6 +292974,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "アシスタント 管理 作成 デフォルト 切り替え"
+          }
+        }
+      }
+    },
+    "settings.search.auto_review": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "auto review automatic code review automated reviewer send back rework 自动审查 自动代码审查 自动评审 代码审查 代码评审 自動レビュー コードレビュー"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動レビュー 自動コードレビュー コードレビュー 差し戻し auto review automatic code review 自动审查 自动代码审查 自动评审 代码审查 代码评审"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动审查 自动代码审查 自动评审 代码审查 代码评审 自动打回 auto review automatic code review code review 自動レビュー コードレビュー"
           }
         }
       }

@@ -36,7 +36,7 @@ struct SettingsV2RegistryTests {
         #expect(Set(Registry.links(to: [.templates, .repositories], for: model).map(\.page)) == [.templates, .repositories])
         #expect(Set(Registry.entries(in: .automation, for: model).map(\.page)) ==
                 [.assistantProfile(.routines), .assistantProfile(.runs), .assistantProfile(.taskTrust), .assistantProfile(.watches),
-                 .triage, .agentFollowUp, .standingAuthorizations, .sent, .defaultPermissions])
+                 .triage, .agentFollowUp, .autoReview, .standingAuthorizations, .sent, .defaultPermissions])
     }
 
     @Test(arguments: [false, true]) func categoryDestinationsAreUnique(demo: Bool) throws {
@@ -77,6 +77,17 @@ struct SettingsV2RegistryTests {
             #expect(!Registry.entries(in: category, for: model).contains { $0.page == page }, "\(query) already has a parent page")
         }
         #expect(Registry.search("  ", for: model).entries.isEmpty)
+    }
+
+    /// The owner's own words, in any of the app's languages, open the main switch of automatic code review.
+    @Test func searchOpensTheMainSwitchOfAutomaticCodeReview() throws {
+        let model = try makeModel()
+        for query in ["自动审查", "代码审查", "自动代码审查", "自动评审", "auto review", "Code Review", "コードレビュー"] {
+            let hit = Registry.search(query, for: model).entries.first { $0.id == "auto-review" }
+            #expect(hit?.category == .automation, "\(query)")
+        }
+        #expect(Registry.entries(in: .automation, for: model).contains { $0.id == "auto-review" }, "listed in Automation & Safety itself")
+        #expect(!Registry.search("自动审查", for: try makeModel(demo: true)).entries.contains { $0.id == "auto-review" })
     }
 
     @Test func modelsSearchAliasesFindOneNativeDestination() throws {
@@ -193,6 +204,15 @@ struct SettingsV2RegistryTests {
             #expect(Registry.modifiedCategories(state: state).isEmpty, "\(policy)")
         }
         state.orchestrationPolicy = "autonomous"
+        #expect(Registry.modifiedCategories(state: state) == [.automation])
+    }
+
+    /// Automatic code review is on by default: only turning it off counts, and a hub without the switch does not.
+    @Test func onlyTurningAutomaticReviewOffMarksItModified() {
+        var state = APIClient.AssistantState(machineID: "node", launcher: "claude", cwd: "/work", conversations: [])
+        state.autoReviewEnabled = true
+        #expect(Registry.modifiedCategories(state: state).isEmpty)
+        state.autoReviewEnabled = false
         #expect(Registry.modifiedCategories(state: state) == [.automation])
     }
 

@@ -58,7 +58,7 @@ struct SettingsRegistryTests {
             }
         }
         // Pages reached through another page stay out of both lists; search still finds them.
-        for id in ["triage", "standing-authorizations", "agent-follow-up", "claude", "codex", "agy", "themeColor", "style", "layout"] {
+        for id in ["triage", "standing-authorizations", "agent-follow-up", "auto-review", "claude", "codex", "agy", "themeColor", "style", "layout"] {
             #expect(SettingsCatalog.entries.first { $0.id == id }?.tier == .nested, "\(id)")
         }
     }

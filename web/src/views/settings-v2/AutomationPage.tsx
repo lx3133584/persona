@@ -36,6 +36,7 @@ import { resolveWorkspaceCleanupRetention, WorkspaceCleanupRetentionRow } from "
 import { ParkWatchAutoApprove } from "../settings/ParkWatchAutoApprove";
 import { WatchStallSettings } from "../settings/WatchStallSettings";
 import { ReworkEscalationCard } from "../settings/ReworkEscalationCard";
+import { AutoReviewRow, saveAutoReview } from "../settings/AutoReviewSwitch";
 import {
   SupervisionDigestRows,
   supportsSupervisionDigest,
@@ -82,6 +83,7 @@ interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile, To
   stale_todo_after_minutes?: number;
   stale_todo_brief_after_minutes?: number;
   stale_todo_owner_after_minutes?: number;
+  auto_review_enabled?: boolean;
   delivery_gate?: string;
   github_auth_status?: GitHubAuthStatus;
   orchestration_policy?: string;
@@ -338,6 +340,17 @@ function AutomationPageInner({
     }
   };
 
+  const setAutoReview = async (on: boolean) => {
+    if (readOnly || busyField || !info) return;
+    const before = info.auto_review_enabled;
+    setBusyField("auto_review_enabled");
+    setInfo((cur) => (cur ? { ...cur, auto_review_enabled: on } : cur));
+    const saved = await saveAutoReview(scopedApi, manager, on);
+    setInfo((cur) => (cur ? { ...cur, auto_review_enabled: saved.value ?? before } : cur));
+    setBusyField(null);
+    if (saved.error) toast(t("settings-assistantsettings.save_failed", { error: errorText(saved.error) }), "error");
+  };
+
   const [autonomousConfirmOpen, setAutonomousConfirmOpen] = useState(false);
   const mountedRef = useRef(true);
   useEffect(() => {
@@ -411,6 +424,7 @@ function AutomationPageInner({
       || typeof info.supervision_triage === "boolean"
       || supportsSupervisionDigest(info)
       || typeof info.stale_todo_enabled === "boolean"
+      || typeof info.auto_review_enabled === "boolean"
       || typeof info.delivery_gate === "string"
       || typeof info.orchestration_policy === "string"
       || hasPromptSlim(info)
@@ -1088,6 +1102,12 @@ function AutomationPageInner({
               </Row>
             );
           })}
+          {/* A finished code task is reviewed first, then held to its completion rule. */}
+          <AutoReviewRow
+            on={info.auto_review_enabled}
+            disabled={readOnly || busyField !== null}
+            onChange={(on) => void setAutoReview(on)}
+          />
           {typeof info.delivery_gate === "string" && (
             <>
               <Row

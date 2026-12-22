@@ -218,6 +218,32 @@ describe("Settings › Assistant › Advanced automation", () => {
     expect(row("work-guide")).not.toBeNull();
   });
 
+  it("has the main switch of automatic code review, saved alone and back on the server's value when a save fails", async () => {
+    const autoReview = () => row("auto-review")?.querySelector<HTMLButtonElement>('[role="switch"]');
+    await render("auto-review");
+    expect(disclosure()?.getAttribute("aria-expanded")).toBe("true");
+    expect(autoReview()).toBeUndefined();
+
+    stored = { ...stored, auto_review_enabled: true };
+    act(() => root.unmount()); root = createRoot(host);
+    await render("auto-review");
+    expect(disclosure()?.textContent).not.toContain(t("settings-assistantsettings.advanced_automation_customized"));
+    expect(autoReview()?.getAttribute("aria-checked")).toBe("true");
+    expect(row("auto-review")?.textContent).toContain(t("settings-assistantsettings.auto_review_hint"));
+    await click(autoReview()!);
+    expect(writes).toEqual([{ auto_review_enabled: false }]);
+    expect(autoReview()?.getAttribute("aria-checked")).toBe("false");
+    expect(disclosure()?.textContent).toContain(t("settings-assistantsettings.advanced_automation_customized"));
+
+    writeStatus = 409;
+    await click(autoReview()!);
+    expect(autoReview()?.getAttribute("aria-checked")).toBe("false");
+    // another device turned it on again, and this page's write is refused: the switch shows what the server has
+    stored = { ...stored, auto_review_enabled: true };
+    await click(autoReview()!);
+    expect(autoReview()?.getAttribute("aria-checked")).toBe("true");
+  });
+
   it("omits the disclosure when the hub has no advanced automation controls", async () => {
     for (const key of ["main_supervises_own_tasks", "auto_supervision_mode", "auto_supervision_messages", "supervision_triage", "delivery_gate", "orchestration_policy", "claude_interactive"]) delete stored[key];
     await render();

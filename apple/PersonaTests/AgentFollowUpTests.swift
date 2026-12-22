@@ -10,7 +10,7 @@ struct AgentFollowUpTests {
     private static let state = #"""
     {"machine_id":"box","launcher":"claude","cwd":"/a","conversations":[],"manager":"assistant",
      "default_permission_mode":"default",
-     "start_requested_tasks":true,"task_workspace_preference":"prefer-existing","orchestration_policy":"guided","main_supervises_own_tasks":false,
+     "start_requested_tasks":true,"task_workspace_preference":"prefer-existing","orchestration_policy":"guided","main_supervises_own_tasks":false,"auto_review_enabled":true,
      "agent_tasks":false,"close_ended_terminals":false,"herdr_terminal_reclaim":true,"idle_close_hours":12,"archive_closed_days":3,
      "agent_auto_naming":true,"agent_auto_naming_max":1,"agent_auto_naming_interval_hours":0}
     """#
@@ -78,7 +78,7 @@ struct AgentFollowUpTests {
             (.promptSlim(.runtime, true), "prompt_runtime_slim", true),
             (.promptSlim(.contextDedup, true), "prompt_context_dedup", true),
             (.promptSlim(.worker, false), "prompt_worker_slim", false),
-            (.mainSupervises(true), "main_supervises_own_tasks", true), (.agentTasks(true), "agent_tasks", true), (.waitUntil(true), "wait_until", true),
+            (.mainSupervises(true), "main_supervises_own_tasks", true), (.autoReview(false), "auto_review_enabled", false), (.agentTasks(true), "agent_tasks", true), (.waitUntil(true), "wait_until", true),
             (.digestEnabled(true), "supervision_digest_enabled", true),
             (.digestBatch(15), "supervision_batch_minutes", 15),
             (.digestTodoInterval(7), "supervision_todo_interval_minutes", 7),
@@ -419,6 +419,64 @@ struct AgentFollowUpTests {
         let state = try JSON.decoder.decode(APIClient.AssistantState.self, from: Data(json.utf8))
         #expect(state.defaultPermissionMode == "default")
         #expect(!AgentFollowUpModel.offered(state), "Default Permissions lives in Settings › Agent and Direction, not on the Agent Follow-Up page")
+    }
+
+    /// The main switch of automatic code review: the hub's value in effect, and unknown (not off) on a hub without it.
+    @Test func automaticReviewShowsTheHubsValueAndAnOlderHubHasNone() async throws {
+        for on in [true, false] {
+            let hub = FakeHub()
+            hub.on("GET", "/api/v1/assistant", json: Self.state.replacingOccurrences(of: #""auto_review_enabled":true"#, with: #""auto_review_enabled":\#(on)"#))
+            let page = page(hub)
+            await page.load()
+            #expect(page.state?.autoReviewEnabled == on)
+        }
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: Self.old)
+        let page = page(hub)
+        await page.load()
+        #expect(page.state != nil && page.state?.autoReviewEnabled == nil)
+        #expect(!SettingsV2Registry.modifiedCategories(state: page.state).contains(.automation), "a hub without it has not turned it off")
+    }
+
+    /// A refused, unconfirmed or misdirected write goes back to what the hub has and says so.
+    @Test func automaticReviewGoesBackToTheHubsValueWhenASaveFails() async throws {
+        let answers: [(String, FakeHub.Route)] = [
+            ("refused", { _ in throw APIError(status: 503, message: "Settings are busy") }),
+            ("another value", { _ in Data(Self.state.utf8) }),
+            ("no such field", { _ in Data(Self.old.utf8) }),
+            ("another assistant", { _ in
+                Data(Self.state.replacingOccurrences(of: #""auto_review_enabled":true"#, with: #""auto_review_enabled":false"#)
+                    .replacingOccurrences(of: #""manager":"assistant""#, with: #""manager":"other""#).utf8)
+            })
+        ]
+        for (name, answer) in answers {
+            let hub = FakeHub()
+            hub.on("GET", "/api/v1/assistant", json: Self.state)
+            hub.on("PUT", "/api/v1/assistant", answer)
+            let seen = Seen()
+            let page = page(hub, seen: seen)
+            await page.load()
+            await page.set(.autoReview(false))
+            #expect(page.state?.autoReviewEnabled == true, "\(name)")
+            #expect(seen.toasts.map(\.style) == [.error] && seen.saved.isEmpty, "\(name)")
+            #expect(hub.sent("GET", "/api/v1/assistant").count == 2, "the hub was asked again: \(name)")
+            #expect(page.saving.isEmpty, "\(name)")
+        }
+    }
+
+    /// Only the answer was lost: the hub has the new value, so the page shows it and does not call the save failed.
+    @Test func automaticReviewKeepsASaveWhoseAnswerWasLost() async throws {
+        let off = Self.state.replacingOccurrences(of: #""auto_review_enabled":true"#, with: #""auto_review_enabled":false"#)
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/assistant", json: Self.state)
+        hub.on("PUT", "/api/v1/assistant") { _ in throw APIError(status: 504, message: "Gateway timeout") }
+        let seen = Seen()
+        let page = page(hub, seen: seen)
+        await page.load()
+        hub.on("GET", "/api/v1/assistant", json: off)
+        await page.set(.autoReview(false))
+        #expect(page.state?.autoReviewEnabled == false)
+        #expect(seen.toasts.isEmpty && seen.saved.map(\.autoReviewEnabled) == [false])
     }
 
     @Test func anotherAssistantsPageNamesThatOne() async throws {

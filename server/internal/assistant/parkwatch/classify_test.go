@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -144,5 +145,14 @@ func TestPreflightAllowsPredicateStatusButRejectsMatchFailure(t *testing.T) {
 	}
 	if err := Preflight("changed", result(0, "ok"), ErrUnavailable); err == nil || !strings.Contains(err.Error(), ErrUnavailable.Error()) {
 		t.Fatalf("unavailable preflight = %v", err)
+	}
+}
+
+func TestCheckUnwatchedMin(t *testing.T) {
+	now := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
+	for wait, ok := range map[time.Duration]bool{5 * time.Minute: false, 29 * time.Minute: false, 30 * time.Minute: true, 2 * time.Hour: true} {
+		if err := CheckUnwatchedMin(wait.String(), now.Add(wait), now); (err == nil) != ok {
+			t.Errorf("an unwatched wait of %s: %v, want accepted = %v", wait, err, ok)
+		}
 	}
 }

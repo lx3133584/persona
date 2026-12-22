@@ -65,11 +65,30 @@ func backgroundKeepsContext(cfg Settings) bool {
 type superviseRoundReply struct {
 	holdAt          time.Time
 	holdLease       supervisionHoldLease
-	SessionID       string `json:"session_id"`
-	Queued          bool   `json:"queued"`
-	Context         string `json:"context"`
-	Why             string `json:"why"`
-	TranscriptBytes int64  `json:"transcript_bytes"`
+	receipt         json.RawMessage // as it came: physicalSendOutcome alone says what it proves
+	SessionID       string          `json:"session_id"`
+	Queued          bool            `json:"queued"`
+	Context         string          `json:"context"`
+	Why             string          `json:"why"`
+	TranscriptBytes int64           `json:"transcript_bytes"`
+}
+
+func (r *superviseRoundReply) UnmarshalJSON(raw []byte) error {
+	type plain superviseRoundReply
+	if err := json.Unmarshal(raw, (*plain)(r)); err != nil {
+		return err
+	}
+	r.receipt = slices.Clone(raw)
+	return nil
+}
+
+func (r superviseRoundReply) deliveryQueued() bool {
+	return physicalSendOutcome(r.receipt) == physicalSendQueued
+}
+
+// deliveryDeferred: the answer does not say that the conversation has the message.
+func (r superviseRoundReply) deliveryDeferred() bool {
+	return physicalSendOutcome(r.receipt) != physicalSendDelivered
 }
 
 // backgroundRoundForksKey persists manager-attested background supervision round forks across restarts (#12650).

@@ -51,6 +51,13 @@ func CarryConversation(carryKey string) string {
 	return carryKey
 }
 
+// CarryOnce extracts the delivery ID from a CarryKey.
+func CarryOnce(carryKey string) string {
+	var pair [2]string
+	_ = json.Unmarshal([]byte(carryKey), &pair)
+	return pair[1]
+}
+
 // LegacyItemKey derives a deterministic unique key for an item migrated out of the legacy
 // settings['assistant.relay'] JSON blob so interrupted migrations retry idempotently.
 func LegacyItemKey(conversationID string, index int, payload []byte) string {

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"net/http"
@@ -22,6 +23,223 @@ import (
 	"testing"
 	"time"
 )
+
+func TestRound4LogicalCroppedRelayReceipt(t *testing.T) {
+	for _, mode := range []string{"refused", "accepted", "ambiguous", "later_confirmed_refusal"} {
+		t.Run(mode, func(t *testing.T) {
+			r := setupZeroTurnPlaceholderRig(t, 6, "empty", false)
+			s, d, ctx := r.s, r.d, t.Context()
+			s.stopSuperviseTimers()
+			const machine, to, target, once = "server", "side-chat", "prepared-zero-turn", "relay-cropped-receipt"
+			row := proto.Session{SessionID: target, MachineID: machine, Assistant: true, Status: proto.StatusIdle}
+			r.mu.Lock()
+			r.preparedZeroTurnAlive = true
+			r.liveSessions = append(r.liveSessions, row)
+			r.mu.Unlock()
+			r.physical.setSessions(machine, []proto.Session{row})
+			c, err := d.LogicalConversation(ctx, machine, to)
+			mustDo(t, err)
+			handoff, err := d.ConversationPendingHandoff(ctx, machine, to, "seg-two")
+			if err != nil || len(handoff) == 0 || c.Switch != nil {
+				t.Fatalf("expected accepted switch with handoff pending: %s, %v", handoff, err)
+			}
+			td, err := s.createTodo(ctx, "Check delivery", "", to, "")
+			mustDo(t, err)
+			mustDo(t, s.superviseTodo(ctx, td.ID, to, nil, 0))
+			at := time.Now().Add(-time.Minute)
+			ask := superviseSignal{Todo: td.ID, Kind: sigAsk, To: to, Key: "screen@0", AskCardID: "screen", AskCreatedAt: at, At: at,
+				Cards: []prompts.SuperviseAsk{{ID: "screen", Text: "Review this screen"}}}
+			s.fleet.mu.Lock()
+			s.ixMapLocked()["screen"] = &pending{ix: proto.Interaction{ID: "screen", Kind: proto.IxScreen, CreatedAt: at, ExpiresAt: time.Now().Add(time.Hour)},
+				route: &askRoute{todo: td.ID, ladder: []string{to}, held: at}}
+			s.fleet.mu.Unlock()
+			failure := superviseSignal{Todo: td.ID, Kind: sigFailed, To: to, Key: "error", Detail: "compile failed", At: at}
+			msg := digestRelayMsg([]superviseSignal{ask, failure}, at)
+			msg.OnceID, msg.Text = once, "Review this screen; compile failed"
+			_, err = s.queueRelayDurable(to, msg)
+			mustDo(t, err)
+			first, _, err := s.sendRelayMut(ctx, machine, to, &msg)
+			if err != nil || !first.Queued || len(r.sentTo(target)) != 0 {
+				t.Fatalf("original input did not enter the logical queue: %+v, %v", first, err)
+			}
+			s.fleet.mu.Lock()
+			delete(s.ixMapLocked(), "screen")
+			s.fleet.mu.Unlock()
+			var refusal error
+			switch mode {
+			case "refused":
+				refusal = rpc.NotSent(errors.New("node positively refused the input"))
+			case "ambiguous", "later_confirmed_refusal":
+				refusal = context.DeadlineExceeded
+			}
+			r.mu.Lock()
+			r.nextSendErr = refusal
+			r.mu.Unlock()
+			if err := s.drainLogicalInput(ctx, d, c); !errors.Is(err, refusal) {
+				t.Fatalf("wrong first dispatch outcome: %v, want %v", err, refusal)
+			}
+			q := queuedRelays(s, to)
+			if len(q) != 1 || supervisionSignalsHaveAsk(q[0].Signals) || prompts.RelayMessageID(q[0].Text) != "" || strings.Contains(q[0].Text, "earlier handoff summary") {
+				t.Fatalf("relay does not contain only the cropped body: %+v", q)
+			}
+			retry := q[0]
+			res, _, err := s.sendRelayMut(ctx, machine, to, &retry)
+			if err != nil || res.Queued != (mode != "accepted") {
+				t.Fatalf("cropped retry did not match the original receipt: queued=%v, err=%v", res.Queued, err)
+			}
+			if mode == "ambiguous" || mode == "later_confirmed_refusal" {
+				pending, err := d.ConversationUnresolvedInput(ctx, machine, to)
+				mustDo(t, err)
+				if pending == nil || pending.State != "in_doubt" || len(r.sentTo(target)) != 0 {
+					t.Fatalf("retry replayed an ambiguous attempt: %+v", pending)
+				}
+				if mode == "ambiguous" {
+					return
+				}
+				r.mu.Lock()
+				r.confirmRejected = true
+				r.mu.Unlock()
+				mustDo(t, s.drainLogicalInput(ctx, d, c)) // consume the original target's positive refusal receipt
+				if len(r.sentTo(target)) != 0 {
+					t.Fatal("reconciliation sent a new input instead of releasing the exact old claim")
+				}
+			}
+			mustDo(t, s.drainLogicalInput(ctx, d, c))
+			res, _, err = s.sendRelayMut(ctx, machine, to, &retry)
+			if err != nil || res.Queued {
+				t.Fatalf("accepted receipt did not settle another retry: queued=%v, err=%v", res.Queued, err)
+			}
+			mustDo(t, s.drainLogicalInput(ctx, d, c))
+			got := r.sentTo(target)
+			if len(got) != 1 {
+				t.Fatalf("want exactly one accepted physical input, got %v", got)
+			}
+			text := fmt.Sprint(got[0]["text"])
+			if got[0]["once_id"] != once || got[0]["client_msg_id"] != proto.SegmentOnceIDPrefix+once || !strings.Contains(text, "earlier handoff summary") || !strings.Contains(text, "compile failed") || strings.Contains(text, "Review this screen") || strings.Count(text, `<persona-context kind="message-source"`) != 1 {
+				t.Fatalf("delivery did not preserve the identity, handoff and single envelope: %+v", got[0])
+			}
+		})
+	}
+}
+
+func TestLogicalSwitchRoutedDigestQueueHandoff(t *testing.T) {
+	for _, tc := range []struct {
+		name                                             string
+		active, expiredCard, pending, admit, expectRetry bool
+	}{
+		{name: "live card before relay admission", active: true, pending: true},
+		{name: "cropped digest waits without rolling back", active: true, expiredCard: true, pending: true, expectRetry: true},
+		{name: "cropped digest preserves handoff", active: true, expiredCard: true, admit: true},
+		{name: "retired digest releases following input"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := setupZeroTurnPlaceholderRig(t, 6, "empty", tc.active)
+			s, d, ctx := r.s, r.d, t.Context()
+			s.stopSuperviseTimers()
+			r.mu.Lock()
+			r.preparedZeroTurnAlive = true
+			r.liveSessions = append(r.liveSessions, proto.Session{SessionID: "prepared-zero-turn", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+			r.mu.Unlock()
+			const machine, to, once = "server", "side-chat", "relay-handoff-test"
+			corp, err := d.LogicalConversation(ctx, machine, to)
+			mustDo(t, err)
+			td, err := s.createTodo(ctx, "Check delivery", "", to, "")
+			mustDo(t, err)
+			mustDo(t, s.superviseTodo(ctx, td.ID, to, nil, 0))
+			at := time.Now().Add(-time.Minute)
+			ask := superviseSignal{Todo: td.ID, Kind: sigAsk, To: to, Key: "screen@0", AskCardID: "screen", AskCreatedAt: at, At: at,
+				Cards: []prompts.SuperviseAsk{{ID: "screen", Text: "Review this screen"}}}
+			if !tc.expiredCard {
+				s.fleet.mu.Lock()
+				s.ixMapLocked()["screen"] = &pending{ix: proto.Interaction{ID: "screen", Kind: proto.IxScreen, CreatedAt: at, ExpiresAt: time.Now().Add(time.Hour)},
+					route: &askRoute{todo: td.ID, ladder: []string{to}, held: at}}
+				s.fleet.mu.Unlock()
+			}
+			failure := superviseSignal{Todo: td.ID, Kind: sigFailed, To: to, Key: "error", Detail: "compile failed", At: at}
+			all := []superviseSignal{ask, failure}
+			msg := digestRelayMsg(all, at)
+			msg.OnceID, msg.Text = once, "Review this screen; compile failed"
+			w := routedWake{To: to, AskCards: []routedAskCard{{Todo: td.ID, Card: "screen", CreatedAt: at, HeldAt: at}}, Signals: msg.Signals, HasNonAsk: true}
+			if tc.pending && !s.updateSupervisePending(func(q map[string]superviseSignal) {
+				for _, g := range all {
+					q[g.id()] = g
+				}
+			}) {
+				t.Fatal("could not stage the outbox")
+			}
+			admit := func() {
+				t.Helper()
+				_, err := s.queueRelayDurable(to, msg)
+				mustDo(t, err)
+			}
+			if tc.admit {
+				admit()
+			}
+			source := msg.source()
+			params := map[string]any{"session_id": to, "once_id": once, "text": prompts.RelayMessageText(msg.Text, source, once), "message_source": source}
+			payload, err := marshalLogicalInput(context.WithValue(ctx, routedWakeKey{}, w), DeviceAssistantSend, params)
+			mustDo(t, err)
+			client := proto.SegmentOnceIDPrefix + once
+			mustDo(t, d.EnqueueConversationInput(ctx, machine, to, client, corp.Epoch, payload))
+			if tc.expectRetry {
+				wake := s.durableHistory().Wakes()
+				select {
+				case <-wake:
+				default:
+				}
+				if err := s.drainLogicalInput(ctx, d, corp); !errors.Is(err, errAskBoundaryRetry) {
+					t.Fatalf("awaiting receipt admission should be retryable, got %v", err)
+				}
+				still, err := d.LogicalConversation(ctx, machine, to)
+				mustDo(t, err)
+				if still.Epoch != corp.Epoch || still.Switch == nil || still.Switch.Phase != "active" || len(r.sentTo("prepared-zero-turn")) != 0 {
+					t.Fatalf("pre-dispatch wait rolled back or sent: epoch=%d switch=%+v", still.Epoch, still.Switch)
+				}
+				select {
+				case <-wake:
+					t.Fatal("pre-dispatch retry immediately rescheduled itself")
+				default:
+				}
+				admit()
+			}
+			err = s.drainLogicalInput(ctx, d, corp)
+			if !tc.admit && !tc.pending {
+				if err != nil && !errors.Is(err, errStandalonePermissionStale) {
+					t.Fatalf("retired relay did not terminate: %v", err)
+				}
+				state, err := d.ConversationInputReceipt(ctx, machine, to, client, payload)
+				mustDo(t, err)
+				if state != "rejected" || len(r.sentTo("prepared-zero-turn")) != 0 {
+					t.Fatalf("retired relay sent or stayed at queue head: state=%q", state)
+				}
+				following, err := marshalLogicalInput(ctx, DeviceAssistantSend, map[string]any{"text": "following owner input", "client_msg_id": "next"})
+				mustDo(t, err)
+				mustDo(t, d.EnqueueConversationInput(ctx, machine, to, "next", corp.Epoch, following))
+				mustDo(t, s.drainLogicalInput(ctx, d, corp))
+				got := r.sentTo("prepared-zero-turn")
+				if len(got) != 1 || !strings.Contains(fmt.Sprint(got[0]["text"]), "following owner input") {
+					t.Fatalf("retired input blocked its successor: %v", got)
+				}
+				return
+			}
+			mustDo(t, err)
+			sent := r.sentTo("prepared-zero-turn")
+			if len(sent) != 1 {
+				t.Fatalf("expected exactly one physical delivery, got %v", sent)
+			}
+			text := fmt.Sprint(sent[0]["text"])
+			if !strings.Contains(text, "earlier handoff summary") || strings.Contains(text, "Review this screen") == tc.expiredCard || !strings.Contains(text, "compile failed") {
+				t.Fatalf("handoff or surviving digest was lost: %q", text)
+			}
+			if tc.expiredCard {
+				q := queuedRelays(s, to)
+				if len(q) != 1 || strings.Contains(q[0].Text, "earlier handoff summary") || prompts.RelayMessageID(q[0].Text) != "" || supervisionSignalsHaveAsk(q[0].Signals) {
+					t.Fatalf("receipt stored something other than the cropped digest body: %+v", q)
+				}
+			}
+		})
+	}
+}
 
 type zeroTurnPlaceholderRig struct {
 	s                     *Service
@@ -34,6 +252,8 @@ type zeroTurnPlaceholderRig struct {
 	listErr               error
 	laggingList           bool
 	preparedZeroTurnAlive bool
+	nextSendErr           error
+	confirmRejected       bool
 }
 
 func setupZeroTurnPlaceholderRig(t *testing.T, earlierFrozen int, missingMode string, keepActiveSwitch bool) *zeroTurnPlaceholderRig {
@@ -175,7 +395,12 @@ func setupZeroTurnPlaceholderRig(t *testing.T, earlierFrozen int, missingMode st
 			sid, _ := p["session_id"].(string)
 			rig.mu.Lock()
 			alive := rig.preparedZeroTurnAlive
+			refusal := rig.nextSendErr
+			rig.nextSendErr = nil
 			rig.mu.Unlock()
+			if refusal != nil {
+				return nil, refusal
+			}
 			if sid == "prepared-zero-turn" && !alive {
 				return nil, &rpc.Error{Code: codeSessionNotFound, Message: "session prepared-zero-turn not found"}
 			}
@@ -183,6 +408,11 @@ func setupZeroTurnPlaceholderRig(t *testing.T, earlierFrozen int, missingMode st
 			rig.sends = append(rig.sends, p)
 			rig.mu.Unlock()
 			return map[string]any{"ok": true, "session_id": sid}, nil
+		case "assistant.segment.input":
+			rig.mu.Lock()
+			rejected := rig.confirmRejected
+			rig.mu.Unlock()
+			return map[string]bool{"rejected": rejected}, nil
 		case DeviceSessionItems:
 			sid, _ := p["session_id"].(string)
 			if p["user_inputs"] == true {

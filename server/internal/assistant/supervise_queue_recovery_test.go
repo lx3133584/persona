@@ -514,12 +514,12 @@ func TestMixedBusySupervisionQueuesOrdinaryWhileKeepingRevalidationPending(t *te
 	doneTask1, err := s.createTodo(ctx, "Completed task A", "ship A", "conv1", "")
 	requireSupervisionOK(t, err)
 	s.superviseTodo(ctx, doneTask1.ID, "conv1", []string{"Merged"}, 0)
-	doneSig1 := superviseSignal{Todo: doneTask1.ID, Kind: sigReport, Report: upReportDone, Key: "done-a", Detail: "Task A done", At: time.Now().UTC()}
+	doneSig1 := superviseSignal{Todo: doneTask1.ID, Kind: sigReport, Report: upReportDone, P0: true, Key: "done-a", Detail: "Task A done", At: time.Now().UTC()}
 
 	doneTask2, err := s.createTodo(ctx, "Completed task B", "ship B", "conv1", "")
 	requireSupervisionOK(t, err)
 	s.superviseTodo(ctx, doneTask2.ID, "conv1", []string{"Merged"}, 0)
-	doneSig2 := superviseSignal{Todo: doneTask2.ID, Kind: sigReport, Report: upReportDone, Key: "done-b", Detail: "Task B done", At: time.Now().UTC()}
+	doneSig2 := superviseSignal{Todo: doneTask2.ID, Kind: sigReport, Report: upReportDone, P0: true, Key: "done-b", Detail: "Task B done", At: time.Now().UTC()}
 
 	s.updateSupervisePending(func(pending map[string]superviseSignal) {
 		pending[doneSig1.id()] = doneSig1

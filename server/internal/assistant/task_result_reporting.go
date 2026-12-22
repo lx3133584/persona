@@ -431,8 +431,20 @@ func (s *Service) markTaskResultOutcome(ctx context.Context, signals []supervise
 	}
 }
 
+// markRelayTaskResultOutcome records that supervision message msg left its queue without going in. A P0 in it is no
+// longer told: its source can say it again.
 func (s *Service) markRelayTaskResultOutcome(ctx context.Context, msg relayMsg, outcome string) {
-	if signals, ok := decodeDigestSignals(msg.Signals); ok {
-		s.markTaskResultOutcome(ctx, signals, outcome)
+	signals, ok := decodeDigestSignals(msg.Signals)
+	if !ok {
+		return
+	}
+	s.markTaskResultOutcome(ctx, signals, outcome)
+	b := &s.supervise
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, g := range signals {
+		if g.p0Report() {
+			b.forgetToldLocked(g)
+		}
 	}
 }

@@ -50,7 +50,7 @@ const (
 )
 
 func (msg relayMsg) decisionWaiting() bool {
-	return supervisequeue.DecisionWaiting(msg.Tool, msg.State, askAnswerTool, superviseTool, noticeTool, msg.Urgent, msg.standalonePermission())
+	return msg.Tool == noticeTool && msg.Urgent || supervisequeue.DecisionWaiting(msg.Tool, msg.State, askAnswerTool, superviseTool, noticeTool, msg.Urgent, msg.standalonePermission())
 }
 func (msg relayMsg) rank() int            { return msg.rankIn(false) }
 func (msg relayMsg) rankIn(lead bool) int { return msg.rankInWith(lead, false) }
@@ -60,8 +60,11 @@ func (msg relayMsg) rankInWith(lead, urgentRelay bool) int {
 
 // waitsOnDecision: somebody waits on what the conversation decides about the signal, so a present owner holds the
 func (g superviseSignal) waitsOnDecision() bool {
+	if g.P0 {
+		return true
+	}
 	switch g.Kind {
-	case sigReview, sigStarted, sigAgentSendReplies:
+	case sigStarted:
 		return false
 	case sigReport:
 		return g.Report == upReportQuestion || g.Report == upReportBlocked
@@ -73,6 +76,18 @@ func (g superviseSignal) waitsOnDecision() bool {
 func anyDecision(list []superviseSignal) bool {
 	return slices.ContainsFunc(list, func(g superviseSignal) bool { return g.waitsOnDecision() })
 }
+
+// retainsUnavailableSupervision keeps event-owned alerts across unavailable receivers under the same delivery ID.
+func (msg relayMsg) retainsUnavailableSupervision() bool {
+	if msg.Tool != superviseTool {
+		return false
+	}
+	signals, _ := decodeDigestSignals(msg.Signals)
+	return slices.ContainsFunc(signals, func(g superviseSignal) bool {
+		return g.Kind == sigAllStopped || g.Kind == sigAgentSendReplies && g.AgentSendIncomplete
+	})
+}
+
 func (msg relayMsg) failedStartWake() bool {
 	if msg.Tool != superviseTool || !msg.Urgent {
 		return false
@@ -308,7 +323,7 @@ func (s *Service) relayWaitsWith(to string, msg relayMsg, urgentRelay bool) bool
 
 // unresolvedSupervision reports whether msg is a supervision relay whose transcript outcome is not yet reconciled:
 func (msg relayMsg) unresolvedSupervision() bool {
-	return msg.Tool == superviseTool && (!msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero() || msg.Withdrawn)
+	return msg.Tool == superviseTool && (!msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero() || msg.Withdrawn || msg.LogicalReceipt != nil)
 }
 
 // relayHasUnresolvedSupervision reports whether conversation to has a queued supervision relay whose transcript
@@ -713,8 +728,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 					keep, retry, compactDeferred, compactTracked = true, wait, true, tracked
 				}
 			}
+			physicallyDelivered := false
 			if !stale && !keep && !landed {
-				msg, retry, err = s.tryQueuedApprovalRelay(ctx, machine, id, &original)
+				msg, retry, err = s.tryQueuedApprovalRelay(ctx, machine, id, &original, &physicallyDelivered)
 				keep = retry > 0
 				if relaySuppressed(err) { // restored after a restart or a reconnect, or left by a withdrawal that did not reach it
 					stale, suppressed, keep, retry, err = true, true, false, 0, nil // leaves unsent: nothing replayed, nobody pushed
@@ -735,6 +751,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			if confirmExhausted {
 				s.logf("relay to %s: supervision send unconfirmed after %d confirmation cycle(s); retiring stuck queue head", short(id), msg.ConfirmFails)
 				then = func(ctx context.Context) {
+					s.endCarriedLater(ctx, laterCarrier{machine: machine, to: id, once: relayMsgID(id, msg)})
 					s.markRelayTaskResultOutcome(ctx, msg, taskResultUnconfirmed)
 					s.reportSupervisionUnconfirmed(ctx, machine, id)
 				}
@@ -778,6 +795,13 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 				b.placeholderGone[msgID]++
 				deferGone = b.placeholderGone[msgID] < relayPlaceholderGoneRetries
 				b.mu.Unlock()
+			}
+			if msg.retainsUnavailableSupervision() && (failure == relayFailedGone || relayCardSessionMissing(err) || confirmExhausted) {
+				// Preserve the attempt identity so a late transcript receipt can still settle it. Stale
+				// task/incident checks above remain authoritative, and newer relays may pass this wait.
+				stale, keep, confirmExhausted, then = false, true, false, nil
+				refused, stays = false, true
+				retry = max(retry, superviseTick)
 			}
 			leaves := stale || refused && !stays || !keep && (err == nil || (failure == relayFailedGone && !deferGone))
 			// A deterministic session_not_found is classified Refused (not Gone), so the
@@ -887,9 +911,26 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			if leaves {
 				beforeRetirement := cloneRelayState(b.st)
 				queuedBefore := len(b.st.Queue[id])
-				replay = s.takeRelayHeadLocked(id, msg, !landed && !refused && !suppressed && !confirmExhausted)
+				retire := msg
+				if err == nil && (!stale || original.Signals != msg.Signals) && relayMsgID(id, original) == relayMsgID(id, msg) && !original.Withdrawn && !msg.Withdrawn {
+					// The physical boundary may have removed stale ask cards from this attempt.
+					// Remove the selected head by its saved generation, not by the exact narrower payload.
+					retire = original
+				}
+				replay = s.takeRelayHeadLocked(id, retire, !landed && !refused && !suppressed && !confirmExhausted)
+				if len(b.st.Queue[id]) == queuedBefore && !sameRelayHeadContent(retire, msg) {
+					replay = s.takeRelayHeadLocked(id, msg, false) // a deferred physical write saved the narrowed receipt
+				}
 				taken = len(b.st.Queue[id]) < queuedBefore
 				if taken {
+					if before, ok := decodeDigestSignals(original.Signals); ok && original.Signals != msg.Signals && !suppressed {
+						after, narrowed := decodeDigestSignals(msg.Signals)
+						if narrowed {
+							waiting := removedBorrowedMembers(before, after)
+							addBorrowedOutboxMembers(&b.st, waiting)
+							replay = append(replay, waiting...)
+						}
+					}
 					if saveErr := s.saveRelayLocked(); saveErr != nil {
 						// A lost commit reply is ambiguous. Reload before selecting again; never announce a durable removal.
 						b.st = beforeRetirement
@@ -914,8 +955,22 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 				}
 			} else {
 				if q := b.st.Queue[id]; len(q) > 0 && sameRelayValue(q[0], original) && !sameRelayValue(q[0], msg) {
-					q[0] = msg
-					s.saveRelayBestEffortLocked()
+					before, _ := decodeDigestSignals(original.Signals)
+					after, _ := decodeDigestSignals(msg.Signals)
+					waiting := removedBorrowedMembers(before, after)
+					if len(waiting) == 0 {
+						q[0] = msg
+						s.saveRelayBestEffortLocked()
+					} else {
+						state := b.st
+						state.Queue = maps.Clone(state.Queue)
+						state.Queue[id] = slices.Clone(q)
+						state.Queue[id][0] = msg
+						addBorrowedOutboxMembers(&state, waiting)
+						if _, err := s.commitRelayLocked(context.Background(), state); err == nil {
+							replay = append(replay, waiting...)
+						}
+					}
 				}
 				if !compactDeferred {
 					b.stuck[id] = msg // the next drain takes another one first (pickLocked)
@@ -942,6 +997,10 @@ func (s *Service) drainRelays(machine string, list []proto.Session) {
 			}
 			if len(replay) > 0 {
 				s.restoreDigest(replay, time.Time{}, time.Time{})
+			}
+			if taken && !stale && (physicallyDelivered || landed) && msg.Tool == superviseTool {
+				signals, _ := decodeDigestSignals(msg.Signals)
+				s.ackDeliveredSuperviseSignals(context.Background(), id, signals)
 			}
 			if taken && !stale && err == nil {
 				s.availability().AvailQueueDelivered(machine, id, relayKind(msg), msg.QueuedAt, msg.Depth, time.Now())

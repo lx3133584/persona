@@ -1,7 +1,9 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/missingreply"
@@ -11,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -30,25 +33,384 @@ type cardWake struct {
 	Done     bool     `json:"done,omitempty"`
 }
 
-// routedWake carries the manager's route proof to both ordinary and deferred sends.
+// routedAskCard binds one rendered sigAsk card to its exact interaction occurrence and rung hold timestamp so
+// replacement cards or stale cards from an earlier route can never satisfy a queued/deferred wake.
+type routedAskCard struct {
+	Todo      string    `json:"todo,omitempty"`
+	Card      string    `json:"card"`
+	CreatedAt time.Time `json:"created_at,omitzero"`
+	HeldAt    time.Time `json:"held_at,omitzero"`
+}
+
+// routedWake carries the manager's per-card route proof to both ordinary and deferred sends.
 type routedWake struct {
-	To     string    `json:"to"`
-	Card   string    `json:"card"`
-	At     time.Time `json:"at"`
-	Routed bool      `json:"routed,omitempty"`
+	To        string          `json:"to"`
+	Card      string          `json:"card,omitempty"`
+	At        time.Time       `json:"at,omitzero"`
+	Routed    bool            `json:"routed,omitempty"`
+	AskCards  []routedAskCard `json:"ask_cards,omitempty"`
+	HasNonAsk bool            `json:"has_non_ask,omitempty"`
+	Signals   string          `json:"signals,omitempty"`
+
+	// These are set by physical preflight, not marshalled into the logical input.
+	beforeCrop string
+	body       string
 }
 type routedWakeKey struct{}
 
-func (s *Service) checkRoutedWake(ctx context.Context, method string) error {
+// A stable screen card ID can be reused after dismissal; the occurrence must still match.
+func (s *Service) currentAskOccurrence(g superviseSignal) bool {
+	if g.AskCreatedAt.IsZero() {
+		return true
+	}
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	p := s.fleet.interactions[askSignalCardID(g)]
+	return p != nil && g.AskCreatedAt.Equal(p.ix.CreatedAt)
+}
+
+// askCardLiveAt checks whether one specific rendered card occurrence is still held at rung to, non-expired,
+// non-claimed and not shown in-turn.
+func (s *Service) askCardLiveAt(to string, card routedAskCard, now time.Time) bool {
+	if to == "" || card.Card == "" {
+		return false
+	}
+	s.fleet.mu.Lock()
+	defer s.fleet.mu.Unlock()
+	p := s.fleet.interactions[card.Card]
+	if p == nil || p.claimed || p.told || p.route == nil || p.route.at() != to || p.route.shownInTurn() {
+		return false
+	}
+	if card.Todo != "" && p.route.todo != card.Todo {
+		return false
+	}
+	if !p.ix.ExpiresAt.IsZero() && !now.Before(p.ix.ExpiresAt) {
+		return false
+	}
+	if !card.CreatedAt.IsZero() && !p.ix.CreatedAt.Equal(card.CreatedAt) {
+		return false
+	}
+	if !card.HeldAt.IsZero() && !p.route.held.Equal(card.HeldAt) {
+		return false
+	}
+	return true
+}
+
+type routedWakeWriteKey struct{}
+
+type routedWakeWrite struct {
+	signals string
+	text    string
+}
+
+// rememberRoutedWakeWrite captures only the signals at the physical write boundary. A logical deferral
+// has a new caller: its narrowed payload must first replace the matching durable relay receipt.
+func (s *Service) rememberRoutedWakeWrite(ctx context.Context, method string, raw json.RawMessage, deferred bool) error {
 	w, ok := ctx.Value(routedWakeKey{}).(routedWake)
-	if method != DeviceAssistantSend || !ok {
+	if method != DeviceAssistantSend || !ok || w.Signals == "" {
 		return nil
 	}
-	msg := relayMsg{Card: w.Card, At: w.At, CardRouted: w.Routed}
-	if _, pending := s.pendingStandalonePermission(w.To, msg, time.Now()); !pending {
+	if !deferred {
+		if write, ok := ctx.Value(routedWakeWriteKey{}).(*routedWakeWrite); ok && w.beforeCrop != "" {
+			*write = routedWakeWrite{w.Signals, w.body}
+		}
+		return nil
+	}
+	if !supervisionRelayAllowed(s.supervisionMode(ctx), relayMsg{Tool: superviseTool, Signals: w.Signals}) {
 		return errStandalonePermissionStale
 	}
+	var p struct {
+		OnceID string `json:"once_id"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return err
+	}
+	b := &s.relays
+	b.mu.Lock()
+	var returned []superviseSignal
+	defer func() {
+		b.mu.Unlock()
+		if len(returned) > 0 {
+			s.restoreDigest(returned, time.Time{}, time.Time{})
+		}
+	}()
+	if !s.relayLocked(ctx) {
+		return errAskBoundaryRetry
+	}
+	q := b.st.Queue[w.To]
+	for i, msg := range q {
+		if msg.Tool != superviseTool || relayMsgID(w.To, msg) != p.OnceID {
+			continue
+		}
+		if msg.Withdrawn {
+			return errStandalonePermissionStale
+		}
+		changed := msg.Signals != w.Signals
+		if changed && (w.beforeCrop == "" || msg.Signals != w.beforeCrop) {
+			return errStandalonePermissionStale // a replacement relay no longer authorizes this input
+		}
+		claim, _ := ctx.Value(logicalRelayClaimKey{}).(*logicalRelayClaim)
+		if claim != nil && (claim.client != proto.SegmentOnceIDPrefix+p.OnceID || claim.to != w.To ||
+			msg.LogicalReceipt != nil && *msg.LogicalReceipt != claim.receipt) {
+			return errStandalonePermissionStale
+		}
+		bind := claim != nil && w.beforeCrop != "" && msg.LogicalReceipt == nil
+		if !changed && !bind {
+			return nil
+		}
+		state := b.st
+		state.Queue = maps.Clone(b.st.Queue)
+		q = slices.Clone(q)
+		state.Queue[w.To] = q
+		var waiting []superviseSignal
+		if changed {
+			q[i].OnceID, q[i].Signals, q[i].Text = p.OnceID, w.Signals, w.body
+			before, _ := decodeDigestSignals(msg.Signals)
+			after, _ := decodeDigestSignals(w.Signals)
+			waiting = removedBorrowedMembers(before, after)
+			addBorrowedOutboxMembers(&state, waiting)
+		}
+		if bind {
+			q[i].LogicalReceipt = &claim.receipt
+		}
+		if _, err := s.commitRelayLocked(ctx, state); err != nil {
+			return errors.Join(errAskBoundaryRetry, err)
+		}
+		returned = waiting
+		if claim != nil && q[i].LogicalReceipt != nil && *q[i].LogicalReceipt == claim.receipt {
+			claim.cropped = true
+		}
+		return nil
+	}
+	// Before queue admission, the original durable pending entries still own this send. After
+	// admission they are cleared atomically; a missing relay without those entries is retired.
+	original, _ := decodeDigestSignals(cmp.Or(w.beforeCrop, w.Signals))
+	if len(original) == 0 {
+		return errStandalonePermissionStale
+	}
+	for _, sent := range original {
+		if kept, ok := b.st.SupervisePending[sent.id()]; !ok || kept.Key != sent.Key || !sameJobWake(kept, sent) {
+			return errStandalonePermissionStale
+		}
+	}
+	if w.beforeCrop != "" {
+		return errAskBoundaryRetry // the narrowed send needs its own matching receipt
+	}
+	return nil // unchanged text needs no receipt rewrite
+}
+
+// reloadCroppedRelayBody keeps retries monotonic. The original logical payload and hash stay untouched;
+// only the bound relay owns the current body. Its remaining cards still use the original occurrence proofs.
+func (s *Service) reloadCroppedRelayBody(ctx context.Context, claim *logicalRelayClaim, wake routedWake, params map[string]any) (context.Context, error) {
+	once, _ := params["once_id"].(string)
+	msg, err := s.boundLogicalRelay(ctx, claim.receipt.Machine, claim.to, once)
+	if err != nil || msg.LogicalReceipt == nil {
+		return ctx, err
+	}
+	if *msg.LogicalReceipt != claim.receipt {
+		return ctx, errStandalonePermissionStale
+	}
+	claim.cropped = true
+	wake.Signals = msg.Signals
+	signals, ok := decodeDigestSignals(msg.Signals)
+	if !ok || len(signals) == 0 {
+		return ctx, errStandalonePermissionStale
+	}
+	var cards []routedAskCard
+	wake.HasNonAsk = false
+	for _, g := range signals {
+		if g.Kind != sigAsk {
+			wake.HasNonAsk = true
+			continue
+		}
+		for _, shown := range g.Cards {
+			i := slices.IndexFunc(wake.AskCards, func(proof routedAskCard) bool { return proof.Todo == g.Todo && proof.Card == shown.ID })
+			if i < 0 {
+				return ctx, errStandalonePermissionStale
+			}
+			cards = append(cards, wake.AskCards[i])
+		}
+	}
+	wake.AskCards = cards
+	params["text"] = prompts.RelayMessageText(msg.Text, messageSourceFromParams(params["message_source"]), once)
+	return context.WithValue(ctx, routedWakeKey{}, wake), nil
+}
+
+// prepareRoutedWakeMap verifies per-card route proofs right at the final delivery boundary (including deferred sends
+// after a logical conversation switch). When any card in a multi-card or mixed digest became stale, it strips the
+// stale card(s) in place from params["text"] while preserving still-live sibling cards and real non-ask failures; if no
+// deliverable content remains (or params cannot be rewritten to remove stale card text), it returns
+// errStandalonePermissionStale.
+func (s *Service) prepareRoutedWakeMap(ctx context.Context, method string, params map[string]any) (context.Context, error) {
+	w, ok := ctx.Value(routedWakeKey{}).(routedWake)
+	if method != DeviceAssistantSend || !ok {
+		return ctx, nil
+	}
+	now := time.Now()
+	if len(w.AskCards) > 0 {
+		allLive := true
+		for _, c := range w.AskCards {
+			if !s.askCardLiveAt(w.To, c, now) {
+				allLive = false
+				break
+			}
+		}
+		if allLive {
+			return ctx, nil
+		}
+		if params == nil || w.Signals == "" {
+			return ctx, errStandalonePermissionStale
+		}
+		allowed := make(map[string]routedAskCard, len(w.AskCards))
+		for _, c := range w.AskCards {
+			allowed[c.Card] = c
+		}
+		var waiting []superviseSignal
+		liveCards, hasNonAsk, updatedText, updatedSignals, changed, empty, retry := s.reconcileSupervisionAskBoundary(ctx, w.To, w.Signals, allowed, now, &waiting)
+		if retry {
+			return ctx, errAskBoundaryRetry
+		}
+		if empty {
+			if len(waiting) > 0 {
+				if write, ok := ctx.Value(routedWakeWriteKey{}).(*routedWakeWrite); ok {
+					*write = routedWakeWrite{signals: encodeDigestSignals([]superviseSignal{})}
+				}
+				if deferred, _ := ctx.Value(deferredRoutedWakeKey{}).(bool); deferred {
+					if err := s.returnDeferredAskMembers(ctx, w, params, waiting); err != nil {
+						return ctx, err
+					}
+				}
+			}
+			return ctx, errStandalonePermissionStale
+		}
+		if !changed {
+			return ctx, nil // the stale proof is not part of the rendered digest
+		}
+		// Keep the canonical digest separate from both the wire envelope and any handoff.
+		nextWake := w
+		nextWake.beforeCrop = cmp.Or(w.beforeCrop, w.Signals)
+		nextWake.body = updatedText
+		if oid, _ := params["once_id"].(string); oid != "" {
+			if source := messageSourceFromParams(params["message_source"]); source != nil {
+				updatedText = prompts.RelayMessageText(updatedText, source, oid)
+			} else if orig, _ := params["text"].(string); strings.Contains(orig, "<persona-context kind=\"message-source\"") {
+				updatedText = prompts.RelayMessageText(updatedText, nil, oid)
+			}
+		}
+		params["text"] = updatedText
+		nextWake.AskCards = liveCards
+		nextWake.HasNonAsk = hasNonAsk
+		nextWake.Signals = updatedSignals
+		return context.WithValue(ctx, routedWakeKey{}, nextWake), nil
+	}
+	if w.Card == "" && w.HasNonAsk {
+		return ctx, nil
+	}
+	msg := relayMsg{Card: w.Card, At: w.At, CardRouted: w.Routed}
+	if _, pending := s.pendingStandalonePermission(w.To, msg, now); !pending {
+		return ctx, errStandalonePermissionStale
+	}
+	return ctx, nil
+}
+
+// returnDeferredAskMembers retires a logical input that cannot make a physical write and atomically
+// returns its routine members to the outbox. The logical input's original receipt is left intact.
+func (s *Service) returnDeferredAskMembers(ctx context.Context, w routedWake, params map[string]any, waiting []superviseSignal) error {
+	once, _ := params["once_id"].(string)
+	b := &s.relays
+	b.mu.Lock()
+	if !s.relayLocked(ctx) {
+		b.mu.Unlock()
+		return errAskBoundaryRetry
+	}
+	state := b.st
+	q := state.Queue[w.To]
+	i := slices.IndexFunc(q, func(m relayMsg) bool {
+		return m.Tool == superviseTool && !m.Withdrawn && once != "" && relayMsgID(w.To, m) == once && m.Signals == w.Signals
+	})
+	if i < 0 {
+		b.mu.Unlock()
+		return errStandalonePermissionStale // a replacement or earlier settlement no longer owns this input
+	}
+	claim, _ := ctx.Value(logicalRelayClaimKey{}).(*logicalRelayClaim)
+	if claim != nil && (claim.client != proto.SegmentOnceIDPrefix+once || claim.to != w.To ||
+		q[i].LogicalReceipt != nil && *q[i].LogicalReceipt != claim.receipt) {
+		b.mu.Unlock()
+		return errStandalonePermissionStale
+	}
+	state.Queue = maps.Clone(state.Queue)
+	next := slices.Clone(q)
+	next[i].Withdrawn = true
+	next[i].OnceID = once
+	next[i].Signals = encodeDigestSignals([]superviseSignal{})
+	state.Queue[w.To] = next
+	addBorrowedOutboxMembers(&state, waiting)
+	_, err := s.commitRelayLocked(ctx, state)
+	b.mu.Unlock()
+	if err != nil {
+		return errors.Join(errAskBoundaryRetry, err)
+	}
+	s.restoreDigest(waiting, time.Time{}, time.Time{})
 	return nil
+}
+
+func messageSourceFromParams(raw any) *proto.MessageSource {
+	switch v := raw.(type) {
+	case *proto.MessageSource:
+		return v
+	case proto.MessageSource:
+		cp := v
+		return &cp
+	case map[string]any:
+		b, err := json.Marshal(v)
+		if err != nil {
+			return nil
+		}
+		var src proto.MessageSource
+		if err := json.Unmarshal(b, &src); err != nil {
+			return nil
+		}
+		return &src
+	}
+	return nil
+}
+
+// prepareRoutedWakeRaw is prepareRoutedWakeMap for serialized JSON params at the physical node-call boundary.
+func (s *Service) prepareRoutedWakeRaw(ctx context.Context, method string, raw json.RawMessage) (context.Context, json.RawMessage, error) {
+	w, ok := ctx.Value(routedWakeKey{}).(routedWake)
+	if method != DeviceAssistantSend || !ok {
+		return ctx, raw, nil
+	}
+	if len(w.AskCards) == 0 {
+		nextCtx, err := s.prepareRoutedWakeMap(ctx, method, nil)
+		return nextCtx, raw, err
+	}
+	now := time.Now()
+	allLive := true
+	for _, c := range w.AskCards {
+		if !s.askCardLiveAt(w.To, c, now) {
+			allLive = false
+			break
+		}
+	}
+	if allLive {
+		return ctx, raw, nil
+	}
+	var params map[string]any
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &params); err != nil {
+			return ctx, raw, errStandalonePermissionStale
+		}
+	}
+	nextCtx, err := s.prepareRoutedWakeMap(ctx, method, params)
+	if err != nil {
+		return ctx, raw, err
+	}
+	encoded, err := json.Marshal(params)
+	if err != nil {
+		return ctx, raw, err
+	}
+	return nextCtx, encoded, nil
 }
 func (m relayMsg) watchesCardWake() bool {
 	return m.Tool == askAnswerTool && m.Owner || m.standalonePermission()

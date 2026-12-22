@@ -72,6 +72,9 @@ func supervisionSignalAllowed(mode string, g superviseSignal) bool {
 	default:
 		return true
 	}
+	if g.P0 {
+		return true
+	}
 	switch g.Kind {
 	case sigReport:
 		return g.Report == upReportDone || g.Report == upReportBlocked || g.Report == upReportQuestion
@@ -82,7 +85,7 @@ func supervisionSignalAllowed(mode string, g superviseSignal) bool {
 	case sigStalled:
 		return g.reportedBlock()
 	case sigForegroundStalled, sigNoProgress, sigLeaderStuck, sigDirectionIdle, sigEstimateDue, sigOverdue, sigReviewNudge, sigStarted,
-		sigParkedSummary, sigPRConflict, sigDraftPR, sigPREvent, sigStaleTodo:
+		sigParkedSummary, sigDraftPR, sigPREvent, sigStaleTodo:
 		return false
 	}
 	return true

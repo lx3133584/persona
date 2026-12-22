@@ -102,6 +102,7 @@ type taskTurn struct {
 	Session  string                `json:"session"`
 	Key      string                `json:"key,omitempty"`
 	Open     string                `json:"open,omitempty"`
+	InputIDs []string              `json:"input_ids,omitempty"`
 	Rev      int64                 `json:"rev,omitempty"`
 	Seen     time.Time             `json:"seen,omitzero"`
 	State    string                `json:"state"`
@@ -182,8 +183,8 @@ func (s *Service) replayTurnSignal(todo string, expected taskTurn) {
 	}
 	// Keep the ledger lock until queued, so an obsolete replay cannot replace a newer pending signal.
 	// The digest releases its mutex before consulting or marking the turn ledger.
-	g := superviseSignal{Todo: todo, Kind: sig.Kind, Key: sig.Key, Machine: sig.Machine, Recipient: sig.Recipient, Detail: sig.Detail, Handoff: sig.Handoff,
-		JudgeDown: sig.JudgeDown}
+	g := superviseSignal{Todo: todo, Kind: sig.Kind, Key: sig.Key, Machine: cmp.Or(sig.Machine, current.Machine), Session: current.Session, Recipient: sig.Recipient, Detail: sig.Detail, Handoff: sig.Handoff,
+		JudgeDown: sig.JudgeDown, TurnInputIDs: slices.Clone(current.InputIDs)}
 	if d := current.deferredAction(); d != nil && d.ResultID != "" && sig.Kind == sigReview && sig.Key == d.signalKey() {
 		if d.Outcome != "" {
 			return
@@ -615,7 +616,7 @@ func (s *Service) takeTurnAs(ctx context.Context, t Todo, last proto.Session, it
 	if !named {
 		end = turnClose{}
 	}
-	fresh := taskTurn{Machine: last.MachineID, Session: last.SessionID, Key: end.Key, Open: turnOpen(items), Rev: last.Rev,
+	fresh := taskTurn{Machine: last.MachineID, Session: last.SessionID, Key: end.Key, Open: turnOpen(items), InputIDs: turnInputIDsOfItems(items), Rev: last.Rev,
 		Seen: last.UpdatedAt.UTC(), State: state, Work: since.UTC(), At: time.Now().UTC(), Silent: silent}
 	b := &s.tasks.turns
 	b.mu.Lock()
@@ -630,6 +631,9 @@ func (s *Service) takeTurnAs(ctx context.Context, t Todo, last proto.Session, it
 		changed := workChanged || cur.Rev != last.Rev
 		if named && cur.Key == "" {
 			cur.Key, cur.Open, changed = end.Key, fresh.Open, true // its name, now that the transcript has it
+		}
+		if len(fresh.InputIDs) > 0 && !slices.Equal(cur.InputIDs, fresh.InputIDs) {
+			cur.InputIDs, changed = fresh.InputIDs, true
 		}
 		if silent != "" && cur.State == turnInterrupted && cur.Silent == "" {
 			cur.Silent, changed = silent, true
@@ -763,6 +767,45 @@ func (s *Service) discardTurnJudgment(ctx context.Context, todo string, work tim
 // turnSignalKind: a signal that says how a turn ended, kept on its turn.
 func turnSignalKind(g superviseSignal) bool {
 	return !g.supervisorFollowUp() && !g.externalPRReview() && (g.Kind == sigReview || g.Kind == sigIdle || g.Kind == sigUnjudged || g.Kind == sigInterrupted)
+}
+
+// enrichTurnSignalProof attaches the exact verified worker session and opening-turn client_msg_id list from the turn
+// ledger to a turn-end supervision signal, without guessing across different sessions, handoffs, or park wakes.
+func (s *Service) enrichTurnSignalProof(g *superviseSignal) {
+	if g == nil || g.Todo == "" || g.Handoff || g.ParkWake || !turnSignalKind(*g) {
+		return
+	}
+	b := &s.tasks.turns
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.loaded {
+		return
+	}
+	e, ok := b.doc.Turns[g.Todo]
+	if !ok || e.Machine == "" || e.Session == "" || len(e.InputIDs) == 0 {
+		return
+	}
+	if g.Session != "" && g.Session != e.Session {
+		return
+	}
+	if g.Machine != "" && s.canonical(g.Machine) != s.canonical(e.Machine) {
+		return
+	}
+	matched := e.Signal.matches(*g) ||
+		(!e.Work.IsZero() && g.Key == e.Work.UTC().Format(time.RFC3339Nano)) ||
+		(g.Kind == sigReview && e.State == turnDone && e.Judged != nil && e.Judged.Check.Verdict == verdictDone)
+	if !matched {
+		return
+	}
+	if g.Machine == "" {
+		g.Machine = e.Machine
+	}
+	if g.Session == "" {
+		g.Session = e.Session
+	}
+	if len(g.TurnInputIDs) == 0 {
+		g.TurnInputIDs = slices.Clone(e.InputIDs)
+	}
 }
 
 // turnSignalled keeps on the ledger that todo's turn raised g, before it is told. told: a supervision message
@@ -1761,6 +1804,9 @@ func (s *Service) recoverTurn(ctx context.Context, t Todo, last proto.Session) (
 		// The end that was handled before the transcript named it (the read failed then, or the runtime wrote its end
 		// record later): this is that turn, with its name now. Not a new one.
 		e.Key, e.Open, e.Rev = end.Key, turnOpen(items), last.Rev
+		if ids := turnInputIDsOfItems(items); len(ids) > 0 {
+			e.InputIDs = ids
+		}
 		b.doc.Turns[t.ID] = e
 		s.saveTurnsLocked(ctx)
 	}

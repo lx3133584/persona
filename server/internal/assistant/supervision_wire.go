@@ -106,11 +106,27 @@ func (s *Service) supervisionDigestMustWake(ctx context.Context, list []supervis
 }
 
 // supervisionDigestKnownRoutine is the deterministic routine allowlist. Only notices outside it need the small model;
-// in particular a common no-progress sweep must not become immediate merely because no model is configured.
+// in particular a common no-progress sweep or non-blocking return signal must not become immediate merely because no
+// model is configured.
 func supervisionDigestKnownRoutine(g superviseSignal) bool {
+	if g.P0 {
+		return false
+	}
+	if g.batchReleased {
+		return true // a live recheck is not a new urgency judgment
+	}
 	switch g.Kind {
-	case sigNoProgress, sigLoopNoop, sigParkedSummary:
+	case sigNoProgress, sigLoopNoop, sigParkedSummary,
+		sigTodoReady, sigAdmissionWait, sigParentCloseout, sigOwnerWords, sigOwnerPresent, sigBlockersUnblocked:
 		return true
+	case sigParkedDue:
+		return !g.ParkDateDue
+	case sigReview:
+		return !g.reviewUrgent && g.TaskResultID == ""
+	case sigReport:
+		return g.Report == upReportDone
+	case sigAgentSendReplies:
+		return !g.AgentSendIncomplete && g.Todo != "" && g.AgentSendSupervised
 	case sigStalled:
 		return !g.reportedBlock()
 	case sigUnjudged:

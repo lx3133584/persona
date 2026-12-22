@@ -43,28 +43,54 @@ func TestSupervisionDigestDefaultsAndLegacyCompatibility(t *testing.T) {
 }
 
 func TestSupervisionDigestProtectedSignalsNeverWait(t *testing.T) {
-	// These are the user's four immediate classes plus decisions, failures and acceptance. The latest custody rules
-	// also classify ordinary review and done reports as Return; this test fails if batching swallows them again.
+	// Baseline blocking signals, decisions, failures, incomplete/unbound replies and urgent reviews wake at once.
 	cases := map[string]superviseSignal{
-		"agent replies settled": {Kind: sigAgentSendReplies},
-		"ready for acceptance":  {Kind: sigReview},
-		"parked time reached":   {Kind: sigParkedDue},
-		"agent reports done":    {Kind: sigReport, Report: upReportDone},
-		"owner decision":        {Kind: sigDecide},
-		"needs user":            {Kind: sigNeedsYou},
-		"blocked report":        {Kind: sigReport, Report: upReportBlocked},
-		"start failure":         {Kind: sigFailed},
-		"P0 decision":           {Kind: sigStuckEscalated},
-		"explicit P0 notice":    {Kind: sigNoProgress, P0: true},
+		"unbound agent replies":      {Kind: sigAgentSendReplies},
+		"unsupervised agent replies": {Kind: sigAgentSendReplies, Todo: "todo_1"},
+		"incomplete agent replies":   {Kind: sigAgentSendReplies, Todo: "todo_1", AgentSendSupervised: true, AgentSendIncomplete: true},
+		"urgent acceptance review":   {Kind: sigReview, Todo: "todo_1", reviewUrgent: true},
+		"explicit task result":       {Kind: sigReview, Todo: "todo_1", TaskResultID: "res_1"},
+		"owner decision":             {Kind: sigDecide},
+		"needs user":                 {Kind: sigNeedsYou},
+		"ask card":                   {Kind: sigAsk},
+		"blocked report":             {Kind: sigReport, Report: upReportBlocked},
+		"question report":            {Kind: sigReport, Report: upReportQuestion},
+		"start failure":              {Kind: sigFailed},
+		"interrupted":                {Kind: sigInterrupted},
+		"timed out":                  {Kind: sigTimedOut},
+		"all stopped":                {Kind: sigAllStopped},
+		"stuck":                      {Kind: sigStuck},
+		"P0 decision":                {Kind: sigStuckEscalated},
+		"PR conflict":                {Kind: sigPRConflict},
+		"decision reply":             {Kind: sigDecisionReply},
+		"escalated":                  {Kind: sigEscalated},
+		"outage recovery":            {Kind: sigOutageRecovery},
+		"explicit P0 notice":         {Kind: sigNoProgress, P0: true},
 	}
 	for name, g := range cases {
 		if !g.immediate() {
 			t.Errorf("%s (%s/%s) is not immediate", name, g.Kind, g.Report)
 		}
 	}
-	for _, g := range []superviseSignal{{Kind: sigStalled}, {Kind: sigNoProgress}, {Kind: sigLoopNoop}, {Kind: sigCheck}} {
+	// Non-blocking signals and ordinary notices enter the batch window.
+	for _, g := range []superviseSignal{
+		{Kind: sigStalled},
+		{Kind: sigNoProgress},
+		{Kind: sigLoopNoop},
+		{Kind: sigCheck},
+		{Kind: sigAgentSendReplies, Todo: "todo_1", AgentSendSupervised: true},
+		{Kind: sigReport, Report: upReportDone, Todo: "todo_1"},
+		{Kind: sigReview, Todo: "todo_1"},
+		{Kind: sigParkedDue, Todo: "todo_1"},
+		{Kind: sigTodoReady, Todo: "todo_1"},
+		{Kind: sigAdmissionWait, Todo: "todo_1"},
+		{Kind: sigParentCloseout, Todo: "todo_1"},
+		{Kind: sigOwnerWords, Todo: "todo_1"},
+		{Kind: sigOwnerPresent, Todo: "todo_1"},
+		{Kind: sigBlockersUnblocked, Todo: "todo_1"},
+	} {
 		if g.immediate() {
-			t.Errorf("routine %s became immediate without a reason", g.Kind)
+			t.Errorf("batchable %s/%s became immediate without a reason", g.Kind, g.Report)
 		}
 	}
 }

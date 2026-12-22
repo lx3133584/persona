@@ -4,17 +4,23 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -463,14 +469,48 @@ func (s *Service) leaderRoute(g superviseSignal) (lead TodoAgent, handled, reach
 // (agents/worker_supervise), deduplicated as a conversation's are; now is when sendDigest marked it as the last message
 // and prev the last before. True when it went in. session.send queues behind a running turn and resumes a closed agent,
 // so nothing is queued here. An offline resume completes in the background.
-func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list []superviseSignal, web string, now, prev time.Time) bool {
+func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list []superviseSignal, web string, now, prev time.Time, policies ...supervisionDigestPolicy) bool {
+	digestPolicy := s.supervisionDigestPolicy(ctx)
+	if len(policies) > 0 {
+		digestPolicy = policies[0]
+	}
+	leaderKey := leaderRef(lead.MachineID, lead.SessionID)
 	var entries []prompts.SuperviseEntry
 	var kept, moot, retry []superviseSignal
 	// An earlier offline resume owns its in-flight signals until its real delivery callback. Keep them out of this
 	// batch's acknowledgements as well as its text: a second digest may carry new signals, but must not ack the first
 	// batch before that first batch reaches the leader (#5732, #9701). dedupMu is held throughout this selection.
 	batch := make([]superviseSignal, 0, len(list))
+	// A member whose last send was never confirmed may have gone in: that is settled before it is sent again.
+	landed := landedTries{}
+	tries := map[leaderTry]bool{}
+	sending := s.supervise.leaderSends.to(lead)
+	defer sending.end()
 	for _, g := range list {
+		g, taken, owed := sending.take(g)
+		if !taken { // a resume or a retry has it, or some of it, until it is in or given up
+			if owed {
+				retry = append(retry, g)
+			}
+			continue
+		}
+		g = g.batchedNow(now)
+		took, left, owed, unread := s.leaderTriesSettled(ctx, lead, g, tries, now)
+		if unread {
+			retry = append(retry, g)
+			continue
+		}
+		for _, g := range took {
+			if e, ok := s.digestEntry(ctx, g, web); ok {
+				landed.add(e, g)
+			} else {
+				batch = append(batch, g)
+			}
+		}
+		if !owed {
+			continue
+		}
+		g = left
 		e, ok, deferRetry := s.digestEntryChecked(ctx, g, web)
 		if deferRetry {
 			retry = append(retry, g)
@@ -482,7 +522,9 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 			continue
 		}
 		key, hash := digestFingerprint(e, g)
-		if _, resuming := s.supervise.resuming[[2]string{key, hash}]; resuming {
+		if _, resuming := s.supervise.resuming[[2]string{key, hash}]; resuming { // the same is on its way: what becomes of it decides
+			g.hold = g.hold.Defer(now, time.Time{}, "")
+			retry = append(retry, g)
 			continue
 		}
 		entries, kept = append(entries, e), append(kept, g)
@@ -495,6 +537,7 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 		}
 		s.restoreDigest(retry, at, prev)
 	}
+	landed.settle(ctx, s, lead)
 	s.clearSentTodoReady(moot)
 	s.clearSentPRMerged(moot)
 	s.clearSentParentCloseout(moot)
@@ -503,9 +546,12 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 		s.ackSupervisePending(batch)
 		return false
 	}
-	entries, kept = s.screenModelSupervision(ctx, leaderRef(lead.MachineID, lead.SessionID), entries, kept, now, prev)
-	batch = append(moot, kept...)
-	if len(entries) == 0 {
+	entries, kept = s.screenModelSupervision(ctx, leaderKey, entries, kept, now, prev)
+	entries, kept, waiting := s.returnBorrowedDigestMembers(entries, kept, time.Now(), digestPolicy.Enabled)
+	if len(waiting) > 0 {
+		s.restoreDigest(waiting, time.Time{}, prev)
+	}
+	if len(kept) == 0 {
 		s.ackSupervisePending(moot)
 		return false
 	}
@@ -513,7 +559,7 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 	session, listed := s.session(ctx, lead.MachineID, lead.SessionID)
 	if !listed {
 		s.logf("supervise: task leader %s is not listed; trying again", short(lead.SessionID))
-		s.restoreDigest(kept, now, prev)
+		s.restoreDigest(holds, now, prev)
 		return false
 	}
 	delivery := leaderDelivery
@@ -523,57 +569,107 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 	entries, kept, rollback, err := s.reserveSupervisionDelivery(ctx, entries, kept, now, delivery)
 	if err != nil {
 		s.logf("supervise: deduplication unavailable; retrying: %v", err)
-		s.restoreDigest(kept, now, prev)
+		s.restoreDigest(holds, now, prev)
 		return false
 	}
 	if len(entries) == 0 {
-		s.ackSupervisePending(batch)
+		s.ackSupervisePending(append(slices.Clone(moot), holds...))
+		s.retireDeliveredAgentSendReplyWakes(holds)
 		s.topicFollowupsTold(ctx, holds)
 		s.todoReadyTold(ctx, holds)
 		s.parentCloseoutTold(ctx, holds)
 		s.turnsTold(ctx, holds) // already covered by the deduplication history
 		return false
 	}
+	// Revalidate borrowed routine members against the batch that survived dedup filtering:
+	// an already-confirmed urgent sibling does not stay in kept and must not release a future routine member.
+	preWaitEntries, preWaitKept := slices.Clone(entries), slices.Clone(kept)
+	entries, kept, waiting = s.returnBorrowedDigestMembers(entries, kept, time.Now(), digestPolicy.Enabled)
+	if len(waiting) > 0 {
+		holds = signalWithoutWaiting(holds, waiting)
+		s.restoreDigest(waiting, time.Time{}, prev)
+		if len(kept) == 0 {
+			rollback()
+			s.ackSupervisePending(append(slices.Clone(moot), holds...))
+			s.retireDeliveredAgentSendReplyWakes(holds)
+			s.topicFollowupsTold(ctx, holds)
+			s.todoReadyTold(ctx, holds)
+			s.parentCloseoutTold(ctx, holds)
+			s.turnsTold(ctx, holds)
+			return false
+		}
+		s.releaseReservedSupervisionLocked(ctx, delivery, preWaitEntries, preWaitKept, waiting)
+	}
+	preCoalesceKept := slices.Clone(kept)
+	var absorbedReplies []superviseSignal
+	entries, kept, absorbedReplies = s.coalesceCoveredAgentSendReplies(leaderKey, entries, kept)
+	batch = append(append(slices.Clone(moot), kept...), absorbedReplies...)
+	allReceipts := append(slices.Clone(holds), absorbedReplies...)
 	delivered := func(ctx context.Context) {
 		s.supervise.dedupMu.Lock()
 		defer s.supervise.dedupMu.Unlock()
-		s.leaderDelivered(ctx, lead, entries, batch, kept, holds)
+		s.leaderDelivered(ctx, lead, entries, batch, kept, allReceipts)
 	}
 	// Sort a copy for rendering so the retry still pairs each fingerprint with its original signal.
 	text := prompts.RenderWorkerSupervise(sortEntries(slices.Clone(entries)))
+	s.persistLeaderBorrowedPending(kept, nil)
 	if delivery == leaderResumeDelivery {
-		s.resumeLeaderForSupervision(lead, text, batch, kept, holds, func(ctx context.Context, err error) {
+		s.resumeLeaderForSupervision(lead, text, batch, kept, allReceipts, func(ctx context.Context, err error) {
 			s.supervise.dedupMu.Lock()
 			defer s.supervise.dedupMu.Unlock()
 			rollback()
 			if err == nil {
-				s.leaderDelivered(ctx, lead, entries, batch, kept, holds)
+				s.leaderDelivered(ctx, lead, entries, batch, kept, allReceipts)
 			}
 		}, delivered)
 		return false
 	}
-	if err := s.sendToLeader(ctx, lead, text, batch, kept, holds, delivered); err != nil {
+	if err := s.sendToLeader(ctx, lead, text, batch, kept, allReceipts, delivered); err != nil {
 		if relaySuppressed(err) {
 			rollback() // not delivered, not retried and not escalated: the withdrawal owns what is left
 			s.ackSupervisePending(batch)
 			return false
+		}
+		var unread leaderUnread
+		if errors.As(err, &unread) { // it waits in the leader's queue: nothing is told until its session has it
+			rollback()
+			release := s.holdLeaderWords(entries, kept)
+			s.followLeaderMessage(lead, unread, kept, append(slices.Clone(batch), allReceipts...), func(ctx context.Context, landed bool) {
+				s.supervise.dedupMu.Lock()
+				defer s.supervise.dedupMu.Unlock()
+				release()
+				if landed {
+					s.leaderDelivered(ctx, lead, entries, batch, kept, allReceipts)
+				}
+			})
+			return true
 		}
 		var escalated leaderEscalated
 		if errors.As(err, &escalated) {
 			// The current process's escalation/retry owns this message. Do not restore its pending entry and escalate it
 			// twice, but release dedup and leave the turn untold so a manager restarted without either can deliver it.
 			rollback()
+			if len(absorbedReplies) > 0 {
+				s.restoreDigest(absorbedReplies, time.Time{}, prev)
+			}
 			s.logf("supervise: %d signal(s) for task leader %s escalated (stopped, or not seen taking them): %v; keeping them recoverable", len(entries), short(lead.SessionID), err)
 			return false
 		}
 		s.logf("supervise: %d signal(s) for task leader %s: %v; trying again", len(entries), short(lead.SessionID), err)
 		rollback()
-		s.restoreDigest(kept, now, prev)
+		s.restoreDigest(preCoalesceKept, now, prev)
 		return false
 	}
 	s.logf("supervise: %d signal(s) to task leader %s", len(entries), short(lead.SessionID))
-	s.ackLeaderSourceDedup(ctx, kept)
+	ackKeys := make(map[[2]string]string, len(kept))
+	for i, g := range kept {
+		key, _ := digestFingerprint(entries[i], g)
+		ackKeys[[2]string{g.id(), g.Key}] = key
+	}
+	s.ackLeaderSourceDedup(ctx, kept, ackKeys)
 	s.ackSupervisePending(batch)
+	s.retireDeliveredAgentSendReplyWakes(allReceipts)
+	s.recordConfirmedTurnCoverage(leaderKey, kept)
 	s.parkedDueTold(ctx, kept)
 	s.parkedDueDelivered(ctx, kept)
 	s.topicFollowupsTold(ctx, holds)
@@ -582,6 +678,7 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 	s.prMergeWakeTold(ctx, kept)
 	s.parentCloseoutTold(ctx, holds)
 	s.turnsTold(ctx, holds) // kept went, the rest was said the same within the deduplication window
+	s.noteDigestRoutineTodos(leaderKey, kept, now, digestPolicy)
 	return true
 }
 
@@ -611,9 +708,12 @@ func (s *Service) sendToLeader(ctx context.Context, lead TodoAgent, text string,
 		return errSupervisionSuppressed // the last look before the send (supervise_switch.go)
 	}
 	ctx = supervisionSourceContext(ctx, sent)
-	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 90*time.Second)
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), leaderSendWait)
 	defer cancel()
 	if err := s.sendLeaderSupervision(sctx, lead, text, sent); err != nil {
+		if errors.As(err, new(leaderUnread)) {
+			return err
+		}
 		if refusedWith(err, proto.CodeAgentStopped) {
 			s.logf("task leader %s: it has stopped: %v", short(lead.SessionID), err)
 			s.escalateLeaderMessage(lead, all, sent, receipts, text, false, delivered)
@@ -632,9 +732,23 @@ func (s *Service) sendToLeader(ctx context.Context, lead TodoAgent, text string,
 // resumeLeaderForSupervision lets the digest continue while the offline session resumes. Complete the first attempt
 // before handing a failure to the retry loop. Only confirmed delivery acknowledges the batch and its filtered receipts.
 func (s *Service) resumeLeaderForSupervision(lead TodoAgent, text string, all, sent, receipts []superviseSignal, completed func(context.Context, error), delivered func(context.Context)) {
+	sending := s.supervise.leaderSends.to(lead)
+	sending.hold(sent)
 	go func() {
+		defer sending.end()
 		ctx := context.Background()
 		err := s.sendToLeaderNow(ctx, lead, text, sent)
+		var unread leaderUnread
+		if errors.As(err, &unread) { // it runs again, with the message behind a turn
+			s.followLeaderMessage(lead, unread, sent, append(slices.Clone(all), receipts...), func(ctx context.Context, landed bool) {
+				if landed {
+					completed(ctx, nil)
+				} else {
+					completed(ctx, unread)
+				}
+			})
+			return
+		}
 		completed(ctx, err)
 		if relaySuppressed(err) {
 			return
@@ -652,9 +766,18 @@ func (s *Service) leaderDelivered(ctx context.Context, lead TodoAgent, entries [
 	if _, _, _, err := s.reserveSupervision(ctx, entries, sent, time.Now()); err != nil {
 		s.logf("supervise: task leader %s took the message; deduplication not recorded: %v", short(lead.SessionID), err)
 	}
-	s.ackLeaderSourceDedup(ctx, sent)
+	ackKeys := make(map[[2]string]string, len(sent))
+	for i, g := range sent {
+		if i < len(entries) {
+			key, _ := digestFingerprint(entries[i], g)
+			ackKeys[[2]string{g.id(), g.Key}] = key
+		}
+	}
+	s.ackLeaderSourceDedup(ctx, sent, ackKeys)
 	s.topicFollowupsTold(ctx, receipts)
 	s.ackSupervisePending(all)
+	s.retireDeliveredAgentSendReplyWakes(receipts)
+	s.recordConfirmedTurnCoverage(leaderRef(lead.MachineID, lead.SessionID), sent)
 	s.parkedDueTold(ctx, sent)
 	s.parkedDueDelivered(ctx, sent)
 	s.estimateDueTold(ctx, sent)
@@ -662,6 +785,7 @@ func (s *Service) leaderDelivered(ctx context.Context, lead TodoAgent, entries [
 	s.prMergeWakeTold(ctx, sent)
 	s.parentCloseoutTold(ctx, receipts)
 	s.turnsTold(ctx, receipts)
+	s.noteDigestRoutineTodos(leaderRef(lead.MachineID, lead.SessionID), sent, time.Now(), s.supervisionDigestPolicy(ctx))
 	s.logf("supervise: %d signal(s) to task leader %s after confirmation", len(sent), short(lead.SessionID))
 }
 
@@ -677,32 +801,98 @@ func (s *Service) sendToLeaderNow(ctx context.Context, lead TodoAgent, text stri
 	return s.sendLeaderSupervision(sctx, lead, text, kept)
 }
 
+// leaderSupervisionText is text as the leader's session gets it: folded when it is over the event budget.
+func (s *Service) leaderSupervisionText(ctx context.Context, lead TodoAgent, text string, list []superviseSignal) (string, error) {
+	if len(text) <= eventSupervisionBytes {
+		return text, nil
+	}
+	header, _, _ := strings.Cut(text, "\n")
+	msg := relayMsg{Tool: superviseTool, Text: text, Signals: encodeDigestSignals(list)}
+	inline, _, err := s.budgetSupervisionEvent(ctx, lead.MachineID, lead.SessionID, "task leader supervision", msg, text, header)
+	return inline, err
+}
+
 func (s *Service) sendLeaderSupervision(ctx context.Context, lead TodoAgent, text string, list []superviseSignal) error {
-	if len(text) > eventSupervisionBytes {
-		header, _, _ := strings.Cut(text, "\n")
-		msg := relayMsg{Tool: superviseTool, Text: text, Signals: encodeDigestSignals(list)}
-		inline, _, err := s.budgetSupervisionEvent(ctx, lead.MachineID, lead.SessionID, "task leader supervision", msg, text, header)
-		if err != nil {
-			return beforeNodeWrite(DeviceSessionSend, err)
-		}
-		text = inline
+	text, err := s.leaderSupervisionText(ctx, lead, text, list)
+	if err != nil {
+		return beforeNodeWrite(DeviceSessionSend, err)
 	}
 	id, attempts, err := s.beginTodoLeaderDelivery(ctx, lead, list)
 	if err != nil {
 		return err
 	}
 	params := sendParams(lead.SessionID, text, false)
-	var reply todoNodeReceipt
 	if id != "" {
 		params["client_msg_id"] = id
 	}
+	try := leaderTry{To: leaderRef(lead.MachineID, lead.SessionID), At: time.Now().UTC(), Words: leaderWords(text), ID: id}
+	if !s.persistLeaderBorrowedPending(list, &try) {
+		// A restart would not know to look for this send, and would tell the borrowed members again.
+		return beforeNodeWrite(DeviceSessionSend, errors.New("the borrowed supervision members could not be kept before the send"))
+	}
+	var reply json.RawMessage
 	if err := s.call(ctx, lead.MachineID, DeviceSessionSend, params, &reply); err != nil {
+		if !nodeMayHaveTaken(err) && !relayInDoubt(err) {
+			s.persistLeaderBorrowedPending(list, nil) // refused: there is nothing to look for
+		}
 		return err
 	}
-	if err := s.ackTodoLeaderDelivery(ctx, reply, attempts); err != nil {
-		s.logf("to-do Outbox: could not record leader receipt: %v", err)
+	switch physicalSendOutcome(reply) {
+	case physicalSendRefused:
+		s.persistLeaderBorrowedPending(list, nil)
+		return beforeNodeWrite(DeviceSessionSend, errPhysicalSendRefused)
+	case physicalSendDelivered:
+		unread, err := s.ackTodoLeaderDelivery(ctx, attempts)
+		if err != nil {
+			s.logf("to-do Outbox: could not record leader receipt: %v", err)
+		}
+		if !unread {
+			return nil
+		}
 	}
-	return nil
+	try.text = relayWords(text)
+	return leaderUnread{try: try, attempts: attempts}
+}
+
+// persistLeaderBorrowedPending keeps each member of sent that only rode an urgent sibling's window as it was before,
+// with its own recipient and deadline, and with try, the send now under way (nil: none, or it was refused). It is false
+// when there is such a member and it could not be saved.
+func (s *Service) persistLeaderBorrowedPending(sent []superviseSignal, try *leaderTry) bool {
+	var keep []superviseSignal
+	for _, g := range splitBorrowedReports(sent) {
+		if g.rides() {
+			g.LeaderTry = try
+			keep = append(keep, g)
+		}
+	}
+	if len(keep) == 0 {
+		return true
+	}
+	return s.updateSupervisePending(func(pending map[string]superviseSignal) {
+		added := map[string]bool{}
+		for _, g := range keep {
+			id := g.id()
+			cur, ok := pending[id]
+			if !ok {
+				pending[id], added[id] = g, true
+				continue
+			}
+			if added[id] && g.Kind == sigReport {
+				pending[id] = repeatReport(cur, g) // several reports of one task, each with its own window
+				continue
+			}
+			if g.ReportFold == nil && cur.ReportFold == nil {
+				if cur.Key == g.Key {
+					pending[id] = g
+				}
+				continue
+			}
+			for _, o := range append(g.unsettledReports(), g.ownReport()) { // the other reports kept with it stay as they are
+				cur = cur.withReport(o.Key, func(was *reportOccurrence) { was.Try, was.Window = try, cmp.Or(o.Window, was.Window) })
+			}
+			pending[id] = cur
+		}
+	})
 }
 
 // escalateLeaderMessage handles supervision message text for signals sent that could not be put into the leader's
@@ -716,7 +906,22 @@ func (s *Service) escalateLeaderMessage(lead TodoAgent, all, sent, receipts []su
 	if !supervisionSignalsAllowed(s.supervisionMode(ctx), sent) {
 		return // the mode drops it (off, or only routine checks under outcomes): no escalation and no retry loop
 	}
+	all, sent, receipts = splitBorrowedReports(all), slices.Clone(splitBorrowedReports(sent)), splitBorrowedReports(receipts)
+	// From here until the retry ends it alone sends these to the leader, the ones that only rode along included.
+	sending := s.supervise.leaderSends.to(lead)
+	sending.hold(sent)
+	if !uncertain {
+		s.persistLeaderBorrowedPending(sent, nil)
+	}
+	kept := map[[2]string]bool{}
 	for _, g := range sent {
+		// A routine member that only rode an urgent sibling's window is not escalated above the leader, also when that
+		// window ended while the send waited for its answer. Its original stays in SupervisePending, with its recipient
+		// and deadline and, after an unconfirmed send, the try to look for.
+		if g.rides() {
+			kept[[2]string{g.id(), g.Key}] = true
+			continue
+		}
 		if w, ok := s.todoNow(g.Todo); ok {
 			if esc := s.escalateLeaderSignalAs(ctx, g, uncertain); esc.Todo != "" {
 				s.signalReplacing(&g, esc)
@@ -726,31 +931,163 @@ func (s *Service) escalateLeaderMessage(lead TodoAgent, all, sent, receipts []su
 		}
 	}
 	go func() {
+		defer sending.end()
 		wait, deadline := s.leaderResumeTime(), time.Now().Add(24*time.Hour)
+		var recheckedEntries []prompts.SuperviseEntry
+		rechecked := false
+		var tries []leaderTry
+		if uncertain { // the send that just ended without an answer
+			tries = append(tries, s.leaderTryOf(ctx, lead, text, sent, time.Now().Add(-max(leaderSendWait, wait))))
+		}
+		took := func() {
+			if rechecked {
+				s.supervise.dedupMu.Lock()
+				s.leaderDelivered(ctx, lead, recheckedEntries, all, sent, receipts)
+				s.supervise.dedupMu.Unlock()
+			} else if delivered != nil {
+				delivered(ctx)
+			} else {
+				s.ackSupervisePending(all)
+				s.parkedDueTold(ctx, sent)
+				s.parkedDueDelivered(ctx, sent)
+				s.turnsTold(ctx, receipts)
+			}
+		}
 		for time.Now().Before(deadline) {
 			time.Sleep(wait)
 			if _, ok := s.taskOfAny(ctx, lead.MachineID, lead.SessionID); !ok {
-				return // the leader's task is closed: its workers were rehomed, nobody is left to tell
+				break // the leader's task is closed: its workers were rehomed
+			}
+			if uncertain {
+				landed, err := false, error(nil)
+				for i := 0; i < len(tries) && !landed && err == nil; i++ {
+					landed, err = s.leaderTryLanded(ctx, lead, tries[i])
+				}
+				if err != nil {
+					s.logf("task leader %s: cannot tell whether an unconfirmed message went in: %v", short(lead.SessionID), err)
+					wait = leaderRetryBackoff(wait)
+					continue
+				}
+				if landed {
+					took()
+					return
+				}
+			}
+			if owed := s.leaderBatchOwed(ctx, sent, kept); len(owed) < len(sent) {
+				// Some of it was settled elsewhere meanwhile: the rest goes as a message of its own.
+				settled := signalWithoutWaiting(sent, owed)
+				sent, all, receipts = owed, signalWithoutWaiting(all, settled), signalWithoutWaiting(receipts, settled)
+				recheckedEntries, rechecked = nil, true
+				web := s.webBase(ctx)
+				sent = slices.DeleteFunc(sent, func(g superviseSignal) bool {
+					e, ok := s.digestEntry(ctx, g, web)
+					if ok {
+						recheckedEntries = append(recheckedEntries, e)
+					}
+					return !ok
+				})
+				if len(sent) == 0 {
+					s.ackSupervisePending(all)
+					return
+				}
+				text = prompts.RenderWorkerSupervise(sortEntries(slices.Clone(recheckedEntries)))
+			}
+			// Never rewrite an uncertain in-flight send's identity; only recheck batches confirmed not written.
+			if !uncertain && leaderBatchNeedsRecheck(sent) {
+				nextEntries, nextSent, nextAll, nextReceipts, nextText, deferRetry, done := s.recheckLeaderRetryBatch(ctx, sending, all, sent, receipts)
+				if done {
+					return
+				}
+				if deferRetry {
+					wait = leaderRetryBackoff(wait)
+					continue
+				}
+				recheckedEntries, sent, all, receipts, text = nextEntries, nextSent, nextAll, nextReceipts, nextText
+				rechecked = true
 			}
 			s.logf("task leader %s: trying the undelivered supervision message again", short(lead.SessionID))
+			tried := time.Now()
 			err := s.sendToLeaderNow(ctx, lead, text, sent)
 			if relaySuppressed(err) {
 				return // switched off while this retry waited
 			}
-			if err == nil {
-				if delivered != nil {
-					delivered(ctx)
-				} else {
-					s.ackSupervisePending(all)
-					s.parkedDueTold(ctx, sent)
-					s.parkedDueDelivered(ctx, sent)
-					s.turnsTold(ctx, receipts)
+			var unread leaderUnread
+			if errors.As(err, &unread) {
+				if s.leaderTook(ctx, lead, unread) {
+					took()
+					return
 				}
+				for i := range sent { // it was dropped: the next one is another message
+					sent[i].resend = randomHex(8)
+				}
+				continue
+			}
+			if err == nil {
+				took()
 				return
+			}
+			if nodeMayHaveTaken(err) {
+				if try := s.leaderTryOf(ctx, lead, text, sent, tried); !slices.ContainsFunc(tries, func(t leaderTry) bool { return t.Words == try.Words && t.ID == try.ID }) {
+					tries = append(tries, try)
+				}
+				uncertain = true
 			}
 			wait = leaderRetryBackoff(wait)
 		}
+		s.leaderRetryOver(ctx, sending, sent)
 	}()
+}
+
+func leaderBatchNeedsRecheck(sent []superviseSignal) bool {
+	return slices.ContainsFunc(sent, func(g superviseSignal) bool {
+		return g.BorrowedWindow != nil || supervisionSignalNeedsRevalidation(g) || g.Kind == sigAsk
+	})
+}
+
+func (s *Service) recheckLeaderRetryBatch(ctx context.Context, sending *leaderSending, all, sent, receipts []superviseSignal) (entries []prompts.SuperviseEntry, nextSent, nextAll, nextReceipts []superviseSignal, text string, deferRetry, done bool) {
+	web := s.webBase(ctx)
+	var moot []superviseSignal
+	for _, g := range sent {
+		e, ok, retry := s.digestEntryChecked(ctx, g, web)
+		if retry {
+			return nil, sent, all, receipts, "", true, false
+		}
+		if !ok {
+			moot = append(moot, g)
+			continue
+		}
+		if g.Kind == sigAsk {
+			g.Cards = e.Asks
+		}
+		entries = append(entries, e)
+		nextSent = append(nextSent, g)
+	}
+	policy := s.supervisionDigestPolicy(ctx)
+	entries, nextSent, waiting := s.returnBorrowedDigestMembers(entries, nextSent, time.Now(), policy.Enabled)
+	nextAll, nextReceipts = all, receipts
+	sending.hold(nextSent)
+	if len(waiting) > 0 { // the digest sends them, once this retry has let go of them
+		s.restoreDigest(waiting, time.Time{}, time.Time{})
+		nextAll = signalWithoutWaiting(nextAll, waiting)
+		nextReceipts = signalWithoutWaiting(nextReceipts, waiting)
+	}
+	if len(moot) > 0 {
+		s.clearSentTodoReady(moot)
+		s.clearSentPRMerged(moot)
+		s.clearSentParentCloseout(moot)
+		s.turnsTold(ctx, moot)
+	}
+	if len(nextSent) == 0 {
+		s.ackSupervisePending(nextAll)
+		s.retireDeliveredAgentSendReplyWakes(nextReceipts)
+		s.topicFollowupsTold(ctx, nextReceipts)
+		s.todoReadyTold(ctx, nextReceipts)
+		s.parentCloseoutTold(ctx, nextReceipts)
+		s.turnsTold(ctx, nextReceipts)
+		return nil, nil, nextAll, nextReceipts, "", false, true
+	}
+	text = prompts.RenderWorkerSupervise(sortEntries(slices.Clone(entries)))
+	return entries, nextSent, nextAll, nextReceipts, text, false, false
 }
 
 // ---- the leader's task_review ----
@@ -1194,4 +1531,472 @@ func leaderRetryBackoff(d time.Duration) time.Duration {
 		return d * 2
 	}
 	return 30 * time.Minute
+}
+
+// leaderTry is a supervision message that went to a task leader's computer and whose outcome is not known. It is kept
+// with each borrowed member it carried from before the send, so a manager that restarts, or a later try, first looks
+// whether the message went in: a member that landed is settled, and one that did not still waits for its own window.
+type leaderTry struct {
+	To    string    `json:"to"` // leaderRef of the session
+	At    time.Time `json:"at"`
+	Words string    `json:"words"`        // leaderWords of the text as sent
+	ID    string    `json:"id,omitempty"` // its client_msg_id, when it had one
+
+	text string // what Words was made of, for the send that waits for its own line (leaderTook)
+}
+
+// isLine: transcript line it is this message. One sent under an ID is only ever the line with that ID: another message
+// may say the same. Without one its words tell.
+func (t leaderTry) isLine(it proto.Item) bool {
+	if t.ID != "" {
+		return it.ClientMsgID == t.ID
+	}
+	return leaderWords(it.Text) == t.Words || t.text != "" && lineSays(it, t.text)
+}
+
+// lineSays: transcript line it has all of text, however its runtime changed the spaces, or put several queued messages
+// into the one line.
+func lineSays(it proto.Item, text string) bool {
+	bare := func(s string) string { return strings.Join(strings.Fields(s), "") }
+	return strings.Contains(bare(relayWords(it.Text)), bare(text))
+}
+
+// leaderTryKeep bounds how far back a try is looked for. An older one counts as not delivered: a repeat is less
+// harmful than a loss.
+const leaderTryKeep = 24 * time.Hour
+
+// leaderSendWait is how long a send to a leader's open session may take.
+const leaderSendWait = 90 * time.Second
+
+// leaderWords identifies a message by what its transcript line says, without the context blocks a node may add.
+func leaderWords(text string) string {
+	words := relayWords(text)
+	if words == "" {
+		words = strings.TrimSpace(text)
+	}
+	sum := sha256.Sum256([]byte(words))
+	return hex.EncodeToString(sum[:])
+}
+
+// leaderTryOf describes the try of text, sent to lead no earlier than at.
+func (s *Service) leaderTryOf(ctx context.Context, lead TodoAgent, text string, sent []superviseSignal, at time.Time) leaderTry {
+	if wire, err := s.leaderSupervisionText(ctx, lead, text, sent); err == nil {
+		text = wire
+	}
+	return leaderTry{To: leaderRef(lead.MachineID, lead.SessionID), At: at.UTC(), Words: leaderWords(text), ID: todoLeaderMessageID(lead, sent)}
+}
+
+// leaderUnread is a send the leader's computer accepted without saying that its session has it: it is queued behind a
+// turn, or the answer to a repeated ID says nothing about this write. It is not delivery, and not a failure to retry
+// either: the session's transcript decides (leaderTook).
+type leaderUnread struct {
+	try      leaderTry
+	attempts []todoruntime.Envelope
+}
+
+func (e leaderUnread) Error() string {
+	return "the task leader's session has not taken the message yet"
+}
+
+// leaderUnreadGap is the longest wait between two looks for a message its leader has not read yet.
+const leaderUnreadGap = 2 * time.Minute
+
+// leaderTook waits for what became of a message the leader's computer accepted: true once its line is in the
+// transcript. false: the leader was out of its turn at two looks in a row without that line, so whatever held the
+// message dropped it (a stopped turn, a restarted node), or its task closed. A failed read decides nothing.
+func (s *Service) leaderTook(ctx context.Context, lead TodoAgent, sent leaderUnread) bool {
+	wait, deadline := min(relayLookGap, s.leaderResumeTime()), time.Now().Add(leaderTryKeep)
+	for idle := 0; idle < 2 && time.Now().Before(deadline); {
+		time.Sleep(wait)
+		wait = min(2*wait, leaderUnreadGap)
+		c, listed := s.session(ctx, lead.MachineID, lead.SessionID) // before the transcript: a turn ending in between counts as running
+		landed, err := s.leaderTryLanded(ctx, lead, sent.try)
+		if landed {
+			if err := s.ackTodoAttempts(ctx, sent.attempts); err != nil {
+				s.logf("to-do Outbox: could not record leader receipt: %v", err)
+			}
+			return true
+		}
+		if _, open := s.taskOfAny(ctx, lead.MachineID, lead.SessionID); !open {
+			return false
+		}
+		if err != nil || !listed || c.Starting || c.Status == proto.StatusWorking || c.Status == proto.StatusBlocked || c.Status == proto.StatusUnknown {
+			idle = 0
+		} else {
+			idle++
+		}
+	}
+	return false
+}
+
+// followLeaderMessage settles a message lead has not read yet once it has, through finished. One that never went in is
+// given back to the gather, with the members held back beside it, for whoever supervises its tasks then. Until either,
+// nothing else sends its signals sent to the leader.
+func (s *Service) followLeaderMessage(lead TodoAgent, unread leaderUnread, sent, all []superviseSignal, finished func(ctx context.Context, landed bool)) {
+	s.logf("supervise: %d signal(s) wait in task leader %s's queue", len(sent), short(lead.SessionID))
+	sending := s.supervise.leaderSends.to(lead)
+	sending.hold(sent)
+	loose := slices.DeleteFunc(slices.Clone(sent), func(g superviseSignal) bool { return s.supervisePendingDurably([]superviseSignal{g}) })
+	go func() {
+		defer sending.end()
+		ctx := context.Background()
+		landed := s.leaderTook(ctx, lead, unread)
+		finished(ctx, landed)
+		if landed {
+			return
+		}
+		s.logf("task leader %s: a queued supervision message did not go in; sending it again", short(lead.SessionID))
+		s.leaderRetryOver(ctx, sending, append(slices.Clone(sent), all...))
+		if len(loose) > 0 { // the outbox could not be written: only this send still has them
+			s.restoreDigest(loose, time.Time{}, time.Time{})
+		}
+	}()
+}
+
+// holdLeaderWords keeps other signals that say the same from going to a leader while a message with entries waits there
+// (dedupMu held). Nothing is recorded: a manager that restarts tells them again rather than not at all.
+func (s *Service) holdLeaderWords(entries []prompts.SuperviseEntry, sent []superviseSignal) (release func()) {
+	b := &s.supervise
+	if b.resuming == nil {
+		b.resuming = map[[2]string]struct{}{}
+	}
+	var held [][2]string
+	for i, g := range sent {
+		key, hash := digestFingerprint(entries[i], g)
+		b.resuming[[2]string{key, hash}] = struct{}{}
+		held = append(held, [2]string{key, hash})
+	}
+	return func() {
+		for _, id := range held {
+			delete(b.resuming, id)
+		}
+	}
+}
+
+// rides: g goes out before its own window only because an urgent signal of the same batch does. That is decided when
+// the batch is made (batchedNow) and holds until its send has an outcome, however long the send takes.
+func (g superviseSignal) rides() bool { return g.BorrowedWindow != nil }
+
+// batchedNow is g as it joins a batch at now: a report in it whose own window is over rides nobody's.
+func (g superviseSignal) batchedNow(now time.Time) superviseSignal {
+	if g.ReportFold == nil {
+		return g
+	}
+	unsettled, own := g.unsettledReports(), g.ownReport()
+	for i, o := range append(slices.Clone(unsettled), own) {
+		if o.Window == nil || o.Window.Until.After(now.Add(time.Second)) {
+			continue
+		}
+		if i < len(unsettled) {
+			unsettled[i].Window = nil
+		} else {
+			own.Window = nil
+		}
+	}
+	at := g.At
+	g = g.foldReports(unsettled, own)
+	g.At = at
+	return g
+}
+
+// leaderSends says which send has each occurrence that is on its way to a task leader in this process: a digest, the
+// resume of a closed session, or the retry of a send that failed. One send has it at a time, until its outcome is
+// recorded, and nothing else puts it in the leader's session meanwhile.
+type leaderSends struct {
+	mu sync.Mutex
+	by map[[3]string]*leaderSending // leaderRef, signal id, occurrence key
+}
+
+type leaderSending struct {
+	all  *leaderSends
+	lead string
+}
+
+func (l *leaderSends) to(lead TodoAgent) *leaderSending {
+	return &leaderSending{all: l, lead: leaderRef(lead.MachineID, lead.SessionID)}
+}
+
+// take makes g this send's when no other send has any of it. Otherwise left is what no other send has, and owed whether
+// that is anything: it is this send's only once it was looked at again by its own priority and time.
+func (o *leaderSending) take(g superviseSignal) (left superviseSignal, taken, owed bool) {
+	o.all.mu.Lock()
+	defer o.all.mu.Unlock()
+	if others := o.othersLocked(g); len(others) > 0 {
+		left, owed = g.withoutReport(others...)
+		return left, false, owed
+	}
+	o.holdLocked(g)
+	return g, true, true
+}
+
+func (o *leaderSending) othersLocked(g superviseSignal) []string {
+	var others []string
+	for _, key := range g.occurrences() {
+		if by := o.all.by[[3]string{o.lead, g.id(), key}]; by != nil && by != o {
+			others = append(others, key)
+		}
+	}
+	return others
+}
+
+// keep is g as the outbox gets it in place of stored: a report of stored that a send has stays beside it, for that send
+// to settle or, after a restart, to be looked for. The reports in replaced are part of g already.
+func (l *leaderSends) keep(stored, g superviseSignal, replaced []string) superviseSignal {
+	if g.Kind != sigReport {
+		return g
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	kept := slices.DeleteFunc(stored.reports(), func(o reportOccurrence) bool {
+		return g.tells(o.Key) || slices.Contains(replaced, o.Key) || !l.hasLocked(g.id(), o.Key)
+	})
+	if len(kept) == 0 {
+		return g
+	}
+	return g.foldReports(append(kept, g.unsettledReports()...), g.ownReport())
+}
+
+func (l *leaderSends) hasLocked(id, key string) bool {
+	for has := range l.by {
+		if has[1] == id && has[2] == key {
+			return true
+		}
+	}
+	return false
+}
+
+// hold makes list, and nothing else, this send's: the one that had it hands it over.
+func (o *leaderSending) hold(list []superviseSignal) {
+	o.all.mu.Lock()
+	defer o.all.mu.Unlock()
+	o.endLocked()
+	for _, g := range list {
+		o.holdLocked(g)
+	}
+}
+
+func (o *leaderSending) holdLocked(g superviseSignal) {
+	if o.all.by == nil {
+		o.all.by = map[[3]string]*leaderSending{}
+	}
+	for _, key := range g.occurrences() {
+		o.all.by[[3]string{o.lead, g.id(), key}] = o
+	}
+}
+
+// end lets go of what this send still has.
+func (o *leaderSending) end() {
+	o.all.mu.Lock()
+	defer o.all.mu.Unlock()
+	o.endLocked()
+}
+
+func (o *leaderSending) endLocked() {
+	maps.DeleteFunc(o.all.by, func(_ [3]string, by *leaderSending) bool { return by == o })
+}
+
+// leaveReportsBeingSent takes out of the gather's folds the reports that another send has on its way to the same leader,
+// before their priority and time are looked at: what is left goes by its own. The outbox still has them (keep).
+func (s *Service) leaveReportsBeingSent() {
+	b := &s.supervise
+	b.leaderSends.mu.Lock()
+	none := len(b.leaderSends.by) == 0
+	b.leaderSends.mu.Unlock()
+	if none {
+		return
+	}
+	b.mu.Lock()
+	var folds []superviseSignal
+	for _, g := range b.pending {
+		if g.ReportFold != nil {
+			folds = append(folds, g)
+		}
+	}
+	b.mu.Unlock()
+	leads := map[string]*leaderSending{}
+	for _, g := range folds {
+		if lead, handled, _ := s.leaderRoute(g); handled {
+			leads[g.id()] = b.leaderSends.to(lead)
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id, sending := range leads {
+		g, ok := b.pending[id]
+		if !ok || g.ReportFold == nil {
+			continue
+		}
+		b.leaderSends.mu.Lock()
+		others := sending.othersLocked(g)
+		b.leaderSends.mu.Unlock()
+		if len(others) == 0 {
+			continue
+		}
+		if left, owed := g.withoutReport(others...); owed {
+			b.pending[id] = left.pendingBatchWindow()
+		}
+	}
+}
+
+// leaderRetryOver ends a retry whose message did not go in: the gather has what the outbox still owes of sent again,
+// for whoever supervises its task now. A later send of it is another message: a node answers a repeated ID without
+// writing anything.
+func (s *Service) leaderRetryOver(ctx context.Context, sending *leaderSending, sent []superviseSignal) {
+	s.supervise.dedupMu.Lock()
+	defer s.supervise.dedupMu.Unlock()
+	sending.end()
+	var owed []superviseSignal
+	b := &s.relays
+	b.mu.Lock()
+	if s.relayLocked(ctx) {
+		seen := map[string]bool{}
+		for _, g := range sent {
+			if cur, ok := b.st.SupervisePending[g.id()]; ok && cur.tells(g.Key) && !seen[g.id()] {
+				seen[g.id()], cur.resend = true, randomHex(8)
+				owed = append(owed, cur)
+			}
+		}
+	}
+	b.mu.Unlock()
+	if len(owed) > 0 {
+		s.restoreDigest(owed, time.Time{}, time.Time{})
+	}
+}
+
+// leaderTryLanded looks for try in the transcript of the leader it was sent to.
+func (s *Service) leaderTryLanded(ctx context.Context, lead TodoAgent, try leaderTry) (bool, error) {
+	ctx, cancel := context.WithTimeout(withLiveHistoryRead(ctx), relayCheckWait)
+	defer cancel()
+	return userLineSince(ctx, try.At, try.isLine, func(ctx context.Context, beforeSeq int) ([]proto.Item, bool, error) {
+		var page historyPage
+		err := s.call(ctx, lead.MachineID, DeviceSessionItems, agentdelivery.RelayTranscriptPageParams(lead.SessionID, beforeSeq), &page)
+		return page.Items, page.HasMore != nil && *page.HasMore, err
+	})
+}
+
+// leaderTriesSettled answers for one member of a batch, and for each report it repeats, whether an unconfirmed try went
+// in: landed is what did, and left what is still to send (owed: anything is). unread: the transcript could not be read,
+// so nothing is decided yet.
+func (s *Service) leaderTriesSettled(ctx context.Context, lead TodoAgent, g superviseSignal, seen map[leaderTry]bool, now time.Time) (landed []superviseSignal, left superviseSignal, owed, unread bool) {
+	if g.ReportFold == nil {
+		took, unread := s.leaderTrySettled(ctx, lead, g.LeaderTry, seen, now)
+		if took {
+			landed = []superviseSignal{g}
+		}
+		g.LeaderTry = nil
+		return landed, g, !took, unread
+	}
+	left, owed = g, true
+	for _, o := range append(g.unsettledReports(), g.ownReport()) {
+		took, unread := s.leaderTrySettled(ctx, lead, o.Try, seen, now)
+		if unread {
+			return nil, g, true, true
+		}
+		if took {
+			landed = append(landed, g.reportAlone(o))
+			left, owed = left.withoutReport(o.Key)
+		} else {
+			left = left.withReportTry(o.Key, nil)
+		}
+	}
+	return landed, left, owed, false
+}
+
+// leaderTrySettled answers for one try, by the transcript of the leader it went to, also when lead or a conversation
+// ("" lead) supervises the task since. retry: that transcript could not be read, and lead is that leader. Anyone else is
+// told without it: a repeat is less harmful than a loss.
+func (s *Service) leaderTrySettled(ctx context.Context, lead TodoAgent, try *leaderTry, seen map[leaderTry]bool, now time.Time) (landed, retry bool) {
+	if try == nil || now.Sub(try.At) >= leaderTryKeep {
+		return false, false
+	}
+	landed, known := seen[*try]
+	if known {
+		return landed, false
+	}
+	to, ok := try.leader()
+	if !ok {
+		return false, false
+	}
+	landed, err := s.leaderTryLanded(ctx, to, *try)
+	if err != nil {
+		s.logf("task leader %s: cannot tell whether an unconfirmed message went in: %v", short(to.SessionID), err)
+		return false, try.To == leaderRef(lead.MachineID, lead.SessionID)
+	}
+	seen[*try] = landed
+	return landed, false
+}
+
+// leader is the agent whose session try went to.
+func (t leaderTry) leader() (TodoAgent, bool) {
+	machine, session, ok := parseLeaderRef(t.To)
+	return TodoAgent{MachineID: machine, SessionID: session}, ok
+}
+
+func (g superviseSignal) hasLeaderTry() bool {
+	return g.LeaderTry != nil || slices.ContainsFunc(g.reports(), func(o reportOccurrence) bool { return o.Try != nil })
+}
+
+// landedTries are the members of a batch that an earlier message brought to a leader, by the leader that read them.
+type landedTries map[string]*landedTry
+
+type landedTry struct {
+	entries []prompts.SuperviseEntry
+	signals []superviseSignal
+}
+
+func (l landedTries) add(e prompts.SuperviseEntry, g superviseSignal) {
+	to := ""
+	if g.LeaderTry != nil {
+		to = g.LeaderTry.To
+	}
+	if l[to] == nil {
+		l[to] = &landedTry{}
+	}
+	l[to].entries, l[to].signals = append(l[to].entries, e), append(l[to].signals, g)
+}
+
+// settle records each as told to the leader that read it, not to whoever supervises its task now (dedupMu held).
+func (l landedTries) settle(ctx context.Context, s *Service, lead TodoAgent) {
+	for to, had := range l {
+		reader := lead
+		if was, ok := (leaderTry{To: to}).leader(); ok {
+			reader = was
+		}
+		s.leaderDelivered(ctx, reader, had.entries, had.signals, had.signals, had.signals)
+	}
+}
+
+// settleFormerLeader looks, for a signal that goes to a conversation now, whether the leader that supervised its task
+// before read it after all (dedupMu held). left is what is still to tell, owed whether anything is.
+func (s *Service) settleFormerLeader(ctx context.Context, g superviseSignal, web string, now time.Time) (left superviseSignal, owed bool) {
+	took, left, owed, _ := s.leaderTriesSettled(ctx, TodoAgent{}, g, map[leaderTry]bool{}, now)
+	landed := landedTries{}
+	for _, g := range took {
+		if e, ok := s.digestEntry(ctx, g, web); ok {
+			landed.add(e, g)
+		} else {
+			s.ackSupervisePending([]superviseSignal{g})
+		}
+	}
+	landed.settle(ctx, s, TodoAgent{})
+	return left, owed
+}
+
+// leaderBatchOwed is what of sent, whose last send did not go in, this retry still has to bring: a borrowed member also
+// waits in SupervisePending, and may have been settled there since, as when another supervisor took its task over. kept
+// names the members it waits as.
+func (s *Service) leaderBatchOwed(ctx context.Context, sent []superviseSignal, kept map[[2]string]bool) []superviseSignal {
+	b := &s.relays
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.relayLocked(ctx) {
+		return sent
+	}
+	return slices.DeleteFunc(slices.Clone(sent), func(g superviseSignal) bool {
+		if !kept[[2]string{g.id(), g.Key}] {
+			return false
+		}
+		cur, ok := b.st.SupervisePending[g.id()]
+		return !ok || !cur.tells(g.Key)
+	})
 }

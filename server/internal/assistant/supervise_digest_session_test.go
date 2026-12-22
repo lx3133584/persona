@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -101,7 +103,7 @@ func TestMixedDigestPartitionsWhileTheOwnerIsStillPresent(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.superviseTodo(ctx, done.ID, "conv1", []string{"Merged"}, 0)
-	doneSig := superviseSignal{Todo: done.ID, Kind: sigReport, Report: upReportDone, Key: "done", Detail: "Task done", At: time.Now().UTC()}
+	doneSig := superviseSignal{Todo: done.ID, Kind: sigReport, Report: upReportDone, P0: true, Key: "done", Detail: "Task done", At: time.Now().UTC()}
 	s.updateSupervisePending(func(pending map[string]superviseSignal) { pending[doneSig.id()] = doneSig })
 
 	// The owner speaks: the turn gate holds relays while the node still lists the conversation idle.
@@ -128,5 +130,186 @@ func TestMixedDigestPartitionsWhileTheOwnerIsStillPresent(t *testing.T) {
 	}
 	if _, pending := storedSupervisePending(t, s)[doneSig.id()]; pending {
 		t.Fatal("the queued completed-task report stayed in SupervisePending")
+	}
+}
+
+type askDeliveryStore struct {
+	memStore
+	beforeWrite      func()
+	afterReservation func()
+}
+
+func (st *askDeliveryStore) PutSetting(ctx context.Context, key string, value any) error {
+	if err := st.memStore.PutSetting(ctx, key, value); err != nil {
+		return err
+	}
+	if key == superviseDedupKey && st.afterReservation != nil {
+		f := st.afterReservation
+		st.afterReservation = nil
+		f()
+	}
+	if key == supervisionHoldsKey && st.beforeWrite != nil {
+		f := st.beforeWrite
+		st.beforeWrite = nil
+		f()
+	}
+	return nil
+}
+
+func TestSupervisionAskMustStillBeLiveToReleaseRoutine(t *testing.T) {
+	for _, mode := range []struct {
+		name    string
+		enabled *bool
+	}{{"digest", ptr(true)}, {"legacy", nil}} {
+		for _, variant := range []string{"live", "cancelled", "cancelled_with_due", "busy/live", "busy/cancelled", "busy/cancelled_with_due", "write/cancelled", "write/cancelled_with_due", "busy/write/cancelled", "busy/write/cancelled_with_due"} {
+			t.Run(mode.name+"/"+variant, func(t *testing.T) {
+				busy := strings.HasPrefix(variant, "busy/")
+				cancelled := strings.Contains(variant, "cancelled")
+				atWrite := strings.Contains(variant, "write/")
+				withDue := strings.HasSuffix(variant, "with_due")
+				st := &askDeliveryStore{}
+				s, f := newQuietServiceOn(t, st)
+				s.stopSuperviseTimers()
+				const to = "conv1"
+				setSettings(t, s, func(v *Settings) {
+					v.Main, v.MachineID = to, "server"
+					v.SupervisionBatchMinutes, v.SupervisionDigestEnabled = ptr(120), mode.enabled
+				})
+				recipient := proto.Session{SessionID: to, MachineID: "server", Assistant: true, Status: proto.StatusWorking, State: proto.StateWorking}
+				f.setSessions(recipient.MachineID, recipient)
+				create := func(title string) Todo {
+					x, err := s.createTodo(t.Context(), title, "", to, "")
+					mustDo(t, err)
+					mustDo(t, s.superviseTodo(t.Context(), x.ID, to, nil, 0))
+					return todoNow(s, x.ID)
+				}
+				now := time.Now()
+				future := now.Add(time.Hour)
+				routine := superviseSignal{Todo: create("Waiting report").ID, Kind: sigReport, Report: upReportDone, Key: "waiting", Detail: "Future routine payload", At: now.Add(-time.Hour), batchTo: to, batchUntil: future}
+				s.signal(routine)
+				if withDue {
+					// The due report is an independent retry of an already released sibling.
+					due := superviseSignal{Todo: create("Due report").ID, Kind: sigReport, Report: upReportDone, Key: "due", Detail: "Due report payload", At: now.Add(-time.Hour)}
+					s.signal(due.releasedForRecheck())
+				}
+				card := proto.Interaction{ID: "waiting-screen", MachineID: "box", SessionID: "worker", Kind: proto.IxScreen, Summary: "Actual question", CreatedAt: now.Add(-time.Minute), ExpiresAt: now.Add(time.Hour)}
+				ask := create("Question task")
+				s.fleet.mu.Lock()
+				s.ixMapLocked()[card.ID] = &pending{ix: card, route: &askRoute{todo: ask.ID, ladder: []string{to}, routedAt: card.CreatedAt, held: card.CreatedAt, since: card.CreatedAt}}
+				s.fleet.mu.Unlock()
+				s.signalAsk(ask.ID, to, card, 0)
+				if busy {
+					s.sendDigest(t.Context())
+					if len(queuedRelays(s, to)) != 1 || len(sendsToConversation(f, to)) != 0 {
+						t.Fatal("the busy recipient must first queue the digest")
+					}
+					if cancelled && !atWrite {
+						s.cancelSessionInteractions(card.MachineID, card.SessionID)
+					}
+				} else if cancelled && !atWrite {
+					// The exact card was already rendered when the dedup reservation reaches the store.
+					st.afterReservation = func() {
+						s.cancelSessionInteractions(card.MachineID, card.SessionID)
+					}
+				}
+				if atWrite {
+					st.beforeWrite = func() {
+						// A node cancellation has removed the exact pending occurrence. Do not run the
+						// follow-up broadcasts inline in this fixture: the hold store owns supervise.mu.
+						s.fleet.mu.Lock()
+						delete(s.fleet.interactions, card.ID)
+						s.fleet.mu.Unlock()
+					}
+				}
+				recipient.Status, recipient.State = proto.StatusIdle, proto.StateIdle
+				f.setSessions(recipient.MachineID, recipient)
+				if busy {
+					drainRelayTest(t, s, recipient)
+				} else {
+					s.sendDigest(t.Context())
+				}
+				if atWrite && st.beforeWrite != nil {
+					t.Fatal("the node write boundary was not reached")
+				}
+				got := sendsToConversation(f, to)
+				if !cancelled {
+					if len(got) != 1 || !strings.Contains(got[0], card.Summary) || !strings.Contains(got[0], routine.Detail) {
+						t.Fatalf("a live card must carry the waiting report: %v", got)
+					}
+					return
+				}
+				if (!withDue && len(got) != 0) || (withDue && (len(got) != 1 || !strings.Contains(got[0], "Due report payload") || strings.Contains(got[0], routine.Detail) || strings.Contains(got[0], card.Summary))) {
+					t.Fatalf("a cancelled card may not release the future report; only an independently due report can go: %v", got)
+				}
+				if p := round5Pending(s, routine); p.Key != routine.Key || !p.batchUntil.Equal(future) {
+					t.Fatalf("waiting report was not returned at its original deadline: %+v", p)
+				}
+				// Verify that a queue admission or earlier reservation did not mark it told for good.
+				s.holdDigestBatch(to, now.Add(-time.Minute), []superviseSignal{routine})
+				s.sendDigest(t.Context())
+				s.sendDigest(t.Context())
+				after := sendsToConversation(f, to)
+				if len(after) != len(got)+1 || !strings.Contains(after[len(got)], routine.Detail) {
+					t.Fatalf("the held report must deliver exactly once at its own deadline: %v", after)
+				}
+			})
+		}
+	}
+}
+
+type matterDeliveryStore struct {
+	failingSettingStore
+	rows        []db.MatterWakeRow
+	wakeReadErr error
+}
+
+func (st *matterDeliveryStore) MatterWakeCount(context.Context, string, string, time.Time) (int, error) {
+	return len(st.rows), st.wakeReadErr
+}
+
+func (st *matterDeliveryStore) MatterWakeDetails(context.Context, string, string, time.Time) ([]db.MatterWakeRow, error) {
+	return st.rows, nil
+}
+
+func TestMatterUnattendedStaysInTheOutboxWhileItCannotBeRead(t *testing.T) {
+	for _, variant := range []string{"readable", "wake_read_error"} {
+		t.Run(variant, func(t *testing.T) {
+			st := &matterDeliveryStore{}
+			s, f := newQuietServiceOn(t, st)
+			s.stopSuperviseTimers()
+			ctx := t.Context()
+			const to = "conv1"
+			setSettings(t, s, func(v *Settings) { v.Main, v.MachineID = to, "server" })
+			f.setSessions("server", proto.Session{SessionID: to, MachineID: "server", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle})
+			now := time.Now().UTC()
+			old := now.Add(-time.Hour)
+			makeOld := func(title string) Todo {
+				t.Helper()
+				item, err := s.createTodo(ctx, title, "", to, "")
+				mustDo(t, err)
+				item.CreatedAt = old
+				putTodo(s, item)
+				return item
+			}
+			root := makeOld("Unattended root")
+			st.rows = []db.MatterWakeRow{{ID: root.ID, Title: root.Title, Supervisor: to, State: "violation"}}
+			g := superviseSignal{Kind: truth.Unattended, Todo: root.ID, Key: old.Format(time.RFC3339Nano), To: to, At: old}
+			s.signal(g)
+			if !s.supervisePendingDurably([]superviseSignal{g}) {
+				t.Fatal("test must start with a durable unattended outbox entry")
+			}
+			if variant == "wake_read_error" {
+				st.wakeReadErr = errPlanNotFound
+			}
+			s.sendDigest(ctx)
+			got := sendsToConversation(f, to)
+			if variant == "wake_read_error" {
+				if len(got) != 0 || !s.supervisePendingDurably([]superviseSignal{g}) {
+					t.Fatalf("an unreadable alert must stay in the outbox: %v", got)
+				}
+			} else if len(got) != 1 || !strings.Contains(got[0], root.Title) {
+				t.Fatalf("a valid alert must be told: %v", got)
+			}
+		})
 	}
 }

@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"maps"
@@ -188,8 +189,30 @@ func (s *Service) logicalPhysical(pc PhysicalCtx, machine, method string, params
 		}
 	}
 	ctx = context.WithValue(ctx, logicalSourceKey{}, true)
-	if err := s.checkRoutedWake(ctx, method); err != nil {
+	ctx, raw, err = s.prepareRoutedWakeRaw(ctx, method, raw)
+	if err != nil {
 		return nil, err
+	}
+	_, deferred := ctx.Value(deferredRoutedWakeKey{}).(bool)
+	if err = s.rememberRoutedWakeWrite(ctx, method, raw, deferred); err != nil {
+		return nil, err
+	}
+	if raw, err = s.bindCarriedLater(ctx, method, raw); err != nil {
+		return nil, err
+	}
+	if h, ok := ctx.Value(deferredInputHandoffKey{}).(deferredInputHandoff); ok && h.method == method {
+		// Attach the handoff only after the last card check and canonical receipt update.
+		var payload map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &payload); err != nil {
+			return nil, err
+		}
+		var text string
+		_ = json.Unmarshal(payload["text"], &text)
+		payload["text"], _ = json.Marshal(renderLogicalHandoff(h.language, h.handoff, text))
+		raw, err = json.Marshal(payload)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if logicalSendMethod(method) || method == "assistant.segment.prepare" {
 		defer func() { err = callerror.WithStartupDelivery(err) }()
@@ -351,6 +374,11 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 		p["text"] = diagnostic.plain
 	}
 	ownerMsg, _ := p["client_msg_id"].(string) // before a relay's once_id acquires a synthetic queue id
+	if logicalSendMethod(method) {
+		if c := laterCarrierFrom(ctx); c == nil || c.once == "" {
+			ctx = withLaterCarrier(ctx, laterCarrierOf(machine, id, p, ownerMsg)) // an app's message, by its own id
+		}
+	}
 	dispatched := false
 	deliver := func(lease *heldLease, current *db.LogicalConversation) error {
 		ctx := lease.ctx
@@ -437,7 +465,10 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				if _, external := ctx.Value(logicalTransportKey{}).(devicewire.NodeCall); external {
 					return logicalRefusal(ctx, "message_id_required")
 				}
-				client = "segment-input:" + randomHex(16)
+				client = anonymousInputPrefix + randomHex(16)
+				if c := laterCarrierFrom(ctx); c.anonymous() {
+					client = c.once
+				}
 				p["client_msg_id"] = client
 			}
 			if client != "" {
@@ -445,12 +476,15 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				if e != nil {
 					return e
 				}
-				seen, e := st.ConversationInputReceipt(ctx, machine, id, client, body)
+				seen, e := s.logicalInputReceipt(ctx, st, machine, id, client, body)
 				if e != nil {
 					return e
 				}
 				if seen != "" || needsQueue {
 					if seen == "" {
+						if e = s.queueCarriedLater(ctx, *laterCarrierFrom(ctx)); e != nil {
+							return beforeNodeWrite(method, e)
+						}
 						if e = st.EnqueueConversationInput(ctx, machine, id, client, current.Epoch, body); e != nil {
 							return e
 						}
@@ -526,7 +560,8 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 			}
 			physical["history"] = active.SourceHistory
 		}
-		if err := s.checkRoutedWake(ctx, method); err != nil {
+		nextCtx, err := s.prepareRoutedWakeMap(lease.ctx, method, physical)
+		if err != nil {
 			return err
 		}
 		var directPolicyStore logicalSwitchStore
@@ -559,7 +594,7 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 			}
 		}
 		dispatched = true
-		out, e = s.logicalPhysical(lease.physical(), active.MachineID, method, physical)
+		out, e = s.logicalPhysical(lease.physicalWithContext(nextCtx), active.MachineID, method, physical)
 		if e == nil && directPolicyStore != nil {
 			settle, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			err := directPolicyStore.ClearConversationPreparedSupervision(settle, machine, id, active.ID)
@@ -649,6 +684,74 @@ func (s *Service) applyPreparedPolicyToDirectInput(ctx context.Context, st logic
 
 // Automatic role context is resolved again at delivery and must not change a
 // client's idempotency identity or leave another copy in the durable queue.
+// A cropped relay and the original logical queue entry are one delivery. The binding is made
+// at dispatch under the exact logical claim, not inferred from a caller's once_id or revised text.
+type logicalRelayReceipt struct {
+	Machine string            `json:"machine"`
+	Hash    [sha256.Size]byte `json:"hash"`
+}
+
+type logicalRelayClaimKey struct{}
+type logicalRelayClaim struct {
+	receipt logicalRelayReceipt
+	to      string
+	client  string
+	cropped bool
+}
+
+type logicalRelaySendKey struct{}
+type logicalRelaySend struct {
+	onceID  string
+	signals string
+}
+
+type logicalReceiptHashStore interface {
+	ConversationInputReceiptHash(context.Context, string, string, string, [sha256.Size]byte) (string, error)
+}
+
+func (s *Service) logicalInputReceipt(ctx context.Context, st logicalConversationStore, machine, to, client string, body json.RawMessage) (string, error) {
+	if send, ok := ctx.Value(logicalRelaySendKey{}).(logicalRelaySend); ok && send.onceID != "" && client == proto.SegmentOnceIDPrefix+send.onceID {
+		relay, err := s.boundLogicalRelay(ctx, machine, to, send.onceID)
+		if err != nil {
+			return "", err
+		}
+		if bound := relay.LogicalReceipt; bound != nil {
+			if relay.Signals != send.signals {
+				return "", errAskBoundaryRetry
+			}
+			receipts, ok := st.(logicalReceiptHashStore)
+			if !ok {
+				return "", errAskBoundaryRetry
+			}
+			seen, err := receipts.ConversationInputReceiptHash(ctx, machine, to, client, bound.Hash)
+			if seen == "" && err == nil {
+				return "", errAskBoundaryRetry // inconsistent ownership is not permission to enqueue a new attempt
+			}
+			return seen, err
+		}
+	}
+	return st.ConversationInputReceipt(ctx, machine, to, client, body)
+}
+
+func (s *Service) boundLogicalRelay(ctx context.Context, machine, to, onceID string) (relayMsg, error) {
+	b := &s.relays
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.relayLocked(ctx) {
+		return relayMsg{}, errAskBoundaryRetry
+	}
+	for _, msg := range b.st.Queue[to] {
+		if msg.Tool != superviseTool || relayMsgID(to, msg) != onceID || msg.LogicalReceipt == nil {
+			continue
+		}
+		if msg.Withdrawn || msg.LogicalReceipt.Machine != machine {
+			return relayMsg{}, errStandalonePermissionStale
+		}
+		return msg, nil
+	}
+	return relayMsg{}, nil
+}
+
 func marshalLogicalInput(ctx context.Context, method string, p map[string]any) (json.RawMessage, error) {
 	params := maps.Clone(p)
 	delete(params, "supervision_instructions")

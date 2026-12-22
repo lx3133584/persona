@@ -1230,6 +1230,13 @@ func (s *Service) beginZeroTurnRecoverySwitch(ctx context.Context, st logicalCon
 	return next, nil
 }
 
+type deferredRoutedWakeKey struct{}
+type deferredInputHandoffKey struct{}
+type deferredInputHandoff struct {
+	method, language string
+	handoff          mainHandoff
+}
+
 func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation) (retErr error) {
 	a, ok := c.Active()
 	if !ok {
@@ -1262,6 +1269,8 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	// Until the input call is attempted, local validation/restore failures prove
 	// no message was sent. Do not strand that input as an ambiguous crash claim.
 	dispatched := false
+	carrier, _ := queuedLaterCarrier(c, *input)
+	ctx = withLaterCarrier(ctx, carrier)
 	defer func() {
 		if retErr == nil || dispatched {
 			return
@@ -1269,19 +1278,25 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 		defer cancel()
 		operation := ""
-		if c.Switch != nil {
+		retry := errors.Is(retErr, errAskBoundaryRetry)
+		if c.Switch != nil && !retry {
 			operation = c.Switch.OperationID
 		}
+		s.releaseCarriedLater(cleanup, carrier)
 		if err := delivery.RequeueClaimedConversationInput(cleanup, c.MachineID, c.SessionID, c.Epoch, *input, operation); err != nil {
 			retErr = errors.Join(retErr, err)
 			return
 		}
-		if c.Switch != nil {
+		if operation != "" {
 			if next, err := st.LogicalConversation(cleanup, c.MachineID, c.SessionID); err == nil {
 				s.logicalRebind(cleanup, next)
 			}
 		}
-		s.historyWake()
+		if !retry {
+			s.historyWake()
+		}
+		// A transient pre-dispatch hold stays on the existing periodic history sweep.
+		// Waking from this path would immediately reclaim the same undeliverable input.
 	}()
 	var queued logicalInput
 	if err = json.Unmarshal(input.Payload, &queued); err != nil {
@@ -1296,8 +1311,19 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 			return err
 		}
 	}
+	var relayClaim *logicalRelayClaim
+	if queued.Wake != nil && queued.Wake.Signals != "" && queued.Method == DeviceAssistantSend {
+		if once, _ := queued.Params["once_id"].(string); once != "" && input.ClientMsgID == proto.SegmentOnceIDPrefix+once {
+			relayClaim = &logicalRelayClaim{
+				receipt: logicalRelayReceipt{Machine: c.MachineID, Hash: sha256.Sum256(input.Payload)},
+				to:      c.SessionID, client: input.ClientMsgID,
+			}
+			ctx = context.WithValue(ctx, logicalRelayClaimKey{}, relayClaim)
+		}
+	}
 	if queued.Wake != nil {
 		ctx = context.WithValue(ctx, routedWakeKey{}, *queued.Wake)
+		ctx = context.WithValue(ctx, deferredRoutedWakeKey{}, true)
 	}
 	handoff, err := conversationInputHandoff(ctx, st, c, a.ID)
 	if err != nil {
@@ -1364,13 +1390,15 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	if hasHandoff {
 		preparedApplied = h.applyPreparedLeadPolicy(queued.Params, s.supervisionRoleOf(ctx, c.SessionID).IsLeader())
 		if !h.Clear {
-			text, _ := queued.Params["text"].(string)
-			queued.Params["text"] = renderLogicalHandoff(string(s.lang(ctx)), h.mainHandoff, text)
+			ctx = context.WithValue(ctx, deferredInputHandoffKey{}, deferredInputHandoff{
+				method: queued.Method, language: string(s.lang(ctx)), handoff: h.mainHandoff,
+			})
 		}
 	}
 	// Claim -> lease -> RPC -> settle (#18578): the input_drain lease fences activation and the input's expiry while
 	// it goes, and no transaction is open during the node call.
 	var sendErr error
+	sent := physicalSendUnproven
 	lease, current, err := s.acquireLogicalLease(ctx, st, c.MachineID, c.SessionID, c.Epoch, db.LeaseInputDrain, queued.Method, input.ClientMsgID, false)
 	if err != nil {
 		return err
@@ -1388,16 +1416,32 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		if !valid {
 			return db.ErrConversationEpoch
 		}
-		if err := s.checkRoutedWake(lease.ctx, queued.Method); err != nil {
-			// Withdrawal is independent of the activated target's ability to receive input.
-			dispatched, sendErr = true, err
-			return nil
+		sendParams := cloneLogicalParams(queued.Params, a)
+		wakeCtx := lease.ctx
+		if relayClaim != nil {
+			wakeCtx, err = s.reloadCroppedRelayBody(wakeCtx, relayClaim, *queued.Wake, sendParams)
+			if errors.Is(err, errStandalonePermissionStale) {
+				dispatched, sendErr = true, err
+				return nil
+			}
+			if err != nil {
+				return err
+			}
 		}
-		if vanishedActiveTarget && current.Switch != nil && current.Switch.Phase == "active" && s.physicalSegmentMissing(lease.ctx, active) {
+		nextCtx, err := s.prepareRoutedWakeMap(wakeCtx, queued.Method, sendParams)
+		if err != nil {
+			if errors.Is(err, errStandalonePermissionStale) {
+				// Withdrawal is independent of the activated target's ability to receive input.
+				dispatched, sendErr = true, err
+				return nil
+			}
+			return err
+		}
+		if vanishedActiveTarget && current.Switch != nil && current.Switch.Phase == "active" && s.physicalSegmentMissing(nextCtx, active) {
 			return logicalRefusal(ctx, "unavailable")
 		}
 		if logicalSourceMayBeRetired(current) {
-			if _, err := s.logicalPhysical(lease.physical(), a.MachineID, "assistant.segment.restore", map[string]any{"session_id": a.SessionID}); err != nil {
+			if _, err := s.logicalPhysical(lease.physicalWithContext(nextCtx), a.MachineID, "assistant.segment.restore", map[string]any{"session_id": a.SessionID}); err != nil {
 				return err
 			}
 		}
@@ -1406,12 +1450,21 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 			if !ok {
 				return logicalRefusal(ctx, "unavailable")
 			}
-			if err := marker.MarkConversationSegmentDispatched(lease.ctx, c.MachineID, c.SessionID, active.ID); err != nil {
+			if err := marker.MarkConversationSegmentDispatched(nextCtx, c.MachineID, c.SessionID, active.ID); err != nil {
 				return err
 			}
 		}
 		dispatched = true
-		_, sendErr = s.logicalPhysical(lease.physical(), a.MachineID, queued.Method, cloneLogicalParams(queued.Params, a))
+		answer, callErr := s.logicalPhysical(lease.physicalWithContext(nextCtx), a.MachineID, queued.Method, sendParams)
+		if sendErr = callErr; sendErr == nil {
+			if sent = physicalSendOutcome(answer); sent == physicalSendRefused {
+				sendErr = beforeNodeWrite(queued.Method, errPhysicalSendRefused)
+			}
+		}
+		if errors.Is(sendErr, errAskBoundaryRetry) {
+			dispatched = false
+			return sendErr
+		}
 		if !preparedApplied && (sendErr == nil || (!errors.Is(sendErr, errStandalonePermissionStale) && !logicalNotTaken(sendErr))) {
 			notesTaken = true
 		}
@@ -1420,23 +1473,43 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	if err != nil {
 		return err
 	}
+	// The relay and the logical queue still name the same intent. A positive pre-acceptance
+	// refusal may retry it at the original FIFO position, without consuming the handoff or
+	// spinning the history wake loop. In-doubt, accepted and withdrawn attempts cannot take this path.
+	croppedRefused := relayClaim != nil && relayClaim.cropped && !errors.Is(sendErr, errStandalonePermissionStale) && logicalNotTaken(sendErr)
+	if croppedRefused && c.Switch == nil {
+		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		s.releaseCarriedLater(cleanup, carrier)
+		return errors.Join(sendErr, delivery.RequeueClaimedConversationInput(cleanup, c.MachineID, c.SessionID, c.Epoch, *input, ""))
+	}
+	// Accepted is about this queue: the node has the input and the next one may go. Whether the conversation has read
+	// it is a separate question, which the kept messages it carries wait for (below).
 	outcome := "accepted"
-	if sendErr != nil {
-		outcome = "in_doubt"
-		if errors.Is(sendErr, errStandalonePermissionStale) || logicalNotTaken(sendErr) {
-			outcome = "rejected"
-		}
+	switch {
+	case errors.Is(sendErr, errStandalonePermissionStale) || logicalNotTaken(sendErr):
+		outcome = "rejected"
+	case sendErr != nil || sent == physicalSendUnproven:
+		outcome = "in_doubt" // a repeat nobody sent does not vouch for the original: the node's input receipt does
 	}
 	operation := ""
 	if c.Switch != nil && !errors.Is(sendErr, errStandalonePermissionStale) {
 		operation = c.Switch.OperationID
 	}
-	startupRefused := outcome == "rejected" && logicalStartupRefused(sendErr)
+	startupRefused := outcome == "rejected" && !croppedRefused && logicalStartupRefused(sendErr)
 	if startupRefused {
 		outcome = db.ConversationDeliveryStartupRefused
 	}
 	if err = delivery.ResolveClaimedConversationDelivery(ctx, c.MachineID, c.SessionID, c.Epoch, *input, operation, outcome); err != nil {
 		return err
+	}
+	switch {
+	case outcome == "rejected" || startupRefused:
+		s.releaseCarriedLater(ctx, carrier)
+	case outcome == "accepted" && sent == physicalSendDelivered && (queued.Wake == nil || queued.Wake.Signals == ""):
+		s.settleCarriedLaterDelivered(ctx, carrier, input.ClientMsgID)
+	case outcome == "accepted" && sent == physicalSendQueued:
+		s.holdCarriedLater(ctx, carrier)
 	}
 	if c.Switch != nil {
 		next, err := st.LogicalConversation(ctx, c.MachineID, c.SessionID)
@@ -1458,6 +1531,9 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	s.historyWake()
 	if startupRefused || outcome == "rejected" {
 		s.logicalInputFailed(ctx, st, c.MachineID, c.SessionID, input.ClientMsgID)
+	}
+	if errors.Is(sendErr, errStandalonePermissionStale) && queued.Wake != nil && queued.Wake.Signals != "" {
+		return nil // terminal digest withdrawal; standalone cards retain their stale result
 	}
 	if startupRefused {
 		s.logf("assistant: queued input %s of %s/%s refused before startup completed", short(input.ClientMsgID), c.MachineID, short(c.SessionID))

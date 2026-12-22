@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -60,6 +61,11 @@ func digestFingerprint(e prompts.SuperviseEntry, g superviseSignal) (string, str
 		sum := sha256.Sum256([]byte(g.Key))
 		return string(key), hex.EncodeToString(sum[:])
 	}
+	if g.Kind == sigAsk && !g.AskCreatedAt.IsZero() {
+		key, _ := json.Marshal([]string{g.Todo, g.Kind, g.To, askSignalCardID(g)})
+		sum := sha256.Sum256([]byte(g.Key))
+		return string(key), hex.EncodeToString(sum[:])
+	}
 	if g.Kind == sigIdle && g.Handoff {
 		// Each handoff wake carries its own event identity independent of the worker's
 		// last transcript or rendered entry, so ordinary idle turns cannot suppress it
@@ -116,6 +122,11 @@ func digestFingerprint(e prompts.SuperviseEntry, g superviseSignal) (string, str
 		sum := sha256.Sum256([]byte(g.Key))
 		return string(key), hex.EncodeToString(sum[:])
 	}
+	if g.p0Report() {
+		// An explicit P0 is an event, whatever its words: an ordinary report that said the same does not cover it, and
+		// only its own delivery does. The words keep their slot beside it (reserveSupervisionDelivery).
+		return g.p0ReportSlot(g.Key)
+	}
 	// State timestamps and elapsed minutes deliberately do not participate: a new
 	// turn or a periodic sweep is not new information when the last summary is unchanged.
 	parts := []string{g.Todo, g.Machine, e.Machine, g.Session, e.AgentID, g.Kind, g.Report}
@@ -149,6 +160,63 @@ func digestFingerprint(e prompts.SuperviseEntry, g superviseSignal) (string, str
 	payload, _ := json.Marshal(fields)
 	sum := sha256.Sum256(payload)
 	return string(key), hex.EncodeToString(sum[:])
+}
+
+// p0Report: a report its source explicitly marked top priority, told once per occurrence.
+func (g superviseSignal) p0Report() bool { return g.Kind == sigReport && g.P0 && g.Key != "" }
+
+func (g superviseSignal) p0ReportSlot(occurrence string) (string, string) {
+	key, _ := json.Marshal([]string{g.Todo, g.Kind, "p0", g.To, occurrence})
+	sum := sha256.Sum256([]byte(occurrence))
+	return string(key), hex.EncodeToString(sum[:])
+}
+
+// reportTold: history says that report g, as an occurrence, was delivered: an urgent one, or one that went in with it.
+func (g superviseSignal) reportTold(history map[string]superviseFingerprint) bool {
+	if g.Kind != sigReport || g.Key == "" {
+		return false
+	}
+	slot, hash := g.p0ReportSlot(g.Key)
+	told, ok := history[slot]
+	return ok && told.Key == "" && told.Hash == hash
+}
+
+// supervisionHistory is the deduplication history as it is stored; dedupMu is held.
+func (s *Service) supervisionHistory(ctx context.Context) (map[string]superviseFingerprint, error) {
+	history := s.supervise.dedup
+	if st := s.store(); st != nil {
+		if _, err := st.Setting(ctx, superviseDedupKey, &history); err != nil {
+			return nil, err
+		}
+	}
+	if history == nil {
+		history = map[string]superviseFingerprint{}
+	}
+	return history, nil
+}
+
+// p0ReportWords is the slot an ordinary report with P0 report g's words would take, so that one does not repeat them.
+func p0ReportWords(e prompts.SuperviseEntry, g superviseSignal) (string, string) {
+	g.P0 = false
+	return digestFingerprint(e, g)
+}
+
+// p0ReportReservations is every slot of history reserved for what P0 report g says and not delivered: its own, those of
+// the earlier ones it brings, and their words. An earlier one that g joined in the queue still has the reservation it
+// went there with. One delivery confirms them all.
+func (g superviseSignal) p0ReportReservations(history map[string]superviseFingerprint) []string {
+	if !g.p0Report() {
+		return nil
+	}
+	todo, _ := json.Marshal(g.Todo)
+	keys := append(g.occurrences(), g.PendingPredecessors...)
+	var slots []string
+	for slot, seen := range history {
+		if seen.Key != "" && slices.Contains(keys, seen.Key) && strings.HasPrefix(slot, "["+string(todo)+",") {
+			slots = append(slots, slot)
+		}
+	}
+	return slots
 }
 
 // keyIsNews: a signal of kind whose key names one event that is not in its agent's words, so a new key is news
@@ -247,15 +315,20 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 	}
 	pending := maps.Clone(r.st.SupervisePending)
 	queued := make(map[[3]string]bool)
-	for _, messages := range r.st.Queue {
-		for _, msg := range messages {
-			if msg.Tool != superviseTool || msg.Withdrawn {
-				continue
-			}
-			batch, _ := decodeDigestSignals(msg.Signals)
-			for _, g := range batch {
-				if g.Key != "" {
-					queued[queuedSignalKey(g)] = true
+	for _, waiting := range []map[string][]relayMsg{r.st.Queue, r.st.Later} {
+		for _, messages := range waiting {
+			for _, msg := range messages {
+				if msg.Tool != superviseTool || msg.Withdrawn {
+					continue
+				}
+				batch, _ := decodeDigestSignals(msg.Signals)
+				for _, g := range batch {
+					if g.Key != "" {
+						queued[queuedSignalKey(g)] = true
+					}
+					for _, o := range g.reports() { // the earlier reports it brings are on their way with it
+						queued[[3]string{g.To, g.id(), o.Key}] = true
+					}
 				}
 			}
 		}
@@ -274,6 +347,10 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 		if owned, err := s.outboxOwnsReviewWake(ctx, signals[i]); err != nil {
 			return nil, signals, nil, err
 		} else if owned {
+			continue
+		}
+		if signals[i].reportTold(next) {
+			s.logf("supervise: report %s of to-do %s went in with an earlier message", signals[i].Key, signals[i].Todo)
 			continue
 		}
 		key, hash := digestFingerprint(entry, signals[i])
@@ -300,6 +377,11 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 			}
 			retry := undelivered && current.Key == signals[i].Key &&
 				(seen.Key == signals[i].Key || slices.Contains(current.PendingPredecessors, seen.Key))
+			if g := signals[i]; !retry && g.Kind == sigReport && seen.Key != "" {
+				// The words of a P0 that its recipient's queue gave up on were reserved and never told.
+				slot, _ := g.p0ReportSlot(seen.Key)
+				retry = next[slot].Key == seen.Key && !current.tells(seen.Key) && !queued[[3]string{g.To, g.id(), seen.Key}]
+			}
 			if !retry {
 				// The same rendered stretch was told (or its reservation is older than the window) and this key
 				// does not name an undelivered successor. Log it: a silent drop here made a park-watch review
@@ -331,6 +413,26 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 		if g := signals[i]; g.Kind == sigAcceptanceRecheck || g.Kind == sigAdmissionWait || g.Kind == sigTodoReady || g.Kind == sigParentCloseout || g.Kind == sigCoveredByDone || g.Kind == sigOutageRecovery || g.Kind == sigTopicFollowup ||
 			g.todoV2Wake() || g.externalPRReview() || g.Kind == sigInbox && g.Inbox != nil && g.Inbox.ToAgent == "unhandled" || g.inboxForwardFailed() {
 			fingerprint.Todo = g.Todo
+		}
+		if signals[i].p0Report() {
+			words := fingerprint
+			var slot string
+			slot, words.Hash = p0ReportWords(entry, signals[i])
+			if told, ok := next[slot]; !ok || told.Key != "" || told.Hash != words.Hash { // one already delivered stays so
+				next[slot] = words
+			}
+			fingerprint.Todo = signals[i].Todo // the same occurrence is never news again while its to-do is open
+			// Nor is one whose words this one repeats.
+			for _, earlier := range append(slices.Clone(signals[i].PendingPredecessors), signals[i].occurrences()...) {
+				if earlier == signals[i].Key {
+					continue
+				}
+				covered := fingerprint
+				slot, covered.Hash = signals[i].p0ReportSlot(earlier)
+				if told, ok := next[slot]; !ok || told.Key != "" {
+					next[slot] = covered
+				}
+			}
 		}
 		next[key] = fingerprint
 		out, kept = append(out, entry), append(kept, signals[i])
@@ -383,9 +485,10 @@ func (s *Service) ackSupervisionDedupLocked(ctx context.Context, signals []super
 		if hasTodoDelivery(g) {
 			continue
 		}
-		stable := g.matterWake() || g.BgJob != nil || g.Kind == sigAcceptanceRecheck || g.Kind == sigReport && strings.HasPrefix(g.Key, "missing-delivery-pr:") || g.TaskResultID != "" || g.Kind == sigAdmissionWait || g.Kind == sigAgentSendReplies || g.Kind == sigPRConflict || g.Kind == sigDraftPR || g.Kind == sigPRMerged || g.Kind == sigNeedsUserExternalInfo || g.Kind == sigOutageRecovery || g.Kind == sigTopicFollowup ||
-			g.Kind == sigTodoReady || g.todoV2Wake() || g.Kind == sigInbox && g.Inbox != nil && g.Inbox.ToAgent == "unhandled" || g.inboxForwardFailed() || g.Kind == sigIdle && g.Handoff
-		if !stable {
+		stable := g.p0Report() || g.Kind == sigAllStopped || g.Kind == sigAsk && !g.AskCreatedAt.IsZero() || g.matterWake() || g.BgJob != nil || g.Kind == sigAcceptanceRecheck || g.Kind == sigReport && strings.HasPrefix(g.Key, "missing-delivery-pr:") || g.TaskResultID != "" || g.Kind == sigAdmissionWait || g.Kind == sigAgentSendReplies || g.Kind == sigPRConflict || g.Kind == sigDraftPR || g.Kind == sigPRMerged || g.Kind == sigNeedsUserExternalInfo || g.Kind == sigOutageRecovery || g.Kind == sigTopicFollowup ||
+			g.Kind == sigTodoReady || g.Kind == sigParkedSummary || g.Kind == sigParentCloseout || g.todoV2Wake() || g.Kind == sigInbox && g.Inbox != nil && g.Inbox.ToAgent == "unhandled" || g.inboxForwardFailed() || g.Kind == sigIdle && g.Handoff
+		window := g.BorrowedWindow
+		if !stable && (window == nil || window.Fingerprint == "") {
 			// Unmarked legacy deliveries retain their established acknowledgment path.
 			t, ok := s.todoNow(g.Todo)
 			if !ok || !t.Supervision.assigned() {
@@ -396,15 +499,25 @@ func (s *Service) ackSupervisionDedupLocked(ctx context.Context, signals []super
 		if len(rendered) > 0 {
 			key = rendered[0][[2]string{g.id(), g.Key}]
 		}
+		hash := ""
+		if key == "" && window != nil {
+			key, hash = window.Fingerprint, window.Hash
+		}
 		if key == "" {
 			if !stable {
 				continue
 			}
 			key, _ = digestFingerprint(prompts.SuperviseEntry{}, g)
 		}
-		if seen, ok := next[key]; ok && seen.Key != "" && seen.Key == g.Key {
+		if seen, ok := next[key]; ok && seen.Key != "" && seen.Key == g.Key && (hash == "" || seen.Hash == hash) {
 			seen.Key = ""
 			next[key] = seen
+			changed = true
+		}
+		for _, slot := range g.p0ReportReservations(next) {
+			seen := next[slot]
+			seen.Key = ""
+			next[slot] = seen
 			changed = true
 		}
 	}
@@ -473,6 +586,9 @@ func (s *Service) forgetSupervision(ctx context.Context, signals []superviseSign
 			if seen, ok := next[key]; ok && seen.Key == g.Key {
 				delete(next, key)
 			}
+			for _, slot := range g.p0ReportReservations(next) {
+				delete(next, slot)
+			}
 		}
 	}
 	if len(next) == len(history) {
@@ -486,6 +602,106 @@ func (s *Service) forgetSupervision(ctx context.Context, signals []superviseSign
 	}
 	b.dedup = next
 	return nil
+}
+
+// releaseReservedSupervisionLocked drops only the exact reservations just created for returned signals
+// when the remaining batch still proceeds to delivery or queue admission. dedupMu is held.
+func (s *Service) releaseReservedSupervisionLocked(ctx context.Context, delivery supervisionDelivery, entries []prompts.SuperviseEntry, kept, returned []superviseSignal) {
+	if len(returned) == 0 {
+		return
+	}
+	type target struct {
+		key, hash, sigKey string
+	}
+	var targets []target
+	for i, g := range kept {
+		if !slices.ContainsFunc(returned, func(w superviseSignal) bool { return w.id() == g.id() && w.Key == g.Key }) {
+			continue
+		}
+		key, hash := digestFingerprint(entries[i], g)
+		targets = append(targets, target{key: key, hash: hash, sigKey: g.Key})
+	}
+	if len(targets) == 0 {
+		return
+	}
+	b := &s.supervise
+	if delivery == leaderResumeDelivery {
+		for _, t := range targets {
+			delete(b.resuming, [2]string{t.key, t.hash})
+		}
+		return
+	}
+	history := b.dedup
+	st := s.store()
+	if st != nil {
+		if _, err := st.Setting(ctx, superviseDedupKey, &history); err != nil {
+			s.logf("supervise: could not read deduplication history to release returned members: %v", err)
+			return
+		}
+	}
+	next := maps.Clone(history)
+	changed := false
+	for _, t := range targets {
+		if seen, ok := next[t.key]; ok && seen.Key == t.sigKey && (t.hash == "" || seen.Hash == t.hash) {
+			delete(next, t.key)
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	if st != nil {
+		if err := st.PutSetting(ctx, superviseDedupKey, next); err != nil {
+			s.logf("supervise: could not persist released deduplication reservations: %v", err)
+			return
+		}
+	}
+	b.dedup = next
+}
+
+// releaseBorrowedReservationsLocked releases unconfirmed dedup reservations for borrowed routine members
+// that were returned to pending while a sibling still delivered or queued. dedupMu is held.
+func (s *Service) releaseBorrowedReservationsLocked(ctx context.Context, returned []superviseSignal, rendered map[[2]string]string) {
+	if len(returned) == 0 {
+		return
+	}
+	b := &s.supervise
+	history := b.dedup
+	st := s.store()
+	if st != nil {
+		if _, err := st.Setting(ctx, superviseDedupKey, &history); err != nil {
+			s.logf("supervise: could not read deduplication history to release borrowed members: %v", err)
+			return
+		}
+	}
+	next := maps.Clone(history)
+	changed := false
+	for _, g := range returned {
+		key, hash := "", ""
+		if g.BorrowedWindow != nil {
+			key, hash = g.BorrowedWindow.Fingerprint, g.BorrowedWindow.Hash
+		}
+		if key == "" && rendered != nil {
+			key = rendered[[2]string{g.id(), g.Key}]
+		}
+		if key == "" {
+			continue
+		}
+		if seen, ok := next[key]; ok && seen.Key == g.Key && (hash == "" || seen.Hash == hash) {
+			delete(next, key)
+			changed = true
+		}
+	}
+	if !changed {
+		return
+	}
+	if st != nil {
+		if err := st.PutSetting(ctx, superviseDedupKey, next); err != nil {
+			s.logf("supervise: could not persist released borrowed reservations: %v", err)
+			return
+		}
+	}
+	b.dedup = next
 }
 
 // Task-bound fingerprints are bounded by open tasks, not elapsed time. Load once
@@ -676,6 +892,7 @@ func (s *Service) restoreDigest(signals []superviseSignal, at, prev time.Time) {
 	if b.last.Equal(at) {
 		b.last = prev
 	}
+	var restoredBatches map[string]bool
 	for _, g := range signals {
 		b.forgetToldLocked(g) // put back untold: neither the key last told nor one a digest still holds (#17838)
 		if !s.agentSendReplyWakeCurrent(g) {
@@ -683,21 +900,45 @@ func (s *Service) restoreDigest(signals []superviseSignal, at, prev time.Time) {
 		}
 		cur, newer := b.pending[g.id()]
 		if !newer {
-			b.pending[g.id()] = g
+			b.pending[g.id()] = g.pendingBatchWindow()
+		} else if g.Kind == sigReport && cur.Key != g.Key {
+			b.pending[g.id()] = joinReports(g, cur).pendingBatchWindow()
 		} else if g.Kind == sigInbox && cur.Key != g.Key {
 			b.pending[g.id()] = joinInbox(g, cur) // the newer item, with the messages of both
 		} else if g.Kind == sigOutageRecovery {
 			b.pending[g.id()] = joinOutageRecovery(g, cur)
 		}
-		if p := b.pending[g.id()]; newer && p.Key == g.Key {
-			p.hold = p.hold.Later(g.hold) // the same stretch raised meanwhile keeps the longer hold
+		if p := b.pending[g.id()]; newer {
+			if p.Key == g.Key {
+				p.hold = p.hold.Later(g.hold) // the same stretch raised meanwhile keeps the longer hold
+				p.LeaderTry = cmp.Or(p.LeaderTry, g.LeaderTry)
+			}
+			p.P0 = p.P0 || g.P0
+			if g.Kind == sigReport && g.NotBefore.Before(p.NotBefore) {
+				p.NotBefore = g.NotBefore
+			}
 			b.pending[g.id()] = p
 		}
+		if p := b.pending[g.id()]; p.batchTo != "" && !p.batchUntil.IsZero() {
+			if restoredBatches == nil {
+				restoredBatches = make(map[string]bool)
+			}
+			restoredBatches[p.batchTo] = true
+		}
+	}
+	for to := range restoredBatches {
+		b.recomputeBatchEarliestLocked(to)
 	}
 	s.updateSupervisePending(func(pending map[string]superviseSignal) {
+		stored := maps.Clone(pending)
 		for _, g := range signals {
 			if cur, ok := b.pending[g.id()]; ok {
-				pending[g.id()] = cur
+				if g.BorrowedWindow != nil && cur.Key == g.Key {
+					cur.BorrowedWindow = g.BorrowedWindow
+				} else if g.BorrowedWindow != nil && g.Kind == sigReport && !cur.P0 {
+					cur.BorrowedWindow = cur.gatherWindow() // a later report waits with it
+				}
+				pending[g.id()] = b.leaderSends.keep(stored[g.id()], cur, g.occurrences())
 			}
 		}
 	})
@@ -705,14 +946,9 @@ func (s *Service) restoreDigest(signals []superviseSignal, at, prev time.Time) {
 }
 
 // Leader delivery records the same source fingerprints as the conversation digest.
-func (s *Service) ackLeaderSourceDedup(ctx context.Context, signals []superviseSignal) {
-	var sources []superviseSignal
-	for _, g := range signals {
-		if g.Kind == sigAdmissionWait || g.Kind == sigTopicFollowup {
-			sources = append(sources, g)
-		}
+func (s *Service) ackLeaderSourceDedup(ctx context.Context, signals []superviseSignal, rendered ...map[[2]string]string) {
+	if len(signals) == 0 {
+		return
 	}
-	if len(sources) > 0 {
-		s.ackSupervisionDedupLocked(ctx, sources)
-	}
+	s.ackSupervisionDedupLocked(ctx, signals, rendered...)
 }

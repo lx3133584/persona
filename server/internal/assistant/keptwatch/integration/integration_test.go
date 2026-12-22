@@ -49,7 +49,8 @@ type instrumentedLaterStore struct {
 	appendLastBytes    int
 	appendTouched      []string
 	putSendCalls       int
-	putSendLastBytes   int
+	putSendMaxBytes    int
+	putSendTouched     []string
 	settleCalls        int
 	settleTouched      []string
 	importCalls        int
@@ -231,7 +232,8 @@ func (s *instrumentedLaterStore) PutRelayLaterSend(_ context.Context, row db.Rel
 	row.Payload = slices.Clone(row.Payload)
 	s.sends[row.CarryKey] = row
 	s.putSendCalls++
-	s.putSendLastBytes = len(row.Payload)
+	s.putSendMaxBytes = max(s.putSendMaxBytes, len(row.Payload))
+	s.putSendTouched = append(s.putSendTouched, row.CarryKey)
 	return nil
 }
 
@@ -601,12 +603,14 @@ func TestServiceRelayLaterMigrationAndWriteAmplificationElimination(t *testing.T
 
 	st.mu.Lock()
 	putSendCalls := st.putSendCalls
-	putSendBytes := st.putSendLastBytes
+	putSendBytes, putSendRows := st.putSendMaxBytes, len(slices.Compact(slices.Clone(st.putSendTouched)))
 	settleConv := st.settleTouched[len(st.settleTouched)-1]
 	importsBeforeRestart := st.importCalls
 	st.mu.Unlock()
-	if putSendCalls != 1 || putSendBytes >= 4096 || settleConv != "conv-target" {
-		t.Fatalf("carry/settle unexpected stats: putSendCalls=%d putSendBytes=%d settleConv=%q", putSendCalls, putSendBytes, settleConv)
+	// The one row is written when the message takes the quiet ones, and again as it goes out to the node, which is when it
+	// is settled who carries them.
+	if putSendRows != 1 || putSendCalls > 2 || putSendBytes >= 4096 || settleConv != "conv-target" {
+		t.Fatalf("carry/settle unexpected stats: putSendRows=%d putSendCalls=%d putSendBytes=%d settleConv=%q", putSendRows, putSendCalls, putSendBytes, settleConv)
 	}
 	// Verify settings['assistant.relay'] stayed tiny (< 1 KB) with zero later/later_sends fields even after wake delivery.
 	afterWakeRaw := st.relaySettingRaw()

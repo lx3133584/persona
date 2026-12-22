@@ -535,23 +535,32 @@ func (s *Service) routeAsk(ix proto.Interaction) bool {
 
 // signalAsk tells conversation to that task todo's card ix (step: the rung it reached) waits for it: in its turn at its
 func (s *Service) signalAsk(todo, to string, ix proto.Interaction, step int) {
+	now := time.Now()
 	var machine string
 	held := time.Time{}
 	s.fleet.mu.Lock()
-	if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil && p.route.at() == to {
+	if p := s.fleet.interactions[ix.ID]; p != nil && p.route != nil && p.route.at() == to && p.ix.CreatedAt.Equal(ix.CreatedAt) {
 		held, machine = p.route.held, p.route.machineAt()
 	}
 	s.fleet.mu.Unlock()
+	if ix.Kind == proto.IxScreen && held.IsZero() {
+		return // A replaced occurrence must not modify or enqueue the new card.
+	}
 	if !held.IsZero() {
 		ctx := context.Background()
 		text := routedCardRelay(ix, s.inputCardSource(ix, false), held, prompts.RoutedCard{Language: string(s.lang(ctx)), Supervisory: true}).Text
-		s.a2aInTurn.Hold(to, "card:"+ix.ID, time.Now(), inTurnNote{card: ix.ID, at: held, text: text})
+		s.a2aInTurn.Hold(to, "card:"+ix.ID, now, inTurnNote{card: ix.ID, at: held, text: text})
 		s.signalInTurn(ctx, machine, to)
 	}
-	if s.askAlreadyQueued(todo, to) {
+	if s.askAlreadyQueued(todo, to, ix.ID, ix.CreatedAt) {
 		return
 	}
-	s.signal(superviseSignal{Todo: todo, Kind: sigAsk, To: to, Machine: ix.MachineID, Session: ix.SessionID, Key: fmt.Sprintf("%s@%d", ix.ID, step)})
+	g := superviseSignal{Todo: todo, Kind: sigAsk, To: to, AskCardID: ix.ID, Machine: ix.MachineID, Session: ix.SessionID, Key: fmt.Sprintf("%s@%d", ix.ID, step), At: now}
+	if ix.Kind == proto.IxScreen {
+		g.AskCreatedAt = ix.CreatedAt
+		g.Key += "@" + ix.CreatedAt.UTC().Format(time.RFC3339Nano)
+	}
+	s.signal(g)
 }
 
 // quietRemind is the timeout of card ix of task todo past its last rung: instead of ringing the user, supervisor to
@@ -562,11 +571,15 @@ func (s *Service) quietRemind(todo, to string, ix proto.Interaction, nth int) {
 	if nth > 1 {
 		key += strconv.Itoa(nth)
 	}
-	s.signal(superviseSignal{Todo: todo, Kind: sigAsk, To: to, Machine: ix.MachineID, Session: ix.SessionID, Key: key})
+	s.signal(superviseSignal{Todo: todo, Kind: sigAsk, To: to, AskCardID: ix.ID, Machine: ix.MachineID, Session: ix.SessionID, Key: key})
 }
 
 // heldAsks are the cards of task todo waiting with conversation to, oldest first, as a supervision entry lists them.
 func (s *Service) heldAsks(todo, to string) []prompts.SuperviseAsk {
+	return s.heldAsksAt(todo, to, time.Now())
+}
+
+func (s *Service) heldAsksAt(todo, to string, now time.Time) []prompts.SuperviseAsk {
 	type held struct {
 		ix       proto.Interaction
 		step     int
@@ -575,7 +588,8 @@ func (s *Service) heldAsks(todo, to string) []prompts.SuperviseAsk {
 	var list []held
 	s.fleet.mu.Lock()
 	for _, p := range s.fleet.interactions {
-		if r := p.route; r != nil && !p.claimed && r.todo == todo && r.at() == to && !r.shownInTurn() {
+		if r := p.route; r != nil && !p.claimed && !p.told && r.todo == todo && r.at() == to && !r.shownInTurn() &&
+			(p.ix.ExpiresAt.IsZero() || now.Before(p.ix.ExpiresAt)) {
 			list = append(list, held{p.ix, r.step, r.reminded})
 		}
 	}
@@ -583,13 +597,40 @@ func (s *Service) heldAsks(todo, to string) []prompts.SuperviseAsk {
 	sort.Slice(list, func(i, j int) bool { return list[i].ix.CreatedAt.Before(list[j].ix.CreatedAt) })
 	out := make([]prompts.SuperviseAsk, 0, len(list))
 	for _, h := range list {
-		machine, session := s.machineName(h.ix.MachineID), short(h.ix.SessionID)
-		if h.ix.Agent == "codex" { // Native UUIDs may share a short prefix with their parent.
-			machine, session = h.ix.MachineID, h.ix.SessionID
-		}
-		out = append(out, prompts.SuperviseAsk{ID: h.ix.ID, Kind: h.ix.Kind, Machine: machine, Session: session, Text: noticeAsk(h.ix), Raised: h.step > 0, Reminded: h.reminded})
+		out = append(out, s.superviseAskFrom(h.ix, h.step, h.reminded))
 	}
 	return out
+}
+
+func (s *Service) superviseAskFrom(ix proto.Interaction, step int, reminded bool) prompts.SuperviseAsk {
+	machine, session := s.machineName(ix.MachineID), short(ix.SessionID)
+	if ix.Agent == "codex" { // Native UUIDs may share a short prefix with their parent.
+		machine, session = ix.MachineID, ix.SessionID
+	}
+	return prompts.SuperviseAsk{ID: ix.ID, Kind: ix.Kind, Machine: machine, Session: session, Text: noticeAsk(ix), Raised: step > 0, Reminded: reminded}
+}
+
+// heldAskCardAt returns the one card cardID that waits with conversation to for task todo.
+func (s *Service) heldAskCardAt(todo, to, cardID string, now time.Time) (prompts.SuperviseAsk, bool) {
+	if cardID == "" {
+		return prompts.SuperviseAsk{}, false
+	}
+	s.fleet.mu.Lock()
+	p := s.fleet.interactions[cardID]
+	var ix proto.Interaction
+	var step int
+	var reminded, ok bool
+	if p != nil {
+		if r := p.route; r != nil && !p.claimed && !p.told && r.todo == todo && r.at() == to && !r.shownInTurn() &&
+			(p.ix.ExpiresAt.IsZero() || now.Before(p.ix.ExpiresAt)) {
+			ix, step, reminded, ok = p.ix, r.step, r.reminded, true
+		}
+	}
+	s.fleet.mu.Unlock()
+	if !ok {
+		return prompts.SuperviseAsk{}, false
+	}
+	return s.superviseAskFrom(ix, step, reminded), true
 }
 
 // hasInFlightWakeAsk reports whether task todo has a pending card at rung to currently carried by an in-flight A2A

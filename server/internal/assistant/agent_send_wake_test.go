@@ -13,6 +13,59 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func TestAgentSendSharedAlertRetractionKeepsOtherTargets(t *testing.T) {
+	for _, name := range []string{"read replied target", "answer blocked target", "answer blocked target with interrupted sibling"} {
+		t.Run(name, func(t *testing.T) {
+			s, _ := newQuietService(t)
+			s.stopSuperviseTimers()
+			const owner, machine = "conv1", "box"
+			at := time.Now().Add(-time.Minute)
+			a := agentSendWakeSession("first", "First")
+			b := agentSendWakeSession("second", "Second")
+			s.trackAgentSendReplyWait(t.Context(), owner, machine, a, at)
+			s.trackAgentSendReplyWait(t.Context(), owner, machine, b, at)
+			switch name {
+			case "read replied target":
+				s.noteAgentSendReplyObserved(machine, a, at.Add(time.Second))
+				b.Status, b.TurnError = proto.StatusInterrupted, "failed run"
+				s.noteAgentSendReplyObserved(machine, b, at.Add(2*time.Second))
+			case "answer blocked target":
+				s.noteAgentSendReplyObserved(machine, b, at.Add(time.Second))
+				a.Status, a.State = proto.StatusBlocked, proto.StateNeedsYou
+				s.noteAgentSendReplyObserved(machine, a, at.Add(2*time.Second))
+			default:
+				a.Status, a.State = proto.StatusBlocked, proto.StateNeedsYou
+				b.Status, b.Rev = proto.StatusInterrupted, b.Rev+1
+				// Both abnormal results are observed together, before a standalone alert exists.
+				s.reconcileAgentSendReplyWaits(machine, []proto.Session{a, b}, at.Add(2*time.Second))
+			}
+			old := expectAgentSendWake(t, s, owner, "", "First", "Second")
+			switch name {
+			case "read replied target":
+				s.noteAgentSendReplyRead(owner, machine, a, nil, at.Add(3*time.Second))
+			case "answer blocked target":
+				s.noteAgentSendInteractionAnswered(owner, machine, a.SessionID, a, at.Add(3*time.Second))
+				if wakes := pendingAgentSendWakes(s); len(wakes) != 0 {
+					t.Fatalf("the answered alert still waits: %+v", wakes)
+				}
+				// The same wait now completes normally and joins the still-unread sibling.
+				a.Status, a.State = proto.StatusDone, proto.StateUnread
+				s.noteAgentSendReplyObserved(machine, a, at.Add(4*time.Second))
+			case "answer blocked target with interrupted sibling":
+				s.noteAgentSendInteractionAnswered(owner, machine, a.SessionID, a, at.Add(3*time.Second))
+			}
+			want := "Second (box/second): replied"
+			if name != "answer blocked target" {
+				want = "Second (box/second): interrupted"
+			}
+			got := expectAgentSendWake(t, s, owner, "", want)
+			if got.Key == old.Key || strings.Contains(got.Detail, "needs_you") || (name == "read replied target" && strings.Contains(got.Detail, "First")) {
+				t.Fatalf("replaced alert still contains the handled target or identity: %+v", got)
+			}
+		})
+	}
+}
+
 func TestAgentSendReplyBatchWaitsForEveryTarget(t *testing.T) {
 	s, f := newQuietService(t)
 	s.stopSuperviseTimers()
@@ -42,8 +95,8 @@ func TestAgentSendReplyBatchWaitsForEveryTarget(t *testing.T) {
 		}
 	}
 	g := expectAgentSendWake(t, s, "conv1", todo.ID, "Auditor (box/agent-a): replied", "Builder (box/agent-b): replied", "Checker (box/agent-c): replied")
-	if !g.userLevel() || !g.immediate() {
-		t.Fatalf("reply wake did not bypass routine batching: %+v", g)
+	if !g.userLevel() || g.immediate() {
+		t.Fatalf("normal bound reply wake should be user-level and batchable: %+v", g)
 	}
 	s.noteAgentSendReplyObserved("box", rows[2], sentAt.Add(time.Minute))
 	if later := expectAgentSendWake(t, s, "conv1", todo.ID); later.Key != g.Key {
@@ -160,14 +213,40 @@ func TestAgentSendReplyBatchSettlesUnavailableTargets(t *testing.T) {
 				rows = rows[:3]
 			}
 			s.reconcileAgentSendReplyWaits("box", rows, sentAt.Add(agentSendOfflineGrace-time.Nanosecond))
-			if wakes := pendingAgentSendWakes(s); len(wakes) != 0 {
-				t.Fatalf("the offline grace had not elapsed: %+v", wakes)
+			// Abnormal targets (needs_you / interrupted) must alert immediately even while the offline target is still in grace.
+			early := pendingAgentSendWakes(s)
+			if len(early) != 2 {
+				t.Fatalf("expected 2 immediate abnormal alerts while offline target is in grace, got %+v", early)
 			}
+			var gotNeedsYou, gotInterrupted bool
+			for _, g := range early {
+				if !g.AgentSendAlert || !g.AgentSendIncomplete {
+					t.Fatalf("early alert must carry AgentSendAlert and AgentSendIncomplete: %+v", g)
+				}
+				if strings.Contains(g.Detail, "agent-a") || strings.Contains(g.Detail, "agent-d") {
+					t.Fatalf("early alert must not include replied or still-in-grace offline targets: %+v", g)
+				}
+				if strings.Contains(g.Detail, "Builder (box/agent-b): needs_you") {
+					gotNeedsYou = true
+				}
+				if strings.Contains(g.Detail, "Checker (box/agent-c): interrupted") {
+					gotInterrupted = true
+				}
+			}
+			if !gotNeedsYou || !gotInterrupted {
+				t.Fatalf("expected both needs_you and interrupted immediate alerts, got %+v", early)
+			}
+			s.supervise.mu.Lock()
+			clear(s.supervise.pending)
+			s.supervise.mu.Unlock()
+			// Once the offline grace elapses, the batch settles with the remaining non-alerted targets (replied + offline) without duplicating earlier alerts.
 			s.reconcileAgentSendReplyWaits("box", rows, sentAt.Add(agentSendOfflineGrace))
-			g := expectAgentSendWake(t, s, "conv1", "", "Auditor (box/agent-a): replied", "Builder (box/agent-b): needs_you",
-				"Checker (box/agent-c): interrupted", "Deployer (box/agent-d): offline")
+			g := expectAgentSendWake(t, s, "conv1", "", "Auditor (box/agent-a): replied", "Deployer (box/agent-d): offline")
 			if !g.AgentSendIncomplete {
-				t.Fatal("a batch with offline, interrupted, and blocked targets claims they all replied")
+				t.Fatal("a batch with an offline target claims they all replied")
+			}
+			if strings.Contains(g.Detail, "agent-b") || strings.Contains(g.Detail, "agent-c") {
+				t.Fatalf("settled batch duplicated already-alerted abnormal targets: %q", g.Detail)
 			}
 		})
 	}
@@ -214,6 +293,7 @@ func TestAgentSendReplyWakeUsesInlineObservation(t *testing.T) {
 			s.stopSuperviseTimers()
 			row := agentSendWakeSession("agent-a", "Auditor")
 			f.setSessions("box", row)
+			var inputID string
 			f.answerNode(DeviceSessionSend, func(_ string, raw json.RawMessage) (any, error) {
 				var p struct {
 					InputID string `json:"client_msg_id"`
@@ -221,6 +301,7 @@ func TestAgentSendReplyWakeUsesInlineObservation(t *testing.T) {
 				if err := json.Unmarshal(raw, &p); err != nil {
 					return nil, err
 				}
+				inputID = p.InputID
 				if state == "completed" {
 					at := time.Now()
 					f.items = inlineItems(p.InputID, at)
@@ -233,6 +314,9 @@ func TestAgentSendReplyWakeUsesInlineObservation(t *testing.T) {
 			})
 			if err != nil || !strings.Contains(out, `"state":"`+state+`"`) {
 				t.Fatalf("agent_send = %q, %v, want inline %s", out, err, state)
+			}
+			if state == "timeout" {
+				f.setItems(completedAgentSendFixture(inputID, time.Now())...)
 			}
 			s.noteAgentSendReplyObserved("box", row, time.Now())
 			if state == "timeout" {
@@ -318,8 +402,12 @@ func TestAgentSendReplyDigestCoalescesWithTodoTurn(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			s.signal(superviseSignal{Todo: todo.ID, Kind: kind, Key: "turn-end", At: at})
-			s.signal(superviseSignal{Todo: todo.ID, Kind: sigAgentSendReplies, Key: "task-wake", At: at, To: "conv1", Detail: "Same to-do reply"})
+			s.signal(superviseSignal{Todo: todo.ID, Kind: kind, Key: "turn-end", At: at, Machine: "box", Session: "s1", TurnInputIDs: []string{"in-turn-1"}})
+			s.signal(superviseSignal{
+				Todo: todo.ID, Kind: sigAgentSendReplies, Key: "task-wake", At: at, To: "conv1", Detail: "Same to-do reply",
+				AgentSendSupervised: true,
+				AgentSendTargets:    []agentSendWakeTarget{{MachineID: "box", SessionID: "s1", InputID: "in-turn-1", Outcome: "replied", SentAt: at.Add(-time.Second), SettledAt: at}},
+			})
 			s.signal(superviseSignal{Kind: sigAgentSendReplies, Key: "standalone-wake", At: at, To: "conv1", Detail: "Standalone reply"})
 			s.sendDigest(ctx)
 			got := sendsToConversation(f, "conv1")
@@ -350,7 +438,11 @@ func TestAgentSendReplyWakeFromToolThroughFleetToSendingSideConversation(t *test
 	if result.IsError || len(sentToAgent(e.f)) != 1 {
 		t.Fatalf("agent_send did not reach the target: %+v", result)
 	}
-	// The node may skip the working row for a fast answer.
+	// The node may skip the working row for a fast answer, but the transcript still proves which input it consumed.
+	e.f.mu.Lock()
+	inputID, _ := e.f.agentSent[0]["client_msg_id"].(string)
+	e.f.mu.Unlock()
+	e.f.setItems(completedAgentSendFixture(inputID, now)...)
 	row.Status, row.Rev, row.UpdatedAt = proto.StatusDone, 2, now.Add(time.Second)
 	e.sessions("mac", row)
 	expectAgentSendWake(t, e.s, "side1", "", supAgent)
@@ -863,7 +955,6 @@ func TestAgentSendReplyPersistenceRetractionDedupAndTriedQueueRecheck(t *testing
 		if durable := storedSupervisePending(t, s); len(durable) != 0 {
 			t.Fatalf("restored wake stayed in durable pending after all targets were read: %+v", durable)
 		}
-		orig.agentSendTracked = false
 		s.restoreDigest([]superviseSignal{orig}, time.Time{}, time.Time{})
 		if wakes := pendingAgentSendWakes(s); len(wakes) != 0 {
 			t.Fatalf("restoreDigest resurrected retracted restored wake: %+v", wakes)
@@ -1005,7 +1096,6 @@ func TestAgentSendReplyPersistenceRetractionDedupAndTriedQueueRecheck(t *testing
 
 		// Even if durable SupervisePending still held the exact same wake (e.g. crash before outbox ACK),
 		// its confirmed dedup entry must block a second delivery.
-		g.agentSendTracked = false
 		s.updateSupervisePending(func(pending map[string]superviseSignal) {
 			pending[g.id()] = g
 		})
@@ -1016,6 +1106,274 @@ func TestAgentSendReplyPersistenceRetractionDedupAndTriedQueueRecheck(t *testing
 		s.sendDigest(ctx)
 		if got := sendsToConversation(f, "conv1"); len(got) != 1 {
 			t.Fatalf("confirmed standalone wake replayed: deliveries = %d", len(got))
+		}
+	})
+}
+
+func TestAgentSendRepliesSameTurnDedupAndTiering(t *testing.T) {
+	t.Run("delivered_report_absorbs_same_session_replied_never_unsettled_or_error_or_other_session", func(t *testing.T) {
+		s, f := newQuietService(t)
+		s.stopSuperviseTimers()
+		ctx := t.Context()
+		setSettings(t, s, func(v *Settings) { v.Main = "conv1"; v.MachineID = "server" })
+		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+
+		sentAt := time.Now().Add(-time.Minute)
+		todo, err := s.createTodo(ctx, "Ship API", "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.superviseTodo(ctx, todo.ID, "conv1", nil, 0); err != nil {
+			t.Fatal(err)
+		}
+		workerA := agentSendWakeSession("agent-a", "WorkerA")
+		workerB := agentSendWakeSession("agent-b", "WorkerB")
+		for _, pair := range []struct {
+			row     proto.Session
+			inputID string
+		}{{workerA, "in-a-1"}, {workerB, "in-b-1"}} {
+			if err := s.linkTodoAgent(ctx, todo.ID, "box", pair.row.SessionID, pair.row.Title, pair.row.Cwd, "codex"); err != nil {
+				t.Fatal(err)
+			}
+			s.trackAgentSendReplyWait(ctx, "conv1", "box", pair.row, sentAt, pair.inputID)
+		}
+		// Queueing sigReport(done) before delivery must NOT preemptively delete unsettled targets.
+		s.signal(superviseSignal{
+			Todo: todo.ID, Kind: sigReport, Report: upReportDone, Detail: "A done",
+			Machine: "box", Session: workerA.SessionID, TurnInputIDs: []string{"in-a-1"},
+			Key: "rep-1", At: sentAt.Add(time.Second),
+		})
+		s.tasks.agentSendWaits.mu.Lock()
+		key := agentSendWaitKey{Supervisor: "conv1", TodoID: todo.ID}
+		if b := s.tasks.agentSendWaits.batches[key]; b == nil || len(b.targets) != 2 {
+			s.tasks.agentSendWaits.mu.Unlock()
+			t.Fatalf("queueing sigReport must not preemptively delete unsettled targets: %+v", b)
+		}
+		s.tasks.agentSendWaits.mu.Unlock()
+
+		// Deliver the report to conv1 -> records exact InputID turn coverage for (conv1, todo, box/agent-a, in-a-1).
+		s.sendDigest(ctx)
+		if got := sendsToConversation(f, "conv1"); len(got) != 1 {
+			t.Fatalf("expected report delivery to conv1, got %d", len(got))
+		}
+
+		// WorkerA completes with normal replied for the exact covered InputID -> absorbed.
+		f.setItems(completedAgentSendFixture("in-a-1", sentAt.Add(time.Second))...)
+		s.noteAgentSendReplyObserved("box", workerA, sentAt.Add(2*time.Second))
+		if wakes := pendingAgentSendWakes(s); len(wakes) != 0 {
+			t.Fatalf("covered workerA replied should be absorbed: %+v", wakes)
+		}
+
+		// WorkerB suffers an interruption -> MUST NOT be absorbed and MUST stay immediate.
+		workerB.Status = proto.StatusInterrupted
+		workerB.TurnError = "process exited"
+		f.setItems(completedAgentSendFixture("in-b-1", sentAt.Add(time.Second))...)
+		s.noteAgentSendReplyObserved("box", workerB, sentAt.Add(3*time.Second))
+		g := expectAgentSendWake(t, s, "conv1", todo.ID, "WorkerB (box/agent-b): interrupted")
+		if strings.Contains(g.Detail, "WorkerA") {
+			t.Fatalf("absorbed workerA leaked into remaining batch: %+v", g)
+		}
+		if !g.AgentSendIncomplete || !g.immediate() {
+			t.Fatalf("interrupted outcome must stay immediate: %+v", g)
+		}
+	})
+
+	t.Run("delivered_report_never_swallows_later_error_on_same_session_or_sibling_replied", func(t *testing.T) {
+		s, f := newQuietService(t)
+		s.stopSuperviseTimers()
+		ctx := t.Context()
+		setSettings(t, s, func(v *Settings) { v.Main = "conv1"; v.MachineID = "server" })
+		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+
+		sentAt := time.Now().Add(-time.Minute)
+		todo, err := s.createTodo(ctx, "Parallel workers", "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.superviseTodo(ctx, todo.ID, "conv1", nil, 0); err != nil {
+			t.Fatal(err)
+		}
+		workerA := agentSendWakeSession("agent-a", "WorkerA")
+		workerB := agentSendWakeSession("agent-b", "WorkerB")
+		for _, pair := range []struct {
+			row     proto.Session
+			inputID string
+		}{{workerA, "in-a-2"}, {workerB, "in-b-2"}} {
+			if err := s.linkTodoAgent(ctx, todo.ID, "box", pair.row.SessionID, pair.row.Title, pair.row.Cwd, "codex"); err != nil {
+				t.Fatal(err)
+			}
+			s.trackAgentSendReplyWait(ctx, "conv1", "box", pair.row, sentAt, pair.inputID)
+		}
+		// Deliver report for workerA only.
+		s.signal(superviseSignal{
+			Todo: todo.ID, Kind: sigReport, Report: upReportDone, Detail: "A reported",
+			Machine: "box", Session: workerA.SessionID, TurnInputIDs: []string{"in-a-2"},
+			Key: "rep-a", At: sentAt.Add(time.Second),
+		})
+		s.sendDigest(ctx)
+
+		// WorkerA crashes (interrupted) AFTER its report while WorkerB is still running -> MUST emit immediate standalone alert right away!
+		workerACrash := workerA
+		workerACrash.Status = proto.StatusInterrupted
+		workerACrash.TurnError = "killed"
+		s.noteAgentSendReplyObserved("box", workerACrash, sentAt.Add(2*time.Second))
+		wakes := pendingAgentSendWakes(s)
+		if len(wakes) != 1 || !wakes[0].AgentSendAlert || !wakes[0].AgentSendIncomplete || !wakes[0].immediate() || !strings.Contains(wakes[0].Detail, "WorkerA (box/agent-a): interrupted") {
+			t.Fatalf("abnormal target while sibling unsettled must emit immediate standalone alert: %+v", wakes)
+		}
+		// WorkerB finishes normally -> MUST NOT be eaten by WorkerA's coverage; emits its own reply wake alongside WorkerA's alert.
+		f.setItems(completedAgentSendFixture("in-b-2", sentAt.Add(time.Second))...)
+		s.noteAgentSendReplyObserved("box", workerB, sentAt.Add(3*time.Second))
+		allWakes := pendingAgentSendWakes(s)
+		var sawA, sawB bool
+		for _, g := range allWakes {
+			if strings.Contains(g.Detail, "WorkerA (box/agent-a): interrupted") {
+				sawA = true
+			}
+			if strings.Contains(g.Detail, "WorkerB (box/agent-b): replied") {
+				sawB = true
+			}
+		}
+		if !sawA || !sawB {
+			t.Fatalf("expected both WorkerA interrupted alert and WorkerB replied wake, got %+v", allWakes)
+		}
+	})
+
+	t.Run("same_batch_review_delivery_coalesces_replied_while_moot_or_cross_receiver_does_not", func(t *testing.T) {
+		s, f := newQuietService(t)
+		s.stopSuperviseTimers()
+		ctx := t.Context()
+		setSettings(t, s, func(v *Settings) { v.Main = "conv1"; v.MachineID = "server" })
+		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+
+		sentAt := time.Now().Add(-time.Minute)
+		todo, err := s.createTodo(ctx, "Audit service", "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.superviseTodo(ctx, todo.ID, "conv1", nil, 0); err != nil {
+			t.Fatal(err)
+		}
+		worker := agentSendWakeSession("agent-a", "Auditor")
+		if err := s.linkTodoAgent(ctx, todo.ID, "box", worker.SessionID, worker.Title, worker.Cwd, "codex"); err != nil {
+			t.Fatal(err)
+		}
+		s.trackAgentSendReplyWait(ctx, "conv1", "box", worker, sentAt, "in-audit-1")
+		f.setItems(completedAgentSendFixture("in-audit-1", sentAt)...)
+		s.noteAgentSendReplyObserved("box", worker, sentAt.Add(time.Second))
+		g := expectAgentSendWake(t, s, "conv1", todo.ID, "Auditor (box/agent-a): replied")
+		if !g.AgentSendSupervised || g.immediate() {
+			t.Fatalf("supervised replied wake should be batchable, not immediate: %+v", g)
+		}
+
+		// A coverage recorded for a DIFFERENT receiver (conv2) must NOT retract conv1's pending wake.
+		s.recordConfirmedTurnCoverage("conv2",
+			[]superviseSignal{{Todo: todo.ID, Kind: sigReview, Machine: "box", Session: worker.SessionID, TurnInputIDs: []string{"in-audit-1"}, At: sentAt.Add(2 * time.Second)}},
+		)
+		expectAgentSendWake(t, s, "conv1", todo.ID, "Auditor (box/agent-a): replied")
+
+		// A moot sigReview (task state is not reviewPending) queued alongside must NOT eat the reply wake.
+		s.signal(superviseSignal{
+			Todo: todo.ID, Kind: sigReview, Machine: "box", Session: worker.SessionID, TurnInputIDs: []string{"in-audit-1"},
+			Key: "rev-moot", At: sentAt.Add(2 * time.Second),
+		})
+		s.sendDigest(ctx)
+		got := sendsToConversation(f, "conv1")
+		if len(got) != 1 || !strings.Contains(got[0], "Auditor") {
+			t.Fatalf("moot sigReview swallowed real agent_send_replies: %v", got)
+		}
+	})
+
+	t.Run("unsupervised_origin_match_stays_immediate_and_never_absorbed", func(t *testing.T) {
+		s, f := newQuietService(t)
+		s.stopSuperviseTimers()
+		ctx := t.Context()
+		sentAt := time.Now().Add(-time.Minute)
+
+		// Unsupervised todo with matching Origin (Supervision == nil): must remain immediate and never absorbed.
+		plainTodo, err := s.createTodo(ctx, "Unsupervised note", "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		rowOrigin := agentSendWakeSession("agent-origin", "OriginWorker")
+		if err := s.linkTodoAgent(ctx, plainTodo.ID, "box", rowOrigin.SessionID, rowOrigin.Title, rowOrigin.Cwd, "codex"); err != nil {
+			t.Fatal(err)
+		}
+		s.trackAgentSendReplyWait(ctx, "conv1", "box", rowOrigin, sentAt, "in-origin-1")
+		f.setItems(completedAgentSendFixture("in-origin-1", sentAt)...)
+		s.noteAgentSendReplyObserved("box", rowOrigin, sentAt.Add(time.Second))
+		gOrigin := expectAgentSendWake(t, s, "conv1", plainTodo.ID, "OriginWorker (box/agent-origin): replied")
+		if gOrigin.AgentSendSupervised || !gOrigin.immediate() {
+			t.Fatalf("unsupervised Origin-matched wake must remain immediate: %+v", gOrigin)
+		}
+		// Recording coverage on conv1 must not eat unsupervised wake.
+		s.recordConfirmedTurnCoverage("conv1",
+			[]superviseSignal{{Todo: plainTodo.ID, Kind: sigReport, Report: upReportDone, Machine: "box", Session: rowOrigin.SessionID, TurnInputIDs: []string{"in-origin-1"}, At: sentAt.Add(2 * time.Second)}},
+		)
+		expectAgentSendWake(t, s, "conv1", plainTodo.ID, "OriginWorker")
+	})
+
+	t.Run("unbound_reply_stays_immediate", func(t *testing.T) {
+		s, _ := newQuietService(t)
+		s.stopSuperviseTimers()
+		ctx := t.Context()
+		sentAt := time.Now().Add(-time.Minute)
+		row := agentSendWakeSession("agent-unbound", "Solo")
+		s.trackAgentSendReplyWait(ctx, "conv1", "box", row, sentAt)
+		s.noteAgentSendReplyObserved("box", row, sentAt.Add(time.Second))
+		g := expectAgentSendWake(t, s, "conv1", "", "Solo (box/agent-unbound): replied")
+		if !g.immediate() {
+			t.Fatalf("unbound agent_send_replies must remain immediate: %+v", g)
+		}
+	})
+
+	t.Run("settled_batch_ttl_survives_long_turn_and_120m_batch_window_and_post_ttl_outbox_stays_valid", func(t *testing.T) {
+		s, f := newQuietService(t)
+		s.stopSuperviseTimers()
+		ctx := t.Context()
+		base := time.Date(2026, 12, 10, 8, 0, 0, 0, time.UTC)
+		todo, err := s.createTodo(ctx, "Long batch", "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.superviseTodo(ctx, todo.ID, "conv1", nil, 0); err != nil {
+			t.Fatal(err)
+		}
+		row := agentSendWakeSession("agent-long", "LongRunner")
+		if err := s.linkTodoAgent(ctx, todo.ID, "box", row.SessionID, row.Title, row.Cwd, "codex"); err != nil {
+			t.Fatal(err)
+		}
+		s.trackAgentSendReplyWait(ctx, "conv1", "box", row, base, "in-long-1")
+		f.setItems(completedAgentSendFixture("in-long-1", base.Add(4*time.Hour))...)
+		// Agent replies after 5 hours, then waits inside a 120-minute batch window (total 7h > legacy 6h TTL).
+		s.noteAgentSendReplyObserved("box", row, base.Add(5*time.Hour))
+		g := expectAgentSendWake(t, s, "conv1", todo.ID, "LongRunner (box/agent-long): replied")
+		if ttl := agentSendSettledWaitTTL(); ttl < 25*time.Hour {
+			t.Fatalf("agentSendSettledWaitTTL() = %v, want >= 25h", ttl)
+		}
+		s.tasks.agentSendWaits.mu.Lock()
+		s.tasks.agentSendWaits.pruneLocked(base.Add(8 * time.Hour))
+		_, stillTracked := s.tasks.agentSendWaits.batches[agentSendWaitKey{Supervisor: "conv1", TodoID: todo.ID}]
+		s.tasks.agentSendWaits.mu.Unlock()
+		if !stillTracked {
+			t.Fatal("settled agent_send batch was prematurely pruned past 6h before delivery")
+		}
+		if !s.agentSendReplyWakeCurrent(g) {
+			t.Fatal("agentSendReplyWakeCurrent returned false after 8h for settled batch")
+		}
+		// Even after 26h (> settledTTL) when the in-memory batch is pruned, an undelivered durable outbox wake must stay valid.
+		s.tasks.agentSendWaits.mu.Lock()
+		s.tasks.agentSendWaits.pruneLocked(base.Add(31 * time.Hour))
+		_, stillTrackedAfterTTL := s.tasks.agentSendWaits.batches[agentSendWaitKey{Supervisor: "conv1", TodoID: todo.ID}]
+		s.tasks.agentSendWaits.mu.Unlock()
+		if stillTrackedAfterTTL {
+			t.Fatal("expected settled batch to be evicted from in-memory map past settledTTL")
+		}
+		if !s.agentSendReplyWakeCurrent(g) {
+			t.Fatal("pruning expired in-memory tracker batch must NOT invalidate an undelivered durable outbox wake")
+		}
+		if _, ok := s.agentSendReplyStillValid(g, false); !ok {
+			t.Fatal("agentSendReplyStillValid must keep durable outbox wake alive after tracker TTL eviction")
 		}
 	})
 }

@@ -53,13 +53,15 @@ func (h *rrHub) DeviceCall(ctx context.Context, p assistant.DeviceCall) (json.Ra
 		h.itemReads.Add(1)
 		var args struct {
 			SessionID string `json:"session_id"`
+			Turns     int    `json:"turns"`
 		}
 		raw, _ := json.Marshal(p.Params)
 		_ = json.Unmarshal(raw, &args)
 		h.mu.Lock()
 		h.readSIDs = append(h.readSIDs, args.SessionID)
 		h.mu.Unlock()
-		if h.failItemsCount.Add(-1) >= 0 {
+		// The failure is for the check of the last turn, not for a look at what became of a message sent earlier.
+		if args.Turns == 1 && h.failItemsCount.Add(-1) >= 0 {
 			return nil, errors.New("transient session.items read error")
 		}
 	}

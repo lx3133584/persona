@@ -1669,6 +1669,9 @@ func simulateSupervisionRestart(t *testing.T, s *Service) {
 	b.pending, b.pendingLoaded, b.sent, b.dedup = nil, false, nil, nil
 	b.queued, b.last, b.asks = nil, time.Time{}, nil
 	b.legacyBackground, b.failSeen, b.taken = nil, nil, nil // taken is never persisted (#17838)
+	b.leaderSends.mu.Lock()
+	b.leaderSends.by = nil
+	b.leaderSends.mu.Unlock()
 	b.mu.Unlock()
 	b.dedupMu.Unlock()
 	b.pendingLoadMu.Unlock()

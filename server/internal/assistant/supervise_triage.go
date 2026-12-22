@@ -36,8 +36,11 @@ type supervisionDecisionStore interface {
 	SupervisionBriefed(context.Context, []string, time.Time) error
 }
 
-// Eligibility is an allowlist. Owner decisions, return-of-control stops and active PR conflicts take the direct path.
+// Eligibility is an allowlist. P0 notices, owner decisions, return-of-control stops and active PR conflicts take the direct path.
 func supervisionTriageEligible(g superviseSignal) bool {
+	if g.P0 {
+		return false
+	}
 	switch g.Kind {
 	case sigIdle:
 		return !g.Handoff && !g.supervisorFollowUp()
@@ -71,7 +74,7 @@ func (s *Service) screenModelSupervision(ctx context.Context, recipient string, 
 		if !supervisionTriageEligible(g) {
 			continue
 		}
-		if t, ok := s.todoNow(g.Todo); ok && ownerWaitSignal(t, g) {
+		if t, ok := s.todoNow(g.Todo); ok && (ownerWaitSignal(t, g) || todoIsHighPriority(t.Priority) || t.OwnerPriorityOverride) {
 			continue
 		}
 		id := supervisionTriageID(g)

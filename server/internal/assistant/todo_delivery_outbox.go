@@ -317,6 +317,24 @@ func (s *Service) todoSessionReceipt(ctx context.Context, to todoruntime.Transpo
 	}), nil
 }
 
+// todoLeaderMessageID is the client_msg_id of the message with list to lead, "" when nothing in it has a to-do receipt.
+// Its retries have the same one, so the node writes it once, until it is known not to have gone in (resend).
+func todoLeaderMessageID(lead TodoAgent, list []superviseSignal) string {
+	if !slices.ContainsFunc(list, hasTodoDelivery) {
+		return ""
+	}
+	parts := []string{lead.MachineID, lead.SessionID}
+	for _, g := range list {
+		part := g.id() + "\n" + g.Key
+		if g.resend != "" {
+			part += "\n" + g.resend
+		}
+		parts = append(parts, part)
+	}
+	slices.Sort(parts[2:])
+	return namedClientID(strings.Join(parts, "\x00"))
+}
+
 func (s *Service) beginTodoLeaderDelivery(ctx context.Context, lead TodoAgent, list []superviseSignal) (string, []todoruntime.Envelope, error) {
 	if !slices.ContainsFunc(list, hasTodoDelivery) {
 		return "", nil, nil
@@ -325,12 +343,7 @@ func (s *Service) beginTodoLeaderDelivery(ctx context.Context, lead TodoAgent, l
 	if !ok {
 		return "", nil, errors.New("to-do delivery store unavailable")
 	}
-	parts := []string{lead.MachineID, lead.SessionID}
-	for _, g := range list {
-		parts = append(parts, g.id()+"\n"+g.Key)
-	}
-	slices.Sort(parts[2:])
-	id := namedClientID(strings.Join(parts, "\x00"))
+	id := todoLeaderMessageID(lead, list)
 	to := todoruntime.NewTransport(todoruntime.Leader(), id, lead.MachineID, lead.SessionID)
 	var attempts []todoruntime.Envelope
 	for _, g := range list {
@@ -354,14 +367,20 @@ func (s *Service) beginTodoLeaderDelivery(ctx context.Context, lead TodoAgent, l
 	return id, attempts, nil
 }
 
-func (s *Service) ackTodoLeaderDelivery(ctx context.Context, reply todoNodeReceipt, attempts []todoruntime.Envelope) error {
-	if len(attempts) == 0 || reply.queued() || !reply.OK {
-		return nil
-	}
+// ackTodoLeaderDelivery records the node's plain acceptance of attempts. unread: one of them is not the first, the node
+// may have answered for an earlier write of the same ID, and the leader's transcript does not have it.
+func (s *Service) ackTodoLeaderDelivery(ctx context.Context, attempts []todoruntime.Envelope) (unread bool, err error) {
 	if slices.ContainsFunc(attempts, func(e todoruntime.Envelope) bool { return e.Attempt() > 1 }) {
 		if landed, err := s.todoSessionReceipt(ctx, attempts[0].Transport()); !landed {
-			return err
+			return true, err
 		}
+	}
+	return false, s.ackTodoAttempts(ctx, attempts)
+}
+
+func (s *Service) ackTodoAttempts(ctx context.Context, attempts []todoruntime.Envelope) error {
+	if len(attempts) == 0 {
+		return nil
 	}
 	box, _ := s.todoOutbox()
 	for _, e := range attempts {

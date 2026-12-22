@@ -212,7 +212,7 @@ func (s *Service) retargetPendingAsksLocked(ctx context.Context, oldID, target s
 		}
 		route.since, route.held = now, now
 		route.delivered, route.reminded, route.parked = false, false, false
-		fresh = append(fresh, superviseSignal{Todo: route.todo, Kind: sigAsk, To: target, Machine: p.ix.MachineID,
+		fresh = append(fresh, superviseSignal{Todo: route.todo, Kind: sigAsk, To: target, AskCardID: id, Machine: p.ix.MachineID,
 			Session: p.ix.SessionID, Key: fmt.Sprintf("%s@0", id), At: now})
 	}
 	s.fleet.mu.Unlock()
@@ -372,8 +372,12 @@ func (s *Service) askRelayDelivered(to string, msg relayMsg) {
 		if g.Kind != sigAsk {
 			continue
 		}
+		cardID := askSignalCardID(g)
 		for _, p := range s.fleet.interactions {
-			if r := p.route; r != nil && r.todo == g.Todo && r.at() == to && (len(g.Cards) == 0 || slices.ContainsFunc(g.Cards, func(card prompts.SuperviseAsk) bool { return card.ID == p.ix.ID })) {
+			if r := p.route; r != nil && r.todo == g.Todo && r.at() == to &&
+				(g.AskCreatedAt.IsZero() || g.AskCreatedAt.Equal(p.ix.CreatedAt)) &&
+				((len(g.Cards) > 0 && slices.ContainsFunc(g.Cards, func(card prompts.SuperviseAsk) bool { return card.ID == p.ix.ID })) ||
+					(len(g.Cards) == 0 && (cardID == "" || cardID == p.ix.ID))) {
 				r.delivered = true
 			}
 		}
@@ -381,8 +385,8 @@ func (s *Service) askRelayDelivered(to string, msg relayMsg) {
 }
 
 // A restored card already represented by a durable queued ask must not create a second notification while that
-// queue is being retargeted. The structured ask is rendered from the current held cards at the last boundary.
-func (s *Service) askAlreadyQueued(todo, to string) bool {
+// queue is being retargeted. Matching is per card occurrence when cardID is known so sibling cards never mask each other.
+func (s *Service) askAlreadyQueued(todo, to, cardID string, occurrence time.Time) bool {
 	r := &s.relays
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -396,7 +400,20 @@ func (s *Service) askAlreadyQueued(todo, to string) bool {
 			}
 			list, _ := decodeDigestSignals(msg.Signals)
 			for _, g := range list {
-				if g.Todo == todo && g.Kind == sigAsk && s.currentSupervisorSignal(g).To == to {
+				if g.Todo != todo || g.Kind != sigAsk || s.currentSupervisorSignal(g).To != to {
+					continue
+				}
+				if !occurrence.IsZero() && !g.AskCreatedAt.IsZero() && !occurrence.Equal(g.AskCreatedAt) {
+					continue
+				}
+				if cardID == "" {
+					return true
+				}
+				queuedID := askSignalCardID(g)
+				if queuedID == cardID || slices.ContainsFunc(g.Cards, func(card prompts.SuperviseAsk) bool { return card.ID == cardID }) {
+					return true
+				}
+				if queuedID == "" && len(g.Cards) == 0 {
 					return true
 				}
 			}

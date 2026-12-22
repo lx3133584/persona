@@ -33,6 +33,9 @@ func ownerWaitSignal(t Todo, g superviseSignal) bool {
 }
 
 func routineSupervisionSuppressed(t Todo, g superviseSignal, now time.Time) bool {
+	if g.P0 && t.DoneAt == nil {
+		return false
+	}
 	switch g.Kind {
 	case sigOwnerPresent:
 		// Only the generic reminder is redundant. Reissuing an expired question
@@ -53,12 +56,26 @@ func routineSupervisionSuppressed(t Todo, g superviseSignal, now time.Time) bool
 	if ownerwait.SuppressesRoutineSignal(triageReviewState(t), g.Kind == sigStalled) {
 		return true
 	}
-	return t.Supervision != nil && t.Supervision.Waits != nil || recentOwnerInput(t, now)
+	if t.Supervision != nil && t.Supervision.Waits != nil {
+		return true
+	}
+	// Baseline failure/recovery signals must not be silently dropped merely because the owner spoke recently
+	// while the task is still open and not waiting on the owner.
+	if g.Kind == sigInterrupted || g.Kind == sigOutageRecovery {
+		return false
+	}
+	return recentOwnerInput(t, now)
 }
 
 func (s *Service) routineSignalSuppressed(g superviseSignal, now time.Time) bool {
 	t, ok := s.todoNow(g.Todo)
-	return ok && (routineSupervisionSuppressed(t, g, now) || s.ownerCardSuppressesIdle(t, g))
+	if !ok {
+		return false
+	}
+	if g.P0 && t.DoneAt == nil {
+		return false
+	}
+	return routineSupervisionSuppressed(t, g, now) || s.ownerCardSuppressesIdle(t, g)
 }
 
 func (s *Service) ownerCardSuppressesIdle(t Todo, g superviseSignal) bool {

@@ -687,12 +687,13 @@ func TestSupervisionSignalAllowedByMode(t *testing.T) {
 		{Kind: sigOwnerCannot}, {Kind: sigCardlessWait}, {Kind: sigNeedsUserExternalInfo}, {Kind: sigParkDecided},
 		{Kind: sigParkedDue}, {Kind: sigRecheck}, {Kind: sigOwnerPresent}, {Kind: sigOutageRecovery}, {Kind: sigTodoReady},
 		{Kind: sigBlockersUnblocked}, {Kind: sigMergeTrainTurn}, {Kind: sigWriteConflict}, {Kind: sigOwnerWords}, {Kind: sigBgJobAlert}, {Kind: sigBgJobEscalated}, {Kind: sigBgJobCompleted},
+		{Kind: sigPRConflict}, {Kind: sigNoProgress, P0: true},
 		{Kind: sigReport, Report: upReportDone}, {Kind: sigReport, Report: upReportBlocked},
 		{Kind: sigReport, Report: upReportQuestion}, {Kind: sigCheck, Report: checkDecidedReport}, {Kind: sigLeaderDown},
 	}
 	routine := []superviseSignal{
 		{Kind: sigStalled}, {Kind: sigNoProgress}, {Kind: sigLeaderStuck}, {Kind: sigEstimateDue}, {Kind: sigOverdue},
-		{Kind: sigReviewNudge}, {Kind: sigStarted}, {Kind: sigParkedSummary}, {Kind: sigPRConflict}, {Kind: sigDraftPR},
+		{Kind: sigReviewNudge}, {Kind: sigStarted}, {Kind: sigParkedSummary}, {Kind: sigDraftPR},
 		{Kind: sigPREvent}, {Kind: sigInbox}, {Kind: sigReport, Report: upReportProgress}, {Kind: sigReport},
 		{Kind: sigCheck, Report: checkNoProgressReport}, {Kind: sigCheck, Report: checkErrorReport},
 	}

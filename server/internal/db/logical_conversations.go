@@ -1133,6 +1133,11 @@ func (d *DB) EnqueueConversationInput(ctx context.Context, machine, session, id 
 // A terminal receipt survives payload cleanup and later engine switches. Matching
 // a previous input never replays it on a different physical engine.
 func (d *DB) ConversationInputReceipt(ctx context.Context, machine, session, id string, payload json.RawMessage) (string, error) {
+	return d.ConversationInputReceiptHash(ctx, machine, session, id, sha256.Sum256(payload))
+}
+
+// ConversationInputReceiptHash matches a trusted, previously recorded logical input digest, even after payload cleanup.
+func (d *DB) ConversationInputReceiptHash(ctx context.Context, machine, session, id string, digest [sha256.Size]byte) (string, error) {
 	var hash []byte
 	var state string
 	err := d.pool.QueryRow(ctx, `SELECT payload_hash,state FROM conversation_inputs WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3`, machine, session, id).Scan(&hash, &state)
@@ -1142,7 +1147,6 @@ func (d *DB) ConversationInputReceipt(ctx context.Context, machine, session, id 
 	if err != nil {
 		return "", err
 	}
-	digest := sha256.Sum256(payload)
 	if !bytes.Equal(hash, digest[:]) {
 		return "", errors.New("message identity reused for different input")
 	}
@@ -1212,7 +1216,7 @@ func (d *DB) ClaimConversationInput(ctx context.Context, machine, session string
 // must use a positive runtime receipt instead. The epoch fences stale cleanup.
 func (d *DB) RequeueConversationInput(ctx context.Context, machine, session, id string, epoch int64, operation string) error {
 	return conversationTransaction(ctx, d, func(ctx context.Context, tx pgx.Tx) error {
-		return requeueConversationInputTx(ctx, tx, machine, session, id, epoch, operation)
+		return requeueConversationInputTx(ctx, tx, machine, session, id, epoch, operation, "sending")
 	})
 }
 
@@ -1221,11 +1225,11 @@ func (d *DB) RequeueClaimedConversationInput(ctx context.Context, machine, sessi
 		if err := lockConversationDelivery(ctx, tx, machine, session, epoch, input); err != nil {
 			return err
 		}
-		return requeueConversationInputTx(ctx, tx, machine, session, input.ClientMsgID, epoch, operation)
+		return requeueConversationInputTx(ctx, tx, machine, session, input.ClientMsgID, epoch, operation, "sending")
 	})
 }
 
-func requeueConversationInputTx(ctx context.Context, tx pgx.Tx, machine, session, id string, epoch int64, operation string) error {
+func requeueConversationInputTx(ctx context.Context, tx pgx.Tx, machine, session, id string, epoch int64, operation, state string) error {
 	var current int64
 	if err := tx.QueryRow(ctx, `SELECT epoch FROM logical_conversations WHERE machine_id=$1 AND session_id=$2 AND deleted_at IS NULL FOR UPDATE NOWAIT`, machine, session).Scan(&current); err != nil {
 		return err
@@ -1233,7 +1237,7 @@ func requeueConversationInputTx(ctx context.Context, tx pgx.Tx, machine, session
 	if current != epoch {
 		return ErrConversationEpoch
 	}
-	tag, err := tx.Exec(ctx, `UPDATE conversation_inputs SET state='queued',dispatch_segment='',dispatch_machine='',dispatch_session='',dispatch_epoch=0,delivery_version=delivery_version+1 WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3 AND epoch=$4 AND state='sending'`, machine, session, id, epoch)
+	tag, err := tx.Exec(ctx, `UPDATE conversation_inputs SET state='queued',dispatch_segment='',dispatch_machine='',dispatch_session='',dispatch_epoch=0,delivery_version=delivery_version+1 WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3 AND epoch=$4 AND state=$5`, machine, session, id, epoch, state)
 	if err != nil {
 		return err
 	}
@@ -1244,6 +1248,20 @@ func requeueConversationInputTx(ctx context.Context, tx pgx.Tx, machine, session
 		return resolveConversationSwitchTx(ctx, tx, machine, session, operation, "rejected", "input refused before dispatch")
 	}
 	return nil
+}
+
+// RequeueRefusedConversationRelayInput releases an exact claim after positive non-delivery evidence.
+// Unlike a pre-dispatch abort, an explicit runtime receipt may settle an in-doubt attempt.
+func (d *DB) RequeueRefusedConversationRelayInput(ctx context.Context, machine, session string, epoch int64, input ConversationInput) error {
+	return conversationTransaction(ctx, d, func(ctx context.Context, tx pgx.Tx) error {
+		if err := lockConversationRootForDelivery(ctx, tx, machine, session); err != nil {
+			return err
+		}
+		if err := lockConversationDelivery(ctx, tx, machine, session, epoch, input); err != nil {
+			return err
+		}
+		return requeueConversationInputTx(ctx, tx, machine, session, input.ClientMsgID, epoch, "", input.State)
+	})
 }
 
 // ResolveConversationDelivery commits the physical input receipt and its first-

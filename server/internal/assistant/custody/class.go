@@ -38,12 +38,12 @@ func (c Class) Accept(v ClassVisitor) {
 	}
 }
 
-// AtOnce says whether the signal goes to its party as soon as it is gathered: work handed back and a decision never
-// wait behind the routine spacing, batching or cooldown that keeps notices from waking the party one by one, and they
-// take the notices held for the same party with them. The zero Class is a defect.
+// AtOnce says whether the custody class itself demands immediate wake-up by default: a Decision waits on the party's
+// call now, whereas Return (handing work back) and Notice (informational updates) are decoupled from immediate wake-up
+// so non-blocking returns can batch with other signals. The zero Class is a defect.
 func (c Class) AtOnce() bool {
 	c.known("custody.Class.AtOnce")
-	return c != ClassNotice()
+	return c == ClassDecision()
 }
 
 // known raises a defect when c is not one of the three classes; where names the method it was handed to.

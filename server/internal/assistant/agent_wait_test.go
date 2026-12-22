@@ -12,14 +12,6 @@ import (
 	"time"
 )
 
-func inlineItems(id string, at time.Time) []proto.Item {
-	return []proto.Item{
-		{ID: "old", Role: "assistant", Kind: proto.KindText, Text: "old answer", TS: at.Add(-time.Second)},
-		{ID: "input", Role: "user", Kind: proto.KindText, ClientMsgID: id, Text: "read sample", TS: at},
-		{ID: "reply", Role: "assistant", Kind: proto.KindText, Text: "sample checked", TS: at.Add(time.Millisecond)},
-	}
-}
-
 func TestAgentWaitFinalRecheckCatchesReplyArrivingAtDeadline(t *testing.T) {
 	shortInlinePoll(t)
 	s, f := newTaskService(t)

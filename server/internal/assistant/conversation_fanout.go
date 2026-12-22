@@ -357,7 +357,8 @@ func (s *Service) promoteFanoutWake(ctx context.Context, sender, target string, 
 		b.mu.Unlock()
 		return false, time.Time{}, false, false, rearmAt
 	}
-	if b.draining[target] || b.laterTrack.HasOwnerInFlight(target, now) {
+	if b.draining[target] || b.laterTrack.HasOwnerInFlight(target, now) ||
+		len(s.unclaimedLaterLocked(target, "", matched, now)) < len(matched) { // a message on its way carries it
 		b.mu.Unlock()
 		return false, now.Add(fanoutInFlightDelay), false, true, time.Time{}
 	}

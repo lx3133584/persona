@@ -1077,6 +1077,14 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		}
 	}
 	laterTaken := func(bool) {}
+	deferLater := deferredRelayLater(ctx)
+	ctx = withLaterCarrier(ctx, laterCarrier{})
+	carrier, laterRefused := laterCarrierFrom(ctx), true
+	defer func() {
+		if laterRefused { // nothing was written, the returns before the node call included
+			s.releaseCarriedLater(ctx, *carrier)
+		}
+	}()
 	if p, ok := params.(map[string]any); ok && method == DeviceAssistantSend {
 		// What conversation_send with wake: false kept for this conversation goes in with this message (relay_later.go).
 		var err error
@@ -1178,7 +1186,6 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		// A meeting's batch is no one speaking there either: its turn is a side exchange (meeting_turns.go).
 		if id, _ := p["session_id"].(string); id != "" {
 			if err := s.releasePushes(ctx, id); err != nil {
-				laterTaken(false)
 				return beforeNodeWrite(method, err)
 			}
 		}
@@ -1267,7 +1274,12 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			s.agentNaming().NameDesktopStart(device, started) // a session it made in Claude's desktop app (agentnaming)
 		}
 	}
-	laterTaken(err == nil)
+	sent := physicalSendOutcome(res)
+	laterRefused = err == nil && sent == physicalSendRefused || err != nil && !relayInDoubt(err) && !nodeMayHaveTaken(err)
+	if err == nil && sent == physicalSendQueued && !logicalQueuedOrDup(res) { // the receiver's own queue, not the logical one
+		s.holdCarriedLater(ctx, *carrier)
+	}
+	laterTaken(!deferLater && err == nil && sent == physicalSendDelivered)
 	if sent, ok := params.(map[string]any); ok && method == DeviceAssistantSend {
 		s.northStar().RecordManagerSend(device, sent, res, err) // the north star's availability (northstar/north_star.go)
 	}

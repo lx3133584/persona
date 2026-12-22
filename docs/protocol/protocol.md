@@ -9518,8 +9518,8 @@ UTF-8 bytes and apply to the event payload outside its routing envelope.
 | Relay text alongside a verified owner quote and critical extension event details | 16,384 |
 
 Direct owner input, verified owner quotes and actionable supervision digests keep their full text inline.
-Actionable digests include `needs_you`, pending questions and options, owner answers and reports that ask for a
-decision. A2A requests and receipts that ask for input or authorization also keep their text inline.
+Actionable digests include `needs_you`, pending questions and options, owner answers, reports that ask for a
+decision and P0 reports. A2A requests and receipts that ask for input or authorization also keep their text inline.
 
 At or below the limit the payload goes in verbatim. Above it, a JSON summary gives the title, source, status,
 leading excerpt, original link when available, and `event_id` with `expand_event` arguments. Folded quiet relays

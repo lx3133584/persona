@@ -237,6 +237,8 @@ func validSessionID(id string) bool                                             
 type relayMsg struct {
 	// OnceID preserves a relay's delivery identity when its queued text is refreshed
 	OnceID string `json:"once_id,omitempty"`
+	// LogicalReceipt names the immutable input hash for a deferred digest whose body was narrowed.
+	LogicalReceipt *logicalRelayReceipt `json:"logical_receipt,omitempty"`
 	// The admission identity stays with the delivery even if an untried relay moves to another conversation.
 	TodoDeliveryID string `json:"todo_delivery_id,omitempty"`
 	// Signals is the structured JSON content of a queued supervision message. It stays comparable with the relay and lets
@@ -997,6 +999,13 @@ func (msg relayMsg) source() *proto.MessageSource {
 
 // sendRelay performs the assistant.send RPC for a relayed message without marking supervision delivery complete.
 func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMsg) (superviseRoundReply, bool, error) {
+	return s.sendRelayMut(ctx, machine, to, &msg)
+}
+
+// sendRelayMut performs sendRelay and propagates any boundary-reconciled supervision Text/Signals back into *msg so
+// callers (confirmSupervisionRelay, relayArrived, relayDelivered) verify and acknowledge the exact bytes sent.
+func (s *Service) sendRelayMut(ctx context.Context, machine, to string, msgPtr *relayMsg) (superviseRoundReply, bool, error) {
+	msg := *msgPtr
 	if !supervisionRelayAllowed(s.supervisionMode(ctx), msg) {
 		return superviseRoundReply{}, false, errSupervisionSuppressed // the last look before the send: a timer or a drain that was already running
 	}
@@ -1004,6 +1013,45 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 		return superviseRoundReply{}, false, s.supervisionRuntimeRefusal(ctx, machine)
 	}
 	source, onceID := msg.source(), relayMsgID(to, msg)
+	var askWake *routedWake
+	if msg.standalonePermission() {
+		cfg := s.settings(ctx)
+		ix, pending := s.pendingStandalonePermission(to, msg, time.Now())
+		if !pending || s.canonical(s.directionMachine(ctx, cfg, to)) != s.canonical(machine) || s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
+			return superviseRoundReply{}, false, errStandalonePermissionStale
+		}
+		ctx = context.WithValue(ctx, routedWakeKey{}, routedWake{To: to, Card: msg.Card, At: msg.At, Routed: msg.CardRouted})
+	} else if msg.Tool == superviseTool && msg.Signals != "" && supervisionSignalsHaveAsk(msg.Signals) {
+		var waiting []superviseSignal
+		askCards, hasNonAsk, updatedText, updatedSignals, changed, empty, retry := s.reconcileSupervisionAskBoundary(ctx, to, msg.Signals, nil, time.Now(), &waiting)
+		if retry {
+			return superviseRoundReply{}, false, beforeNodeWrite(DeviceAssistantSend, errAskBoundaryRetry)
+		}
+		if empty && len(waiting) > 0 {
+			msgPtr.Signals = encodeDigestSignals([]superviseSignal{})
+		}
+		if empty {
+			return superviseRoundReply{}, false, errStandalonePermissionStale
+		}
+		if changed {
+			if msg.OnceID == "" {
+				msg.OnceID = onceID
+				msgPtr.OnceID = onceID
+			}
+			msg.Text = updatedText
+			msg.Signals = updatedSignals
+			msgPtr.Text = updatedText
+			msgPtr.Signals = updatedSignals
+		}
+		if len(askCards) > 0 {
+			askWake = &routedWake{
+				To:        to,
+				AskCards:  askCards,
+				HasNonAsk: hasNonAsk,
+				Signals:   msg.Signals,
+			}
+		}
+	}
 	text, spilled, err := s.budgetRelayEvent(ctx, machine, to, onceID, msg)
 	if err != nil {
 		return superviseRoundReply{}, false, beforeNodeWrite(DeviceAssistantSend, err)
@@ -1042,13 +1090,13 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 	} else if s.conversationModelPurpose(ctx, machine, to) == models.PurposeMain {
 		s.models().RelayMainModel(ctx, machine, to, params)
 	}
-	if msg.standalonePermission() {
-		cfg := s.settings(ctx)
-		ix, pending := s.pendingStandalonePermission(to, msg, time.Now())
-		if !pending || s.canonical(s.directionMachine(ctx, cfg, to)) != s.canonical(machine) || s.directoryHiddenSession(ix.MachineID, ix.SessionID) {
-			return superviseRoundReply{}, false, errStandalonePermissionStale
-		}
-		ctx = context.WithValue(ctx, routedWakeKey{}, routedWake{To: to, Card: msg.Card, At: msg.At, Routed: msg.CardRouted})
+	var actual routedWakeWrite
+	if msg.Tool == superviseTool && msg.Signals != "" {
+		ctx = context.WithValue(ctx, logicalRelaySendKey{}, logicalRelaySend{onceID: onceID, signals: msg.Signals})
+	}
+	if askWake != nil {
+		ctx = context.WithValue(ctx, routedWakeKey{}, *askWake)
+		ctx = context.WithValue(ctx, routedWakeWriteKey{}, &actual)
 	}
 	s.availability().AvailInput(machine, to, relayKind(msg), time.Now())
 	var res superviseRoundReply
@@ -1095,7 +1143,11 @@ func (s *Service) sendRelay(ctx context.Context, machine, to string, msg relayMs
 		s.clearDeliveryFollowupTurn(to)
 	}
 	steerIssuedAt := time.Now().UTC()
-	if err := s.call(ctx, machine, DeviceAssistantSend, params, &res); err != nil {
+	err = s.call(withDeferredRelayLater(ctx), machine, DeviceAssistantSend, params, &res)
+	if actual.signals != "" && actual.signals != msg.Signals {
+		msgPtr.OnceID, msgPtr.Signals, msgPtr.Text = onceID, actual.signals, actual.text
+	}
+	if err != nil {
 		if supervisequeue.IsSteerTimeout(err) {
 			go s.missingReply().WatchSteerTimeout(s.runCtx(), machine, to, steerIssuedAt)
 		}
@@ -1128,6 +1180,7 @@ func relayDeliveryText(msg relayMsg, w quoteWords) string {
 // relayDelivered notes a message that went into conversation to: the hop it is working on, or the report turn a
 func (s *Service) relayDelivered(ctx context.Context, to string, msg relayMsg) {
 	s.handoffDelivered(to, msg) // what it hands over is taken now (handoffstats)
+	s.settleCarriedRelayLater(ctx, to, relayMsgID(to, msg))
 	if msg.standalonePermission() {
 		if ix, ok := s.pendingStandalonePermission(to, msg, time.Now()); ok {
 			if msg.CardRouted {
@@ -1152,12 +1205,19 @@ func (s *Service) relayDelivered(ctx context.Context, to string, msg relayMsg) {
 		s.backgroundRoundDelivered(ctx, to, msg, time.Now())
 		s.askRelayDelivered(to, msg)
 		if signals, ok := decodeDigestSignals(msg.Signals); ok {
+			borrowed := slices.DeleteFunc(slices.Clone(signals), func(g superviseSignal) bool { return g.BorrowedWindow == nil })
+			if len(borrowed) > 0 && !msg.QueuedAt.IsZero() {
+				s.noteDigestDeliveryFacts(ctx, to, borrowed, time.Now(), s.supervisionDigestPolicy(ctx))
+				s.turnsTold(ctx, borrowed)
+			}
 			s.noteStuckWakeReceived(ctx, to, msg, signals)
 			s.markTaskResultOutcome(ctx, signals, taskResultDelivered)
 			s.prMergeWakeTold(ctx, signals)
 			s.parkedDueDelivered(ctx, signals)
 			s.todoReadyTold(ctx, signals)
 			s.parentCloseoutTold(ctx, signals)
+			s.retireDeliveredAgentSendReplyWakes(signals)
+			s.recordConfirmedTurnCoverage(to, signals)
 		}
 		if !s.shouldHoldSupervisionPushes(ctx, to, msg) {
 			s.noteReportTurn(to)
@@ -1172,6 +1232,11 @@ func (s *Service) relayDelivered(ctx context.Context, to string, msg relayMsg) {
 		return // Only a spawned conversation's notice participates in its relay chain.
 	}
 	if msg.Tool == noticeTool || msg.Tool == askAnswerTool {
+		if msg.Tool == noticeTool {
+			if signals, ok := decodeDigestSignals(msg.Signals); ok {
+				s.recordConfirmedTurnCoverage(to, signals)
+			}
+		}
 		s.noteReportTurn(to) // the answer to a task's notice (or to the owner's late call) is pushed however quick it was (#3438)
 		return
 	}

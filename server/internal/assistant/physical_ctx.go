@@ -44,7 +44,12 @@ var errNoPhysicalBasis = errors.New("logical physical call without a basis")
 
 // physical is the PhysicalCtx of a call made under h.
 func (h *heldLease) physical() PhysicalCtx {
-	return PhysicalCtx{ctx: h.ctx, basis: physicalLeased, epoch: h.lease.Epoch, lease: h}
+	return h.physicalWithContext(h.ctx)
+}
+
+// physicalWithContext carries a dispatch's derived context without changing the heartbeat's context.
+func (h *heldLease) physicalWithContext(ctx context.Context) PhysicalCtx {
+	return PhysicalCtx{ctx: ctx, basis: physicalLeased, epoch: h.lease.Epoch, lease: h}
 }
 
 // switchProtocolPhysical is the PhysicalCtx of a switch-protocol step at epoch (0 when it names none).

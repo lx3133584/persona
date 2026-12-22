@@ -241,7 +241,7 @@ func parkedDueSignal(t Todo, now time.Time) (superviseSignal, bool) {
 		return superviseSignal{}, false
 	}
 	return superviseSignal{Todo: t.ID, Kind: sigParkedDue, Key: parkDueKey(r), Detail: r.Reason + parkProgressWarning(r),
-		Minutes: int(now.Sub(r.At).Minutes())}, true
+		Minutes: int(now.Sub(r.At).Minutes()), ParkDateDue: r.WaitingOn == parkDate}, true
 }
 
 // laterTime is the later of a and b.
@@ -536,4 +536,27 @@ func (s *Service) reconcileUndispatchedWait(ctx context.Context, t Todo, now tim
 
 func currentUndispatchedPark(t Todo, r *TaskReview) bool {
 	return r == nil || r.By != todoWaitReviewBy || undispatchedExternalWait(t) && len(t.After) == 0 && r.Reason == t.WaitingOn
+}
+
+// parkHasEventSource reports whether a park carries a command watch or event listener that wakes it on change.
+func parkHasEventSource(e *ParkEvidence) bool {
+	if e == nil {
+		return false
+	}
+	return e.Watch != nil || e.WakeOn != nil || e.Reply != nil || e.PREvent != "" || e.Deploy != nil || e.InteractionID != ""
+}
+
+// checkUnwatchedShortPark enforces parkwatch.UnwatchedMin for non-P0 someone_else/external_event parks that carry
+// no watch or event listener. Explicit waiting_on=date and high-priority/P0 tasks are never blocked by this floor.
+func checkUnwatchedShortPark(t Todo, waitingOn string, e *ParkEvidence, rawUntil string, at, now time.Time) error {
+	if waitingOn != parkSomeoneElse && waitingOn != parkExternalEvent {
+		return nil
+	}
+	if todoIsHighPriority(t.Priority) || t.OwnerPriorityOverride || parkHasEventSource(e) {
+		return nil
+	}
+	if strings.TrimSpace(rawUntil) == "" {
+		return nil
+	}
+	return parkwatch.CheckUnwatchedMin(rawUntil, at, now)
 }

@@ -1,14 +1,17 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 	"maps"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 func encodeDigestSignals(list []superviseSignal) string { return supervisequeue.EncodeSignals(list) }
@@ -91,8 +94,49 @@ func (s *Service) renderQueuedDigest(ctx context.Context, to string, list []prom
 	if len(list) > 0 && !slices.ContainsFunc(list, func(e prompts.SuperviseEntry) bool { return e.Kind != sigParkedSummary }) {
 		level = supervisionInfo
 	}
-	list = sortEntries(coalesceAgentSendReplyEntries(joinTurnReports(list)))
+	list = sortEntries(mergeSameTodoAskEntries(joinTurnReports(list)))
 	return supervisequeue.RenderSuperviseDigest(level, list, leader, background, here.promptContextDedupOn(), fresh, to != here.Main && !leader, escalatedIn(list), askedIn(list), s.quietModeOn(ctx), int(askHoldFor.Minutes()), sigEscalated, sigLeaderStuck, sigOverdue, sigParkedDue, sigParkDecided, sigRecheck, sigUndecidable, sigOwnerCannot, sigCardlessWait, sigInbox)
+}
+
+// mergeSameTodoAskEntries combines per-card sigAsk entries for the same task in one digest into a single numbered
+// entry while keeping each underlying superviseSignal independently queued and boundary-checked per card.
+func mergeSameTodoAskEntries(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
+	if len(list) < 2 {
+		return list
+	}
+	type askKey struct {
+		todoID string
+		detail string
+	}
+	idxByKey := make(map[askKey]int)
+	out := make([]prompts.SuperviseEntry, 0, len(list))
+	for _, e := range list {
+		if e.Kind != sigAsk || e.ID == "" || len(e.Asks) == 0 {
+			out = append(out, e)
+			continue
+		}
+		k := askKey{todoID: e.ID, detail: e.Detail}
+		idx, ok := idxByKey[k]
+		if !ok {
+			e.Asks = slices.Clone(e.Asks)
+			idxByKey[k] = len(out)
+			out = append(out, e)
+			continue
+		}
+		dst := &out[idx]
+		for _, c := range e.Asks {
+			if !slices.ContainsFunc(dst.Asks, func(existing prompts.SuperviseAsk) bool { return existing.ID == c.ID }) {
+				dst.Asks = append(dst.Asks, c)
+			}
+		}
+		if dst.Session != e.Session {
+			dst.Session, dst.AgentID = "", ""
+		}
+		if dst.Machine != e.Machine {
+			dst.Machine = ""
+		}
+	}
+	return out
 }
 
 // joinTurnReports delegates to supervisequeue.JoinTurnReports.
@@ -106,7 +150,7 @@ func relayMsgQueueMeta(m relayMsg) supervisequeue.QueueItemMeta {
 	return supervisequeue.DescribeQueueItem(m.QueuedAt, m.At, m.Depth, m.Urgent, m.DecisionAt)
 }
 func eligibleBacklogSupervision(to string, m relayMsg, doubted map[string]time.Time) ([]superviseSignal, bool) {
-	if m.Tool != superviseTool || m.Withdrawn || !m.TriedAt.IsZero() || !m.DoubtedAt.IsZero() || m.Looks != 0 || !m.LookAfter.IsZero() || m.DeliveryQueued || m.TodoDeliveryID != "" || !m.Due.IsZero() || !doubted[relayMsgID(to, m)].IsZero() {
+	if m.Tool != superviseTool || m.Withdrawn || !m.TriedAt.IsZero() || !m.DoubtedAt.IsZero() || m.Looks != 0 || !m.LookAfter.IsZero() || m.DeliveryQueued || m.LogicalReceipt != nil || m.TodoDeliveryID != "" || !m.Due.IsZero() || !doubted[relayMsgID(to, m)].IsZero() {
 		return nil, false
 	}
 	signals, structured := decodeDigestSignals(m.Signals)
@@ -152,6 +196,9 @@ func (s *Service) recheckDigestTarget(ctx context.Context, cfg Settings, g super
 
 // queuedDigestTarget is the conversation signal g of msg, queued for conversation to, belongs in now. An Outbox-owned
 func (s *Service) queuedDigestTarget(ctx context.Context, cfg Settings, to string, msg relayMsg, g superviseSignal) string {
+	if g.Breaker != nil && g.To == to && to == cfg.Main {
+		return to
+	}
 	target := s.recheckDigestTarget(ctx, cfg, g)
 	if msg.TodoDeliveryID != "" && target != "" && target != to && s.digestTarget(ctx, cfg, g) == to {
 		return to
@@ -334,7 +381,11 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 	groups := map[string][]superviseSignal{}
 	entries := map[string][]prompts.SuperviseEntry{}
 	for i, g := range signals {
-		signals[i] = s.currentSupervisorSignal(g)
+		g = s.currentSupervisorSignal(g)
+		if g.Kind == sigReview {
+			g.reviewUrgent = s.reviewSignalAtOnce(g)
+		}
+		signals[i] = g
 	}
 	if !tried {
 		signals, _ = supervisequeue.CompactSignals(signals, superviseSignalMeta, mergeTwoSignals)
@@ -395,6 +446,13 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 		}
 		var e prompts.SuperviseEntry
 		var ok, retry bool
+		if g.Kind == sigAgentSendReplies && !tried {
+			fresh, valid := s.agentSendReplyStillValid(g, false)
+			if !valid {
+				continue
+			}
+			g = fresh
+		}
 		if g.Kind == sigAdmissionWait {
 			e, ok, retry = s.admissionWaitDigestEntry(ctx, g, web)
 		} else if g.matterWake() || g.BgJob != nil {
@@ -445,6 +503,17 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 			}
 			groups[target] = append(groups[target], g)
 			entries[target] = append(entries[target], e)
+		}
+	}
+	if !tried {
+		enabled := s.supervisionDigestPolicy(ctx).Enabled
+		for target, list := range groups {
+			var waiting []superviseSignal
+			entries[target], groups[target], waiting = s.returnBorrowedDigestMembers(entries[target], list, now, enabled)
+			if len(groups[target]) == 0 {
+				delete(groups, target)
+			}
+			deferred = append(deferred, waiting...)
 		}
 	}
 	if len(groups) == 0 && len(deferred) == 0 {
@@ -539,7 +608,7 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 			continue
 		}
 		m := msg
-		m.OnceID, m.Withdrawn = "", false
+		m.OnceID, m.Withdrawn, m.LogicalReceipt = "", false, nil
 		m.clearAttemptState()
 		m.Text = s.renderQueuedDigest(ctx, target, filteredEntries)
 		m.Signals, m.Urgent = encodeDigestSignals(filtered), anyDecision(filtered)
@@ -699,7 +768,9 @@ func (s *Service) restoreDrainedWakeSignals(ctx context.Context, deferred []supe
 	s.turnsUntold(ctx, deferred)
 	s.supervise.dedupMu.Unlock()
 	for i := range deferred {
-		deferred[i].batchTo, deferred[i].batchUntil = "", time.Time{}
+		if deferred[i].BorrowedWindow == nil {
+			deferred[i].batchTo, deferred[i].batchUntil = "", time.Time{}
+		}
 	}
 	s.restoreDigest(deferred, now, time.Time{})
 }
@@ -728,4 +799,414 @@ func (s *Service) queuedDigestSignals(to string) []superviseSignal {
 		return legacy
 	}
 	return nil
+}
+
+// A task's reports share one signal, so a report made while an earlier one is on its way repeats that one: if the
+// earlier delivery fails, nothing it said is lost. Each occurrence keeps its own words, priority and readiness, and the
+// signal is what the unsettled ones say together. Once the earlier one is delivered it leaves the fold, and the rest is
+// the later report as its Agent made it: a P0 that went in does not make the next ordinary report urgent.
+
+// reportOccurrence is one report of a fold.
+type reportOccurrence struct {
+	Key              string                 `json:"key"`
+	Report           string                 `json:"report,omitempty"`
+	P0               bool                   `json:"p0,omitempty"`
+	At               time.Time              `json:"at,omitzero"`
+	NotBefore        time.Time              `json:"not_before,omitzero"`
+	LatestReportAt   time.Time              `json:"latest_report_at,omitzero"`
+	Detail           string                 `json:"detail,omitempty"`
+	Evidence         []string               `json:"evidence,omitempty"`
+	EvidenceTimes    []time.Time            `json:"evidence_times,omitempty"`
+	Step             int                    `json:"step,omitempty"`
+	Steps            int                    `json:"steps,omitempty"`
+	Machine          string                 `json:"machine,omitempty"`
+	Session          string                 `json:"session,omitempty"`
+	TurnInputIDs     []string               `json:"turn_input_ids,omitempty"`
+	SourcePermission proto.SourcePermission `json:"source_permission,omitzero"`
+	// Try is the latest send to a task leader that carried this report and whose outcome is not known, and Window the
+	// report's own gate when it went with an urgent sibling. Both stay its own whatever is reported after it.
+	Try    *leaderTry            `json:"try,omitempty"`
+	Window *digestBorrowedWindow `json:"window,omitempty"`
+}
+
+// reportFold is what a folded report is made of: the earlier occurrences whose own delivery is not settled, oldest
+// first, and the signal's own.
+type reportFold struct {
+	Unsettled []reportOccurrence `json:"unsettled"`
+	Own       reportOccurrence   `json:"own"`
+}
+
+// ownReport is report signal g without the earlier occurrences it repeats.
+func (g superviseSignal) ownReport() reportOccurrence {
+	if g.ReportFold != nil {
+		own := g.ReportFold.Own
+		own.Try, own.Window = cmp.Or(g.LeaderTry, own.Try), g.ownWindow() // a send of the fold carried each report in it
+		return own
+	}
+	return reportOccurrence{Key: g.Key, Report: g.Report, P0: g.P0, At: g.At, NotBefore: g.NotBefore,
+		LatestReportAt: g.LatestReportAt, Detail: g.Detail, Evidence: g.Evidence, EvidenceTimes: g.EvidenceTimes, Step: g.Step, Steps: g.Steps,
+		Machine: g.Machine, Session: g.Session, TurnInputIDs: g.TurnInputIDs, SourcePermission: g.SourcePermission, Try: g.LeaderTry, Window: g.BorrowedWindow}
+}
+
+func (o reportOccurrence) reportedLines() []supervisequeue.ReportedLine {
+	return supervisequeue.ReportedLines(o.Evidence, o.EvidenceTimes, supervisequeue.EvidenceTime(o.Key, o.LatestReportAt, o.At))
+}
+
+func (g superviseSignal) unsettledReports() []reportOccurrence {
+	if g.ReportFold == nil {
+		return nil
+	}
+	unsettled := slices.Clone(g.ReportFold.Unsettled)
+	for i := range unsettled {
+		unsettled[i].Try = cmp.Or(g.LeaderTry, unsettled[i].Try)
+	}
+	return unsettled
+}
+
+// reportAlone is what g says of occurrence o, as a signal of its own.
+func (g superviseSignal) reportAlone(o reportOccurrence) superviseSignal {
+	g.PendingPredecessors = nil
+	return g.foldReports(nil, o)
+}
+
+// withoutReport is g without occurrences keys; ok is false when g says nothing else.
+func (g superviseSignal) withoutReport(keys ...string) (left superviseSignal, ok bool) {
+	unsettled, own := withoutReports(g.unsettledReports(), keys...), g.ownReport()
+	if slices.Contains(keys, own.Key) {
+		if len(unsettled) == 0 {
+			return g, false
+		}
+		last := len(unsettled) - 1
+		unsettled, own = unsettled[:last], unsettled[last]
+	}
+	left = g.foldReports(unsettled, own)
+	left.PendingPredecessors = slices.DeleteFunc(slices.Clone(g.PendingPredecessors), func(k string) bool {
+		return slices.Contains(keys, k) || k == own.Key
+	})
+	return left, true
+}
+
+// tells: occurrence key is part of what g says, or of what it stands for.
+func (g superviseSignal) tells(key string) bool {
+	return g.Key == key || slices.Contains(g.PendingPredecessors, key) ||
+		slices.ContainsFunc(g.unsettledReports(), func(o reportOccurrence) bool { return o.Key == key })
+}
+
+// keepReportWindows gives the earlier reports g repeats the gates stored noted for them.
+func (g superviseSignal) keepReportWindows(stored superviseSignal) superviseSignal {
+	unsettled := g.unsettledReports()
+	for i := range unsettled {
+		for _, o := range append(stored.unsettledReports(), stored.ownReport()) {
+			if o.Key == unsettled[i].Key && unsettled[i].Window == nil {
+				unsettled[i].Window = o.Window
+			}
+		}
+	}
+	at := g.At
+	g = g.foldReports(unsettled, g.ownReport())
+	g.At = at
+	return g
+}
+
+// splitBorrowedReports takes the reports that only rode an urgent one's window out of the folds of list: each is a
+// signal of its own beside the rest, which goes by the later report's rules.
+func splitBorrowedReports(list []superviseSignal) []superviseSignal {
+	var out []superviseSignal
+	for _, g := range list {
+		rest := g
+		var waiting []superviseSignal
+		if !g.rides() {
+			for _, o := range g.reports() {
+				if alone := g.reportAlone(o); alone.rides() {
+					waiting = append(waiting, alone)
+					rest, _ = rest.withoutReport(o.Key)
+				}
+			}
+		}
+		out = append(append(out, rest), waiting...)
+	}
+	return out
+}
+
+// withReport is g with occurrence key changed, wherever in g it is told.
+func (g superviseSignal) withReport(key string, change func(*reportOccurrence)) superviseSignal {
+	unsettled, own := g.unsettledReports(), g.ownReport()
+	for i := range unsettled {
+		if unsettled[i].Key == key {
+			change(&unsettled[i])
+		}
+	}
+	if own.Key == key {
+		change(&own)
+	}
+	at := g.At
+	g = g.foldReports(unsettled, own)
+	g.At = at
+	return g
+}
+
+func (g superviseSignal) withReportTry(key string, try *leaderTry) superviseSignal {
+	return g.withReport(key, func(o *reportOccurrence) { o.Try = try })
+}
+
+// foldReports is g saying what unsettled and own say together, in that order.
+func (g superviseSignal) foldReports(unsettled []reportOccurrence, own reportOccurrence) superviseSignal {
+	sum := own
+	g.ReportFold, g.LeaderTry, g.BorrowedWindow = nil, own.Try, own.Window
+	if len(unsettled) > 0 {
+		g.ReportFold, g.LeaderTry = &reportFold{Unsettled: slices.Clone(unsettled), Own: own}, nil
+		sum = unsettled[0]
+		words := []string{sum.Detail}
+		for _, o := range append(slices.Clone(unsettled[1:]), own) {
+			sum = joinReportOccurrences(sum, o)
+			words = append(words, o.Detail)
+		}
+		sum.Detail = joinReportWords(words...)
+	}
+	if sum.P0 {
+		g.BorrowedWindow = nil // with an urgent report in it, it waits for no window; an ordinary one in it keeps its own
+	}
+	g.Key, g.Report, g.P0, g.At, g.NotBefore, g.LatestReportAt = sum.Key, sum.Report, sum.P0, sum.At, sum.NotBefore, sum.LatestReportAt
+	g.Detail, g.Evidence, g.EvidenceTimes = sum.Detail, sum.Evidence, sum.EvidenceTimes
+	g.Step, g.Steps, g.Machine, g.Session = sum.Step, sum.Steps, sum.Machine, sum.Session
+	g.TurnInputIDs, g.SourcePermission = sum.TurnInputIDs, sum.SourcePermission
+	return g
+}
+
+// joinReportOccurrences is two reports told as one: the older one's words and place in the queue first, the newer
+// one's key and kind.
+func joinReportOccurrences(cur, g reportOccurrence) reportOccurrence {
+	evidence, times := supervisequeue.JoinReportEvidence(cur.reportedLines(), g.reportedLines())
+	g.LatestReportAt = supervisequeue.FoldReportTime(cur.Key, g.Key, cur.LatestReportAt, g.LatestReportAt)
+	g.P0 = g.P0 || cur.P0
+	if g.Window = earlierWindow(g.Window, cur.Window); g.P0 {
+		g.Window = nil // an urgent report waits for none
+	}
+	if cur.NotBefore.Before(g.NotBefore) {
+		g.NotBefore = cur.NotBefore
+	}
+	if g.Key != "" && cur.Key == g.Key {
+		if g.Detail == "" {
+			g.Detail = cur.Detail
+		}
+		g.Try = cmp.Or(g.Try, cur.Try)
+		return g
+	}
+	g.At = cur.At
+	// A call's permission observation cannot vouch for a report made by another call.
+	g.SourcePermission = proto.SourcePermission{}
+	g.Detail = joinReportWords(cur.Detail, g.Detail)
+	g.Evidence, g.EvidenceTimes = evidence, times
+	if g.Step == 0 {
+		g.Step, g.Steps = cur.Step, cur.Steps
+	}
+	if cur.Machine == g.Machine && cur.Session == g.Session && len(cur.TurnInputIDs) > 0 {
+		merged := slices.Clone(g.TurnInputIDs)
+		for _, id := range cur.TurnInputIDs {
+			if id != "" && !slices.Contains(merged, id) {
+				merged = append(merged, id)
+			}
+		}
+		g.TurnInputIDs = merged
+	}
+	return g
+}
+
+// What a message says of the reports it tells as one, in characters: reportWordsMax of all of them together, and no less
+// than reportWordsMin of a longer one, however many there are.
+const (
+	reportWordsMax = 6000
+	reportWordsMin = 500
+)
+
+// joinReportWords is what several reports say, one after another. The short ones stay whole and the long ones are cut in
+// the middle to share the room that is left. None is left out: a message settles every report it was made of.
+func joinReportWords(words ...string) string {
+	const gap, cut = "\n—\n", "\n…\n"
+	var said []string
+	var sizes []int
+	for _, w := range words {
+		if w != "" && !slices.Contains(said, w) {
+			said, sizes = append(said, w), append(sizes, utf8.RuneCountInString(w))
+		}
+	}
+	slices.Sort(sizes)
+	room, each := reportWordsMax-utf8.RuneCountInString(gap)*(len(said)-1), reportWordsMax
+	for i, size := range sizes {
+		if each = max(room/(len(sizes)-i), reportWordsMin); size > each {
+			break
+		}
+		room -= size
+	}
+	for i, w := range said {
+		if utf8.RuneCountInString(w) > each {
+			said[i] = clipMiddle(w, (each-utf8.RuneCountInString(cut))/2)
+		}
+	}
+	return strings.Join(said, gap)
+}
+
+func withoutReports(list []reportOccurrence, keys ...string) []reportOccurrence {
+	return slices.DeleteFunc(slices.Clone(list), func(o reportOccurrence) bool { return slices.Contains(keys, o.Key) })
+}
+
+// joinReports is two ordinary reports of a task that wait together: they go, and settle, as one occurrence. Either may
+// still repeat others that are on their way. One whose last send may have gone in stays apart: only it is settled by
+// that. An urgent report is always an occurrence of its own beside the other: its delivery settles it alone, and leaves
+// the other with its own words, priority and window.
+func joinReports(cur, g superviseSignal) superviseSignal {
+	was, own := cur.ownReport(), g.ownReport()
+	if own.P0 && !was.P0 {
+		was.Window = cmp.Or(was.Window, cur.gatherWindow())
+	} else if was.P0 && !own.P0 {
+		own.Window = cmp.Or(own.Window, g.gatherWindow())
+	}
+	unsettled := withoutReports(cur.unsettledReports(), was.Key, own.Key)
+	for _, o := range withoutReports(g.unsettledReports(), was.Key, own.Key) {
+		if !slices.ContainsFunc(unsettled, func(u reportOccurrence) bool { return u.Key == o.Key }) {
+			unsettled = append(unsettled, o)
+		}
+	}
+	if was.Key != own.Key && (was.P0 || own.P0 || was.Try != nil || own.Try != nil) {
+		return g.foldReports(append(unsettled, was), own)
+	}
+	return g.foldReports(unsettled, joinReportOccurrences(was, own))
+}
+
+// repeatReport is report g raised while sent is on its way: it repeats sent until that delivery settles.
+func repeatReport(sent, g superviseSignal) superviseSignal {
+	was, own := sent.ownReport(), g.ownReport()
+	if was.Key == own.Key {
+		return joinReports(sent, g)
+	}
+	return g.foldReports(append(withoutReports(sent.unsettledReports(), was.Key, own.Key), was), own)
+}
+
+// reports is every report g says, oldest first; none for another kind.
+func (g superviseSignal) reports() []reportOccurrence {
+	if g.Kind != sigReport {
+		return nil
+	}
+	return append(g.unsettledReports(), g.ownReport())
+}
+
+// occurrences is the keys of all that g says: it went in with g.
+func (g superviseSignal) occurrences() []string {
+	keys := []string{g.Key}
+	for _, o := range g.unsettledReports() {
+		keys = append(keys, o.Key)
+	}
+	return keys
+}
+
+// settleReports is g without the earlier occurrences keys names, which were delivered.
+func (g superviseSignal) settleReports(keys []string) superviseSignal {
+	if g.ReportFold == nil {
+		return g
+	}
+	left := withoutReports(g.unsettledReports(), keys...)
+	if len(left) == len(g.ReportFold.Unsettled) {
+		return g
+	}
+	return g.foldReports(left, g.ownReport())
+}
+
+// releaseReport lets everything g says go now: the turn it waited for ended.
+func (g superviseSignal) releaseReport() superviseSignal {
+	unsettled, own := slices.Clone(g.unsettledReports()), g.ownReport()
+	own.NotBefore = time.Time{}
+	for i := range unsettled {
+		unsettled[i].NotBefore = time.Time{}
+	}
+	at := g.At
+	g = g.foldReports(unsettled, own)
+	g.At = at
+	return g
+}
+
+func (o reportOccurrence) waitsForAutoReview() bool { return !o.P0 && o.Report == upReportDone }
+
+// syncReportFoldsLocked takes out of the gather what has been delivered since, and notes the sends that ended without an
+// answer. Both are recorded in the durable outbox, some while the relay lock is held, and the gather follows it before
+// it is read (s.supervise.mu is held).
+func (s *Service) syncReportFoldsLocked() bool {
+	b := &s.supervise
+	var folded []string
+	for id, g := range b.pending {
+		if g.ReportFold != nil {
+			folded = append(folded, id)
+		}
+	}
+	if len(folded) == 0 {
+		return false
+	}
+	r := &s.relays
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !s.relayLocked(context.Background()) {
+		return false
+	}
+	changed := false
+	for _, id := range folded {
+		g := b.pending[id]
+		kept, ok := r.st.SupervisePending[id]
+		if !ok || kept.Key != g.Key {
+			continue // its own durable write has not landed: nothing says what settled
+		}
+		var settled []string
+		for _, o := range g.unsettledReports() {
+			owed := slices.IndexFunc(kept.unsettledReports(), func(u reportOccurrence) bool { return u.Key == o.Key })
+			if owed < 0 {
+				settled = append(settled, o.Key)
+			} else {
+				g = g.withReportTry(o.Key, kept.unsettledReports()[owed].Try)
+			}
+		}
+		if len(settled) > 0 {
+			g, changed = g.settleReports(settled).pendingBatchWindow(), true
+		}
+		b.pending[id] = g.inGather()
+	}
+	return changed
+}
+
+// dropToldReportsLocked takes out of the folds that wait what the deduplication history says was delivered: the outbox
+// may not have been told before a restart. It goes before the priority of a fold is looked at, so a report that came
+// since does not go out as part of an urgent one that is already in. A fold that was delivered whole is left to the
+// deduplication of its own delivery. dedupMu and s.supervise.mu are held.
+func (s *Service) dropToldReportsLocked(ctx context.Context) {
+	b := &s.supervise
+	var told []superviseSignal
+	var history map[string]superviseFingerprint
+	for _, g := range b.pending {
+		if g.ReportFold == nil {
+			continue
+		}
+		if history == nil {
+			var err error
+			if history, err = s.supervisionHistory(ctx); err != nil {
+				s.logf("supervise: could not read deduplication history for the reports that wait: %v", err)
+				return // the delivery itself needs it too, and is tried again
+			}
+		}
+		var in []superviseSignal
+		reports := g.reports()
+		for _, o := range reports {
+			if alone := g.reportAlone(o); alone.reportTold(history) {
+				in = append(in, alone)
+			}
+		}
+		if len(in) < len(reports) {
+			told = append(told, in...)
+		}
+	}
+	if len(told) == 0 {
+		return
+	}
+	s.updateSupervisePending(func(pending map[string]superviseSignal) { ackSupervisePendingLocked(pending, told) })
+	ackSupervisePendingLocked(b.pending, told)
+	for _, g := range told {
+		id := g.id()
+		b.pending[id] = b.pending[id].pendingBatchWindow()
+	}
 }

@@ -31,7 +31,34 @@ func (h *relaySpyHub) DeviceCall(ctx context.Context, call assistantwire.DeviceC
 		h.sendMu.Unlock()
 		return json.RawMessage(`{"ok":true}`), nil
 	}
+	if call.Method == assistantwire.DeviceSessionItems {
+		return h.transcript(call)
+	}
 	return h.a2aSpyHub.DeviceCall(ctx, call)
+}
+
+// transcript has every message sent to the session answered in a turn of its own.
+func (h *relaySpyHub) transcript(call assistantwire.DeviceCall) (json.RawMessage, error) {
+	var req struct {
+		SessionID string `json:"session_id"`
+	}
+	_ = json.Unmarshal(call.Params, &req)
+	items := []proto.Item{}
+	h.sendMu.Lock()
+	for i, p := range h.sent {
+		if p["session_id"] != req.SessionID || h.sentDevs[i] != call.Device {
+			continue
+		}
+		id, _ := p["client_msg_id"].(string)
+		text, _ := p["text"].(string)
+		at := time.Now()
+		items = append(items,
+			proto.Item{ID: "ask-" + id, Role: "user", Kind: proto.KindText, Text: text, ClientMsgID: id, TS: at},
+			proto.Item{ID: "answer-" + id, Role: "assistant", Kind: proto.KindText, Text: "Done.", TS: at},
+			proto.Item{ID: "end-" + id, Role: "assistant", Kind: "turn_duration", TS: at})
+	}
+	h.sendMu.Unlock()
+	return json.Marshal(map[string]any{"items": items})
 }
 
 func (h *relaySpyHub) lastSend() (string, map[string]any) {

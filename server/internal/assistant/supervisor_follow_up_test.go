@@ -281,6 +281,10 @@ func TestAgentSendWithoutTaskWakesDuringUserCheck(t *testing.T) {
 	row.State = proto.StateUnread
 	row.Rev++
 	row.UpdatedAt = time.Now().Add(time.Second)
+	f.mu.Lock()
+	inputID, _ := f.agentSent[len(f.agentSent)-1]["client_msg_id"].(string)
+	f.mu.Unlock()
+	f.setItems(completedAgentSendFixture(inputID, row.UpdatedAt.Add(-time.Second))...)
 	s.noteAgentSendReplyObserved(a.MachineID, row, row.UpdatedAt)
 	wake := expectAgentSendWake(t, s, "conv1", todo.ID)
 	if routineSupervisionSuppressed(todo, wake, row.UpdatedAt) {

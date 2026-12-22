@@ -95,7 +95,7 @@ func (s *Service) ConversationSent(ctx context.Context, r ConversationSent) {
 	// A direction's notes block counts as given only once the node took the send (direction_notes.go).
 	s.notesOwnerOutcome(ctx, r.SessionID, r.ClientMsgID, outcome != northstar.OutcomeFailed)
 	// Quiet messages kept for this conversation leave only once the node accepted the send (relay_later.go).
-	s.relayLaterOwnerOutcome(ctx, r.SessionID, r.ClientMsgID, outcome == northstar.OutcomeOK)
+	s.relayLaterOwnerSent(ctx, r.SessionID, r.ClientMsgID, outcome == northstar.OutcomeOK, outcome == northstar.OutcomeFailed)
 	// An exact decision choice typed in a supervisor conversation settles only once delivered (#13041).
 	s.supervisorSettleOutcome(ctx, r)
 	s.northStar().RecordSend(ctx, r, outcome)

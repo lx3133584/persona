@@ -4,8 +4,10 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,7 +17,8 @@ import (
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
-// Every signal has one custody class (#22427): work handed back and decisions go at once, notices wait.
+// Every signal has one custody class (#22427), while immediate wake urgency is decoupled from Return so non-blocking
+// completions and handoffs can batch without losing immediate wakes for blocking failures, cards, decisions and urgent reviews.
 func TestSupervisionSignalCustodyClasses(t *testing.T) {
 	of := func(kinds ...string) (out []superviseSignal) {
 		for _, k := range kinds {
@@ -38,33 +41,82 @@ func TestSupervisionSignalCustodyClasses(t *testing.T) {
 			superviseSignal{Kind: sigCheck, Report: checkNoProgressReport}),
 	} {
 		for _, g := range signals {
-			if g.custodyClass() != want || g.immediate() == (want == custody.ClassNotice()) {
-				t.Errorf("%s/%s: not its class (immediate %v)", g.Kind, g.Report, g.immediate())
+			if g.custodyClass() != want {
+				t.Errorf("%s/%s: custodyClass=%v, want %v", g.Kind, g.Report, g.custodyClass(), want)
 			}
+		}
+	}
+	// Baseline immediate wakes never batch.
+	for _, g := range []superviseSignal{
+		{Kind: sigNoProgress, P0: true},
+		{Kind: sigAsk},
+		{Kind: sigNeedsYou},
+		{Kind: sigFailed},
+		{Kind: sigInterrupted},
+		{Kind: sigTimedOut},
+		{Kind: sigAllStopped},
+		{Kind: sigStuck},
+		{Kind: sigStuckEscalated},
+		{Kind: sigReport, Report: upReportBlocked},
+		{Kind: sigReport, Report: upReportQuestion},
+		{Kind: sigPRConflict},
+		{Kind: sigDecisionReply},
+		{Kind: sigEscalated},
+		{Kind: sigOutageRecovery},
+		{Kind: sigReview, reviewUrgent: true},
+		{Kind: sigReview, TaskResultID: "res_1"},
+		{Kind: sigAgentSendReplies, Todo: "todo_1", AgentSendSupervised: true, AgentSendIncomplete: true},
+		{Kind: sigAgentSendReplies, Todo: "todo_1"}, // unsupervised origin match stays immediate
+		{Kind: sigAgentSendReplies},                 // unbound
+	} {
+		if !g.immediate() {
+			t.Errorf("baseline signal %s/%s (reviewUrgent=%v taskResult=%q supervised=%v incomplete=%v todo=%q) must remain immediate",
+				g.Kind, g.Report, g.reviewUrgent, g.TaskResultID, g.AgentSendSupervised, g.AgentSendIncomplete, g.Todo)
+		}
+	}
+	// Non-blocking signals enter the batch window instead of waking immediately.
+	for _, g := range []superviseSignal{
+		{Kind: sigAgentSendReplies, Todo: "todo_1", AgentSendSupervised: true},
+		{Kind: sigReport, Report: upReportDone, Todo: "todo_1"},
+		{Kind: sigParkedDue, Todo: "todo_1"},
+		{Kind: sigTodoReady, Todo: "todo_1"},
+		{Kind: sigAdmissionWait, Todo: "todo_1"},
+		{Kind: sigParentCloseout, Todo: "todo_1"},
+		{Kind: sigOwnerWords, Todo: "todo_1"},
+		{Kind: sigOwnerPresent, Todo: "todo_1"},
+		{Kind: sigBlockersUnblocked, Todo: "todo_1"},
+		{Kind: sigReview, Todo: "todo_1"}, // ordinary review
+	} {
+		if g.immediate() {
+			t.Errorf("batchable signal %s/%s must not wake immediately", g.Kind, g.Report)
 		}
 	}
 }
 
-// #22427: the cooldown a routine notice started holds no done report or stop after it; they take the notice along.
+// Immediate signals bypass the routine cooldown and take previously held notices along; non-blocking done/review
+// signals enter the batch window instead of punching through.
 func TestReturnedCustodyBypassesTheRoutineCooldown(t *testing.T) {
 	told := time.Date(2026, 12, 3, 22, 49, 55, 0, time.UTC)
 	now := told.Add(time.Minute)
-	for _, returned := range []superviseSignal{
-		{Todo: "todo_done", Kind: sigReport, Report: upReportDone, Key: "done-1", At: now},
-		{Todo: "todo_done", Kind: sigReview, Key: "review-1", At: now},
-		{Todo: "todo_done", Kind: sigIdle, Key: "idle-1", At: now},
+	for _, urgent := range []superviseSignal{
+		{Todo: "todo_urgent", Kind: sigFailed, Key: "failed-1", At: now},
+		{Todo: "todo_urgent", Kind: sigReview, Key: "review-1", At: now, reviewUrgent: true},
+		{Todo: "todo_urgent", Kind: sigIdle, Key: "idle-1", At: now},
 	} {
 		s := withKnowledge(&Service{})
 		s.supervise.init()
+		if urgent.Kind == sigReview {
+			s.todos.todos = map[string]*Todo{"todo_urgent": {ID: "todo_urgent", Priority: "high"}}
+		}
 		s.toldRecipient("lead", told)
 		held := superviseSignal{Todo: "todo_other", Kind: sigNoProgress, Key: "np-1", At: told.Add(30 * time.Second)}
 		if order := s.gateDigestBatches([]string{"lead"}, map[string][]superviseSignal{"lead": {held}}, now, 0, 10*time.Minute); len(order) != 0 {
 			t.Fatalf("a notice inside the cooldown was not held: %v", order)
 		}
-		groups := map[string][]superviseSignal{"lead": {returned}}
+		groups := map[string][]superviseSignal{"lead": {urgent}}
 		order := s.gateDigestBatches([]string{"lead"}, groups, now, 0, 10*time.Minute)
 		if !slices.Equal(order, []string{"lead"}) || len(groups["lead"]) != 2 || len(s.supervise.pending) != 0 {
-			t.Fatalf("%s/%s was held by the routine cooldown: order=%v groups=%v pending=%v", returned.Kind, returned.Report, order, groups["lead"], s.supervise.pending)
+			t.Fatalf("%s/%s was held by the routine cooldown: order=%v groups=%v pending=%v", urgent.Kind, urgent.Report, order, groups["lead"], s.supervise.pending)
 		}
 	}
 }
@@ -353,5 +405,648 @@ func TestSupervisionBatchIntervalValidation(t *testing.T) {
 	}
 	if got := supervisionBatchMinutesOf(Settings{}); got != 0 {
 		t.Fatalf("unset default = %d, want 0", got)
+	}
+}
+
+func TestSupervisionBatchMergesMultipleTodosAcrossLegacyAndPolicy(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	for _, policyOn := range []bool{false, true} {
+		name := "legacy"
+		if policyOn {
+			name = "policy"
+		}
+		t.Run(name, func(t *testing.T) {
+			s := withKnowledge(&Service{})
+			s.supervise.init()
+			s.todos.todos = map[string]*Todo{
+				"todo_a": {ID: "todo_a", Title: "First task"},
+				"todo_b": {ID: "todo_b", Title: "Second task"},
+			}
+			policy := supervisionDigestPolicy{Enabled: policyOn, Batch: 60 * time.Minute, TodoInterval: 10 * time.Minute}
+			// First batchable signal (sigReport done) arrives at T=0 -> held until T+60m.
+			first := superviseSignal{Todo: "todo_a", Kind: sigReport, Report: upReportDone, Key: "done-a", At: now}
+			g1 := map[string][]superviseSignal{"lead": {first}}
+			if order := s.gateDigestBatchesForPolicy(context.Background(), []string{"lead"}, g1, now, policy, 0); len(order) != 0 {
+				t.Fatalf("first non-blocking done report woke early: %v", order)
+			}
+			// Second batchable signal (ordinary sigReview for a different todo) arrives at T+10m -> caps window at T+40m
+			// and tightens todo_a's deadline so both merge into one digest.
+			t10 := now.Add(10 * time.Minute)
+			second := superviseSignal{Todo: "todo_b", Kind: sigReview, Key: "rev-b", At: t10}
+			g2 := map[string][]superviseSignal{"lead": {second}}
+			if order := s.gateDigestBatchesForPolicy(context.Background(), []string{"lead"}, g2, t10, policy, 0); len(order) != 0 {
+				t.Fatalf("ordinary sigReview woke before shorter 30m cap: %v", order)
+			}
+			wantDeadline := t10.Add(superviseReviewBatchMax)
+			for _, id := range []string{first.id(), second.id()} {
+				p, ok := s.supervise.pending[id]
+				if !ok {
+					t.Fatalf("missing held signal %s", id)
+				}
+				if !p.batchUntil.Equal(wantDeadline) {
+					t.Fatalf("%s batchUntil = %v, want tightened %v", id, p.batchUntil, wantDeadline)
+				}
+			}
+			// At T+40m, both todo_a and todo_b release together as one digest with zero drop.
+			t40 := wantDeadline
+			due := []superviseSignal{s.supervise.pending[first.id()], s.supervise.pending[second.id()]}
+			delete(s.supervise.pending, first.id())
+			delete(s.supervise.pending, second.id())
+			g3 := map[string][]superviseSignal{"lead": due}
+			order := s.gateDigestBatchesForPolicy(context.Background(), []string{"lead"}, g3, t40, policy, 0)
+			if !slices.Equal(order, []string{"lead"}) || len(g3["lead"]) != 2 || len(s.supervise.pending) != 0 {
+				t.Fatalf("merged flush failed: order=%v count=%d pending=%d", order, len(g3["lead"]), len(s.supervise.pending))
+			}
+		})
+	}
+}
+
+func TestSupervisionReviewAtOnceForHighPriorityOrAfterDependents(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name  string
+		todos map[string]*Todo
+		want  bool
+	}{
+		{
+			name:  "ordinary review batches",
+			todos: map[string]*Todo{"t1": {ID: "t1"}},
+			want:  false,
+		},
+		{
+			name:  "high priority review wakes at once",
+			todos: map[string]*Todo{"t1": {ID: "t1", Priority: "high"}},
+			want:  true,
+		},
+		{
+			name: "review blocking unstarted after dependent wakes at once",
+			todos: map[string]*Todo{
+				"t1": {ID: "t1"},
+				"t2": {ID: "t2", After: []string{"t1"}},
+			},
+			want: true,
+		},
+		{
+			name: "review whose after dependent is already done batches",
+			todos: map[string]*Todo{
+				"t1": {ID: "t1"},
+				"t2": {ID: "t2", After: []string{"t1"}, DoneAt: &now},
+			},
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := withKnowledge(&Service{})
+			s.supervise.init()
+			s.todos.todos = tc.todos
+			held := superviseSignal{Todo: "other", Kind: sigParkedDue, Key: "park-1", At: now}
+			policy := supervisionDigestPolicy{Enabled: true, Batch: 60 * time.Minute, TodoInterval: 10 * time.Minute}
+			if order := s.gateDigestBatchesForPolicy(context.Background(), []string{"lead"}, map[string][]superviseSignal{"lead": {held}}, now, policy, 0); len(order) != 0 {
+				t.Fatalf("parked_due was not held: %v", order)
+			}
+			rev := superviseSignal{Todo: "t1", Kind: sigReview, Key: "rev-1", At: now.Add(time.Minute)}
+			groups := map[string][]superviseSignal{"lead": {rev}}
+			order := s.gateDigestBatchesForPolicy(context.Background(), []string{"lead"}, groups, now.Add(time.Minute), policy, 0)
+			if tc.want {
+				if !slices.Equal(order, []string{"lead"}) || len(groups["lead"]) != 2 || len(s.supervise.pending) != 0 {
+					t.Fatalf("urgent review did not flush recipient batch: order=%v count=%d pending=%d", order, len(groups["lead"]), len(s.supervise.pending))
+				}
+			} else {
+				if len(order) != 0 || len(s.supervise.pending) != 2 {
+					t.Fatalf("ordinary review should batch with held signals: order=%v pending=%d", order, len(s.supervise.pending))
+				}
+			}
+		})
+	}
+}
+
+func TestSupervisionAtOnceSweepsAllHeldBatchSignals(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	s := withKnowledge(&Service{})
+	s.supervise.init()
+	policy := supervisionDigestPolicy{Enabled: true, Batch: 60 * time.Minute, TodoInterval: 10 * time.Minute}
+	// Hold two batchable signals from different to-dos.
+	held := []superviseSignal{
+		{Todo: "t1", Kind: sigReport, Report: upReportDone, Key: "done-1", At: now},
+		{Todo: "t2", Kind: sigTodoReady, Key: "ready-2", At: now},
+	}
+	if order := s.gateDigestBatchesForPolicy(context.Background(), []string{"lead"}, map[string][]superviseSignal{"lead": held}, now, policy, 0); len(order) != 0 {
+		t.Fatalf("batchable signals woke early: %v", order)
+	}
+	// An AtOnce failure arrives -> must flush both held signals together without drop or duplication.
+	urgent := superviseSignal{Todo: "t3", Kind: sigFailed, Key: "fail-3", At: now.Add(2 * time.Minute)}
+	groups := map[string][]superviseSignal{"lead": {urgent}}
+	order := s.gateDigestBatchesForPolicy(context.Background(), []string{"lead"}, groups, now.Add(2*time.Minute), policy, 0)
+	if !slices.Equal(order, []string{"lead"}) || len(groups["lead"]) != 3 || len(s.supervise.pending) != 0 {
+		t.Fatalf("AtOnce did not sweep held signals: order=%v count=%d pending=%d", order, len(groups["lead"]), len(s.supervise.pending))
+	}
+}
+
+func TestOrdinaryReviewCappedAt30mEvenWithLongTodoIntervalAndUrgentSkipsNotBeforePending(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	s := withKnowledge(&Service{})
+	s.supervise.init()
+	policy := supervisionDigestPolicy{Enabled: true, Batch: 120 * time.Minute, TodoInterval: 120 * time.Minute}
+	// Prior routine delivery on todo_a sets todoInterval = now + 120m.
+	s.noteDigestRoutineTodos("lead", []superviseSignal{{Todo: "todo_a", Kind: sigNoProgress, Key: "np-0"}}, now, policy)
+
+	// Ordinary sigReview arrives for todo_a: MUST NOT be stretched to 120m by TodoInterval; capped at 30m.
+	rev := superviseSignal{Todo: "todo_a", Kind: sigReview, Key: "rev-1", At: now.Add(time.Minute)}
+	if order := s.gateDigestBatchesForPolicy(context.Background(), []string{"lead"}, map[string][]superviseSignal{"lead": {rev}}, now.Add(time.Minute), policy, 0); len(order) != 0 {
+		t.Fatalf("ordinary review should batch up to 30m cap: %v", order)
+	}
+	wantCap := now.Add(time.Minute + superviseReviewBatchMax)
+	if got := s.supervise.pending[rev.id()].batchUntil; !got.Equal(wantCap) {
+		t.Fatalf("ordinary review batchUntil = %v, want hard 30m cap %v (must not be stretched by 120m TodoInterval)", got, wantCap)
+	}
+
+	// Hold a sigReport(done) that has a future NotBefore (e.g. waiting for auto-review grace).
+	deferredDone := superviseSignal{
+		Todo: "todo_b", Kind: sigReport, Report: upReportDone, Key: "done-deferred",
+		At: now.Add(time.Minute), NotBefore: now.Add(15 * time.Minute),
+		batchTo: "lead", batchUntil: wantCap,
+	}
+	s.supervise.pending[deferredDone.id()] = deferredDone
+
+	// An urgent sigFailed arrives at T+2m: it MUST release ready signals (rev + urgent), NOT pull forward deferredDone before its NotBefore.
+	urgent := superviseSignal{Todo: "todo_c", Kind: sigFailed, Key: "fail-1", At: now.Add(2 * time.Minute)}
+	groups := map[string][]superviseSignal{"lead": {urgent}}
+	order := s.gateDigestBatchesForPolicy(context.Background(), []string{"lead"}, groups, now.Add(2*time.Minute), policy, 0)
+	if !slices.Equal(order, []string{"lead"}) {
+		t.Fatalf("urgent signal did not release: order=%v", order)
+	}
+	for _, g := range groups["lead"] {
+		if g.id() == deferredDone.id() {
+			t.Fatalf("urgent signal prematurely swept NotBefore-deferred done signal: %+v", groups["lead"])
+		}
+	}
+	if _, stillHeld := s.supervise.pending[deferredDone.id()]; !stillHeld {
+		t.Fatal("NotBefore-deferred done signal should remain pending until its NotBefore")
+	}
+
+	// Explicit TaskResultID review is always immediate (never batched).
+	resRev := superviseSignal{Todo: "todo_d", Kind: sigReview, TaskResultID: "result_1", Key: "res-1", At: now.Add(3 * time.Minute)}
+	groups2 := map[string][]superviseSignal{"lead": {resRev}}
+	if order := s.gateDigestBatchesForPolicy(context.Background(), []string{"lead"}, groups2, now.Add(3*time.Minute), policy, 0); !slices.Equal(order, []string{"lead"}) || len(groups2["lead"]) != 1 {
+		t.Fatalf("TaskResultID review must wake immediately: order=%v groups=%+v", order, groups2["lead"])
+	}
+}
+
+func TestP0AndHighPriorityExemptFromModelTriage(t *testing.T) {
+	s, _ := newQuietService(t)
+	s.stopSuperviseTimers()
+	ctx := t.Context()
+	p0Todo, err := s.createTodo(ctx, "P0 outage", "", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.todos.mu.Lock()
+	s.todos.todos[p0Todo.ID].Priority = "high"
+	s.todos.mu.Unlock()
+
+	if supervisionTriageEligible(superviseSignal{Todo: p0Todo.ID, Kind: sigNoProgress, P0: true}) {
+		t.Fatal("P0 signal must never be triage-eligible")
+	}
+	if !supervisionSignalAllowed(supervisionModeOutcomes, superviseSignal{Todo: p0Todo.ID, Kind: sigNoProgress, P0: true}) {
+		t.Fatal("P0 signal must be allowed under outcomes mode")
+	}
+	if !supervisionSignalAllowed(supervisionModeOutcomes, superviseSignal{Todo: p0Todo.ID, Kind: sigPRConflict}) {
+		t.Fatal("sigPRConflict must be allowed under outcomes mode")
+	}
+	if supervisionSignalAllowed(supervisionModeOff, superviseSignal{Todo: p0Todo.ID, Kind: sigNoProgress, P0: true}) {
+		t.Fatal("off mode must still block all signals")
+	}
+
+	// Enable model triage; high-priority todo MUST bypass triage.
+	on := true
+	setSettings(t, s, func(v *Settings) { v.SupervisionTriage = &on })
+	g := superviseSignal{Todo: p0Todo.ID, Kind: sigNoProgress, Key: "np-hi"}
+	entries := []prompts.SuperviseEntry{{ID: p0Todo.ID, Kind: sigNoProgress, Detail: "stalled"}}
+	outEntries, outKept := s.screenModelSupervision(ctx, "conv1", entries, []superviseSignal{g}, time.Now(), time.Time{})
+	if len(outEntries) != 1 || len(outKept) != 1 {
+		t.Fatalf("high-priority todo must bypass model triage: entries=%d kept=%d", len(outEntries), len(outKept))
+	}
+}
+
+func TestProductionSendDigestBatchesLegacyPolicyLeaderAndReporting(t *testing.T) {
+	t.Run("legacy_and_policy_paths_batch_then_flush_once", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			policyOn bool
+		}{
+			{name: "legacy_batch_only", policyOn: false},
+			{name: "policy_digest_enabled", policyOn: true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				s, f := newQuietService(t)
+				s.stopSuperviseTimers()
+				ctx := t.Context()
+				s.supervise.mu.Lock()
+				s.supervise.stopped = true
+				s.supervise.mu.Unlock()
+				setSettings(t, s, func(v *Settings) {
+					batchMins, todoIntervalMins := 60, 10
+					v.Main = "conv1"
+					v.MachineID = "server"
+					v.SupervisionBatchMinutes = &batchMins
+					if tc.policyOn {
+						on := true
+						v.SupervisionDigestEnabled = &on
+						v.SupervisionTodoIntervalMinutes = &todoIntervalMins
+					}
+				})
+				f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+
+				t1, err := s.createTodo(ctx, "Task A", "", "conv1", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t2, err := s.createTodo(ctx, "Task B", "", "conv1", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, id := range []string{t1.ID, t2.ID} {
+					if err := s.superviseTodo(ctx, id, "conv1", nil, 0); err != nil {
+						t.Fatal(err)
+					}
+				}
+				now := time.Now()
+				s.signal(superviseSignal{Todo: t1.ID, Kind: sigReport, Report: upReportDone, Detail: "A finished", Key: "done-a", At: now})
+				s.signal(superviseSignal{Todo: t2.ID, Kind: sigReport, Report: upReportDone, Detail: "B finished", Key: "done-b", At: now})
+
+				// First production sendDigest inside the 60m batch window holds both with 0 sends.
+				s.sendDigest(ctx)
+				if got := sendsToConversation(f, "conv1"); len(got) != 0 {
+					t.Fatalf("%s sent early inside batch window: %d", tc.name, len(got))
+				}
+				// Fast-forward batchUntil past now -> next sendDigest delivers ONE merged message and empties pending/batch.
+				past := time.Now().Add(-time.Second)
+				s.supervise.mu.Lock()
+				for id, g := range s.supervise.pending {
+					g.batchUntil = past
+					s.supervise.pending[id] = g
+				}
+				s.supervise.batch["conv1"] = past
+				s.supervise.mu.Unlock()
+				s.sendDigest(ctx)
+				got := sendsToConversation(f, "conv1")
+				if len(got) != 1 {
+					t.Fatalf("%s sent %d message(s), want 1 merged digest", tc.name, len(got))
+				}
+				if !strings.Contains(got[0], "A finished") || !strings.Contains(got[0], "B finished") {
+					t.Fatalf("%s merged digest missing report content: %s", tc.name, got[0])
+				}
+				s.supervise.mu.Lock()
+				remPending := len(s.supervise.pending)
+				_, hasBatch := s.supervise.batch["conv1"]
+				s.supervise.mu.Unlock()
+				if remPending != 0 || hasBatch {
+					t.Fatalf("%s left residual state: pending=%d hasBatch=%v", tc.name, remPending, hasBatch)
+				}
+			})
+		}
+	})
+
+	t.Run("agent_leader_path_batches_via_sendDigest", func(t *testing.T) {
+		s, f := newQuietService(t)
+		s.stopSuperviseTimers()
+		ctx := t.Context()
+		s.supervise.mu.Lock()
+		s.supervise.stopped = true
+		s.supervise.mu.Unlock()
+		setSettings(t, s, func(v *Settings) {
+			batchMins := 60
+			on := true
+			v.Main = "conv1"
+			v.MachineID = "server"
+			v.SupervisionBatchMinutes = &batchMins
+			v.SupervisionDigestEnabled = &on
+		})
+		leadSession := proto.Session{SessionID: "lead_sess", MachineID: "box", Status: proto.StatusIdle, State: proto.StateIdle}
+		f.setSessions("box", leadSession)
+		f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+		leader := leaderRef("box", "lead_sess")
+		leadTodo, err := s.createTodo(ctx, "Leader task", "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.superviseTodo(ctx, leadTodo.ID, "conv1", nil, 0); err != nil {
+			t.Fatal(err)
+		}
+		s.todos.mu.Lock()
+		s.todos.todos[leadTodo.ID].Agents = []TodoAgent{{MachineID: "box", SessionID: "lead_sess", Source: sourceLeader, LinkedAt: time.Now()}}
+		s.todos.mu.Unlock()
+
+		t1, err := s.createTodo(ctx, "Worker 1", "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t2, err := s.createTodo(ctx, "Worker 2", "", "conv1", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []string{t1.ID, t2.ID} {
+			if err := s.superviseTodo(ctx, id, leader, nil, 0); err != nil {
+				t.Fatal(err)
+			}
+		}
+		now := time.Now()
+		s.signal(superviseSignal{Todo: t1.ID, Kind: sigReport, Report: upReportDone, Detail: "W1 done", Key: "w1", At: now})
+		s.signal(superviseSignal{Todo: t2.ID, Kind: sigReport, Report: upReportDone, Detail: "W2 done", Key: "w2", At: now})
+
+		// First sendDigest holds both in leader batch bucket (0 session.send calls to lead_sess).
+		s.sendDigest(ctx)
+		if n := countSessionSendsTo(f, "lead_sess"); n != 0 {
+			t.Fatalf("leader agent woken inside batch window: %d send(s)", n)
+		}
+		past := time.Now().Add(-time.Second)
+		s.supervise.mu.Lock()
+		for id, g := range s.supervise.pending {
+			g.batchUntil = past
+			s.supervise.pending[id] = g
+		}
+		s.supervise.batch[leader] = past
+		s.supervise.mu.Unlock()
+		s.sendDigest(ctx)
+		if n := countSessionSendsTo(f, "lead_sess"); n != 1 {
+			t.Fatalf("leader agent send count = %d, want 1 merged delivery", n)
+		}
+	})
+
+	t.Run("reporting_conversation_done_batches_and_stays_targeted_at_reporter", func(t *testing.T) {
+		s, f := newQuietService(t)
+		s.stopSuperviseTimers()
+		ctx := t.Context()
+		s.supervise.mu.Lock()
+		s.supervise.stopped = true
+		s.supervise.mu.Unlock()
+		setSettings(t, s, func(v *Settings) {
+			batchMins := 60
+			v.Main = "main_conv"
+			v.MachineID = "server"
+			v.SupervisionBatchMinutes = &batchMins
+		})
+		f.setSessions("server",
+			proto.Session{SessionID: "main_conv", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+			proto.Session{SessionID: "rep_conv", MachineID: "server", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle},
+		)
+		s.markReporter(ctx, "server", "rep_conv")
+		s.noReportHold = true
+		// Create two reporting-conversation tasks supervised by rep_conv (Origin = rep_conv).
+		t1, err := s.createTodo(ctx, "Rep task 1", "", "rep_conv", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t2, err := s.createTodo(ctx, "Rep task 2", "", "rep_conv", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			todo   Todo
+			worker string
+			text   string
+		}{
+			{t1, "worker_r1", "rep-1 complete"},
+			{t2, "worker_r2", "rep-2 complete"},
+		} {
+			if err := s.superviseTodo(ctx, tc.todo.ID, "rep_conv", nil, 0); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.linkTodoAgent(ctx, tc.todo.ID, "box", tc.worker, "W", "/code", "codex"); err != nil {
+				t.Fatal(err)
+			}
+			f.setSessions("box", proto.Session{SessionID: tc.worker, MachineID: "box", Status: proto.StatusDone, State: proto.StateIdle})
+			// Invoke report_to_supervisor(kind=done) as the worker via real agentTool entry.
+			if res := s.agentTool(ctx, "box", tc.worker, "report_to_supervisor", []byte(`{"kind":"done","text":"`+tc.text+`"}`)); res.IsError {
+				t.Fatalf("report_to_supervisor failed: %+v", res)
+			}
+		}
+		// Must be batched, NOT immediately delivered to rep_conv or main_conv.
+		s.sendDigest(ctx)
+		if got := sendsToConversation(f, "rep_conv"); len(got) != 0 {
+			t.Fatalf("reporting done report bypassed batch window: %v", got)
+		}
+		if got := sendsToConversation(f, "main_conv"); len(got) != 0 {
+			t.Fatalf("reporting done report leaked to main_conv: %v", got)
+		}
+		// Expire batch window -> delivered ONCE to rep_conv, 0 to main_conv.
+		past := time.Now().Add(-time.Second)
+		s.supervise.mu.Lock()
+		for id, g := range s.supervise.pending {
+			g.batchUntil = past
+			s.supervise.pending[id] = g
+		}
+		s.supervise.batch["rep_conv"] = past
+		s.supervise.mu.Unlock()
+		s.sendDigest(ctx)
+		if got := sendsToConversation(f, "main_conv"); len(got) != 0 {
+			t.Fatalf("reporting done report fell back to main_conv: %v", got)
+		}
+		got := sendsToConversation(f, "rep_conv")
+		if len(got) != 1 || !strings.Contains(got[0], "rep-1 complete") || !strings.Contains(got[0], "rep-2 complete") {
+			t.Fatalf("reporting merged delivery mismatch: %v", got)
+		}
+	})
+}
+
+func countSessionSendsTo(f *fakeHub, sessionID string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n := 0
+	for _, c := range f.calls {
+		if c.Method != DeviceSessionSend && c.Method != DeviceSessionSendOnce {
+			continue
+		}
+		if strings.Contains(string(c.Params), `"`+sessionID+`"`) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestSupervisionTodoCooldownDoesNotReleaseSharedWindow(t *testing.T) {
+	s, f, recipient, create := round5DigestFixture(t, ptr(true))
+	setSettings(t, s, func(v *Settings) { v.SupervisionBatchMinutes = ptr(120) })
+	recipient.Status, recipient.State = proto.StatusIdle, proto.StateIdle
+	f.setSessions(recipient.MachineID, recipient)
+	to := recipient.SessionID
+	now := time.Now()
+	sharedUntil := now.Add(time.Hour)
+	a := superviseSignal{Todo: create("Cooling task").ID, Kind: sigReport, Report: upReportDone, Key: "a", Detail: "Cooling payload", At: now.Add(-time.Hour), batchTo: to, batchUntil: now.Add(-time.Minute), batchCooling: true}
+	b := superviseSignal{Todo: create("Shared task").ID, Kind: sigReport, Report: upReportDone, Key: "b", Detail: "Shared payload", At: now.Add(-time.Hour), batchTo: to, batchUntil: sharedUntil}
+	_, c := round5PRSignal(t, s, create("Draft to recheck"), sigDraftPR, now.Add(-time.Minute))
+	s.signal(a)
+	s.signal(b)
+	s.signal(c.releasedForRecheck())
+	s.sendDigest(t.Context())
+	got := sendsToConversation(f, to)
+	if len(got) != 1 || !strings.Contains(got[0], a.Detail) || !strings.Contains(got[0], "Draft to recheck") {
+		t.Fatalf("the cooled task and draft must reach the node together: %v", got)
+	}
+	if strings.Contains(got[0], b.Detail) {
+		t.Fatalf("the expired task cooldown released a different task's future shared window: %v", got)
+	}
+	if held := round5Pending(s, b); held.Key != b.Key || !held.batchUntil.Equal(sharedUntil) || held.batchCooling {
+		t.Fatalf("shared task lost its original deadline: %+v", held)
+	}
+
+	// Advance only the held window; the next pass must deliver the shared task once.
+	s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil)
+	s.sendDigest(t.Context())
+	s.sendDigest(t.Context())
+	got = sendsToConversation(f, to)
+	if len(got) != 2 || !strings.Contains(got[1], b.Detail) || strings.Contains(got[1], a.Detail) || strings.Contains(got[1], "Draft to recheck") {
+		t.Fatalf("only the shared task must follow when its window expires: %v", got)
+	}
+}
+
+func TestRound6RetryLeavesRoutineGatesInForce(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		enabled     *bool
+		batch       int
+		wantCooling bool
+		wantHeld    bool
+	}{
+		{"digest/mature_batch_still_cooling", ptr(true), 120, true, true},
+		{"digest/zero_batch", ptr(true), 0, false, false},
+		{"legacy/active_cooldown", nil, 0, false, true},
+		{"legacy/elapsed_cooldown", nil, 0, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, recipient, create := round5DigestFixture(t, tc.enabled)
+			setSettings(t, s, func(v *Settings) { v.SupervisionBatchMinutes = &tc.batch })
+			setSuperviseTimingsForTest(s, superviseTimings{gather: time.Second, urgent: 2 * time.Minute, cooldown: 10 * time.Minute})
+			recipient.Status, recipient.State = proto.StatusIdle, proto.StateIdle
+			f.setSessions(recipient.MachineID, recipient)
+			to := recipient.SessionID
+			now := time.Now()
+			_, retry := round5PRSignal(t, s, create("Draft to recheck"), sigDraftPR, now.Add(-time.Minute))
+			retry = retry.releasedForRecheck()
+			routine := superviseSignal{Todo: create("Routine task").ID, Kind: sigReport, Report: upReportDone, Key: "routine", Detail: "Routine payload", At: now.Add(-time.Minute)}
+			var wantUntil time.Time
+			if tc.wantCooling {
+				// The shared deadline was tightened by an earlier notice, but this task's cooldown runs to minute 45.
+				routine.At = now.Add(-31 * time.Minute)
+				routine.batchTo, routine.batchUntil = to, now.Add(-time.Second)
+				wantUntil = now.Add(13 * time.Minute)
+			}
+			s.signal(retry)
+			s.signal(routine)
+			b := &s.supervise
+			b.mu.Lock()
+			switch {
+			case tc.wantCooling:
+				if b.todoTold == nil {
+					b.todoTold = make(map[string]time.Time)
+				}
+				b.todoTold[supervisionTodoToldKey(to, routine.Todo)] = now.Add(-32 * time.Minute)
+			case tc.enabled == nil:
+				if b.told == nil {
+					b.told = make(map[string]time.Time)
+				}
+				b.told[to] = now.Add(-11 * time.Minute)
+				if tc.wantHeld {
+					b.told[to] = now.Add(-time.Minute)
+					wantUntil = now.Add(9 * time.Minute)
+				}
+			}
+			b.mu.Unlock()
+			s.sendDigest(t.Context())
+			got := sendsToConversation(f, to)
+			if len(got) != 1 || !strings.Contains(got[0], "Draft to recheck") {
+				t.Fatalf("the draft must recheck in this pass: %v", got)
+			}
+			if tc.wantHeld {
+				if strings.Contains(got[0], "Routine payload") {
+					t.Fatalf("retry let the routine bypass its cooldown: %s", got[0])
+				}
+				if p := round5Pending(s, routine); p.Key != routine.Key || p.batchTo != to || !p.batchUntil.Equal(wantUntil) || p.batchCooling != tc.wantCooling {
+					t.Fatalf("wait must be recorded in this pass: key=%q to=%q until=%v cooling=%v, want %s %v %v", p.Key, p.batchTo, p.batchUntil, p.batchCooling, to, wantUntil, tc.wantCooling)
+				}
+			} else if !strings.Contains(got[0], "Routine payload") || round5Pending(s, routine).Key != "" {
+				t.Fatalf("eligible regular and retry entries must go in one wake: %v", got)
+			}
+		})
+	}
+}
+
+type round6DedupStore struct {
+	memStore
+	fail  atomic.Bool
+	reads atomic.Int32
+}
+
+func (st *round6DedupStore) Setting(ctx context.Context, key string, out any) (bool, error) {
+	if key == superviseDedupKey && st.fail.Load() {
+		st.reads.Add(1)
+		return false, errors.New("transient supervision dedup read error")
+	}
+	return st.memStore.Setting(ctx, key, out)
+}
+
+func TestRound6RetryAndNewRoutineKeepStoreBackoff(t *testing.T) {
+	for _, mode := range []struct {
+		name    string
+		enabled *bool
+	}{{"legacy", nil}, {"digest", ptr(true)}} {
+		t.Run(mode.name, func(t *testing.T) {
+			st := &round6DedupStore{}
+			s, f := newQuietServiceOn(t, st)
+			s.stopSuperviseTimers()
+			setSuperviseTimingsForTest(s, superviseTimings{gather: 15 * time.Second, urgent: 2 * time.Minute})
+			const to, machine = "conv1", "server"
+			setSettings(t, s, func(v *Settings) {
+				v.Main, v.MachineID = to, machine
+				v.SupervisionBatchMinutes, v.SupervisionDigestEnabled = ptr(120), mode.enabled
+			})
+			f.setSessions(machine, proto.Session{SessionID: to, MachineID: machine, Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle})
+			create := func(title string) Todo {
+				x, err := s.createTodo(t.Context(), title, "", to, "")
+				mustDo(t, err)
+				mustDo(t, s.superviseTodo(t.Context(), x.ID, to, nil, 0))
+				return todoNow(s, x.ID)
+			}
+			at := time.Now().Add(-16 * time.Second)
+			_, retry := round5PRSignal(t, s, create("Draft to recheck"), sigDraftPR, at)
+			routine := superviseSignal{Todo: create("New routine task").ID, Kind: sigReport, Report: upReportDone, Key: "new", Detail: "New routine payload", At: at}
+			s.signal(retry.releasedForRecheck())
+			s.signal(routine)
+			st.fail.Store(true)
+
+			// Run the real digest with its scheduler enabled, but intercept the next timer before it
+			// can acquire digestMu. Even a zero-delay regression cannot busy-loop the test process.
+			pass := func() (time.Time, time.Time, time.Time) {
+				b := &s.supervise
+				b.digestMu.Lock()
+				defer b.digestMu.Unlock()
+				b.mu.Lock()
+				b.stopped = false
+				b.mu.Unlock()
+				start := time.Now()
+				s.sendDigestLocked(t.Context())
+				b.mu.Lock()
+				defer b.mu.Unlock()
+				b.stopped = true
+				if b.timer != nil {
+					b.timer.Stop()
+				}
+				return start, time.Now(), b.timerAt
+			}
+			start, end, next := pass()
+			if st.reads.Load() != 1 || len(sendsToConversation(f, to)) != 0 {
+				t.Fatalf("the transient store failure was not reached once: reads=%d sends=%v", st.reads.Load(), sendsToConversation(f, to))
+			}
+			if p := round5Pending(s, routine); p.Key != routine.Key || p.batchTo != to || !p.batchUntil.Equal(at.Add(2*time.Hour)) ||
+				next.Before(start.Add(2*time.Minute)) || next.After(end.Add(2*time.Minute)) {
+				t.Fatalf("new routine masked the storage backoff: key=%q until=%v next=%v, want deadline=%v and next after 2m", p.Key, p.batchUntil, next.Sub(start), at.Add(2*time.Hour))
+			}
+			st.fail.Store(false)
+			s.sendDigest(t.Context())
+			got := sendsToConversation(f, to)
+			if len(got) != 1 || !strings.Contains(got[0], "Draft to recheck") || slices.ContainsFunc(got, func(text string) bool { return strings.Contains(text, "New routine payload") }) {
+				t.Fatalf("after recovery only the draft may reach the node: %v", got)
+			}
+		})
 	}
 }

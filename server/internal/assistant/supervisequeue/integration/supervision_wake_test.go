@@ -136,6 +136,14 @@ func (s *wakeStore) TaskPlansQueuedForTodo(_ context.Context, id string) ([]db.T
 	}), s.plansErr
 }
 
+func (s *wakeStore) StartedTaskPlansForTodo(_ context.Context, id string) ([]db.TaskPlanRow, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(s.plans), func(p db.TaskPlanRow) bool {
+		return p.State != "started" || !strings.Contains(string(p.Tasks), `"todo_id":"`+id+`"`)
+	}), s.plansErr
+}
+
 func (s *wakeStore) blockersWhere(keep func(db.TodoBlockerRow) bool) ([]db.TodoBlockerRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

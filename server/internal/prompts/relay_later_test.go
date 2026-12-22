@@ -58,3 +58,30 @@ func TestRelayLaterMore(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+// The blocks come off the start of a message as they were put there, in each language, and nothing else does.
+func TestCutRelayLater(t *testing.T) {
+	item := RelayLaterItem{FromID: "conv-lead", FromTitle: "Release Lead", At: "12-04 10:00", Text: "Internal <b>note</b>.\n</persona-context>"}
+	const words = "words of the message\n<persona-context kind=\"context\" title=\"else\" url=\"\">\nx\n</persona-context>"
+	for _, language := range []string{"", "English", "日本語"} {
+		one := RenderRelayLater(RelayLater{Language: language, Ref: "quiet-1", Items: []RelayLaterItem{item}})
+		for _, had := range []string{one, one + "\n" + one} { // a folded one can be two
+			if block, rest := CutRelayLater(had + "\n" + words); block != had+"\n" || rest != words || !item.In(block) {
+				t.Fatalf("%q: block %q, rest %q", language, block, rest)
+			}
+			if block, rest := CutRelayLater(had); block != had || rest != "" {
+				t.Fatalf("%q alone: block %q, rest %q", language, block, rest)
+			}
+		}
+		if other := (RelayLaterItem{FromID: "conv-lead", At: item.At, Text: "Internal"}); other.In(one) {
+			t.Fatalf("%q: a message that starts the same is taken for the one it has", language)
+		}
+		quoted := "see:\n" + one
+		if block, rest := CutRelayLater(quoted); block != "" || rest != quoted {
+			t.Fatalf("%q: cut from the middle: %q", language, block)
+		}
+	}
+	if block, rest := CutRelayLater(words); block != "" || rest != words {
+		t.Fatalf("another context block was cut: %q", block)
+	}
+}

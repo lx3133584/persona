@@ -635,9 +635,9 @@ func consumedContinuationText(id string) string {
 // tryQueuedApprovalRelay rechecks a detached continuation at the last possible
 // boundary. Grant consumption stays excluded through the actual send, including
 // when an Always rule would let the requested retry execute without a prompt.
-func (s *Service) tryQueuedApprovalRelay(ctx context.Context, machine, to string, original *relayMsg) (relayMsg, time.Duration, error) {
+func (s *Service) tryQueuedApprovalRelay(ctx context.Context, machine, to string, original *relayMsg, physicallyDelivered *bool) (relayMsg, time.Duration, error) {
 	if !original.Continuation {
-		return s.tryQueuedRelay(ctx, machine, to, original)
+		return s.tryQueuedRelayText(ctx, machine, to, original, *original, physicallyDelivered)
 	}
 	msg := *original
 	s.approvals.detached.mu.Lock()
@@ -651,7 +651,7 @@ func (s *Service) tryQueuedApprovalRelay(ctx context.Context, machine, to string
 		msg.Text = consumedContinuationText(id)
 		msg.ApprovalResultMarker = prompts.ApprovalResultMarker(id, "consumed", "approval", detachedApprovalResultSummary)
 	}
-	return s.tryQueuedRelayText(ctx, machine, to, original, msg)
+	return s.tryQueuedRelayText(ctx, machine, to, original, msg, physicallyDelivered)
 }
 
 // retireInlineApprovalResult holds detached.mu through both removals. The

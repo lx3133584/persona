@@ -92,7 +92,7 @@ func supervisionEventActionable(g superviseSignal) bool {
 	case sigCheck:
 		return g.Report == checkDecidedReport
 	case sigReport:
-		return g.Report == upReportQuestion || g.Report == upReportBlocked
+		return g.P0 || g.Report == upReportQuestion || g.Report == upReportBlocked
 	}
 	return false
 }

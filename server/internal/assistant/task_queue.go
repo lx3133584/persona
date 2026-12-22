@@ -13,10 +13,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
 	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
+	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/todo/queuedplans"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // The admission queue. A start the admission gate refuses because the machine is briefly full (a stale 30-second
@@ -123,8 +125,15 @@ func (s *Service) queueAdmissionRefusal(planID string, i int, t PlanTask, err er
 	s.logf("task %s: admission queued (attempt %d): %s", t.TodoID, q.Attempt, reason)
 	// The current refusal and the last saved refusal must both be resource lines. The notice's durable
 	// fingerprint covers the entire queue stretch, so changed readings or a restart cannot repeat it.
+	// Only notify while queued if the queue has timed out or no causal upstream work will clear the refusal.
 	if before != nil && admissionline.ResourceRefusal(before.Key) && admissionline.ResourceRefusal(q.Key) && denied.recommended != "" && !t.canReroute() {
-		s.noticeAdmissionWait(ctx, planID, t, q, now)
+		var p *TaskPlan
+		if planID != "" {
+			p, _ = s.loadPlan(ctx, planID)
+		}
+		if s.admissionWaitReminderEligible(ctx, p, t, &q, now) {
+			s.noticeAdmissionWait(ctx, planID, t, q, now)
+		}
 	}
 }
 
@@ -135,6 +144,7 @@ func admissionQueueEntry(now time.Time, reason, key string, retry bool, before *
 		// Group and quota waits have separate budgets. A new resource refusal starts a new stretch.
 		// A busy runtime's wait goes on as one stretch whether the runtime or the gate holds it back.
 		if before.Key == gatewayQuotaWaitKey || runtimeBusyWaitKey(before.Key) != runtimeBusyWaitKey(key) ||
+			before.Key != key && admissionline.ResourceRefusal(before.Key) && admissionline.ResourceRefusal(key) ||
 			before.Key == admissionGroupFullKey && key != admissionGroupFullKey {
 			q.QueuedAt, q.Attempt = now, 1
 		}
@@ -143,7 +153,7 @@ func admissionQueueEntry(now time.Time, reason, key string, retry bool, before *
 }
 
 func admissionWaitKey(planID string, q *TaskQueue) string {
-	return planID + "@" + q.QueuedAt.UTC().Format(time.RFC3339Nano)
+	return planID + "@" + q.QueuedAt.UTC().Format(time.RFC3339Nano) + "@" + q.Key
 }
 
 func (s *Service) noticeAdmissionWait(ctx context.Context, planID string, t PlanTask, q TaskQueue, at time.Time) {
@@ -157,9 +167,13 @@ func (s *Service) noticeAdmissionWait(ctx context.Context, planID string, t Plan
 	})
 }
 
-// noticeLongPrerequisiteQueue alerts once for an after/request-prerequisite episode queued for over fifteen minutes.
+// noticeLongPrerequisiteQueue alerts once for an after/request-prerequisite episode queued for over fifteen minutes
+// when no active upstream blocker is progressing or the queue has reached its hard wait bound.
 func (s *Service) noticeLongPrerequisiteQueue(ctx context.Context, p *TaskPlan, t PlanTask, now time.Time) {
 	if t.Queue == nil || len(t.Queue.Blockers) == 0 || !dispatchguard.QueueReminderDue(t.Queue.QueuedAt, now) {
+		return
+	}
+	if now.Sub(t.Queue.QueuedAt) < 2*admissionQueueMaxWait && s.hasActivePrerequisiteProgress(ctx, t.Queue.Blockers, now) {
 		return
 	}
 	todo, ok := s.todoNow(t.TodoID)
@@ -170,6 +184,178 @@ func (s *Service) noticeLongPrerequisiteQueue(ctx context.Context, p *TaskPlan, 
 	detail := dispatchguard.QueuedReceipt(t.Title, reason, labels)
 	key := "prerequisite-wait:" + p.ID + "@" + t.Queue.QueuedAt.UTC().Format(time.RFC3339Nano)
 	s.signal(superviseSignal{Todo: t.TodoID, Kind: sigAdmissionWait, Key: key, At: now, Detail: detail})
+}
+
+// admissionQueueTimedOut reports whether q has exceeded its authoritative wait bound for its queue kind.
+func (s *Service) admissionQueueTimedOut(ctx context.Context, q *TaskQueue, now time.Time) bool {
+	if q == nil {
+		return false
+	}
+	if q.QueuedAt.IsZero() {
+		return true
+	}
+	if runtimeBusyWaitKey(q.Key) {
+		return s.runtimeBusyExpired(ctx, q, now)
+	}
+	if q.Key == reconnectStartQueue {
+		return q.NextAt.IsZero() || !now.Before(q.NextAt)
+	}
+	if q.Key == gatewayQuotaWaitKey || q.Gateway != nil {
+		return q.Gateway == nil || q.Gateway.Deadline.IsZero() || !now.Before(q.Gateway.Deadline)
+	}
+	if q.Key == workspaceQueueKey || q.Key == pendingPlacementQueueKey {
+		return !q.Claimed && now.Sub(q.QueuedAt) >= orphanQueuedAfter
+	}
+	if queueBounded(q) {
+		return queueExpired(q, now)
+	}
+	return false
+}
+
+func (s *Service) machineStartupClaimCount(machine string) int {
+	if machine == "" {
+		return 0
+	}
+	canon := s.canonical(machine)
+	s.admission.mu.Lock()
+	defer s.admission.mu.Unlock()
+	total := 0
+	for id, n := range s.admission.machineClaims {
+		if n <= 0 {
+			continue
+		}
+		if id == machine || (canon != "" && s.canonical(id) == canon) {
+			total += n
+		}
+	}
+	return total
+}
+
+func (s *Service) machineMemoryReserveBytes(machine string, now time.Time) int64 {
+	if machine == "" {
+		return 0
+	}
+	if b := s.admission.reservations.Memory(machine, now); b > 0 {
+		return b
+	}
+	if canon := s.canonical(machine); canon != "" && canon != machine {
+		return s.admission.reservations.Memory(canon, now)
+	}
+	return 0
+}
+
+// admissionWaitReminderEligible is the single source of truth shared by admission-wait emission and pre-delivery
+// revalidation. Only active resource refusals are eligible; disk exhaustion/unknown disk metrics are never suppressed
+// by unrelated agents, and non-disk refusals are suppressed before timeout only when causal upstream work for the exact
+// refusal class is actively progressing.
+func (s *Service) admissionWaitReminderEligible(ctx context.Context, p *TaskPlan, t PlanTask, q *TaskQueue, now time.Time) bool {
+	if q == nil || !admissionline.ResourceRefusal(q.Key) {
+		return false
+	}
+	if s.admissionQueueTimedOut(ctx, q, now) {
+		return true
+	}
+	if q.Key == admissionline.FreeDiskKey || q.Key == admissionline.FreeDiskUnknownKey {
+		return true
+	}
+	return !s.admissionQueueHasCausalUpstreamProgress(ctx, p, t, q, now)
+}
+
+// admissionQueueHasCausalUpstreamProgress reports whether upstream work causally tied to q.Key is actively progressing
+// so the queued start can reasonably clear on its own before timeout.
+func (s *Service) admissionQueueHasCausalUpstreamProgress(ctx context.Context, p *TaskPlan, t PlanTask, q *TaskQueue, now time.Time) bool {
+	if q == nil {
+		return false
+	}
+	switch q.Key {
+	case admissionline.FreeDiskKey, admissionline.FreeDiskUnknownKey:
+		return false
+	case "assistant-tasks.admission_memory_reserve":
+		return s.machineStartupClaimCount(t.Machine) > 0 || s.machineMemoryReserveBytes(t.Machine, now) > 0
+	case "assistant-tasks.admission_slots":
+		return s.machineStartupClaimCount(t.Machine) > 0
+	case "assistant-tasks.admission_memory", "assistant-tasks.admission_swap", "assistant-tasks.admission_swap_memory", "assistant-tasks.admission_load":
+		return s.hasSameOriginUpstreamProgress(ctx, p, t, q, now)
+	default:
+		return false
+	}
+}
+
+// hasSameOriginUpstreamProgress checks only causally linked upstream tasks (explicit After/Blocker prerequisites or
+// sibling tasks in the same TaskPlan running on the same target machine), never unrelated agents on the host.
+func (s *Service) hasSameOriginUpstreamProgress(ctx context.Context, p *TaskPlan, t PlanTask, q *TaskQueue, now time.Time) bool {
+	var deps []string
+	if q != nil && len(q.Blockers) > 0 {
+		deps = append(deps, q.Blockers...)
+	}
+	if self, ok := s.todoNow(t.TodoID); ok && len(self.After) > 0 {
+		for _, id := range self.After {
+			if id != "" && !slices.Contains(deps, id) {
+				deps = append(deps, id)
+			}
+		}
+	}
+	if len(deps) > 0 && s.hasActivePrerequisiteProgress(ctx, deps, now) {
+		return true
+	}
+	if p == nil {
+		return false
+	}
+	targetMachine := s.canonical(t.Machine)
+	lists := machineSessions{}
+	for _, sibling := range p.Tasks {
+		if sibling.TodoID == "" || sibling.TodoID == t.TodoID {
+			continue
+		}
+		if targetMachine != "" && sibling.Machine != "" && s.canonical(sibling.Machine) != targetMachine {
+			continue
+		}
+		other, ok := s.todoNow(sibling.TodoID)
+		if !ok || other.DoneAt != nil || other.Cancelled() {
+			continue
+		}
+		if s.taskStartOnWay(other.ID) {
+			return true
+		}
+		for _, c := range s.taskAgentsIn(ctx, other, lists) {
+			if targetMachine != "" && s.canonical(c.MachineID) != targetMachine {
+				continue
+			}
+			c.State = c.FoldedState()
+			if c.Status == proto.StatusWorking || c.State == proto.StateWorking {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// hasActivePrerequisiteProgress reports whether any open blocker to-do in blockers has an actively working agent,
+// an in-flight start, or live progress, indicating upstream prerequisites are still advancing normally.
+func (s *Service) hasActivePrerequisiteProgress(ctx context.Context, blockers []string, now time.Time) bool {
+	lists := machineSessions{}
+	for _, id := range blockers {
+		dep, ok := s.todoNow(id)
+		if !ok || dep.DoneAt != nil || dep.Cancelled() {
+			continue
+		}
+		if s.taskStartOnWay(dep.ID) {
+			return true
+		}
+		if v := dep.Supervision; v != nil && v.Progress != nil && truth.ProgressLive(v.Progress.At, now, stallAfter(v.ExpectMinutes)) {
+			return true
+		}
+		for _, c := range s.taskAgentsIn(ctx, dep, lists) {
+			c.State = c.FoldedState()
+			if silentRow(c) || upstreamRow(c) || unverifiedAgyTurn(c) {
+				continue
+			}
+			if c.Status == proto.StatusWorking || c.State == proto.StateWorking {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *Service) queuedPlanDetails(t PlanTask) (reason string, labels []string) {
@@ -187,14 +373,29 @@ func (s *Service) queuedPlanDetails(t PlanTask) (reason string, labels []string)
 	return t.Queue.Reason, labels
 }
 
-// prerequisiteQueueSignalHolds verifies that the exact queue episode and blockers remain before delivery.
-func (s *Service) prerequisiteQueueSignalHolds(ctx context.Context, t Todo, g superviseSignal) bool {
+// prerequisiteQueueSignalHolds verifies that the exact todo_blockers queue episode and blockers remain AND that the
+// reminder is still warranted (either hard-bound timed out or no active upstream blocker progress) right before
+// delivery. Transient plan-store read errors are returned so the caller retains the signal for retry.
+func (s *Service) prerequisiteQueueSignalHolds(ctx context.Context, t Todo, g superviseSignal) (bool, error) {
 	p, i, err := s.currentPlanAssignment(ctx, t)
-	if err != nil || p.State != planStarted || i < 0 || i >= len(p.Tasks) {
-		return false
+	if errors.Is(err, errTaskNotInPlan) || errors.Is(err, errPlanNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if p.State != planStarted || i < 0 || i >= len(p.Tasks) {
+		return false, nil
 	}
 	q := p.Tasks[i].Queue
-	return q != nil && len(q.Blockers) > 0 && g.Key == "prerequisite-wait:"+p.ID+"@"+q.QueuedAt.UTC().Format(time.RFC3339Nano)
+	if q == nil || q.Key != blockerWaitQueueKey || len(q.Blockers) == 0 || g.Key != "prerequisite-wait:"+p.ID+"@"+q.QueuedAt.UTC().Format(time.RFC3339Nano) {
+		return false, nil
+	}
+	now := time.Now().UTC()
+	if now.Sub(q.QueuedAt) < 2*admissionQueueMaxWait && s.hasActivePrerequisiteProgress(ctx, q.Blockers, now) {
+		return false, nil
+	}
+	return true, nil
 }
 
 func (s *Service) admissionWaitSignalHolds(ctx context.Context, t Todo, g superviseSignal) (holds bool, err error) {
@@ -205,9 +406,22 @@ func (s *Service) admissionWaitSignalHolds(ctx context.Context, t Todo, g superv
 	if err != nil {
 		return false, err
 	}
+	if i < 0 || i >= len(p.Tasks) {
+		return false, nil
+	}
 	task := p.Tasks[i]
-	return p.State == planStarted && task.Queue != nil && !task.canReroute() && task.Machine == g.Machine &&
-		(t.ReopenedAt == nil || !t.ReopenedAt.After(task.Queue.QueuedAt)) && admissionWaitKey(p.ID, task.Queue) == g.Key, nil
+	if !(p.State == planStarted && task.TodoID == t.ID && task.Queue != nil && !task.Queue.Claimed && admissionline.ResourceRefusal(task.Queue.Key) && !task.canReroute() && s.canonical(task.Machine) == s.canonical(g.Machine) &&
+		(t.ReopenedAt == nil || !t.ReopenedAt.After(task.Queue.QueuedAt)) && admissionWaitKey(p.ID, task.Queue) == g.Key) {
+		return false, nil
+	}
+	if task.run != nil {
+		current, err := s.readTodoRun(ctx, t.ID)
+		if err != nil || current == nil || *current != *task.run {
+			return false, err
+		}
+	}
+	now := time.Now().UTC()
+	return s.admissionWaitReminderEligible(ctx, p, task, task.Queue, now), nil
 }
 
 // admissionQueueLoop retries queued starts until they pass the gate or exceed the queue bounds.

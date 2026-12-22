@@ -1004,26 +1004,6 @@ const (
 	reportWindow = 10 * time.Minute
 )
 
-// joinReports is two reports of the same kind waiting together (cur first, then g): what both said and showed, so
-func joinReports(cur, g superviseSignal) superviseSignal {
-	evidence, times := supervisequeue.JoinReportEvidence(cur.reportedLines(), g.reportedLines())
-	g.LatestReportAt = supervisequeue.FoldReportTime(cur.Key, g.Key, cur.LatestReportAt, g.LatestReportAt)
-	if g.Key != "" && cur.Key == g.Key {
-		return g
-	}
-	g.At = cur.At
-	// A call's permission observation cannot vouch for a report made by another call.
-	g.SourcePermission = proto.SourcePermission{}
-	if cur.Detail != "" && cur.Detail != g.Detail {
-		g.Detail = clipMiddle(cur.Detail+"\n—\n"+g.Detail, 3000)
-	}
-	g.Evidence, g.EvidenceTimes = evidence, times
-	if g.Step == 0 {
-		g.Step, g.Steps = cur.Step, cur.Steps
-	}
-	return g
-}
-
 var errNoSupervisor = errors.New("no supervisor")
 
 // agentTool runs one of the agents' own tools for agent session on machine.
@@ -1225,6 +1205,10 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		now = a.ReportedAt.UTC()
 		ctx = context.WithValue(ctx, queuedReportDeliveryKey{}, receiptKey)
 	}
+	if a.Kind != upReportProgress && s.hasActiveAgentSendWaitFor(t.ID, machine, session) {
+		ids := reportCallInputIDs(s.agentSendProofItems(ctx, machine, session), args, now)
+		ctx = context.WithValue(ctx, reportCallProofKey{}, ids)
+	}
 	if s.agentSupervised(t) {
 		// A leader whose task closed leaves the worker to the conversation above it: rehome it now, so this report is
 		if lead, _, _ := s.leaderAbove(t); lead.ID == "" || !s.leaderOpen(lead) {
@@ -1354,7 +1338,10 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		signalText = prompts.RenderAgentWaitUnscheduled(prompts.AgentWaitUnscheduled{Lang: string(s.botLang(ctx)), Text: fullReport})
 	}
 	blocked := a.Kind == upReportBlocked && !supervisorWait && (phase == assistantwire.TaskPhaseWaiting || phase == "")
-	immediate := supervisorWait
+	// Default working questions and non-waiting blocked reports are urgent baseline signals and must not incur the
+	// 2-minute reportStopHold. Explicit deferred waits (urgent:false / focus block via reportLater, or blocked with
+	// an explicit deadline / observed external wait via newTaskRuntimeBlock) keep their existing hold semantics.
+	immediate := supervisorWait || a.Kind == upReportQuestion || (a.Kind == upReportBlocked && !blocked)
 	var block *taskRuntimeBlock
 	if blocked {
 		block, immediate = newTaskRuntimeBlock(t, SessionRef{MachineID: machine, SessionID: session}, a.Wait, a.PR, text, now)
@@ -1447,7 +1434,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 			return answer + receipt, nil
 		}
 		prefix := answer // it goes as an urgent one: the answer says so first
-		res, err := s.reportNowSignal(ctx, t, machine, session, a.Kind, text, signalText, evidence, step, steps, now, false)
+		res, err := s.reportNowSignal(ctx, t, machine, session, a.Kind, text, signalText, evidence, step, steps, now, true)
 		if err == nil {
 			s.clearSpawnedDone(machine, session)
 		}
@@ -1576,6 +1563,9 @@ func (s *Service) reportNowSignal(ctx context.Context, t Todo, machine, session,
 	}
 	s.progressReported(machine, session, len(evidence), step, now) // evidence or a later step is progress (supervise_progress.go)
 	g := superviseSignal{Todo: t.ID, Kind: sigReport, Key: now.UTC().Format(time.RFC3339Nano), At: now, Machine: machine, Session: session, Report: effectiveKind, Detail: signalText, Evidence: evidence, Step: step, Steps: steps, SourcePermission: devicewire.SourcePermissionFrom(ctx)}
+	if effectiveKind != upReportProgress {
+		g.TurnInputIDs, _ = ctx.Value(reportCallProofKey{}).([]string)
+	}
 	if len(associationPR) > 0 {
 		g.DeliveryAssociationPR = associationPR[0]
 	}
@@ -1598,7 +1588,13 @@ func (s *Service) reportNowSignal(ctx context.Context, t Todo, machine, session,
 		}
 	}
 	// Suppressing a wake must still allow the report to update the ledger and feed.
-	if !s.deliverReportingReport(ctx, t, g) && s.supervisionAllowed(ctx, g) && !s.reporterStopped(ctx, t.Origin) {
+	useSuperviseGate := s.reportingReportUsesSuperviseGate(ctx, t, g)
+	if useSuperviseGate {
+		g.To = t.Origin
+	}
+	if !useSuperviseGate && s.deliverReportingReport(ctx, t, g) {
+		// Delivered directly via the reporting notice path.
+	} else if s.supervisionAllowed(ctx, g) && !s.reporterStopped(ctx, t.Origin) {
 		if ctx.Value(queuedReportDeliveryKey{}) != nil && g.level() != supervisionInfo {
 			if !s.signalReplacing(nil, g) && !s.supervisePendingDurably([]superviseSignal{g}) {
 				s.supervise.mu.Lock()
@@ -1661,6 +1657,25 @@ func (s *Service) reportsMidTurn(ctx context.Context, machine, session string) b
 	return ok && c.State == proto.StateWorking
 }
 
+// reportingReportUsesSuperviseGate reports whether a reporting conversation's done, blocked, or question report
+// should pass through the unified supervision batch/AtOnce gate (routed back to t.Origin) when batching or the digest
+// policy is active. Routing both batchable done reports and immediate blocked/question reports through the same gate
+// guarantees that an urgent report flushes and merges any held batch for the same reporter in one delivery.
+func (s *Service) reportingReportUsesSuperviseGate(ctx context.Context, t Todo, g superviseSignal) bool {
+	if g.Kind != sigReport || g.Report == upReportProgress {
+		return false
+	}
+	if machine, reporting := s.reporterOf(ctx, t.Origin); !reporting || t.Supervision == nil || t.Supervision.Supervisor != t.Origin ||
+		s.runtimeWithoutSupervisionPolicy(ctx, machine, t.Origin) {
+		return false
+	}
+	if s.reporterStopped(ctx, t.Origin) || !s.supervisionAllowed(ctx, g) {
+		return false
+	}
+	policy := s.supervisionDigestPolicy(ctx)
+	return policy.Enabled || policy.Batch > 0
+}
+
 // deliverReportingReport sends g to an active reporting conversation through the same notice path as its quiet tasks:
 func (s *Service) deliverReportingReport(ctx context.Context, t Todo, g superviseSignal) bool {
 	machine, reporting := s.reporterOf(ctx, t.Origin)
@@ -1673,12 +1688,15 @@ func (s *Service) deliverReportingReport(ctx context.Context, t Todo, g supervis
 	if g.level() == supervisionInfo {
 		return true // as signal does, progress stays on the card and wakes nobody
 	}
+	if s.reportingReportUsesSuperviseGate(ctx, t, g) {
+		return false
+	}
 	entry, ok := s.digestEntry(ctx, g, s.webBase(ctx))
 	if !ok {
 		return true
 	}
-	msg := relayMsg{From: t.ID, FromTitle: i18n.T(s.lang(ctx), "assistant-conversations.supervision_source"), Tool: noticeTool, At: g.At.UTC(), Title: t.Title, ReportKind: g.Report, Text: s.renderQueuedDigest(ctx, t.Origin, []prompts.SuperviseEntry{entry})}
-	if g.DeliveryAssociationPR != "" {
+	msg := relayMsg{From: t.ID, FromTitle: i18n.T(s.lang(ctx), "assistant-conversations.supervision_source"), Tool: noticeTool, At: g.At.UTC(), Urgent: g.waitsOnDecision(), Title: t.Title, ReportKind: g.Report, Text: s.renderQueuedDigest(ctx, t.Origin, []prompts.SuperviseEntry{entry})}
+	if g.DeliveryAssociationPR != "" || len(g.TurnInputIDs) > 0 {
 		msg.Signals = encodeDigestSignals([]superviseSignal{g})
 	}
 	queue := func() bool {

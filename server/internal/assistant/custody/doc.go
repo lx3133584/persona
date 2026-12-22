@@ -8,8 +8,9 @@
 // and a card no level answers stays with the main conversation.
 //
 // Every signal about dispatched work has one Class, by what it asks of the party that answers for the work: it hands
-// the work back (Return), it waits on a decision (Decision), or it only informs (Notice). Only a notice waits behind the
-// routine spacing that keeps a party from being woken once per signal. ResolveConversation is the chain above a
+// the work back (Return), it waits on a decision (Decision), or it only informs (Notice). Ownership return is decoupled
+// from immediate wake urgency: only a Decision defaults to AtOnce, while non-blocking Return and Notice signals can
+// enter routine batching. ResolveConversation is the chain above a
 // conversation itself, which a hand-off left waiting for it climbs when nobody took it up in time.
 //
 //persona:layer core

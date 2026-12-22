@@ -50,7 +50,6 @@ type allStoppedBreakerState struct {
 	trips        int
 	trippedUntil time.Time
 	reason       string
-	alerted      bool
 }
 
 type superviseBreaker struct {
@@ -173,7 +172,6 @@ func (s *Service) noteAssistantDenied(ctx context.Context, machine, session, too
 			st.trips++
 			st.trippedUntil = br.authUntil
 			st.reason = "assistant_denied"
-			st.alerted = false
 		}
 	}
 	s.logf("supervise: background supervisor hit assistant_denied on %s (session %s); backing off for %s", tool, short(session), backoff)
@@ -302,7 +300,6 @@ func (s *Service) finalizeBackgroundRoundLocked(ctx context.Context, now time.Ti
 		st.trips++
 		backoff := backgroundBreakerBackoff(st.trips)
 		st.trippedUntil = now.Add(backoff)
-		st.alerted = false
 		if active.authDenied {
 			st.reason = "assistant_denied"
 		} else {
@@ -336,30 +333,25 @@ func (s *Service) applyBackgroundBreaker(ctx context.Context, here Settings, to 
 	defer r.mu.Unlock()
 	br := &r.breaker
 	if !br.authUntil.IsZero() && now.Before(br.authUntil) {
-		if !br.authAlerted && here.Main != "" {
-			br.authAlerted = true
-			if st := br.byTodo[g.Todo]; st != nil {
-				st.alerted = true
+		if here.Main != "" && (g.immediate() || !br.authAlerted) {
+			if !g.immediate() {
+				br.authAlerted = true
 			}
 			g.To = here.Main
 			g.Breaker = &breakerFallback{Kind: prompts.BreakerAuth, Tool: cmp.Or(br.lastDeniedTool, "assistant tool")}
-			s.logf("supervise: background supervisor auth breaker open; falling back task %s (%s) once to main conversation", g.Todo, g.Kind)
 			return here.Main, g
 		}
-		s.logf("supervise: background supervisor auth breaker open until %s; suppressing %s for task %s", br.authUntil.Format(time.RFC3339), g.Kind, g.Todo)
 		return "", g
 	}
-	if g.Kind == sigAllStopped {
-		if st := br.byTodo[g.Todo]; st != nil && !st.trippedUntil.IsZero() && now.Before(st.trippedUntil) {
-			if !st.alerted && here.Main != "" {
-				st.alerted = true
-				g.To = here.Main
-				g.Breaker = &breakerFallback{Kind: prompts.BreakerAllStopped, Rounds: st.noOps, Reason: st.reason}
-				s.logf("supervise: background supervisor all_stopped breaker open for task %s (%s); falling back once to main conversation", g.Todo, st.reason)
-				return here.Main, g
+	if g.Kind == sigAllStopped && !g.P0 {
+		if st := br.byTodo[g.Todo]; st != nil && now.Before(st.trippedUntil) {
+			if here.Main == "" {
+				return "", g
 			}
-			s.logf("supervise: background supervisor all_stopped breaker open for task %s until %s; suppressing wake", g.Todo, st.trippedUntil.Format(time.RFC3339))
-			return "", g
+			// The durable all_stopped fingerprint, not a task-level flag, confirms delivery of this event.
+			g.To = here.Main
+			g.Breaker = &breakerFallback{Kind: prompts.BreakerAllStopped, Rounds: st.noOps, Reason: st.reason}
+			return here.Main, g
 		}
 	}
 	return to, g

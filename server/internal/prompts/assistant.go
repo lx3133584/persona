@@ -822,9 +822,11 @@ func RenderRelayRefused(d RelayRefused) string { return render("assistant/relay_
 
 // RelayLater is what conversation_send with wake: false kept for a conversation (#11614): it goes in, as a context
 // block, at the start of the next message the hub delivers there for any other reason. Language is the owner's
-// (answerLanguage; empty: Chinese).
+// (answerLanguage; empty: Chinese). Ref, when set, names this very block, so that the receiver's transcript can show
+// which message brought it; it ends the instruction line, which a folded block keeps.
 type RelayLater struct {
 	Language string
+	Ref      string
 	Items    []RelayLaterItem
 }
 

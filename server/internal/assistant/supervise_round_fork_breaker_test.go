@@ -319,13 +319,17 @@ func TestBackgroundBreakerTripsOnAssistantDeniedAndFallsBackOnce(t *testing.T) {
 		t.Fatalf("fallback message to main lacks assistant_denied explanation:\n%s", text)
 	}
 
-	// Round 3 within the backoff window: suppressed completely (neither bg nor conv1 is spammed).
-	wakeRound(s, nextSignal(3))
+	// The same delivered episode is suppressed; a new stop in backoff goes to main.
+	wakeRound(s, nextSignal(2))
 	if got := len(assistantSendsTo(f, bg)); got != 1 {
 		t.Fatalf("bg woken during backoff: %d sends", got)
 	}
 	if got := len(assistantSendsTo(f, "conv1")); got != 1 {
 		t.Fatalf("main spammed during backoff: %d sends", got)
+	}
+	wakeRound(s, nextSignal(3))
+	if got := len(assistantSendsTo(f, "conv1")); got != 2 {
+		t.Fatalf("new stop during auth backoff was lost: %d sends", got)
 	}
 }
 
@@ -363,8 +367,8 @@ func TestBackgroundBreakerTripsOnRepeatedNoOpAllStoppedAndResetsOnProgress(t *te
 		t.Fatalf("fallback message to main lacks repeated_noop explanation:\n%s", text)
 	}
 
-	// Round 4: still within backoff -> suppressed for both bg and conv1.
-	wakeRound(s, nextSignal(4))
+	// Replaying the delivered stop is suppressed for both recipients.
+	wakeRound(s, nextSignal(3))
 	if got := len(assistantSendsTo(f, bg)); got != 2 || len(assistantSendsTo(f, "conv1")) != 1 {
 		t.Fatalf("woke during backoff: bg=%d conv1=%d", len(assistantSendsTo(f, bg)), len(assistantSendsTo(f, "conv1")))
 	}

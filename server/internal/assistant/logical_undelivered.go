@@ -64,6 +64,9 @@ func (s *Service) expireLogicalInput(ctx context.Context, st logicalSwitchStore,
 		return err
 	}
 	s.logf("assistant: input %s of %s/%s expired unconfirmed after %s; later input goes on", short(input.ClientMsgID), c.MachineID, short(c.SessionID), logicalInputDeliveryDeadline)
+	if carrier, ok := queuedLaterCarrier(c, input); ok && (input.DispatchSession == "" || !s.settleCarriedLaterIfLanded(ctx, carrier, s.segmentTranscript(input))) {
+		s.endCarriedLater(ctx, carrier) // given up on: what it carried goes with the next message
+	}
 	next, err := st.LogicalConversation(ctx, c.MachineID, c.SessionID)
 	if err != nil {
 		return err

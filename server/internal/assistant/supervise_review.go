@@ -311,9 +311,10 @@ func readTaskReviewArgs(ctx context.Context, args json.RawMessage, modelLed bool
 }
 
 func (s *Service) toolTaskReview(ctx context.Context, self string, args json.RawMessage) (string, error) {
+	reviewNow := time.Now()
 	modelLed := s.modelLedOrchestration(ctx)
 	reworkCap := s.maxReworkRounds(ctx)
-	rc, err := readTaskReviewArgs(ctx, args, modelLed, time.Now(), coveredByTaskOn(s.settings(ctx)))
+	rc, err := readTaskReviewArgs(ctx, args, modelLed, reviewNow, coveredByTaskOn(s.settings(ctx)))
 	if err != nil {
 		return "", err
 	}
@@ -502,7 +503,10 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	// #31238 keeps it out of the internal-delay consent card entirely.
 	coverPark := parkRequested && coverReg.targetID != ""
 	if parkRequested && !coverPark {
-		park.ownerDate, err = gate.Park(ctx, s.todoDB(), t.ID, park.WaitingOn, park.Evidence.Target, time.Now(), park.Until)
+		if err := checkUnwatchedShortPark(t, park.WaitingOn, park.Evidence, a.Until, park.Until, reviewNow); err != nil {
+			return "", fmt.Errorf("parked is refused: %w", err)
+		}
+		park.ownerDate, err = gate.Park(ctx, s.todoDB(), t.ID, park.WaitingOn, park.Evidence.Target, reviewNow, park.Until)
 		if err != nil {
 			return "", err
 		}

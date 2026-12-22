@@ -102,7 +102,6 @@ func (s *Service) runSuperviseLoop(ctx context.Context) {
 	s.turnOf(ctx, "")
 	if ctx.Err() == nil && !s.hello(ctx).Assistant.Standby {
 		now := time.Now()
-		s.pruneExpiredAgentSendWaits(now)
 		s.sweepAgentSendReplyWaits(now)
 		s.rehomeLeaderlessWorkers(ctx)
 		s.handOverFormerMainTasks(ctx)

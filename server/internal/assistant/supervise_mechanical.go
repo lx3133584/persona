@@ -124,6 +124,9 @@ func (s *Service) logWakeWithheld(g superviseSignal, boundary string, wake time.
 
 // mechanicalCheckAt is mechanicalSignal; wakeOnly stops before delivery reads, writes or automatic parking.
 func (s *Service) mechanicalCheckAt(ctx context.Context, g superviseSignal, now time.Time, wakeOnly bool, boundary string) (bool, time.Time) {
+	if g.P0 {
+		return false, time.Time{}
+	}
 	switch g.Kind {
 	case sigIdle, sigStalled, sigOrphaned, sigAllStopped:
 	default:

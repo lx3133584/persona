@@ -119,6 +119,9 @@ var (
 	superviseTick = 30 * time.Second
 	// superviseHoldMax bounds how long a supervision message can hold a conversation's pushes.
 	superviseHoldMax = 2 * time.Hour
+	// superviseReviewBatchMax caps how long an ordinary (non-high-priority, non-downstream-blocking) sigReview waits in
+	// a supervision batch window, bounded above by supervision_batch_minutes so finished reviews do not sit for hours.
+	superviseReviewBatchMax = 30 * time.Minute
 )
 
 // mergeTrainTurnWake retains the serialized identity of a retired promotion in saved digests.
@@ -137,6 +140,7 @@ type agentSendWakeTarget struct {
 	SessionID string    `json:"session_id"`
 	Label     string    `json:"label,omitempty"`
 	Outcome   string    `json:"outcome,omitempty"`
+	InputID   string    `json:"input_id,omitempty"`
 	SentAt    time.Time `json:"sent_at,omitzero"`
 	SettledAt time.Time `json:"settled_at,omitzero"`
 }
@@ -165,6 +169,8 @@ type superviseSignal struct {
 	// opened a new review round even when the worker's last answer is unchanged. Its round Key must participate
 	// in the semantic fingerprint, or the previous round's identical-answer receipt swallows the wake (#26188).
 	ParkWake bool `json:"park_wake,omitempty"`
+	// ParkDateDue distinguishes a scheduled date from a routine external recheck of the same kind.
+	ParkDateDue bool `json:"park_date_due,omitempty"`
 	// P0 is an explicitly supplied top-priority marker from a structured source. It is never inferred from prose.
 	// A P0 notice takes the immediate Decision path and releases its recipient's whole held digest.
 	P0          bool `json:"p0,omitempty"`
@@ -172,7 +178,12 @@ type superviseSignal struct {
 	// PendingPredecessors: keys of earlier stretches of this id replaced before their delivery or queue acknowledgment.
 	// An ACK removes exactly its own Key; a still-present predecessor's dedup reservation is not delivery proof.
 	PendingPredecessors []string
-	PRURL               string // the followed PR, revalidated before delivery
+	// ReportFold keeps apart what a report repeats of earlier ones still on their way (supervise_queue.go).
+	ReportFold *reportFold `json:"report_fold,omitempty"`
+	// LeaderTry is the latest send of a borrowed member to its task leader whose outcome is not known
+	// (task_leader.go). Its delivery is looked for before it is sent again.
+	LeaderTry *leaderTry `json:"leader_try,omitempty"`
+	PRURL     string     // the followed PR, revalidated before delivery
 	// GenerationKey distinguishes a concern's post-reopen PR-merge wake from the one before it.
 	GenerationKey string `json:"generation_key,omitempty"`
 	// Closeout evidence is captured with the signal so retries render and acknowledge the same facts.
@@ -204,9 +215,19 @@ type superviseSignal struct {
 	failedClaim string
 	Detail, Ask string
 	// AgentSendIncomplete records whether any target settled without a reply.
-	AgentSendIncomplete bool                  `json:"agent_send_incomplete,omitempty"`
+	AgentSendIncomplete bool `json:"agent_send_incomplete,omitempty"`
+	// AgentSendSupervised records whether the batch is bound to a supervised to-do for this recipient (not merely an
+	// unsupervised origin match), enabling non-error batching and same-turn deduplication.
+	AgentSendSupervised bool                  `json:"agent_send_supervised,omitempty"`
+	AgentSendAlert      bool                  `json:"agent_send_alert,omitempty"` // standalone incomplete-target alert separated from an unsettled batch
 	AgentSendTargets    []agentSendWakeTarget `json:"agent_send_targets,omitempty"`
-	agentSendTracked    bool                  // created by this manager's live reply tracker
+	// TurnInputIDs records verified user client_msg_id values belonging to the exact turn that raised a report or
+	// turn-end signal, so same-turn agent_send_replies deduplication never swallows a different input's reply.
+	TurnInputIDs []string `json:"turn_input_ids,omitempty"`
+	// AskCardID pins a sigAsk signal to one specific interaction card occurrence so sibling IxScreen cards keep
+	// sent marks and delivery receipts of their own.
+	AskCardID    string    `json:"ask_card_id,omitempty"`
+	AskCreatedAt time.Time `json:"ask_created_at,omitzero"`
 	// Unlinked identifies the unreadable panes. Candidate conversations are resolved only for the final recipient.
 	Unlinked []unlinkedPane `json:"unlinked,omitempty"`
 	Minutes  int
@@ -244,11 +265,17 @@ type superviseSignal struct {
 	Inbox *prompts.SuperviseInbox
 	// Thread guards a linked-topic notification if the task is rebound while its digest waits.
 	Thread *TodoThread
-	// Optional routine batching keeps these in memory only, after routing and before delivery. They are never part of
-	// a persisted relay payload: once admitted, the existing queue owns delivery.
-	batchTo    string
-	batchUntil time.Time
-	hold       supervisequeue.Hold // a put-back's wait before it is taken again; the same Key raised again keeps it
+	// BorrowedWindow is the original gate for a routine member admitted only with an urgent companion.
+	// It must survive relay admission, a deferred logical send, and restart.
+	BorrowedWindow *digestBorrowedWindow `json:"borrowed_window,omitempty"`
+	// Other batch bookkeeping is local to the gather.
+	batchReleased bool // a released entry is waiting only for a fresh delivery check
+	batchTo       string
+	batchUntil    time.Time
+	batchCooling  bool                // held by per-todo TodoInterval cooldown rather than the shared recipient merge window
+	reviewUrgent  bool                // in-memory: sigReview is high-priority or blocks unstarted downstream after dependents
+	hold          supervisequeue.Hold // a put-back's wait before it is taken again; the same Key raised again keeps it
+	resend        string              // set once a message to a task leader is known not to have gone in: the next one has an ID of its own
 	// digestUrgency is the in-memory fail-open urgency verdict for an optional digest Notice. Empty means not judged;
 	// routine permits the window, immediate releases at once. It is deliberately not persisted or sent to briefings.
 	digestUrgency string
@@ -353,6 +380,16 @@ func (g superviseSignal) reportedLines() []supervisequeue.ReportedLine {
 	return supervisequeue.ReportedLines(g.Evidence, g.EvidenceTimes, g.evidenceAt())
 }
 
+func askSignalCardID(g superviseSignal) string {
+	if g.AskCardID != "" {
+		return g.AskCardID
+	}
+	if id, _, ok := strings.Cut(g.Key, "@"); ok && id != "" {
+		return id
+	}
+	return ""
+}
+
 // id names what a newer signal replaces while it waits: the task's signal of that kind (a report: of that kind of
 // report, so a progress report does not push out a question).
 func (g superviseSignal) id() string {
@@ -407,7 +444,16 @@ func (g superviseSignal) id() string {
 		}
 		return id
 	}
-	if g.Kind == sigAsk || g.Kind == sigAgentSendReplies { // each recipient is an entry of its own
+	if g.Kind == sigAsk { // each recipient and card occurrence is an entry of its own
+		if cardID := askSignalCardID(g); cardID != "" {
+			return g.Todo + "|" + g.Kind + "@" + g.To + ":" + cardID
+		}
+		return g.Todo + "|" + g.Kind + "@" + g.To
+	}
+	if g.Kind == sigAgentSendReplies { // each recipient is an entry of its own; standalone incomplete alerts keep their own slot
+		if g.AgentSendAlert || strings.HasPrefix(g.Key, "alert:") {
+			return g.Todo + "|" + g.Kind + "@" + g.To + ":alert@" + g.Key
+		}
 		return g.Todo + "|" + g.Kind + "@" + g.To
 	}
 	if g.Kind == sigEscalated && len(g.Cards) > 0 { // a leader's escalated cards, apart from its needs_user
@@ -469,9 +515,118 @@ func (g superviseSignal) custodyClass() custody.Class {
 	return custody.ClassNotice()
 }
 
-// immediate: g goes out as soon as it is gathered (Return and Decision), past the shared spacing, the routine cooldown
-// and an optional per-recipient batch, and its recipient's whole digest goes with it.
-func (g superviseSignal) immediate() bool { return g.custodyClass().AtOnce() }
+// immediate reports whether g must wake its supervisor at once, past routine spacing, cooldown and batch windows.
+// Ownership return (custody.ClassReturn) is decoupled from immediate urgency: blocking failures, cards, decisions,
+// escalations and urgent reviews wake at once, while non-blocking completions and handoffs enter the batch window.
+func (g superviseSignal) immediate() bool {
+	if g.P0 || g.TaskResultID != "" {
+		return true
+	}
+	switch g.Kind {
+	case sigReview:
+		return g.reviewUrgent
+	case sigAgentSendReplies:
+		return g.AgentSendIncomplete || g.Todo == "" || !g.AgentSendSupervised
+	case sigReport:
+		return g.Report == upReportQuestion || g.Report == upReportBlocked
+	case sigParkedDue:
+		return g.ParkDateDue
+	case sigTodoReady, sigAdmissionWait, sigParentCloseout, sigOwnerWords, sigOwnerPresent, sigBlockersUnblocked:
+		return false
+	case sigAsk, sigNeedsYou, sigFailed, sigInterrupted, sigTimedOut, sigAllStopped, sigStuck, sigStuckEscalated,
+		sigPRConflict, sigDecisionReply, sigEscalated, sigOutageRecovery,
+		truth.Unattended, truth.Escalated, sigDecide, sigParkDecided, sigOwnerCannot, sigRecheck, sigUndecidable,
+		sigDeliveryHold, sigCardlessWait, sigNeedsUserExternalInfo, sigParkContactDue, sigParkPRReviewDue,
+		sigTopicFollowup, sigEstimateDue, sigBgJobAlert, sigBgJobEscalated, sigBgJobCompleted,
+		sigAcceptanceRecheck, sigIdle, sigOrphaned, sigRecovered, sigHandoffResult, sigPRMerged, sigCoveredByDone,
+		sigPREvent, sigStarted, sigWriteConflict, sigMergeTrainTurn:
+		return true
+	}
+	switch {
+	case g.Kind == sigUnjudged && !g.JudgeDown, g.inboxForwardFailed(),
+		g.Kind == sigStalled && g.reportedBlock(), g.Kind == sigCheck && g.Report == checkDecidedReport:
+		return true
+	}
+	return false
+}
+
+// todoIsHighPriority reports whether a saved priority string denotes high/P0 urgency.
+func todoIsHighPriority(priority string) bool {
+	switch strings.ToLower(strings.TrimSpace(priority)) {
+	case "high", "urgent", "p0":
+		return true
+	}
+	return false
+}
+
+// todoHasPendingAfterDependents reports whether any open, unstarted dependent to-do has todoID in its After list.
+func (s *Service) todoHasPendingAfterDependents(todoID string) bool {
+	if todoID == "" {
+		return false
+	}
+	s.todos.mu.RLock()
+	defer s.todos.mu.RUnlock()
+	for _, other := range s.todos.todos {
+		if other == nil || other.ID == todoID || other.DoneAt != nil || other.Cancelled() ||
+			other.StartError != "" || other.isConcern() || isAskTodo(other.ID) {
+			continue
+		}
+		if todoHasActiveAgent(*other) {
+			continue
+		}
+		if slices.Contains(other.After, todoID) {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewSignalAtOnce reports whether a sigReview must wake immediately because the task is high-priority or unblocks
+// an unstarted downstream to-do waiting on it via after. Callers must NOT hold s.supervise.mu (lock order: todos.mu -> supervise.mu).
+func (s *Service) reviewSignalAtOnce(g superviseSignal) bool {
+	if g.Kind != sigReview {
+		return false
+	}
+	if g.P0 || g.TaskResultID != "" {
+		return true
+	}
+	if g.Todo == "" {
+		return false
+	}
+	if t, ok := s.todoNow(g.Todo); ok && (todoIsHighPriority(t.Priority) || t.OwnerPriorityOverride) {
+		return true
+	}
+	return s.todoHasPendingAfterDependents(g.Todo)
+}
+
+// refreshPendingReviewUrgency recomputes reviewUrgent on pending sigReview signals before scheduling or gating so
+// priority promotions, new downstream after edges, or restart-restored signals take effect on both legacy and policy paths.
+func (s *Service) refreshPendingReviewUrgency() {
+	b := &s.supervise
+	b.mu.Lock()
+	var reviews []superviseSignal
+	for _, g := range b.pending {
+		if g.Kind == sigReview {
+			reviews = append(reviews, g)
+		}
+	}
+	b.mu.Unlock()
+	if len(reviews) == 0 {
+		return
+	}
+	urgent := make(map[string]bool, len(reviews))
+	for _, g := range reviews {
+		urgent[g.id()] = s.reviewSignalAtOnce(g)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id, isUrgent := range urgent {
+		if cur, ok := b.pending[id]; ok && cur.Kind == sigReview && cur.reviewUrgent != isUrgent {
+			cur.reviewUrgent = isUrgent
+			b.pending[id] = cur
+		}
+	}
+}
 
 // digestAtOnce also covers a high-priority to-do marked by the enabled digest policy. The verdict is empty on the legacy
 // path, where this is exactly immediate().
@@ -529,7 +684,8 @@ type superviseBook struct {
 	lastOutageSince  time.Time              // monotonic outage-episode anchor for distinct recovery digest keys (#13158)
 	stopped          bool                   // set by stopSuperviseTimers under mu; stops timer callbacks and prevents re-arming
 	off              supervisionOff         // the automatic-supervision switch's memory (supervise_switch.go)
-	resuming         map[[2]string]struct{} // fingerprints of offline leader sends in flight, under dedupMu
+	resuming         map[[2]string]struct{} // fingerprints of sends to a leader that resumes or has not read them, under dedupMu
+	leaderSends      leaderSends            // which send to a task leader has what (task_leader.go)
 	// staleTodoMu guards lastStaleSweep. It is only an I/O throttle; durable per-phase delivery dedup lives in
 	// dedup/supervision_dedup and therefore survives restarts and manager replacement.
 	staleTodoMu    sync.Mutex
@@ -673,12 +829,34 @@ func (s *Service) restoreSupervisePending(ctx context.Context) {
 		persisted[id] = g
 	}
 	r.mu.Unlock()
+	for id, g := range persisted {
+		if g.Kind == sigReview {
+			g.reviewUrgent = s.reviewSignalAtOnce(g)
+			persisted[id] = g
+		}
+	}
 	b.mu.Lock()
 	b.init()
+	batchRecipients := map[string]bool{}
 	for id, g := range persisted {
-		if _, newer := b.pending[id]; !newer {
-			b.pending[id] = g
+		if cur, newer := b.pending[id]; !newer {
+			b.pending[id] = g.pendingBatchWindow()
+		} else {
+			if g.Kind == sigReport && cur.Key != g.Key {
+				cur = joinReports(g, cur)
+			}
+			cur.P0 = cur.P0 || g.P0
+			if g.Kind == sigReport && g.NotBefore.Before(cur.NotBefore) {
+				cur.NotBefore = g.NotBefore
+			}
+			b.pending[id] = cur.pendingBatchWindow()
 		}
+		if w := b.pending[id].gatherWindow(); w != nil {
+			batchRecipients[w.To] = true
+		}
+	}
+	for to := range batchRecipients {
+		b.recomputeBatchEarliestLocked(to)
 	}
 	b.pendingLoaded = true
 	if len(b.pending) > 0 {
@@ -743,20 +921,24 @@ func (s *Service) supervisePendingDurably(list []superviseSignal) bool {
 func ackSupervisePendingLocked(pending map[string]superviseSignal, list []superviseSignal) {
 	for _, g := range list {
 		if cur, ok := pending[g.id()]; ok {
-			if cur.Key == g.Key && sameJobWake(cur, g) {
-				delete(pending, g.id())
+			settled := g.occurrences()
+			if slices.Contains(settled, cur.Key) && sameJobWake(cur, g) {
+				if left, owed := cur.withoutReport(settled...); owed {
+					pending[g.id()] = left // an earlier report that did not go in with it
+				} else {
+					delete(pending, g.id())
+				}
 				continue
 			}
 			// The newer stretch remains, but this predecessor really reached delivery or the durable queue. Its key can
 			// no longer make the replacement retry an unchanged fingerprint; other unacknowledged predecessors remain.
-			keys := slices.DeleteFunc(slices.Clone(cur.PendingPredecessors), func(key string) bool { return key == g.Key })
-			if len(keys) != len(cur.PendingPredecessors) {
-				if len(keys) == 0 {
-					keys = nil
-				}
-				cur.PendingPredecessors = keys
-				pending[g.id()] = cur
+			// A later report stops repeating it, so its words and its priority are not told again.
+			keys := slices.DeleteFunc(slices.Clone(cur.PendingPredecessors), func(key string) bool { return slices.Contains(settled, key) })
+			if len(keys) == 0 {
+				keys = nil
 			}
+			cur.PendingPredecessors = keys
+			pending[g.id()] = cur.settleReports(settled)
 		}
 	}
 }
@@ -764,10 +946,22 @@ func ackSupervisePendingLocked(pending map[string]superviseSignal, list []superv
 // ackSupervisePending removes exactly the stretches delivered or admitted to the persisted relay queue. A newer
 // signal of the same kind with another Key is left for its own digest.
 func (s *Service) ackSupervisePending(list []superviseSignal) {
+	s.clearSupervisePending(list)
+	s.retireAgentSendReplyWakes(list)
+}
+
+func (s *Service) clearSupervisePending(list []superviseSignal) {
 	s.updateSupervisePending(func(pending map[string]superviseSignal) {
 		ackSupervisePendingLocked(pending, list)
 	})
-	s.retireAgentSendReplyWakes(list)
+	if slices.ContainsFunc(list, func(g superviseSignal) bool { return g.Kind == sigReport }) {
+		b := &s.supervise
+		b.mu.Lock()
+		if s.syncReportFoldsLocked() {
+			s.scheduleDigestLocked(time.Now())
+		}
+		b.mu.Unlock()
+	}
 }
 
 const startUnknownDetail = "启动结果还没确认；待办会按 creation_id 补联，不要重复开 Agent" // i18n-ignore: legacy supervisor diagnostic
@@ -1183,7 +1377,7 @@ func (s *Service) superviseTimings() superviseTimings {
 	return p
 }
 func superviseGatherAt(g superviseSignal, gather time.Duration) time.Time {
-	if g.Kind == sigIdle && g.Handoff || g.TaskResultID != "" {
+	if g.Kind == sigIdle && g.Handoff || g.TaskResultID != "" || g.ParkDateDue {
 		return g.At
 	}
 	return g.At.Add(gather)
@@ -1250,6 +1444,7 @@ func (s *Service) signalReplacing(old *superviseSignal, g superviseSignal) bool 
 		b.mu.Unlock()
 		return false
 	}
+	s.enrichTurnSignalProof(&g)
 	return s.queueSignalReplacing(old, g)
 }
 
@@ -1305,19 +1500,29 @@ func (s *Service) holdDoneReportForAutoReview(todoID string, until time.Time) {
 	b := &s.supervise
 	b.mu.Lock()
 	var updated []string
+	hold := func(g superviseSignal) (superviseSignal, bool) {
+		own := g.ownReport()
+		if g.Todo != todoID || g.Kind != sigReport || !own.waitsForAutoReview() || !own.NotBefore.Before(until) {
+			return g, false
+		}
+		at := g.At
+		own.NotBefore = until
+		g = g.foldReports(g.unsettledReports(), own)
+		g.At = at
+		return g, true
+	}
+	s.syncReportFoldsLocked()
 	for id, g := range b.pending {
-		if g.Todo == todoID && g.Kind == sigReport && g.Report == upReportDone && g.NotBefore.Before(until) {
-			g.NotBefore = until
-			b.pending[id] = g
+		if held, ok := hold(g); ok {
+			b.pending[id] = held.inGather()
 			updated = append(updated, id)
 		}
 	}
 	if len(updated) > 0 {
 		s.updateSupervisePending(func(pending map[string]superviseSignal) {
 			for _, id := range updated {
-				if cur, ok := pending[id]; ok && cur.NotBefore.Before(until) {
-					cur.NotBefore = until
-					pending[id] = cur
+				if held, ok := hold(pending[id]); ok {
+					pending[id] = held
 				}
 			}
 		})
@@ -1330,17 +1535,30 @@ func (s *Service) dropDoneReportForAutoReview(todoID string) {
 	}
 	b := &s.supervise
 	b.mu.Lock()
-	for id, g := range b.pending {
-		if g.Todo == todoID && g.Kind == sigReport && g.Report == upReportDone {
-			delete(b.pending, id)
-		}
-	}
-	s.updateSupervisePending(func(pending map[string]superviseSignal) {
-		for id, cur := range pending {
-			if cur.Todo == todoID && cur.Kind == sigReport && cur.Report == upReportDone {
+	// The review's outcome replaces the report itself. An earlier one it repeats is still owed on its own.
+	drop := func(pending map[string]superviseSignal, keep func(superviseSignal) (superviseSignal, bool)) {
+		for id, g := range pending {
+			if g.Todo != todoID || g.Kind != sigReport || !g.ownReport().waitsForAutoReview() {
+				continue
+			}
+			left, owed := g.withoutReport(g.Key)
+			if owed {
+				left, owed = keep(left)
+			}
+			if owed {
+				pending[id] = left
+			} else {
 				delete(pending, id)
 			}
 		}
+	}
+	s.syncReportFoldsLocked()
+	drop(b.pending, func(left superviseSignal) (superviseSignal, bool) {
+		id := left.id()
+		return left.pendingBatchWindow(), b.taken[id] != left.Key && b.sent[id] != left.Key // else its delivery has it
+	})
+	s.updateSupervisePending(func(pending map[string]superviseSignal) {
+		drop(pending, func(left superviseSignal) (superviseSignal, bool) { return left, true })
 	})
 	b.mu.Unlock()
 }
@@ -1354,9 +1572,8 @@ func (s *Service) releaseReportsLocked(g superviseSignal) []string {
 	b := &s.supervise
 	var ids []string
 	for id, cur := range b.pending {
-		if cur.Kind == sigReport && cur.Todo == g.Todo && !cur.NotBefore.IsZero() {
-			cur.NotBefore = time.Time{}
-			b.pending[id] = cur
+		if cur.Kind == sigReport && cur.Todo == g.Todo && (!cur.NotBefore.IsZero() || cur.ReportFold != nil) {
+			b.pending[id] = cur.releaseReport().inGather()
 			ids = append(ids, id)
 		}
 	}
@@ -1372,9 +1589,12 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 		g = s.currentSupervisorSignal(g)
 	}
 	currentSupervisor := ""
-	if g.Kind == sigReview && g.Recipient == "" {
-		if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil {
-			currentSupervisor = t.Supervision.Supervisor
+	if g.Kind == sigReview {
+		g.reviewUrgent = s.reviewSignalAtOnce(g)
+		if g.Recipient == "" {
+			if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil {
+				currentSupervisor = t.Supervision.Supervisor
+			}
 		}
 	}
 	if g.At.IsZero() {
@@ -1395,7 +1615,12 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 		return false // told, or being told by the digest that took it (#17838)
 	}
 	var absorbedIDs []string
+	mergedFromPending := false
+	if g.Kind == sigReport {
+		s.syncReportFoldsLocked()
+	}
 	if cur, ok := b.pending[g.id()]; ok {
+		mergedFromPending = true
 		if g.Kind == sigOutageRecovery && g.Outage != nil {
 			g = joinOutageRecovery(cur, g)
 		} else if g.Kind == sigFailed {
@@ -1420,7 +1645,11 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 			g.At = cur.At // still waiting: it keeps its place; a new summary day or batch keeps its own date
 		}
 		if g.Key == cur.Key {
+			g.batchReleased = cur.batchReleased
 			g.hold = cur.hold
+			if g.LeaderTry == nil {
+				g.LeaderTry = cur.LeaderTry
+			}
 		}
 		if g.Ask == "" {
 			g.Ask = cur.Ask
@@ -1438,6 +1667,7 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 			g.Recipient = cur.Recipient
 		}
 		g = preserveIdleHandoff(cur, g)
+		g.P0 = g.P0 || cur.P0
 		g.ParkWake = g.ParkWake || cur.ParkWake
 		if g.Kind == sigInbox {
 			if cur.Key != g.Key {
@@ -1447,9 +1677,10 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 			}
 		}
 		if g.Kind == sigReport && cur.NotBefore.Before(g.NotBefore) {
-			g.NotBefore = cur.NotBefore // either report can release the batch
+			g.NotBefore = cur.NotBefore // an earlier ready report is not delayed by a later sibling
 		}
-		g.batchTo, g.batchUntil = cur.batchTo, cur.batchUntil
+		g.batchTo, g.batchUntil, g.batchCooling = cur.batchTo, cur.batchUntil, cur.batchCooling
+		g.reviewUrgent = g.reviewUrgent || cur.reviewUrgent
 	} else if g.Kind == sigOutageRecovery && g.Outage != nil {
 		meta := g.Outage.clone()
 		since := meta.Since
@@ -1468,16 +1699,34 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 		g, absorbedIDs = absorbPendingOutageSiblingLocked(b, g)
 	}
 	held := s.releaseReportsLocked(g)
+	var gate *digestBorrowedWindow
+	var gathered []string // what g was joined to in the gather
+	if cur, ok := b.pending[g.id()]; ok {
+		gathered = cur.occurrences()
+	}
 	persisted := s.updateSupervisePending(func(pending map[string]superviseSignal) {
 		for _, id := range held {
 			if cur, ok := pending[id]; ok {
-				cur.NotBefore = time.Time{}
-				pending[id] = cur
+				pending[id] = cur.releaseReport()
 			}
 		}
 		// sendDigest may already have taken the older stretch out of b.pending. Its durable outbox entry remains until
 		// real delivery or queue admission, so it is the reliable evidence that this different Key replaces an unACKed one.
 		if cur, ok := pending[g.id()]; ok {
+			if g.Kind != sigReport {
+				g.P0 = g.P0 || cur.P0
+			} else if !mergedFromPending {
+				g = repeatReport(cur, g) // the gather gave cur to a delivery that has not settled
+				g.At = cur.At
+			} else {
+				g = g.keepReportWindows(cur)
+			}
+			if g.LeaderTry == nil && cur.Key == g.Key {
+				g.LeaderTry = cur.LeaderTry
+			}
+			if !g.P0 && (mergedFromPending || g.LeaderTry != nil && cur.Key == g.Key) {
+				gate = cur.BorrowedWindow // it still waits for the window cur was put back to
+			}
 			g.PendingPredecessors = slices.Clone(cur.PendingPredecessors)
 			if cur.Key != g.Key && !slices.Contains(g.PendingPredecessors, cur.Key) {
 				g.PendingPredecessors = append(g.PendingPredecessors, cur.Key)
@@ -1485,15 +1734,24 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 		}
 		if old != nil {
 			if cur, ok := pending[old.id()]; ok && cur.Key == old.Key {
-				delete(pending, old.id())
+				if left, owed := cur.withoutReport(old.occurrences()...); owed {
+					pending[old.id()] = left // g replaces only what old says
+				} else {
+					delete(pending, old.id())
+				}
 			}
 		}
 		for _, id := range absorbedIDs {
 			delete(pending, id)
 		}
-		pending[g.id()] = g
+		kept := g
+		kept.BorrowedWindow = cmp.Or(g.BorrowedWindow, gate)
+		if stored, ok := pending[g.id()]; ok {
+			kept = b.leaderSends.keep(stored, kept, gathered)
+		}
+		pending[g.id()] = kept
 	})
-	b.pending[g.id()] = g
+	b.pending[g.id()] = g.inGather()
 	s.scheduleDigestLocked(time.Now())
 	b.mu.Unlock()
 	return persisted
@@ -1748,7 +2006,6 @@ func (s *Service) superviseLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case now := <-t.C:
-			s.pruneExpiredAgentSendWaits(now)
 			s.sweepAgentSendReplyWaits(now)
 		}
 		s.rehomeLeaderlessWorkers(ctx) // a worker whose leader's task closed is rehomed even with no signal of its own

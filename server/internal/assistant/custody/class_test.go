@@ -21,7 +21,7 @@ func TestClassesGoAtOnceUnlessTheyOnlyInform(t *testing.T) {
 		class  custody.Class
 		atOnce bool
 	}{
-		{custody.ClassReturn(), true},
+		{custody.ClassReturn(), false},
 		{custody.ClassDecision(), true},
 		{custody.ClassNotice(), false},
 	} {

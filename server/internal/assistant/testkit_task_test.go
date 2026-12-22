@@ -761,6 +761,19 @@ func startOrAssertAuditedPlan(t testing.TB, s *Service, res string) {
 	}
 }
 
+// inlineItems is a transcript in which input id got an answer, and completedAgentSendFixture the same with its turn over.
+func inlineItems(id string, at time.Time) []proto.Item {
+	return []proto.Item{
+		{ID: "old", Role: "assistant", Kind: proto.KindText, Text: "old answer", TS: at.Add(-time.Second)},
+		{ID: "input", Role: "user", Kind: proto.KindText, ClientMsgID: id, Text: "read sample", TS: at},
+		{ID: "reply", Role: "assistant", Kind: proto.KindText, Text: "sample checked", TS: at.Add(time.Millisecond)},
+	}
+}
+
+func completedAgentSendFixture(id string, at time.Time) []proto.Item {
+	return append(inlineItems(id, at), proto.Item{ID: "ended-" + id, Kind: "turn_duration", TS: at.Add(time.Second)})
+}
+
 // startTaskLeader makes a task leader of the main conversation's task (its agent s1 on box, listed and idle) and waits for
 // the link.
 func startTaskLeader(t *testing.T, s *Service, f *fakeHub) Todo {

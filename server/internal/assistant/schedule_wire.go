@@ -563,7 +563,14 @@ func (s *Service) callDevice(ctx context.Context, call DeviceCall) (json.RawMess
 		var ok bool
 		res, ok, err = s.logicalCall(ctx, call.Device, call.Method, call.Params)
 		if !ok {
-			if err = s.checkRoutedWake(ctx, call.Method); err != nil {
+			ctx, call.Params, err = s.prepareRoutedWakeRaw(ctx, call.Method, call.Params)
+			if err != nil {
+				return nil, err
+			}
+			if err = s.rememberRoutedWakeWrite(ctx, call.Method, call.Params, false); err != nil {
+				return nil, err
+			}
+			if call.Params, err = s.bindCarriedLater(ctx, call.Method, call.Params); err != nil {
 				return nil, err
 			}
 			res, ok, err = s.localFleetDeviceCall(ctx, call)

@@ -41,8 +41,9 @@ func TestDigestWait(t *testing.T) {
 		{"first", time.Time{}, []superviseSignal{stalled}, superviseGather, true},
 		{"gathered", time.Time{}, []superviseSignal{{Kind: sigStalled, At: now.Add(-time.Minute)}}, 0, true},
 		{"notice after a message", now.Add(-time.Minute), []superviseSignal{stalled}, superviseEvery - time.Minute, true},
-		{"review after a message", now.Add(-time.Minute), []superviseSignal{review}, superviseGather, true},
-		{"done report after a message", now.Add(-time.Minute), []superviseSignal{{Kind: sigReport, Report: upReportDone, At: now}}, superviseGather, true},
+		{"ordinary review after a message", now.Add(-time.Minute), []superviseSignal{review}, superviseEvery - time.Minute, true},
+		{"urgent review after a message", now.Add(-time.Minute), []superviseSignal{{Kind: sigReview, At: now, reviewUrgent: true}}, superviseGather, true},
+		{"done report after a message", now.Add(-time.Minute), []superviseSignal{{Kind: sigReport, Report: upReportDone, At: now}}, superviseEvery - time.Minute, true},
 		{"decision after a message", now.Add(-time.Minute), []superviseSignal{needs}, superviseGather, true},
 		{"the soonest of them", now.Add(-time.Minute), []superviseSignal{stalled, needs}, superviseGather, true},
 		{"long after", now.Add(-time.Hour), []superviseSignal{stalled}, superviseGather, true},
@@ -751,7 +752,8 @@ func TestRoutineSupervisionFiltersBeforeDelivery(t *testing.T) {
 			got := strings.Join(f.sentTexts("conv1"), "\n")
 			failSupervisionIf(t, !strings.Contains(got, "signal="+sigFailed), "launch failure did not reach the supervisor: %q", got)
 			for _, kind := range []string{sigStalled, sigInterrupted} {
-				if gotSignal, want := strings.Contains(got, "signal="+kind), state == "expired owner input"; gotSignal != want {
+				want := state == "expired owner input" || (kind == sigInterrupted && state == "recent owner input")
+				if gotSignal := strings.Contains(got, "signal="+kind); gotSignal != want {
 					t.Errorf("%s delivered = %v, want %v: %q", kind, gotSignal, want, got)
 				}
 			}

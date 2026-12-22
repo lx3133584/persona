@@ -140,6 +140,11 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 	syncExtRuleVis(ctx, s)
 	b.mu.Lock()
 	for i, it := range todo {
+		// This verdict is for a new item. A later collection or a read-back
+		// may already have published the same ID, even with the same cursor.
+		if b.items[it.ID] != nil || b.inDoubt(it.ID) {
+			continue
+		}
 		v := verdicts[i]
 		fallback := b.ruleTier(it)
 		switch {
@@ -178,6 +183,10 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 			it.TriagedAt = it.Last
 		}
 		b.noteTriaged(it)
+		// Other items can move while the model is answering.
+		if p := it.Parent; p != nil && p.Kind == ParentInbox && b.parentFits(it.ID, p.ID) != nil {
+			it.Parent = nil
+		}
 		b.publishItem(it.ID, it)
 		w := newWrite(it)
 		b.settle(w)

@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -724,5 +726,39 @@ func TestInboxReplyApprovalSkipsUnpublishedDrafts(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// Forgetting a source after scheduling a forward must also discard its payload.
+func TestInboxMissingRowSettlesManualReceiptPG(t *testing.T) {
+	f, _ := undecidedFixture(t)
+	ctx := t.Context()
+	target := f.todo(t, "todo_once", "")
+	id := f.collected(t, "forget")[0]
+	code, out := inboxCall(t, f.Service, "POST", "/api/v1/tasks/"+string(target.ID)+"/inbox-items", `{"items":[{"id":"`+id+`"}],"forward_once":true}`)
+	if code != http.StatusOK {
+		t.Fatalf("forward: %d %v", code, out)
+	}
+	now := time.Now()
+	pending, err := f.store.ReadyExternalInboxEvents(ctx, now.Add(time.Minute), 10)
+	if err != nil || len(pending) != 1 || string(pending[0].ManualTask) != string(target.ID) {
+		t.Fatalf("expected a scheduled forward: %+v %v", pending, err)
+	}
+	if n, err := f.Service.InboxForget(ctx, "push"); err != nil || n != 1 {
+		t.Fatalf("forget: %d %v", n, err)
+	}
+	if err := f.Service.sweepExternalInbox(ctx, now.Add(time.Minute)); err != nil {
+		t.Errorf("unexpected retry after deletion: %v", err)
+	}
+	left, err := f.store.ReadyExternalInboxEvents(ctx, now.Add(24*time.Hour), 10)
+	if err != nil || len(left) != 0 || len(f.feed(t, target)) != 0 {
+		t.Errorf("deleted source still has %d pending forwards or delivered an update: %v", len(left), err)
+	}
+	var done, cleared bool
+	err = f.store.Transaction(ctx, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT completed, input = '{}'::jsonb FROM assistant_external_inbox_events WHERE id = $1`, pending[0].Key).Scan(&done, &cleared)
+	})
+	if err != nil || !done || !cleared {
+		t.Errorf("manual receipt completed=%t, payload erased=%t, error=%v", done, cleared, err)
 	}
 }

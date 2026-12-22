@@ -120,6 +120,11 @@ func (c commands) link(ctx context.Context, store inboxStore, task wire.TaskID, 
 		if err := requireTask(ctx, tx, task); err != nil {
 			return err
 		}
+		if input.ForwardOnce {
+			if err := checkForwardVersions(ctx, tx, items); err != nil {
+				return err
+			}
+		}
 		links, err := writeInboxLinks(ctx, tx, task, items, db.TaskLinkSourceManual, now)
 		if err != nil {
 			return err
@@ -468,6 +473,27 @@ func linkID(task wire.TaskID, ref string) string {
 func stableID(parts ...string) string {
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:16])
+}
+
+// A manual receipt is keyed by task, item and cursor. Admit it only while the
+// selected version is in storage, so a failed collection cannot burn its key.
+func checkForwardVersions(ctx context.Context, tx pgx.Tx, items []InboxSource) error {
+	ids := make([]string, len(items))
+	cursors := make([]string, len(items))
+	for i, item := range items {
+		ids[i], cursors[i] = string(item.event.InboxID), item.event.Cursor
+	}
+	var count int
+	err := tx.QueryRow(ctx, `SELECT count(*) FROM (
+        SELECT i.id FROM inbox_items i
+        JOIN unnest($1::text[], $2::text[]) AS selected(id, cursor) ON selected.id = i.id
+        WHERE COALESCE(i.data->>'last', '') = selected.cursor
+        ORDER BY i.id FOR SHARE OF i
+    ) AS matching`, ids, cursors).Scan(&count)
+	if err == nil && count != len(items) {
+		return errInboxItemChanged
+	}
+	return err
 }
 
 func (item InboxSource) oneShot(task wire.TaskID) wire.ExternalInboxEvent {

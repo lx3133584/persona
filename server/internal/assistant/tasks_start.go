@@ -425,6 +425,8 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			continue
 		}
 		var todo Todo
+		var title string
+		var retitle bool
 		createdWithBlockers := false
 		if t.ReuseTodo != "" {
 			// The todo is already there with its own title, notes and task card in the conversation's feed (a Lark topic
@@ -462,7 +464,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			}
 		} else {
 			s.applyTaskDispatchDefaults(ctx, p.Conversation, supervisors[i], t, nil)
-			title, retitle := s.taskTitle(ctx, t.Title, t.Prompt) // the assistant's own title stays when it is a real one
+			title, retitle = s.taskTitle(ctx, t.Title, t.Prompt) // the assistant's own title stays when it is a real one
 			if t.InboxItem != "" {
 				s.tasks.mu.Lock()
 				s.tasks.reusing[t.ReservedTodoID] = true
@@ -487,25 +489,39 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 				t.Error = err.Error()
 				continue
 			}
-			if retitle {
-				s.nameTodoLater(ctx, todo.ID, title, t.Prompt)
-			}
 		}
-		if keep, err := s.linkPlannedInbox(ctx, p.Conversation, *t, todo); err != nil {
-			t.Error = err.Error()
-			if keep {
-				t.TodoID = todo.ID
-			}
+		keep, linkErr := s.linkPlannedInbox(ctx, p.Conversation, *t, todo)
+		if linkErr != nil {
+			t.Error = linkErr.Error()
 			if t.ReuseTodo != "" {
 				s.releaseTakenTodo(t.ReuseTodo)
 			} else {
 				if !keep {
-					if err := s.deleteTodo(ctx, todo.ID); err != nil {
+					// Check the creation snapshot under the same write lock as deletion.
+					err := s.deleteTodoChecked(ctx, todo.ID, func(current Todo) error {
+						if !current.UpdatedAt.Equal(todo.UpdatedAt) || current.PlanID != todo.PlanID || current.InboxItem != todo.InboxItem ||
+							current.Notes != todo.Notes || current.Title != todo.Title {
+							return errors.New("the task changed during Inbox admission")
+						}
+						return nil
+					})
+					if err != nil && !errors.Is(err, db.ErrTodoNotFound) {
+						keep = true
 						s.logf("task %s: undo Inbox admission: %v", todo.ID, err)
 					}
 				}
 				s.releaseTakenTodo(todo.ID)
 			}
+			if keep {
+				t.TodoID = todo.ID
+			}
+		}
+		// Only name a task once admission has decided it will stay. An earlier
+		// automatic rename would look like a user edit during cleanup.
+		if retitle && (linkErr == nil || keep) {
+			s.nameTodoLater(ctx, todo.ID, title, t.Prompt)
+		}
+		if linkErr != nil {
 			continue
 		}
 		if !createdWithBlockers {

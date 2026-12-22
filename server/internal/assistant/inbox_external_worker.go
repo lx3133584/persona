@@ -438,6 +438,12 @@ func (s *Service) externalInboxGate(ctx context.Context, store externalInboxStor
 		return "", false, errExternalRowOwed
 	}
 	manual := work.ManualTask != ""
+	if !manual && b.routingWaits(it) {
+		if b.ledgers[it].owed {
+			return "", false, errExternalRowOwed
+		}
+		return "", false, errExternalCollectionPending
+	}
 	if it.VisibilityExcluded ||
 		!s.inboxVisibilityProviderAllowed(cfg, it.Source) || inboxVisibilityWithMembersExcludedLocked(b, it, cfg) {
 		return TierNoise, false, nil
@@ -461,12 +467,6 @@ func (s *Service) externalInboxGate(ctx context.Context, store externalInboxStor
 				return p.Tier, false, nil
 			}
 			return TierAction, false, nil
-		}
-		if b.closureWaits(it) {
-			if b.ledgers[it].owed {
-				return "", false, errExternalRowOwed
-			}
-			return "", false, errExternalCollectionPending
 		}
 		if work.EntityState.IsTerminal() {
 			return tierTerminalWatchOnly, true, nil

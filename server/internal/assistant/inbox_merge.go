@@ -93,7 +93,13 @@ func (b *inboxBook) mergeReleaseMembers(items []*InboxItem, now time.Time, sv *I
 			sv.Context = clipRunesTo(combined, mergeCtxMax)
 			sv.ReplyContextTruncated = sv.ReplyContextTruncated || sv.Context != combined
 		}
-		entries = append(entries, listedChain(it)...)
+		// A reminder belongs to the member's draft. Only its original
+		// chain ID participates in approval cleanup and Undo.
+		for _, e := range listedChain(it) {
+			if !approvalReminder(it.ReplyApproval, e) {
+				entries = append(entries, e)
+			}
+		}
 	}
 	if sv.PreMergeTier == "" {
 		sv.PreMergeTier = sv.Tier + "|" // the "|" tells an untriaged row from one with nothing recorded
@@ -114,9 +120,7 @@ func (b *inboxBook) mergeReleaseMembers(items []*InboxItem, now time.Time, sv *I
 		sv.Chain = append(sv.Chain, b.numbered(sv, e))
 	}
 	slices.SortStableFunc(sv.Chain, func(x, y InboxChainEntry) int { return x.At.Compare(y.At) })
-	if n := len(sv.Chain); n > chainMax {
-		sv.Chain = slices.Clone(sv.Chain[n-chainMax:])
-	}
+	// Let chainAdd trim once, after the merge record, preserving pending instructions.
 	b.chainAdd(sv, InboxChainEntry{Kind: ChainMerged, At: now.UTC(),
 		Text: i18n.T(b.userLang(), "assistant-inbox_chain.merged_from", i18n.Args{"n": len(sv.MergedFrom) + 1})})
 	sv.Read = false

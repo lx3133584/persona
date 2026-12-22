@@ -56,43 +56,53 @@ type inboxFaults struct {
 
 // inboxRowCall is what one write or read of an item's row came to.
 type inboxRowCall struct {
+	request        *inboxOp
 	row            *InboxItem // what was written; nil: the row was read
 	stored, failed bool       // it took effect; it said it did not work
 }
 
 // took notes what a write of rows came to. An item's calls come one after another: its saves wait for each other.
-func (s *inboxFaults) took(rows []db.InboxRow, stored, failed bool) {
+func (s *inboxFaults) took(ctx context.Context, rows []db.InboxRow, stored, failed bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for _, r := range rows {
 		row := new(InboxItem)
 		_ = json.Unmarshal(r.Data, row)
-		s.calls[r.ID] = append(s.calls[r.ID], inboxRowCall{row, stored, failed})
+		s.calls[r.ID] = append(s.calls[r.ID], inboxRowCall{opOf(ctx), row, stored, failed})
 	}
 }
 
-// turn is the place of the write that first stored the item with that value, -1 when none did.
-func (s *inboxFaults) turn(id, field, value string) int {
+// turn is the place of this request's first committed write, -1 when none did.
+func (s *inboxFaults) turn(o *inboxOp) int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.IndexFunc(s.calls[id], func(c inboxRowCall) bool { return c.row != nil && c.stored && inboxField(c.row, field) == value })
+	return slices.IndexFunc(s.calls[o.id], func(c inboxRowCall) bool {
+		return c.request == o && c.stored && c.row != nil && inboxField(c.row, o.field) == o.value
+	})
 }
 
-// unsettled says a request for that value may fail although storage has it: its own write took effect and said it
-// failed, and so did what would have told, the same write again or the read of the row.
-func (s *inboxFaults) unsettled(id, field, value string) bool {
+// Only the request that lost a commit can have an uncertain outcome. A
+// successful retry or read-back settles it, even after other failed calls.
+func (s *inboxFaults) unsettled(o *inboxOp) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	lost := false
-	for _, c := range s.calls[id] {
-		if own := c.row != nil && inboxField(c.row, field) == value; c.failed && (own || c.row == nil) {
-			if lost {
-				return true
-			}
-			lost = own && c.stored
+	lost, unknown := false, false
+	for _, c := range s.calls[o.id] {
+		if c.request != o {
+			continue
+		}
+		if !c.failed {
+			lost, unknown = false, false
+			continue
+		}
+		if lost {
+			unknown = true
+		}
+		if c.stored && c.row != nil && inboxField(c.row, o.field) == o.value {
+			lost = true
 		}
 	}
-	return false
+	return unknown
 }
 
 func (s *inboxFaults) fail(format string, args ...any) {
@@ -141,7 +151,7 @@ func (s *inboxFaults) call(ctx context.Context, rows []db.InboxRow, run func(con
 			err = errInjected
 		}
 	}
-	s.took(rows, stored, err != nil)
+	s.took(ctx, rows, stored, err != nil)
 	if hold < 0 {
 		close(s.parked)
 		<-s.release
@@ -262,7 +272,7 @@ func (s *inboxFaults) InboxItemsByID(ctx context.Context, ids []string) (map[str
 		s.injected["unreadable"]++
 	}
 	for _, id := range ids {
-		s.calls[id] = append(s.calls[id], inboxRowCall{failed: gone})
+		s.calls[id] = append(s.calls[id], inboxRowCall{request: opOf(ctx), failed: gone})
 	}
 	s.mu.Unlock()
 	if gone {
@@ -298,6 +308,13 @@ func (c inboxOpCtx) Value(key any) any {
 		})
 	}
 	return c.Context.Value(key)
+}
+
+type inboxOpKey struct{}
+
+func opOf(ctx context.Context) *inboxOp {
+	op, _ := ctx.Value(inboxOpKey{}).(*inboxOp)
+	return op
 }
 
 // inboxOp is one write path, over one item. It says whether its request succeeded; field and value name what then has
@@ -562,7 +579,7 @@ func (r *inboxInterleaving) round() {
 		}
 		request, cancel := context.WithCancel(r.t.Context())
 		defer cancel()
-		ctx := inboxOpCtx{Context: request, once: &sync.Once{}, entered: make(chan struct{})}
+		ctx := inboxOpCtx{Context: context.WithValue(request, inboxOpKey{}, o), once: &sync.Once{}, entered: make(chan struct{})}
 		if r.rng.IntN(12) == 0 {
 			ctx.gone = cancel
 			r.ended++
@@ -629,17 +646,17 @@ func (r *inboxInterleaving) outcomes(ops []*inboxOp, before map[string]InboxItem
 			}
 			asked := slices.DeleteFunc(slices.Clone(ops), func(o *inboxOp) bool { return o.id != id || o.field != field })
 			if field == "parent" { // a move is made in its turn to be saved, which goes by the order the rows were stored in
-				slices.SortStableFunc(asked, func(a, b *inboxOp) int { return r.st.turn(id, field, a.value) - r.st.turn(id, field, b.value) })
+				slices.SortStableFunc(asked, func(a, b *inboxOp) int { return r.st.turn(a) - r.st.turn(b) })
 			}
 			allowed := []string{inboxField(&was, field)}
 			for _, o := range asked {
 				switch {
 				case o.ok:
 					allowed = []string{o.value}
-					if field == "parent" && r.st.turn(id, field, o.value) < 0 {
+					if field == "parent" && r.st.turn(o) < 0 {
 						r.st.fail("%s of %s: %q succeeded and was never stored", field, id, o.value)
 					}
-				case r.st.unsettled(id, field, o.value):
+				case r.st.unsettled(o):
 					allowed = append(allowed, o.value)
 				}
 			}
@@ -858,5 +875,27 @@ func TestPhase2InboxInterleavingsPG(t *testing.T) {
 			t.Logf("%d rounds, %d updates, %d receipts; ran %v; failures %v, %d requests gone before their row was encoded",
 				rounds, len(r.st.feeds), len(r.st.events), r.ran, r.st.injected, r.ended)
 		})
+	}
+}
+
+func TestInboxLostAnswerBelongsToOneRequest(t *testing.T) {
+	a := &inboxOp{id: "item", field: "done", value: "true"}
+	b := *a
+	now := time.Now()
+	row := &InboxItem{ID: a.id, DoneAt: &now}
+	st := &inboxFaults{calls: map[string][]inboxRowCall{a.id: {
+		{request: a, row: row, stored: true, failed: true},
+		{request: a, failed: true},
+		{request: &b, row: row, failed: true},
+	}}}
+	if !st.unsettled(a) {
+		t.Error("request with a lost commit and unreadable row needs reconciliation")
+	}
+	if st.unsettled(&b) {
+		t.Error("second request inherited the first lost answer")
+	}
+	st.calls[a.id] = append(st.calls[a.id], inboxRowCall{request: a})
+	if st.unsettled(a) {
+		t.Error("a successful read did not settle the first request")
 	}
 }

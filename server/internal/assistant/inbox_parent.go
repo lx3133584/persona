@@ -103,7 +103,11 @@ func (b *inboxBook) parentFits(id, parent string) error {
 			return cur == id
 		}
 		seen[cur] = true
-		if up := b.items[cur]; up != nil && up.Parent != nil && up.Parent.Kind == ParentInbox && under(up.Parent.ID) {
+		up := b.items[cur]
+		if up == nil && b.batch != nil {
+			up = b.batch.items[cur] // A new item can name another in the same collection.
+		}
+		if up != nil && up.Parent != nil && up.Parent.Kind == ParentInbox && under(up.Parent.ID) {
 			return true
 		}
 		return slices.ContainsFunc(b.rowForms(cur), func(form []byte) bool {

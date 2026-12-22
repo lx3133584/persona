@@ -113,14 +113,15 @@ func (b *inboxBook) rowForms(id string) (forms [][]byte) {
 	return forms
 }
 
-// closureWaits says a closed item may be open again: the change that closed it is not stored yet. Under b.mu.
-func (b *inboxBook) closureWaits(it *InboxItem) bool {
+// routingWaits protects a receipt from a path change or closure that a refused save can undo. Under b.mu.
+func (b *inboxBook) routingWaits(it *InboxItem) bool {
 	l := b.ledgers[it]
 	if l == nil || len(l.changes) == 0 && l.open == nil {
 		return false
 	}
 	var row InboxItem
-	return json.Unmarshal(l.row, &row) != nil || row.open()
+	return json.Unmarshal(l.row, &row) != nil || !slices.Equal(row.ExternalPath, it.ExternalPath) ||
+		!it.open() && !it.silentlyRouted() && row.open()
 }
 
 // itemState is an item's stored form, leaving out the arrival stamp the save itself sets (arrived). Under b.mu.
@@ -247,6 +248,9 @@ func (l *inboxLedger) with(keep func(*inboxChange) bool) any {
 		}
 		from, to := rowTree(c.from), rowTree(c.to)
 		parted := !reflect.DeepEqual(rowChain(row), rowChain(from)) && !reflect.DeepEqual(rowChain(from), rowChain(to))
+		if parted && len(rowChain(to)) == chainMax {
+			replayChainAppend(from, to)
+		}
 		row = inboxreconcile.Rebase(row, from, to)
 		if parted {
 			joinChain(row)
@@ -264,22 +268,47 @@ func rowChain(row any) []any {
 	return chain
 }
 
+// replayChainAppend recognizes an append followed by capacity trimming.
+// Replay just the append against the surviving history. Explicit removals
+// (such as a cleared reminder) still go through the ordinary list diff.
+func replayChainAppend(from, to any) {
+	before, after := rowChain(from), rowChain(to)
+	if len(before) == 0 {
+		return
+	}
+	added := slices.IndexFunc(after, func(e any) bool {
+		return !slices.ContainsFunc(before, func(prev any) bool { return chainField(prev, "id") == chainField(e, "id") })
+	})
+	if added < 0 {
+		return
+	}
+	full := append(slices.Clip(before), after[added:]...)
+	if reflect.DeepEqual(trimRowChain(full), after) {
+		to.(map[string]any)["chain"] = full
+	}
+}
+
+func chainField(e any, key string) string {
+	m, _ := e.(map[string]any)
+	v, _ := m[key].(string)
+	return v
+}
+
+func trimRowChain(chain []any) []any {
+	return inboxcontext.TrimChain(chain, chainMax, func(e any) string { return chainField(e, "kind") }, ChainConfirmed, ChainRejected, ChainInstructed)
+}
+
 // joinChain makes one history of what storage and memory each added to a row's: oldest first, and no longer than either
 // may be (chainAdd).
 func joinChain(row any) {
-	field := func(e any, key string) string {
-		m, _ := e.(map[string]any)
-		v, _ := m[key].(string)
-		return v
-	}
 	chain := rowChain(row)
 	slices.SortStableFunc(chain, func(a, b any) int {
-		x, _ := time.Parse(time.RFC3339, field(a, "at"))
-		y, _ := time.Parse(time.RFC3339, field(b, "at"))
+		x, _ := time.Parse(time.RFC3339, chainField(a, "at"))
+		y, _ := time.Parse(time.RFC3339, chainField(b, "at"))
 		return x.Compare(y)
 	})
 	if len(chain) > chainMax {
-		row.(map[string]any)["chain"] = inboxcontext.TrimChain(chain, chainMax, func(e any) string { return field(e, "kind") }, ChainConfirmed, ChainRejected, ChainInstructed)
+		row.(map[string]any)["chain"] = trimRowChain(chain)
 	}
 }
 

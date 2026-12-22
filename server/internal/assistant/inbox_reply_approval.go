@@ -186,6 +186,10 @@ func (s *Service) checkInboxReplyApprovals(ctx context.Context, now time.Time) {
 	}
 }
 
+func approvalReminder(r *inboxReplyApproval, e InboxChainEntry) bool {
+	return r != nil && r.ChainID != "" && e.ID == r.ChainID && e.Kind == ChainCheck && e.Text == r.Explanation
+}
+
 func (s *Service) clearStaleReplyApprovals(ctx context.Context) {
 	b := &s.inbox
 	var writes []*inboxWrite
@@ -204,7 +208,7 @@ func (s *Service) clearStaleReplyApprovals(ctx context.Context) {
 		}
 		if r.ChainID != "" {
 			it.Chain = slices.DeleteFunc(it.Chain, func(e InboxChainEntry) bool {
-				return e.ID == r.ChainID && e.Kind == ChainCheck && e.Text == r.Explanation
+				return approvalReminder(r, e)
 			})
 		}
 		if it.Reason == r.Explanation {

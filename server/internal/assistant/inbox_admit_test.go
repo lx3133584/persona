@@ -23,16 +23,17 @@ import (
 // used up, back after a second), busy (503, no channel for the model), gone (404), slow (answers after delay). It
 // keeps the triage requests (not the judge's).
 type triageModelStub struct {
-	mode  atomic.Value // string
-	reply atomic.Value // string
-	delay time.Duration
-	mu    sync.Mutex
-	calls []capturedCall
+	resume chan struct{}
+	mode   atomic.Value // string
+	reply  atomic.Value // string
+	delay  time.Duration
+	mu     sync.Mutex
+	calls  []capturedCall
 }
 
 func newTriageModel(t *testing.T, mode, reply string) (*triageModelStub, *ai.Client) {
 	t.Helper()
-	m := &triageModelStub{}
+	m := &triageModelStub{resume: make(chan struct{})}
 	m.mode.Store(mode)
 	m.reply.Store(reply)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -72,6 +73,8 @@ func newTriageModel(t *testing.T, mode, reply string) (*triageModelStub, *ai.Cli
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = w.Write([]byte(`{"error":{"type":"not_found_error","message":"model: m"}}`))
 			return
+		case "held":
+			<-m.resume
 		case "slow":
 			time.Sleep(m.delay)
 		}

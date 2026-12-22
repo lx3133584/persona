@@ -3,6 +3,7 @@ package models
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -143,9 +145,8 @@ type LauncherHealth struct {
 	// time zone, or an agent's own record of the limit): the launcher counts as unusable until then, and no longer after.
 	// With LimitModels it is the latest of their resets, unknown while any of theirs is.
 	ResetsAt *time.Time `json:"resets_at,omitempty"`
-	// LimitModels: Kind is errKindUsageLimit and these model families' own limits are used up (opus, sonnet, haiku),
-	// or exact Antigravity model IDs prefixed with "model:";
-	// none: the limit names no family, and any model's answer shows it is over (recordHealth's merge rules).
+	// LimitModels contains the exhausted model, family or vendor entries. Endpoint prefixes isolate protocols.
+	// An empty legacy list means the error identifies the limit or does not name a model.
 	LimitModels []string `json:"limit_models,omitempty"`
 	// ModelCooldowns keeps each AGY model's retry independent of other models and estimated resets.
 	ModelCooldowns   map[string]modelQuotaCooldown `json:"model_cooldowns,omitempty"`
@@ -164,6 +165,9 @@ type LauncherHealth struct {
 	// "Not logged in", an older node's check), which hides nothing until a sign-in check confirms it. Kept with the
 	// records (HealthStore.SignedOut), never on the wire: the pickers and dispatch read it through SignedOut.
 	SignedOutAt time.Time `json:"-"`
+	// LimitModels/LimitResets are quota facts even while a different health fault is displayed.
+	quotaObservations map[proto.WireProtocol]quotaObservation `json:"-"`
+	quotaProtocol     proto.WireProtocol                      `json:"-"`
 }
 
 // SignedOut reports whether an explicit sign-in check found this native channel signed out within
@@ -201,7 +205,8 @@ type HealthStore struct {
 	TransientMisses map[string]map[string]transientHealthMiss `json:"transient_misses,omitempty"` // by record key
 	// SignedOut: LauncherHealth.SignedOutAt by record key, for the not_logged_in records an explicit sign-in check
 	// confirmed. An older hub drops it on its next save; the next round's check puts it back.
-	SignedOut map[string]time.Time `json:"signed_out,omitempty"`
+	SignedOut         map[string]time.Time                               `json:"signed_out,omitempty"`
+	QuotaObservations map[string]map[proto.WireProtocol]quotaObservation `json:"quota_observations,omitempty"`
 	// Counted are the app's failed starts already counted (launcher_health_starts.go), kept across a restart while the
 	// node may still list them.
 	Counted []countedStart `json:"counted_starts,omitempty"`
@@ -415,8 +420,12 @@ func findEndpointIndex(eps []assistantwire.EndpointHealth, p proto.WireProtocol)
 }
 
 func projectEndpointHealth(r LauncherHealth, target healthTarget) (LauncherHealth, bool) {
-	if !target.multiProto || target.protocol == "" || len(r.Endpoints) == 0 {
-		return r, true
+	if !target.multiProto || target.protocol == "" {
+		return r.quotaHealth(), true
+	}
+	if len(r.Endpoints) == 0 {
+		r.quotaProtocol = target.protocol
+		return r.quotaView(target.protocol, false), true
 	}
 	i := findEndpointIndex(r.Endpoints, target.protocol)
 	if i < 0 {
@@ -426,6 +435,7 @@ func projectEndpointHealth(r LauncherHealth, target healthTarget) (LauncherHealt
 }
 
 func (r LauncherHealth) withEndpoint(ep assistantwire.EndpointHealth, fallbackLauncher string) LauncherHealth {
+	r.quotaProtocol = ep.Protocol
 	r.Launcher = cmp.Or(ep.Launcher, fallbackLauncher, r.Launcher)
 	if ep.Runtime != "" {
 		r.Agent = ep.Runtime
@@ -444,10 +454,19 @@ func (r LauncherHealth) withEndpoint(ep assistantwire.EndpointHealth, fallbackLa
 	if r.State != HealthBlocked {
 		r.BlockedReason = ""
 	}
-	if r.Kind != ErrKindUsageLimit {
-		r.ResetsAt, r.LimitModels, r.LimitResets = nil, nil, nil
+	return r.quotaView(ep.Protocol, false)
+}
+
+func activeLimitEntries(h LauncherHealth, now time.Time) []string {
+	return usagelimit.ActiveLimitEntries(h.LimitFamilies(), h.limitResets(), h.CheckedAt, h.AgyQuota(), HealthLimitMax, HealthStale, now)
+}
+
+func narrowUsageLimitHealth(h LauncherHealth, model string, aliases []string, now time.Time) LauncherHealth {
+	if h.Kind != ErrKindUsageLimit {
+		return h
 	}
-	return r
+	h.ResetsAt = usagelimit.NarrowLimitReset(h.LimitFamilies(), h.limitResets(), h.CheckedAt, h.AgyQuota(), HealthLimitMax, HealthStale, model, aliases, now, h.ResetsAt)
+	return h
 }
 
 // HealthConfig is manager.json agents.launcher_health with its defaults.
@@ -664,6 +683,7 @@ func sanitizeAccountQuotaLimit(limit AccountQuotaLimit) (AccountQuotaLimit, bool
 	limit.Machine = clean(limit.Machine)
 	limit.Scope = clean(limit.Scope)
 	limit.Model = clean(limit.Model)
+	limit.Vendor, limit.Family = clean(limit.Vendor), clean(limit.Family)
 	limit.FallbackLauncher = clean(limit.FallbackLauncher)
 	limit.Launcher = clean(limit.Launcher)
 	limit.Error = clean(limit.Error)
@@ -705,7 +725,7 @@ func (s *Component) HealthLoadLocked(ctx context.Context) {
 			return // read again next time
 		}
 	}
-	migrated := hasNULMapKey(stored.TransientMisses) || hasNULMapKey(stored.SignedOut)
+	migrated := hasNULMapKey(stored.TransientMisses) || hasNULMapKey(stored.SignedOut) || hasNULMapKey(stored.QuotaObservations)
 	for i := range stored.Records {
 		r := stored.Records[i]
 		if scope := proto.AgyAccountScope(r.Launcher, r.QuotaScope); scope != r.QuotaScope {
@@ -749,6 +769,9 @@ func (s *Component) HealthLoadLocked(ctx context.Context) {
 					r.SignedOutAt = legacyAt
 				}
 			}
+		}
+		if q := stored.QuotaObservations[key]; len(q) != 0 {
+			r.quotaObservations = cleanQuotaObservations(q)
 		}
 		if existing := b.Recs[key]; existing != nil {
 			if existing.CheckedAt.After(r.CheckedAt) {
@@ -825,6 +848,12 @@ func (c *Component) healthSaveLocked(ctx context.Context) {
 			}
 			out.SignedOut[key] = r.SignedOutAt
 		}
+		if len(r.quotaObservations) > 0 {
+			if out.QuotaObservations == nil {
+				out.QuotaObservations = make(map[string]map[proto.WireProtocol]quotaObservation)
+			}
+			out.QuotaObservations[key] = cleanQuotaObservations(r.quotaObservations)
+		}
 	}
 	sort.Slice(out.Records, func(i, j int) bool {
 		return compareHealthRecords(out.Records[i], out.Records[j]) < 0
@@ -840,6 +869,7 @@ func (c *Component) healthSaveLocked(ctx context.Context) {
 		return cmp.Or(
 			cmp.Compare(a.Machine, b.Machine), cmp.Compare(a.Scope, b.Scope),
 			cmp.Compare(a.FallbackLauncher, b.FallbackLauncher), cmp.Compare(a.Model, b.Model),
+			cmp.Compare(a.Vendor, b.Vendor), cmp.Compare(a.Family, b.Family),
 		) < 0
 	})
 	for _, r := range b.Repairs {
@@ -1059,7 +1089,8 @@ func (r LauncherHealth) isStaleFailure() bool {
 // projectFreshHealth drops expired non-quota failing/repairing/blocked records (and expired failing protocol
 // endpoints on multi-protocol managed channels) from read views without mutating the underlying store.
 func projectFreshHealth(rec LauncherHealth) (LauncherHealth, bool) {
-	if len(rec.Endpoints) > 0 && rec.Kind != ErrKindUsageLimit {
+	rec = rec.quotaHealth()
+	if len(rec.Endpoints) > 0 {
 		freshEps := make([]assistantwire.EndpointHealth, 0, len(rec.Endpoints))
 		dropped := false
 		for _, ep := range rec.Endpoints {
@@ -1159,7 +1190,7 @@ func (c *Component) healthRecordsFor(ctx context.Context, state, machine, channe
 		if channel != "" && rec.Channel != channel && rec.Launcher != channel {
 			continue
 		}
-		out = append(out, cleanHealth(rec))
+		out = append(out, publicHealth(cleanHealth(rec)))
 	}
 	b.Mu.Unlock()
 	sort.Slice(out, func(i, j int) bool {
@@ -1178,7 +1209,7 @@ func (c *Component) LauncherHealthSnapshot(ctx context.Context) ([]LauncherHealt
 	recs := make([]LauncherHealth, 0, len(b.Recs))
 	for _, r := range b.Recs {
 		if r != nil {
-			recs = append(recs, *r)
+			recs = append(recs, r.quotaHealth())
 		}
 	}
 	limits := make([]AccountQuotaLimit, 0, len(b.QuotaLimits))
@@ -1205,8 +1236,8 @@ func (c *Component) LauncherHealth(ctx context.Context, machine, launcher string
 	defer b.Mu.Unlock()
 	c.HealthLoadLocked(ctx)
 	if r, _ := b.RecordFor(machine, launcher, target); r != nil {
-		rec := cleanHealth(*r)
-		return projectEndpointHealth(rec, target)
+		rec, ok := projectEndpointHealth(*r, target)
+		return cleanHealth(rec), ok
 	}
 	return LauncherHealth{}, false
 }
@@ -1325,19 +1356,8 @@ func (r LauncherHealth) limitResets() map[string]time.Time {
 	return out
 }
 
-// familiesReset is when a limit on families resets: the latest of their resets, nil while any is unknown.
 func familiesReset(families []string, resets map[string]time.Time) *time.Time {
-	var latest *time.Time
-	for _, f := range families {
-		t, ok := resets[f]
-		if !ok {
-			return nil
-		}
-		if latest == nil || t.After(*latest) {
-			latest = &t
-		}
-	}
-	return latest
+	return usagelimit.FamiliesReset(families, resets)
 }
 
 // resetNote is how agents_list's lines and a detour's reason say when r's usage limit resets ("" without one):
@@ -1353,22 +1373,31 @@ func (r LauncherHealth) resetNote() string {
 // LauncherUnusable is launcher's record on machine when it does not work.
 func (c *Component) LauncherUnusable(ctx context.Context, machine, launcher string) (LauncherHealth, bool) {
 	r, ok := c.launcherHealthWithSessionLimits(ctx, machine, launcher)
-	return r, ok && r.Unusable() && !r.AgyQuota()
+	return r, ok && r.Unusable() && !c.isPartialVendorUsageLimit(ctx, machine, launcher, r)
+}
+
+func (c *Component) LauncherUnusableForModel(ctx context.Context, machine, launcher, model string) (LauncherHealth, bool) {
+	if r, bad := c.LauncherUnusable(ctx, machine, launcher); bad && r.Kind != ErrKindUsageLimit {
+		return r, true
+	}
+	return c.modelQuotaUnavailable(ctx, machine, launcher, model, false)
 }
 
 func (c *Component) launcherHealthWithSessionLimits(ctx context.Context, machine, launcher string) (LauncherHealth, bool) {
 	r, ok := c.LauncherHealth(ctx, machine, launcher)
 	// A limit may predate this hub connection, so no turn-ended event will record it. Read only the cached
 	// matching sessions; a newer successful check must not be undone by an old stopped turn.
+	now := time.Now()
 	limited, _ := c.host.NodeSessionsWhere(machine, func(sess *proto.Session) bool {
 		agy := sess.Agent == "agy" || proto.IsAgyAccountLauncher(launcher)
 		return sess.Launcher == launcher && sess.TurnErrorKind == proto.TurnErrorUsageLimit && sess.TurnError != "" &&
-			(agy || sess.QuotaScope() == "" && sess.TurnErrorResetsAt != nil && sess.TurnErrorResetsAt.After(time.Now())) &&
-			(agy || !ok || r.State != HealthOK || sess.UpdatedAt.After(r.CheckedAt) ||
-				gatewayQuotaModel(sess) != "" && !strings.EqualFold(sess.Model, r.Model))
+			(agy || sess.QuotaScope() == "" && accountQuotaEvidence(sess, now))
 	})
 	for _, sess := range limited {
-		c.RecordLauncherSessionLimit(ctx, machine, sess)
+		mm := c.IsMultiModelQuotaLauncher(ctx, machine, launcher, sess.Agent)
+		if !c.QuotaRecoveredForSession(ctx, r, sess, mm) {
+			c.RecordLauncherSessionLimit(ctx, machine, sess)
+		}
 	}
 	if len(limited) > 0 {
 		r, ok = c.LauncherHealth(ctx, machine, launcher)
@@ -1442,6 +1471,41 @@ func (r LauncherHealth) RepairNow() bool {
 
 type executionHealthResponse struct {
 	Records []LauncherHealth `json:"records"`
+}
+
+// publicHealth strips internal non-AGY account recovery stamps before LauncherHealth leaves HealthStore.
+func publicHealth(r LauncherHealth) LauncherHealth {
+	if len(r.ModelSucceededAt) == 0 {
+		return r
+	}
+	filtered := maps.Clone(r.ModelSucceededAt)
+	maps.DeleteFunc(filtered, func(key string, _ time.Time) bool { return strings.Contains(key, quotaAnswerSep) })
+	if len(filtered) == 0 {
+		filtered = nil
+	}
+	r.ModelSucceededAt = filtered
+	return r
+}
+
+func (r LauncherHealth) MarshalJSON() ([]byte, error) {
+	type wireHealth LauncherHealth
+	return json.Marshal(wireHealth(publicHealth(r)))
+}
+
+func (s HealthStore) MarshalJSON() ([]byte, error) {
+	type wireStore HealthStore
+	type rawRecord LauncherHealth
+	var recs []rawRecord
+	if s.Records != nil {
+		recs = make([]rawRecord, len(s.Records))
+		for i, r := range s.Records {
+			recs[i] = rawRecord(r)
+		}
+	}
+	return json.Marshal(struct {
+		wireStore
+		Records []rawRecord `json:"records"`
+	}{wireStore(s), recs})
 }
 
 // ---- the loop and the routes ----
@@ -1558,12 +1622,12 @@ func (c *Component) HealthyLauncherAlternatives(ctx context.Context, machine, ex
 	var names []string
 	seen := map[string]bool{exclude: true}
 	for _, r := range b.Recs {
-		if r == nil || r.Machine != machine || r.Launcher == "" || seen[r.Launcher] {
+		if r == nil || r.Machine != machine {
 			continue
 		}
-		if r.State == HealthOK && !r.Unusable() {
-			seen[r.Launcher] = true
-			names = append(names, r.Launcher)
+		if view := r.quotaHealth(); view.State == HealthOK && view.Launcher != "" && !seen[view.Launcher] {
+			seen[view.Launcher] = true
+			names = append(names, view.Launcher)
 		}
 	}
 	b.Mu.Unlock()

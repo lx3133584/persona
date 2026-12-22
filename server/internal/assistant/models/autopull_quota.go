@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -38,13 +39,8 @@ func (c *Component) IsMultiModelQuotaLauncher(ctx context.Context, machine, laun
 }
 
 func (c *Component) isCustomGatewayLauncherCanon(ctx context.Context, machine, launcher string) bool {
-	if c.isCustomGatewayLauncher(ctx, machine, launcher) {
-		return true
-	}
-	if canon := c.host.Canonical(machine); canon != "" && canon != machine {
-		return c.isCustomGatewayLauncher(ctx, canon, launcher)
-	}
-	return false
+	canon := c.host.Canonical(machine)
+	return c.isCustomGatewayLauncher(ctx, machine, launcher) || canon != "" && canon != machine && c.isCustomGatewayLauncher(ctx, canon, launcher)
 }
 
 func (c *Component) gatewayPoolCanon(ctx context.Context, machine, launcher string) bool {
@@ -82,25 +78,40 @@ func (c *Component) QuotaLimitSnapshot(ctx context.Context) ([]LauncherHealth, [
 
 func expandHealthEndpoints(r LauncherHealth) []LauncherHealth {
 	if len(r.Endpoints) == 0 {
-		return []LauncherHealth{r}
+		view := r.quotaView("", false)
+		if view.Kind != ErrKindUsageLimit {
+			if quota := r.quotaView("", true); quota.Kind == ErrKindUsageLimit && quota.Failing() {
+				return []LauncherHealth{view, quota}
+			}
+		}
+		return []LauncherHealth{view}
 	}
 	out := make([]LauncherHealth, 0, len(r.Endpoints))
 	for _, ep := range r.Endpoints {
 		view := r.withEndpoint(ep, "")
-		if len(r.Endpoints) > 1 && r.ChannelKind == proto.ChannelManaged {
+		// Quota evidence has its own scope. Never broadcast the channel aggregate to sibling endpoints.
+		if len(r.Endpoints) > 1 && r.ChannelKind == proto.ChannelManaged && view.Kind != ErrKindUsageLimit {
 			view.QuotaScope = ""
 		}
 		view.Endpoints = nil
 		out = append(out, view)
+		if view.Kind != ErrKindUsageLimit {
+			if quota, _ := r.quotaEndpoint(ep.Protocol); quota.Kind == ErrKindUsageLimit && quota.Failing() {
+				quota.Endpoints = nil
+				out = append(out, quota)
+			}
+		}
 	}
 	return out
 }
 
 type quotaRecoveryOpt struct {
 	allowEmptyScope bool
+	multiModel      bool
 	probeAliases    []string
 	limitAliases    []string
 	channelAliases  map[string]bool
+	limitProtocol   proto.WireProtocol
 }
 
 func (c *Component) allowsEmptyQuotaScope(ctx context.Context, machine, launcher string, kind proto.ChannelKind) bool {
@@ -126,33 +137,18 @@ func (c *Component) managedChannelAliases(ctx context.Context, target healthTarg
 }
 
 // prepareQuotaPrune precomputes recovery metadata before RecordHealth acquires c.health.Mu.
-func (c *Component) prepareQuotaPrune(ctx context.Context, machine, launcher, model string, target healthTarget) quotaRecoveryOpt {
+func (c *Component) prepareQuotaPrune(ctx context.Context, machine, launcher, model string, target healthTarget, multiModel bool) quotaRecoveryOpt {
 	aliases := c.managedChannelAliases(ctx, target)
-	var probeAliases []string
-	if model != "" {
-		add := func(ids []string) {
-			for _, id := range ids {
-				if !slices.Contains(probeAliases, id) {
-					probeAliases = append(probeAliases, id)
-				}
-			}
-		}
-		add(c.LauncherModelAliases(ctx, machine, launcher, model))
-		for alias := range aliases {
-			if alias != launcher {
-				add(c.LauncherModelAliases(ctx, machine, alias, model))
-			}
-		}
-	}
 	return quotaRecoveryOpt{
 		allowEmptyScope: c.allowsEmptyQuotaScope(ctx, machine, launcher, target.channelKind),
-		probeAliases:    probeAliases,
+		multiModel:      multiModel,
+		probeAliases:    c.LauncherModelAliases(ctx, machine, launcher, model),
 		channelAliases:  aliases,
 	}
 }
 
 func (c *Component) recoveryOptForHealth(ctx context.Context, h LauncherHealth, limitLauncher, limitModel string) quotaRecoveryOpt {
-	if h.State != HealthOK {
+	if h.State != HealthOK && len(h.ModelSucceededAt) == 0 {
 		return quotaRecoveryOpt{}
 	}
 	target := c.ResolveHealthTarget(ctx, h.Machine, h.Launcher)
@@ -161,36 +157,12 @@ func (c *Component) recoveryOptForHealth(ctx context.Context, h LauncherHealth, 
 		kind = proto.ChannelManaged
 	}
 	channelAliases := c.managedChannelAliases(ctx, target)
-	var probeAliases, limitAliases []string
-	addUnique := func(dst []string, ids []string) []string {
-		for _, id := range ids {
-			if !slices.Contains(dst, id) {
-				dst = append(dst, id)
-			}
-		}
-		return dst
-	}
-	if h.Model != "" {
-		probeAliases = addUnique(probeAliases, c.LauncherModelAliases(ctx, h.Machine, h.Launcher, h.Model))
-		for alias := range channelAliases {
-			if alias != h.Launcher {
-				probeAliases = addUnique(probeAliases, c.LauncherModelAliases(ctx, h.Machine, alias, h.Model))
-			}
-		}
-	}
-	if limitModel != "" {
-		ll := cmp.Or(limitLauncher, h.Launcher)
-		limitAliases = addUnique(limitAliases, c.LauncherModelAliases(ctx, h.Machine, ll, limitModel))
-		for alias := range channelAliases {
-			if alias != ll {
-				limitAliases = addUnique(limitAliases, c.LauncherModelAliases(ctx, h.Machine, alias, limitModel))
-			}
-		}
-	}
 	return quotaRecoveryOpt{
 		allowEmptyScope: c.allowsEmptyQuotaScope(ctx, h.Machine, h.Launcher, kind),
-		probeAliases:    probeAliases,
-		limitAliases:    limitAliases,
+		multiModel:      c.IsMultiModelQuotaLauncher(ctx, h.Machine, h.Launcher, cmp.Or(h.Agent, target.runtime)),
+		probeAliases:    c.LauncherModelAliases(ctx, h.Machine, h.Launcher, h.Model),
+		limitAliases:    c.LauncherModelAliases(ctx, h.Machine, limitLauncher, limitModel),
+		limitProtocol:   c.ResolveHealthTarget(ctx, h.Machine, limitLauncher).protocol,
 		channelAliases:  channelAliases,
 	}
 }
@@ -220,7 +192,7 @@ func (c *Component) launchersShareScope(ctx context.Context, machine, aLauncher 
 // QuotaRecoveredFor reports whether expanded health record h supersedes limit.
 func (c *Component) QuotaRecoveredFor(ctx context.Context, h LauncherHealth, limit AccountQuotaLimit) bool {
 	opt := c.recoveryOptForHealth(ctx, h, cmp.Or(limit.Launcher, limit.FallbackLauncher), limit.Model)
-	return quotaRecoveredWith(h, limit.AccountQuotaKey, cmp.Or(limit.Launcher, limit.FallbackLauncher), limit.At, opt)
+	return quotaRecoveredWith(h, limit.AccountQuotaKey, cmp.Or(limit.Launcher, limit.FallbackLauncher), limit.At, limit.Error, opt)
 }
 
 // QuotaRecoveredForSession reports whether an expanded health record h supersedes sess's usage-limit error.
@@ -229,7 +201,7 @@ func (c *Component) QuotaRecoveredForSession(ctx context.Context, h LauncherHeal
 		return true
 	}
 	launcher := strings.TrimSpace(sess.Launcher)
-	obsModel := sessionObservedModel(&sess)
+	obsModel := usagelimit.SessionModel(&sess)
 	if sess.Agent == "agy" || proto.IsAgyAccountLauncher(launcher) {
 		if obsModel == "" || h.Launcher != launcher {
 			return false
@@ -247,27 +219,28 @@ func (c *Component) QuotaRecoveredForSession(ctx context.Context, h LauncherHeal
 			return true
 		}
 		return h.State == HealthOK && !sess.UpdatedAt.After(h.CheckedAt) && h.Model != "" &&
-			modelsMatch(h.Model, obsModel, c.LauncherModelAliases(ctx, h.Machine, launcher, h.Model), ids)
+			usagelimit.ModelsMatch(h.Model, obsModel, c.LauncherModelAliases(ctx, h.Machine, launcher, h.Model), ids)
 	}
-	if h.State != HealthOK {
+	if h.State != HealthOK && len(h.ModelSucceededAt) == 0 {
 		return false
 	}
-	m := sessionQuotaModel(&sess, multiModel)
-	if m == "" && !multiModel {
-		if match := usageLimitModel.FindStringSubmatch(sess.TurnError); len(match) == 2 {
-			m = strings.ToLower(match[1])
-		}
+	rows := c.sessionAccountQuotas(ctx, h.Machine, sess, multiModel, time.Now())
+	return len(rows) > 0 && !slices.ContainsFunc(rows, func(row AccountQuotaLimit) bool {
+		return !c.QuotaRecoveredFor(ctx, h, row)
+	})
+}
+
+func (c *Component) launcherModelRowsCanon(ctx context.Context, machine, launcher string) []proto.AgentModel {
+	if machine == "" {
+		return nil
 	}
-	key := quotaKey(h.Machine, sess.QuotaScope(), launcher, m)
-	opt := c.recoveryOptForHealth(ctx, h, launcher, m)
-	if quotaRecoveredWith(h, key, launcher, sess.UpdatedAt, opt) {
-		return true
+	if rows := c.cachedLauncherModelRows(ctx, machine, launcher); len(rows) > 0 {
+		return rows
 	}
-	if !multiModel && (m == "opus" || m == "sonnet" || m == "haiku") && h.Model != "" && len(limitFamiliesLeft([]string{m}, h.Model)) == 0 {
-		key.Model = ""
-		return quotaRecoveredWith(h, key, launcher, sess.UpdatedAt, opt)
+	if canon := c.host.Canonical(machine); canon != "" && canon != machine {
+		return c.cachedLauncherModelRows(ctx, canon, launcher)
 	}
-	return false
+	return nil
 }
 
 // LauncherModelAliases returns cached known spellings and tier aliases for model on (machine, launcher).
@@ -279,14 +252,14 @@ func (c *Component) LauncherModelAliases(ctx context.Context, machine, launcher,
 	}
 	var out []string
 	add := func(raw string) {
-		id := cleanObservedModel(raw)
+		id := usagelimit.CleanModel(raw)
 		if id == "" {
 			return
 		}
 		if !slices.Contains(out, id) {
 			out = append(out, id)
 		}
-		if base := cleanObservedModel(proto.TrimModelWindow(id)); base != "" && !slices.Contains(out, base) {
+		if base := usagelimit.CleanModel(proto.TrimModelWindow(id)); base != "" && !slices.Contains(out, base) {
 			out = append(out, base)
 		}
 	}
@@ -297,35 +270,17 @@ func (c *Component) LauncherModelAliases(ctx context.Context, machine, launcher,
 	if launcher == "" {
 		return out
 	}
-	if machine != "" {
-		rows := c.cachedLauncherModelRows(ctx, machine, launcher)
-		if len(rows) == 0 {
-			if canon := c.host.Canonical(machine); canon != "" && canon != machine {
-				rows = c.cachedLauncherModelRows(ctx, canon, launcher)
-			}
-		}
-		for _, row := range rows {
-			ids := make([]string, 0, 2+len(row.Aliases))
-			ids = append(ids, row.ID, row.Resolved)
-			ids = append(ids, row.Aliases...)
-			if slices.ContainsFunc(ids, matchesAny) {
-				for _, id := range ids {
-					add(id)
-				}
+	for _, row := range c.launcherModelRowsCanon(ctx, machine, launcher) {
+		ids := append([]string{row.ID, row.Resolved}, row.Aliases...)
+		if slices.ContainsFunc(ids, matchesAny) {
+			for _, id := range ids {
+				add(id)
 			}
 		}
 	}
 	if l, ok := c.ManagedNamed(ctx, launcher); ok {
-		for _, pair := range [][2]string{
-			{"opus", l.OpusModel},
-			{"sonnet", l.SonnetModel},
-			{"haiku", l.HaikuModel},
-			{"fable", l.FableModel},
-		} {
-			if pair[1] == "" {
-				continue
-			}
-			if matchesAny(pair[0]) || matchesAny(pair[1]) {
+		for _, pair := range [][2]string{{"opus", l.OpusModel}, {"sonnet", l.SonnetModel}, {"haiku", l.HaikuModel}, {"fable", l.FableModel}} {
+			if pair[1] != "" && (proto.SameLauncherModel(model, pair[0]) || matchesAny(pair[1])) {
 				add(pair[0])
 				add(pair[1])
 			}
@@ -341,18 +296,10 @@ func (c *Component) DefaultLauncherModel(ctx context.Context, machine, launcher 
 	if launcher == "" {
 		return ""
 	}
-	if machine != "" {
-		rows := c.cachedLauncherModelRows(ctx, machine, launcher)
-		if len(rows) == 0 {
-			if canon := c.host.Canonical(machine); canon != "" && canon != machine {
-				rows = c.cachedLauncherModelRows(ctx, canon, launcher)
-			}
-		}
-		for _, row := range rows {
-			if row.Default {
-				if id := cmp.Or(strings.TrimSpace(row.Resolved), strings.TrimSpace(row.ID)); id != "" {
-					return id
-				}
+	for _, row := range c.launcherModelRowsCanon(ctx, machine, launcher) {
+		if row.Default {
+			if id := cmp.Or(strings.TrimSpace(row.Resolved), strings.TrimSpace(row.ID)); id != "" {
+				return id
 			}
 		}
 	}
@@ -390,11 +337,9 @@ func (c *Component) LauncherQuotaScope(ctx context.Context, machine, launcher st
 			}
 		}
 	}
-	if seen, _ := c.ZshrcLaunchersLastSeen(ctx); len(seen) > 0 {
-		for _, m := range machines {
-			if l, ok := launcherInSnapshot(seen, m, launcher); ok && l.QuotaScope != "" {
-				return l.QuotaScope
-			}
+	for _, m := range machines {
+		if l, ok := c.zshrcLauncherOnMachine(ctx, m, launcher); ok && l.QuotaScope != "" {
+			return l.QuotaScope
 		}
 	}
 	return ""
@@ -458,104 +403,81 @@ func (c *Component) TierCandidatesFor(ctx context.Context, tier string) []TierCa
 	return c.ReprojectCandidates(ctx, p.Tiers[own].List())
 }
 
-func cleanObservedModel(raw string) string {
-	m := strings.ToLower(strings.TrimSpace(raw))
-	if m == "" || (strings.HasPrefix(m, "<") && strings.HasSuffix(m, ">")) {
-		return ""
+func multiModelUsageIgnored(multiModel bool, h LauncherHealth, model string, aliases []string, now time.Time) bool {
+	if !multiModel || h.Kind != ErrKindUsageLimit {
+		return false
 	}
-	return m
-}
-
-func sessionObservedModel(s *proto.Session) string {
-	if s == nil {
-		return ""
-	}
-	if m := cleanObservedModel(s.Model); m != "" {
-		return m
-	}
-	if s.RequestedModel != nil {
-		return cleanObservedModel(*s.RequestedModel)
-	}
-	return ""
-}
-
-func sessionQuotaModel(s *proto.Session, multiModel bool) string {
-	if s == nil {
-		return ""
-	}
-	if assistantwire.GatewayQuotaText(s.TurnError) || (multiModel && !assistantwire.NativeAccountUsageLimitText(s.TurnError)) {
-		return sessionObservedModel(s)
-	}
-	return ""
-}
-
-func matchesModelAliases(candidate, model string, aliases []string) bool {
-	if proto.SameLauncherModel(candidate, model) {
-		return true
-	}
-	return slices.ContainsFunc(aliases, func(a string) bool { return proto.SameLauncherModel(candidate, a) })
-}
-
-func modelsMatch(probeModel, limitModel string, probeAliases, limitAliases []string) bool {
-	if proto.SameLauncherModel(probeModel, limitModel) {
-		return true
-	}
-	if slices.ContainsFunc(probeAliases, func(a string) bool { return proto.SameLauncherModel(a, limitModel) }) {
-		return true
-	}
-	if slices.ContainsFunc(limitAliases, func(b string) bool { return proto.SameLauncherModel(probeModel, b) }) {
-		return true
-	}
-	for _, a := range probeAliases {
-		for _, b := range limitAliases {
-			if proto.SameLauncherModel(a, b) {
-				return true
+	if len(h.LimitModels) > 0 {
+		for _, f := range activeLimitEntries(h, now) {
+			if usagelimit.LimitEntryBlocksTarget(f, model, aliases) {
+				return false
 			}
 		}
-	}
-	return false
-}
-
-func healthMatchesModel(h LauncherHealth, model string, aliases []string) bool {
-	if h.Model != "" && matchesModelAliases(h.Model, model, aliases) {
 		return true
 	}
-	for _, lm := range h.LimitFamilies() {
-		if id, ok := strings.CutPrefix(strings.ToLower(strings.TrimSpace(lm)), "model:"); ok && matchesModelAliases(id, model, aliases) {
+	return usagelimit.CrossVendorUsageLimitIgnored(
+		true, assistantwire.NativeAccountUsageLimitText(h.Error),
+		h.Model, h.QuotaScope, h.Error, h.LimitFamilies(), model, aliases,
+	)
+}
+
+// Quota success records the model that actually answered and freezes its scope, endpoint and launcher.
+// The shared recovery predicate derives exact/model-family/vendor coverage from that same answer.
+const quotaAnswerSep = "\x1f"
+
+func quotaRecoveredWith(h LauncherHealth, key AccountQuotaKey, launcher string, at time.Time, limitErr string, opt quotaRecoveryOpt) bool {
+	covers := func(ok bool, checked time.Time, name, model, scope string, multiEndpoint, multiModel bool, aliases []string) bool {
+		return usagelimit.QuotaRecovered(ok, checked, name, model, scope, h.ChannelKind == proto.ChannelManaged, multiEndpoint,
+			launcher, key.Scope, key.Model, key.Vendor, key.Family, at, limitErr,
+			opt.allowEmptyScope, multiModel, aliases, opt.limitAliases, opt.channelAliases)
+	}
+	for k, checked := range h.ModelSucceededAt {
+		if at.After(checked) {
+			continue
+		}
+		fields := strings.SplitN(k, quotaAnswerSep, 4)
+		if len(fields) == 4 && fields[0] == launcher && fields[1] == string(opt.limitProtocol) &&
+			(h.quotaProtocol == "" || fields[1] == string(h.quotaProtocol)) &&
+			covers(true, checked, fields[0], fields[3], fields[2], false, true, nil) {
 			return true
 		}
 	}
-	return false
+	return covers(h.State == HealthOK && h.Source != HealthSourceStart, h.CheckedAt, h.Launcher, h.Model, h.QuotaScope, len(h.Endpoints) > 1, opt.multiModel, opt.probeAliases)
 }
 
-func multiModelUsageIgnored(multiModel bool, h LauncherHealth, model string, aliases []string) bool {
-	if !multiModel || h.Kind != ErrKindUsageLimit || assistantwire.NativeAccountUsageLimitText(h.Error) {
-		return false
+func filterRecoveredSessionLimits(cur LauncherHealth, launcher, scope, model, errText string, families []string, at time.Time, aliases []string, opt quotaRecoveryOpt) ([]string, bool) {
+	check := func(entry string) bool {
+		m, v, f := usagelimit.ParseLimitEntry(entry, model, scope, errText)
+		if entry == "" && opt.multiModel && !assistantwire.NativeAccountUsageLimitText(errText) {
+			if id := usagelimit.ResolveQuotaModel(model, aliases); id != "" {
+				m, v, f = id, "", ""
+			}
+		}
+		return quotaRecoveredWith(cur, AccountQuotaKey{Scope: scope, Model: m, Vendor: v, Family: f}, launcher, at, errText, opt)
 	}
-	if model == "" {
-		return true
+	if len(families) == 0 {
+		return nil, check("")
 	}
-	return !healthMatchesModel(h, model, aliases)
+	kept := slices.DeleteFunc(slices.Clone(families), check)
+	return kept, len(kept) < len(families)
 }
 
-func quotaRecoveredWith(h LauncherHealth, key AccountQuotaKey, launcher string, at time.Time, opt quotaRecoveryOpt) bool {
-	if h.State != HealthOK || at.After(h.CheckedAt) {
-		return false
-	}
-	if key.Model != "" && !modelsMatch(h.Model, key.Model, opt.probeAliases, opt.limitAliases) {
-		return false
-	}
-	managed := h.ChannelKind == proto.ChannelManaged || len(opt.channelAliases) > 0
-	if h.Launcher != launcher {
-		if !(managed && opt.channelAliases[launcher] && (opt.channelAliases[h.Launcher] || h.Launcher == "")) {
-			return false
+func (r *LauncherHealth) reconcileQuotaAnswers(launcher string, protocol proto.WireProtocol, scope, model string, at, now time.Time) bool {
+	prefix := launcher + quotaAnswerSep + string(protocol) + quotaAnswerSep
+	changed := false
+	for key, checked := range r.ModelSucceededAt {
+		if rest, own := strings.CutPrefix(key, prefix); own {
+			oldScope, _, _ := strings.Cut(rest, quotaAnswerSep)
+			if checked.Before(now.Add(-HealthLimitMax)) || scope != "" && oldScope != "" && scope != oldScope && !at.Before(checked) {
+				if !changed {
+					r.ModelSucceededAt = maps.Clone(r.ModelSucceededAt)
+					changed = true
+				}
+				delete(r.ModelSucceededAt, key)
+			}
 		}
 	}
-	scope := h.QuotaScope
-	if managed && len(h.Endpoints) > 1 {
-		scope = ""
-	}
-	return scope == key.Scope || (opt.allowEmptyScope && (scope == "" || key.Scope == ""))
+	return model != "" && r.recordModelSuccess(prefix+scope+quotaAnswerSep+model, at) || changed
 }
 
 // pruneRecoveredQuotaLimitsLocked drops expired limits and entries for machine superseded by h (b.Mu held).
@@ -572,9 +494,12 @@ func pruneRecoveredQuotaLimitsLocked(b *healthBook, h LauncherHealth, machine st
 			return false
 		}
 		if key.Model == "" && !allowShared {
-			return false
+			srcVendor := usagelimit.AccountLimitVendor(key.Vendor, key.Scope, limit.Error)
+			if (!opt.multiModel && key.Family == "") || srcVendor == "" || h.Model == "" || usagelimit.TargetVendorFamily(h.Model, opt.probeAliases) != srcVendor {
+				return false
+			}
 		}
-		return quotaRecoveredWith(h, key, cmp.Or(limit.Launcher, limit.FallbackLauncher), limit.At, opt)
+		return quotaRecoveredWith(h, key, cmp.Or(limit.Launcher, limit.FallbackLauncher), limit.At, limit.Error, opt)
 	})
 	return len(b.QuotaLimits) != before
 }

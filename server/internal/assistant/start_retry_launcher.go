@@ -177,7 +177,7 @@ func (s *Service) launcherAlternatives(ctx context.Context, m Device, t PlanTask
 		if t.Readonly && !models.ReplacementReadonlyCompatible(name, agent, source) {
 			return
 		}
-		if _, bad := s.models().LauncherUnusable(ctx, m.ID, name); bad {
+		if _, bad := s.models().LauncherUnusableForModel(ctx, m.ID, name, ""); bad {
 			return
 		}
 		if s.models().AgyDefaultModelExhausted(ctx, m.ID, name, agent) { // the start has no model: agy's default would fail again
@@ -266,7 +266,7 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 		}
 		return retryRefused{err}
 	}
-	if r, bad := s.models().LauncherUnusableNow(ctx, m.ID, name); bad && r.Kind != models.ErrKindNotInTerminal && name != from {
+	if r, bad := s.models().LauncherUnusableNowForModel(ctx, m.ID, name, cmp.Or(model, resolved.EffectiveModel())); bad && r.Kind != models.ErrKindNotInTerminal && name != from {
 		return retryRefused{i18n.Err("assistant-tasks.retry_launcher_unusable", i18n.Args{
 			"launcher": name, "machine": machine, "reason": r.Error, "launchers": alternatives()})}
 	}

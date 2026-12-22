@@ -12,8 +12,8 @@ func TestTaskStartCompatibilityEmptyFieldsKeepSelection(t *testing.T) {
 	c, h := newRoleLaunchComponent(t)
 	h.settings.collaborationRoles = false
 	req := LaunchResolveReq{Draft: assistantwire.LaunchDraftInput{Machine: "box", Workdir: "/code/app"}}
-	want, wantErr := c.TaskStartLauncher(t.Context(), req, "box")
-	got, err := c.TaskStartCompatibility(t.Context(), req, "box")
+	want, _, wantErr := c.TaskStartLauncher(t.Context(), req, "box")
+	got, _, err := c.TaskStartCompatibility(t.Context(), req, "box")
 	if err != nil || wantErr != nil || got != want {
 		t.Fatalf("compatibility = %q, %v; selection = %q, %v", got, err, want, wantErr)
 	}
@@ -55,7 +55,7 @@ func TestPinnedUnhealthyLaunchDoesNotChangeProductionHealthProbe(t *testing.T) {
 				t.Fatalf("production resolution marked %q for the existing health detour; pinned choices must keep their previous semantics", blocked)
 			}
 
-			got, err := c.TaskStartCompatibility(ctx, req, "box")
+			got, _, err := c.TaskStartCompatibility(ctx, req, "box")
 			if err != nil || got != "codex" {
 				t.Fatalf("compatibility = %q, %v; want codex with no resolution error", got, err)
 			}

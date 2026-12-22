@@ -568,11 +568,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	defaultGoal := s.applyStartGoal(ctx, t, defaults, withDefaults, fit.Agent, defaultGoalRefusedOn(m, params, fit), params)
 	if placementrank.IsFixed(t.MachinePolicy) || (t.Tier != "" && !t.startFilled.Preset) || retry || t.autoRetrying {
 		launcher := s.models().StartLauncher(ctx, t.Launcher)
-		r, bad := s.models().LauncherUnusableNow(ctx, m.ID, launcher)
-		if bad && r.Kind == models.ErrKindUsageLimit && tierPickRes != nil {
-			available, _, _ := s.models().AvailabilityOn(m.ID).Check(ctx, launcher)
-			bad = !available
-		}
+		r, bad := s.models().LauncherUnusableNowForModel(ctx, m.ID, launcher, t.Model)
 		if bad && !(retry && r.Kind == models.ErrKindNotInTerminal) && !(t.autoRetrying && r.Kind == models.ErrKindTimeout) {
 			return "", "", i18n.Err("assistant-tasks.fixed_launcher_unhealthy", i18n.Args{
 				"machine": m.ID, "launcher": t.Launcher, "reason": r.Error,
@@ -1077,7 +1073,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		if err == errGatewayTaskHandled || errors.As(err, &stateErr) || errors.As(err, &blocked) || errors.As(err, &holdErr) {
 			return "", "", err
 		}
-		s.models().RecordStartFailure(ctx, m.ID, s.models().StartLauncher(ctx, picked), err)
+		s.models().RecordStartFailure(ctx, m.ID, s.models().StartLauncher(ctx, picked), err, cmp.Or(t.Model, resolved.EffectiveModel()))
 		if t.startAttempt != nil && (startAttemptUnconfirmed(err) || s.reconnectStartError(ctx, *t, err)) {
 			return "", "", err // only replay the saved key on its original computer
 		}

@@ -1,13 +1,16 @@
 package models
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -43,10 +46,26 @@ func (r LauncherHealth) AgyModelQuota(model string) (*time.Time, bool) {
 
 func (c *Component) FallbackRestoreBlocked(ctx context.Context, machine, launcher, model string) (LauncherHealth, bool) {
 	h, found := c.LauncherHealth(ctx, machine, launcher)
-	if model != "" && (h.AgyQuota() || !found || !h.Unusable() || (h.Kind == ErrKindUsageLimit && c.IsMultiModelQuotaLauncher(ctx, machine, launcher, h.Agent))) {
-		return c.ModelQuotaUnavailable(ctx, machine, launcher, model)
+	if found && h.Unusable() && h.Kind != ErrKindUsageLimit {
+		return h, true
 	}
-	return h, found && h.Unusable()
+	return c.ModelQuotaUnavailable(ctx, machine, launcher, model)
+}
+
+// quotaTargetModel is shared by explicit starts and candidate selection. An unknown default stays unknown.
+func (c *Component) quotaTargetModel(ctx context.Context, machine, launcher, model string, multiModel bool) string {
+	if model = strings.TrimSpace(model); model == "" && multiModel {
+		model = c.DefaultLauncherModel(ctx, machine, launcher)
+	}
+	return strings.ToLower(model)
+}
+
+func (c *Component) ResolvedModelQuotaRefusal(ctx context.Context, r assistantwire.ResolvedLaunchWire) error {
+	model := r.EffectiveModel()
+	if _, blocked := c.ModelQuotaUnavailable(ctx, string(r.Machine), cmp.Or(r.LegacyLauncher, r.Runtime), model); blocked {
+		return i18n.Err("assistant-start.model_quota_unavailable", i18n.Args{"model": model})
+	}
+	return nil
 }
 
 func (c *Component) ModelQuotaUnavailable(ctx context.Context, machine, launcher, model string) (LauncherHealth, bool) {
@@ -58,101 +77,7 @@ func (c *Component) modelQuotaUnavailable(ctx context.Context, machine, launcher
 	if h.AgyQuota() {
 		return c.agyModelQuotaUnavailableWithFetch(ctx, machine, launcher, model, h, allowFetch)
 	}
-	model = strings.ToLower(strings.TrimSpace(model))
-	if model == "" {
-		return h, false
-	}
-	// Explicit starts have no candidate inventory. Resolve the current account
-	// only when a live limit could apply to the requested model.
-	multiModel := c.IsMultiModelQuotaLauncher(ctx, machine, launcher, h.Agent)
-	aliases := c.LauncherModelAliases(ctx, machine, launcher, model)
-	hOpt := c.recoveryOptForHealth(ctx, h, launcher, model)
-	now := time.Now()
-	if h.Kind == ErrKindUsageLimit && h.QuotaScope == "" && h.Unusable() &&
-		!multiModelUsageIgnored(multiModel, h, model, aliases) {
-		return h, true
-	}
-	book := &c.health
-	book.Mu.Lock()
-	c.HealthLoadLocked(ctx)
-	var limitRows []AccountQuotaLimit
-	for key, limit := range book.QuotaLimits {
-		if key.Machine == machine && limit.Reset.After(now) {
-			limitRows = append(limitRows, limit)
-		}
-	}
-	book.Mu.Unlock()
-	possible := false
-	for _, limit := range limitRows {
-		key := limit.AccountQuotaKey
-		limLauncher := limit.Launcher
-		if limLauncher == "" {
-			limLauncher = key.FallbackLauncher
-		}
-		if key.Scope == "" && key.FallbackLauncher != "" && key.FallbackLauncher != launcher {
-			continue
-		}
-		limMulti := c.IsMultiModelQuotaLauncher(ctx, machine, limLauncher, "")
-		if key.Scope != "" && !c.launchersShareScope(ctx, machine, limLauncher, limMulti, launcher, multiModel) {
-			continue
-		}
-		if quotaRecoveredWith(h, key, limLauncher, limit.At, hOpt) {
-			continue
-		}
-		if key.Model == "" {
-			if (limMulti || multiModel) && !assistantwire.NativeAccountUsageLimitText(limit.Error) {
-				continue
-			}
-			possible = true
-			break
-		}
-		if matchesModelAliases(key.Model, model, aliases) {
-			possible = true
-			break
-		}
-	}
-	if !possible {
-		sessions, _ := c.host.NodeSessionsWhere(machine, func(sess *proto.Session) bool {
-			if sess.Archived || sess.IsDeleted() || sess.Agent == "agy" || proto.IsAgyAccountLauncher(sess.Launcher) {
-				return false
-			}
-			if sess.TurnErrorKind != proto.TurnErrorUsageLimit || sess.TurnErrorResetsAt == nil || !sess.TurnErrorResetsAt.After(now) {
-				return false
-			}
-			return sess.QuotaScope() != "" || sess.Launcher == launcher
-		})
-		for _, sess := range sessions {
-			sm := c.IsMultiModelQuotaLauncher(ctx, machine, sess.Launcher, sess.Agent)
-			if sess.QuotaScope() != "" && !c.launchersShareScope(ctx, machine, sess.Launcher, sm, launcher, multiModel) {
-				continue
-			}
-			m := sessionQuotaModel(&sess, sm)
-			if m == "" {
-				if !sm || assistantwire.NativeAccountUsageLimitText(sess.TurnError) {
-					possible = true
-					break
-				}
-				continue
-			}
-			if matchesModelAliases(m, model, aliases) {
-				possible = true
-				break
-			}
-		}
-		if !possible {
-			return h, false
-		}
-	}
-	list, _ := c.LaunchersHere(ctx, machine)
-	var scope string
-	for _, l := range list {
-		if l.Name == launcher {
-			scope = l.QuotaScope
-			break
-		}
-	}
-	health, blocked := c.candidateHealth(ctx, machine, launcher, scope, model)
-	return health, blocked && health.Kind == ErrKindUsageLimit
+	return c.launcherQuotaHealth(ctx, machine, launcher, c.LauncherQuotaScope(ctx, machine, launcher), model, h, true, true)
 }
 
 func (c *Component) agyModelQuotaUnavailable(ctx context.Context, machine, launcher, model string, h LauncherHealth) (LauncherHealth, bool) {
@@ -218,19 +143,86 @@ func (c *Component) AgyDefaultModelExhausted(ctx context.Context, machine, launc
 	return false
 }
 
-func (c *Component) LauncherModelQuotaView(ctx context.Context, machine, launcher string, models proto.LauncherModels) (map[string]*time.Time, []string) {
-	var h LauncherHealth
-	if models.Agent == "agy" || proto.IsAgyAccountLauncher(launcher) {
-		h, _ = c.launcherHealthWithSessionLimits(ctx, machine, launcher)
-	} else {
-		h, _ = c.LauncherHealth(ctx, machine, launcher)
+func (c *Component) launcherOfferedModels(ctx context.Context, machine, launcher, runtime string) []string {
+	var out []string
+	add := func(id string) {
+		if id = strings.TrimSpace(id); id != "" && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
 	}
+	if ch, ok := c.managedChannelSupply(ctx, launcher); ok && len(ch.Models) > 0 {
+		rc, hasRC := c.RuntimeCaps(ctx)[cmp.Or(strings.TrimSpace(runtime), ch.Runtime)]
+		for _, cm := range ch.Models {
+			if !hasRC || len(ch.Endpoints) == 0 || func() bool { _, ok := bestEdge(rc, ch, cm); return ok }() {
+				add(cm.Canonical)
+			}
+		}
+	}
+	for _, row := range c.launcherModelRowsCanon(ctx, machine, launcher) {
+		add(cmp.Or(row.Resolved, row.ID))
+	}
+	if l, ok := c.ManagedNamed(ctx, launcher); ok {
+		for _, m := range l.Models {
+			add(m.ID)
+		}
+		for _, id := range []string{l.Model, l.SmallModel, l.SubagentModel, l.CustomModel, l.OpusModel, l.SonnetModel, l.HaikuModel, l.FableModel} {
+			add(id)
+		}
+	}
+	return out
+}
+
+func (r LauncherHealth) hasUnblockedModel(offered []string, now time.Time) bool {
+	active := r.LimitFamilies()
+	if len(r.LimitModels) > 0 {
+		if active = activeLimitEntries(r, now); len(active) == 0 {
+			return true
+		}
+	}
+	return usagelimit.HasUnblockedVendorModel(r.Model, r.QuotaScope, r.Error, active, offered)
+}
+
+func (c *Component) isPartialVendorUsageLimit(ctx context.Context, machine, launcher string, r LauncherHealth) bool {
+	if r.Kind != ErrKindUsageLimit || !r.Unusable() {
+		return false
+	}
+	return r.AgyQuota() || c.IsMultiModelQuotaLauncher(ctx, machine, launcher, r.Agent) &&
+		r.hasUnblockedModel(c.launcherOfferedModels(ctx, machine, launcher, r.Agent), time.Now())
+}
+
+func (c *Component) LauncherModelQuotaView(ctx context.Context, machine, launcher string, models proto.LauncherModels) (map[string]*time.Time, []string) {
+	isAgy := models.Agent == "agy" || proto.IsAgyAccountLauncher(launcher)
 	var limits map[string]*time.Time
 	var pending []string
+	if !isAgy {
+		h, _ := c.LauncherHealth(ctx, machine, launcher)
+		if !c.IsMultiModelQuotaLauncher(ctx, machine, launcher, cmp.Or(models.Agent, h.Agent)) {
+			return nil, nil
+		}
+		now, scope := time.Now(), c.LauncherQuotaScope(ctx, machine, launcher)
+		rows := c.accountQuotaEvidence(ctx, machine, launcher, scope, true, now, true)
+		for _, model := range models.Models {
+			id := cmp.Or(strings.TrimSpace(model.Resolved), strings.TrimSpace(model.ID))
+			if id == "" {
+				continue
+			}
+			if lh, blocked := c.evaluateLauncherQuota(ctx, machine, launcher, scope, id, c.LauncherModelAliases(ctx, machine, launcher, id), true, h, rows, now); blocked {
+				if limits == nil {
+					limits = map[string]*time.Time{}
+				}
+				var reset *time.Time
+				if t, ok := lh.LimitReset(); ok {
+					reset = &t
+				}
+				limits[model.ID] = reset
+			}
+		}
+		return limits, pending
+	}
+	h, _ := c.launcherHealthWithSessionLimits(ctx, machine, launcher)
 	now := time.Now()
 	for _, model := range models.Models {
-		ids := append([]string{model.ID, model.Resolved}, model.Aliases...)
-		for _, id := range ids {
+		for _, id := range append([]string{model.ID, model.Resolved}, model.Aliases...) {
 			if reset, blocked := h.AgyModelQuota(id); blocked {
 				if limits == nil {
 					limits = map[string]*time.Time{}

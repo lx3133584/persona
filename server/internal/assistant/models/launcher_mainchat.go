@@ -418,10 +418,8 @@ func (c *Component) finishConversationModel(ctx context.Context, machine, sid, p
 	if sid != "" {
 		from, _ = c.host.Session(ctx, machine, sid)
 	}
-	to, left := c.mainChatInsteadFrom(ctx, d, name, kind, launchers, fallbacks, from.Launcher)
 	model, _ := params["model"].(string)
-	// An unreadable catalog normally keeps the requested model. A canceled request must never authorize a fallback.
-	kept := to != "" && model != "" && c.LauncherHasModel(WithLauncherPurpose(ctx, "assistant"), machine, to, model)
+	to, left, kept := c.mainChatInsteadFrom(ctx, d, name, kind, launchers, fallbacks, from.Launcher, model)
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -446,6 +444,11 @@ func (c *Component) finishConversationModel(ctx context.Context, machine, sid, p
 	}
 	if err != nil {
 		return "", err
+	}
+	if nextModel, _ := next["model"].(string); nextModel != "" && !strings.EqualFold(nextModel, model) {
+		if _, blocked := c.ModelQuotaUnavailable(ctx, machine, to, nextModel); blocked {
+			return "", i18n.Err("assistant-start.model_quota_unavailable", i18n.Args{"model": nextModel})
+		}
 	}
 	args := i18n.Args{"launcher": name, "machine": where, "to": to, "model": model}
 	key := "assistant-start.launcher_swapped"
@@ -484,16 +487,16 @@ func WithLauncherNote(ctx context.Context) (context.Context, *string) {
 // candidate must currently run Assistant on the machine, have the same agent kind, and have no failed health check.
 // In particular, plain claude is not implicitly preferred or eligible. "" when no approved substitute fits.
 func (c *Component) MainChatInstead(ctx context.Context, d assistantwire.Device, name, kind string, launchers []assistantwire.ConfiguredLauncher, names []string) string {
-	to, _ := c.mainChatInsteadFrom(ctx, d, name, kind, launchers, names, "")
+	to, _, _ := c.mainChatInsteadFrom(ctx, d, name, kind, launchers, names, "", "")
 	return to
 }
 
 // mainChatInsteadFrom is MainChatInstead for a conversation whose session runs on from ("" for a new one): a substitute
 // that would move it out of from's managed private profile (LeavesPrivateProfile) is passed over for the next, as the
 // node would refuse every message on it (assistant_launcher_profile_switch). left is the first one passed over so.
-func (c *Component) mainChatInsteadFrom(ctx context.Context, d assistantwire.Device, name, kind string, launchers []assistantwire.ConfiguredLauncher, names []string, from string) (to, left string) {
+func (c *Component) mainChatInsteadFrom(ctx context.Context, d assistantwire.Device, name, kind string, launchers []assistantwire.ConfiguredLauncher, names []string, from, model string) (to, left string, kept bool) {
 	if kind == "" {
-		return "", "" // a disappeared launcher's kind is unknown: no substitute can be proven to be the same agent
+		return "", "", false // a disappeared launcher's kind is unknown: no substitute can be proven to be the same agent
 	}
 	for _, n := range names {
 		if n == name || proto.IsExternalLauncher(n) {
@@ -507,16 +510,20 @@ func (c *Component) mainChatInsteadFrom(ctx context.Context, d assistantwire.Dev
 		if l.Source == proto.ExternalLauncherSource || agentKind(cmp.Or(l.AgentType, l.Agent)) != kind {
 			continue
 		}
-		if _, bad := c.LauncherUnusable(ctx, d.ID, n); bad {
+		target := ""
+		if model != "" && c.LauncherHasModel(WithLauncherPurpose(ctx, "assistant"), d.ID, n, model) {
+			target = model
+		}
+		if _, bad := c.LauncherUnusableForModel(ctx, d.ID, n, target); bad {
 			continue
 		}
 		if c.LeavesPrivateProfile(ctx, ModelPick{Launcher: from}, ModelPick{Launcher: n}) {
 			left = cmp.Or(left, n)
 			continue
 		}
-		return n, left
+		return n, left, target != ""
 	}
-	return "", left
+	return "", left, false
 }
 
 // MainChatLauncherKind keeps the agent identity of a launcher that has just disappeared from discovery. The last

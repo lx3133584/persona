@@ -198,7 +198,7 @@ func (c *Component) StartRepairAgent(ctx context.Context, broken assistantwire.D
 	}
 	started, err := c.host.StartResolvedFrom(sctx, resolved, params, "launcher_repair")
 	if err != nil {
-		c.RecordStartFailure(ctx, am.ID, launcher, err)
+		c.RecordStartFailure(ctx, am.ID, launcher, err, resolved.EffectiveModel())
 		return err
 	}
 	c.RecordStartSuccess(ctx, am.ID, launcher)

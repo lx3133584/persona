@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
@@ -51,8 +52,7 @@ func (c *Component) LauncherProvider(ctx context.Context, machine, launcher stri
 			return l.AgentType()
 		}
 	}
-	seen, _ := c.ZshrcLaunchersLastSeen(ctx)
-	if l, ok := launcherInSnapshot(seen, machine, launcher); ok {
+	if l, ok := c.zshrcLauncherOnMachine(ctx, machine, launcher); ok {
 		if agent := namedAgent(l.Name, l.Agent); agent != "" {
 			return agent
 		}
@@ -61,6 +61,32 @@ func (c *Component) LauncherProvider(ctx context.Context, machine, launcher stri
 		}
 	}
 	return ""
+}
+
+// zshrcLauncherOnMachine reads a single machine's last-seen rc-file/PATH launcher definition from the
+// request snapshot, in-memory cache, or persisted setting without invoking DeviceList (safe inside
+// deviceCall callbacks and avoids live device-list calls on hot health paths).
+func (c *Component) zshrcLauncherOnMachine(ctx context.Context, machine, name string) (proto.Launcher, bool) {
+	if machine == "" || name == "" {
+		return proto.Launcher{}, false
+	}
+	if snapshot, ok := inheritanceSnapshotFrom(ctx); ok {
+		return launcherInSnapshot(snapshot.launchers, machine, name)
+	}
+	st := &c.models
+	st.ZshrcMu.Lock()
+	seen := st.Zshrc
+	st.ZshrcMu.Unlock()
+	if seen != nil {
+		return launcherNamed(seen[machine], name)
+	}
+	if store := c.host.Store(); store != nil {
+		var persisted map[string][]proto.Launcher
+		if found, _ := MemoSetting(ctx, store, LaunchersZshrcKey, &persisted); found {
+			return launcherNamed(persisted[machine], name)
+		}
+	}
+	return proto.Launcher{}, false
 }
 
 // launcherBaseURL returns the launcher's configured gateway address from managed launchers or the machine's
@@ -74,11 +100,18 @@ func (c *Component) launcherBaseURL(ctx context.Context, machine, launcher strin
 			break
 		}
 	}
-	seen, _ := c.ZshrcLaunchersLastSeen(ctx)
-	if l, ok := launcherInSnapshot(seen, machine, launcher); ok {
-		if u := strings.TrimSpace(l.BaseURL); u != "" {
-			return u
+	if machine != "" {
+		var res MachineLauncherListing
+		if c.models.LauncherLists.Peek(machine, "", c.DeviceConnectedAt(machine), &res) {
+			if i := slices.IndexFunc(res.Launchers, func(e proto.LauncherEnvelope) bool { return proto.Launcher(e).Name == launcher }); i >= 0 {
+				if u := strings.TrimSpace(proto.Launcher(res.Launchers[i]).BaseURL); u != "" {
+					return u
+				}
+			}
 		}
+	}
+	if l, ok := c.zshrcLauncherOnMachine(ctx, machine, launcher); ok {
+		return strings.TrimSpace(l.BaseURL)
 	}
 	return ""
 }

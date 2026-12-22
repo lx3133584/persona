@@ -450,7 +450,7 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 				return false
 			}
 		}
-		launcher, err := s.fallbackTaskLauncher(ctx, pt, pt.Machine)
+		launcher, _, err := s.fallbackTaskLauncher(ctx, pt, pt.Machine)
 		if err != nil {
 			return false
 		}
@@ -463,7 +463,7 @@ func (s *Service) admissionLineClear(ctx context.Context, now time.Time, pt Plan
 		if gateOff {
 			return true
 		}
-		launcher, err := s.fallbackTaskLauncher(ctx, pt, pt.Machine)
+		launcher, _, err := s.fallbackTaskLauncher(ctx, pt, pt.Machine)
 		if err != nil {
 			return false
 		}

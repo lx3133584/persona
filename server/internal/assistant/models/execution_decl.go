@@ -527,6 +527,25 @@ func (d *ExecDecl) foldDispatchHealth(rec LauncherHealth, now time.Time) {
 	if rec.Machine == "" {
 		return
 	}
+	if len(rec.Endpoints) > 0 {
+		for _, ep := range rec.Endpoints {
+			view := rec.withEndpoint(ep, "")
+			view.Endpoints = nil
+			d.foldDispatchHealthEntry(view, ep.Protocol, now)
+		}
+		return
+	}
+	d.foldDispatchHealthEntry(rec, "", now)
+}
+
+type unhealthyUsageLimitMeta struct {
+	rec     LauncherHealth
+	rt      string
+	channel string
+	epProto proto.WireProtocol
+}
+
+func (d *ExecDecl) foldDispatchHealthEntry(rec LauncherHealth, epProto proto.WireProtocol, now time.Time) {
 	rt, channel := d.unhealthyPairOf(rec)
 	if channel == "" {
 		return
@@ -551,6 +570,8 @@ func (d *ExecDecl) foldDispatchHealth(rec LauncherHealth, now time.Time) {
 		}
 	} else if !rec.Failing() {
 		return
+	} else if d.hasUnblockedUsageLimitModel(rec, rt, channel, epProto, now) {
+		return
 	}
 	if d.unhealthyPairs == nil {
 		d.unhealthyPairs = map[string][][2]string{}
@@ -558,12 +579,66 @@ func (d *ExecDecl) foldDispatchHealth(rec LauncherHealth, now time.Time) {
 	if d.unhealthyPairKinds == nil {
 		d.unhealthyPairKinds = map[string][]string{}
 	}
+	if d.unhealthyUsageLimits == nil {
+		d.unhealthyUsageLimits = map[string][]*unhealthyUsageLimitMeta{}
+	}
 	kind := rec.Kind
 	if rec.State == HealthNotLoggedIn && kind == "" {
 		kind = ErrKindAuth
 	}
+	var meta *unhealthyUsageLimitMeta
+	if kind == ErrKindUsageLimit {
+		meta = &unhealthyUsageLimitMeta{rec: rec, rt: rt, channel: channel, epProto: epProto}
+	}
 	d.unhealthyPairs[rec.Machine] = append(d.unhealthyPairs[rec.Machine], [2]string{rt, channel})
 	d.unhealthyPairKinds[rec.Machine] = append(d.unhealthyPairKinds[rec.Machine], kind)
+	d.unhealthyUsageLimits[rec.Machine] = append(d.unhealthyUsageLimits[rec.Machine], meta)
+}
+
+func (d *ExecDecl) reconcileUsageLimitUnhealthy(machine, channel string) {
+	pairs, kinds, metas := d.unhealthyPairs[machine], d.unhealthyPairKinds[machine], d.unhealthyUsageLimits[machine]
+	if len(pairs) == 0 || len(metas) == 0 {
+		return
+	}
+	now := time.Now()
+	kp, kk, km := pairs[:0], kinds[:0], metas[:0]
+	for i, up := range pairs {
+		if meta := metas[i]; meta != nil && meta.channel == channel && d.hasUnblockedUsageLimitModel(meta.rec, meta.rt, meta.channel, meta.epProto, now) {
+			continue
+		}
+		kp, kk, km = append(kp, up), append(kk, kinds[i]), append(km, metas[i])
+	}
+	if len(kp) == 0 {
+		delete(d.unhealthyPairs, machine)
+		delete(d.unhealthyPairKinds, machine)
+		delete(d.unhealthyUsageLimits, machine)
+		return
+	}
+	d.unhealthyPairs[machine], d.unhealthyPairKinds[machine], d.unhealthyUsageLimits[machine] = kp, kk, km
+}
+
+func (d ExecDecl) hasUnblockedUsageLimitModel(rec LauncherHealth, rt, channel string, epProto proto.WireProtocol, now time.Time) bool {
+	if rec.Kind != ErrKindUsageLimit || !rec.Failing() {
+		return false
+	}
+	ch := d.channelOn(channel, rec.Machine)
+	if len(ch.Models) == 0 {
+		return false
+	}
+	rc, hasRC := d.Runtimes[rt]
+	offered := make([]string, 0, len(ch.Models))
+	for _, cm := range ch.Models {
+		if cm.Canonical == "" || epProto != "" && !slices.ContainsFunc(edgesOf(ch, cm), func(e proto.ChannelEdge) bool { return e.Protocol == epProto }) {
+			continue
+		}
+		if epProto == "" && hasRC && len(ch.Endpoints) > 0 {
+			if _, ok := bestEdge(rc, ch, cm); !ok {
+				continue
+			}
+		}
+		offered = append(offered, cm.Canonical)
+	}
+	return rec.hasUnblockedModel(offered, now)
 }
 
 // unhealthyPairOf maps one failing LauncherHealth record to the (runtime, channel) pair it affects,

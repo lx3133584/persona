@@ -467,8 +467,12 @@ func TestMultiProtocolChannelPruneAndSnapshotExpansion(t *testing.T) {
 		}
 		var codexView LauncherHealth
 		for _, r := range recs2 {
-			if r.QuotaScope != "" {
-				t.Fatalf("expanded multi-protocol endpoint kept channel QuotaScope: %+v", r)
+			wantScope := ""
+			if r.Launcher == "relay-claude" {
+				wantScope = "claude:abc"
+			}
+			if r.QuotaScope != wantScope {
+				t.Fatalf("expanded endpoint scope = %q, want %q: %+v", r.QuotaScope, wantScope, r)
 			}
 			if r.Launcher == "relay-codex" {
 				codexView = r
@@ -483,20 +487,20 @@ func TestMultiProtocolChannelPruneAndSnapshotExpansion(t *testing.T) {
 			t.Fatalf("expected expanded relay-codex view to recover sess-codex-429: view=%+v", codexView)
 		}
 
-		// Unexpanded projected view (len(Endpoints) > 1, channel QuotaScope="claude:abc") must also recover codex:xyz.
+		// The projected Codex endpoint must not inherit its sibling’s scope, but can still recover its own account.
 		unexpanded, found := s2.LauncherHealth(ctx, "server", "relay-codex")
-		if !found || len(unexpanded.Endpoints) <= 1 || unexpanded.QuotaScope != "claude:abc" {
-			t.Fatalf("expected unexpanded multi-protocol view with QuotaScope=claude:abc, got (%+v, %v)", unexpanded, found)
+		if !found || len(unexpanded.Endpoints) <= 1 || unexpanded.QuotaScope != "" {
+			t.Fatalf("expected unexpanded multi-protocol view without a sibling QuotaScope, got (%+v, %v)", unexpanded, found)
 		}
 		codexKey := AccountQuotaKey{Machine: "server", Scope: "codex:xyz", Model: "gpt-5"}
-		if !quotaRecoveredWith(unexpanded, codexKey, "relay-codex", t1, s2.recoveryOptForHealth(ctx, unexpanded, "relay-codex", "gpt-5")) {
+		if !quotaRecoveredWith(unexpanded, codexKey, "relay-codex", t1, "", s2.recoveryOptForHealth(ctx, unexpanded, "relay-codex", "gpt-5")) {
 			t.Fatalf("unexpanded multi-protocol HealthOK failed to recover codex:xyz: %+v", unexpanded)
 		}
 		// Legacy persisted managed record marked ChannelExternalShell still receives ChannelManaged recovery metadata.
 		legacy := unexpanded
 		legacy.ChannelKind = proto.ChannelExternalShell
 		legacyOpt := s2.recoveryOptForHealth(ctx, legacy, "relay-codex", "gpt-5")
-		if !legacyOpt.allowEmptyScope || !legacyOpt.channelAliases["relay-codex"] || !quotaRecoveredWith(legacy, codexKey, "relay-codex", t1, legacyOpt) {
+		if !legacyOpt.allowEmptyScope || !legacyOpt.channelAliases["relay-codex"] || !quotaRecoveredWith(legacy, codexKey, "relay-codex", t1, "", legacyOpt) {
 			t.Fatalf("legacy managed record missed managed recovery opt: opt=%+v", legacyOpt)
 		}
 	})
@@ -542,7 +546,7 @@ func TestSharedClaudeScopeDoesNotCrossPolluteAndEmptyModelWildcardIgnored(t *tes
 	ctx := t.Context()
 	s, f, d := newManagedRelayFixture(t)
 	if err := s.host.Store().PutSetting(ctx, LaunchersManagedKey, []StoredLauncher{
-		{ManagedLauncher: proto.ManagedLauncher{Name: "relay", Kind: "api", Agent: "claude", Channel: "ch-relay", BaseURL: "https://relay.example/v1", Model: "provider/healthy-model"}},
+		{ManagedLauncher: proto.ManagedLauncher{Name: "relay", Kind: "api", Agent: "claude", Channel: "ch-relay", BaseURL: "https://relay.example/v1", Model: "gemini-4-neon"}},
 		{ManagedLauncher: proto.ManagedLauncher{Name: "relay-2", Kind: "api", Agent: "claude", Channel: "ch-relay-2", BaseURL: "https://relay2.example/v1", Model: "provider/healthy-model"}},
 	}); err != nil {
 		t.Fatal(err)
@@ -556,8 +560,8 @@ func TestSharedClaudeScopeDoesNotCrossPolluteAndEmptyModelWildcardIgnored(t *tes
 	now := time.Now().UTC().Truncate(time.Second)
 	reset := now.Add(time.Hour)
 
-	// 1. Legacy non-native relay wildcard & model-scoped limit on shared scope must block neither
-	// native claude, distinct relay-2, nor relay (even with model == "").
+	// 1. Use a concrete different default to test legacy wildcard handling independently of unknown aliases.
+	// An unresolved default is intentionally fail-closed for the live exact-model row below.
 	seed := HealthStore{QuotaLimits: []AccountQuotaLimit{
 		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "claude:shared", Model: ""}, Launcher: "relay", At: now, Reset: reset, Error: "429 legacy"},
 		{AccountQuotaKey: AccountQuotaKey{Machine: "server", Scope: "claude:shared", Model: "claude-opus-5"}, Launcher: "relay", At: now, Reset: reset, Error: "429 relay opus"},
@@ -634,9 +638,10 @@ func TestManagedChannelMultiAliasAndModelAliasRecoveryAndSessionRecovery(t *test
 	f.ownModels = true
 	withRootHostL2(f)
 	s := newTestService(t, f)
+	// Both launchers explicitly map Opus to the same model; recovery does not borrow relay-a's aliases.
 	if err := s.host.Store().PutSetting(ctx, LaunchersManagedKey, []StoredLauncher{
 		{ManagedLauncher: proto.ManagedLauncher{Name: "relay-a", Agent: "claude", Channel: "ch-alias", BaseURL: "https://relay.example/v1", OpusModel: "provider/model-a"}},
-		{ManagedLauncher: proto.ManagedLauncher{Name: "relay-b", Agent: "claude", Channel: "ch-alias", BaseURL: "https://relay.example/v1"}},
+		{ManagedLauncher: proto.ManagedLauncher{Name: "relay-b", Agent: "claude", Channel: "ch-alias", BaseURL: "https://relay.example/v1", OpusModel: "provider/model-a"}},
 		{ManagedLauncher: proto.ManagedLauncher{Name: "relay-codex", Agent: "codex", Channel: "ch-alias", BaseURL: "https://relay.example/v1"}},
 	}); err != nil {
 		t.Fatal(err)

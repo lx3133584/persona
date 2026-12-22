@@ -547,20 +547,20 @@ func (s *Service) admissionRerouteCompatible(ctx context.Context, task PlanTask,
 			return false
 		}
 	}
-	if task.Tier != "" || task.Runtime != "" || task.Channel != "" || task.Speed != "" {
-		resolved, err := s.fallbackTaskLauncher(ctx, task, alt.ID)
+	if task.Tier != "" || task.Runtime != "" || task.Channel != "" || task.Speed != "" || task.Launcher == "" || task.defaulted {
+		resolved, selectedModel, err := s.fallbackTaskLauncher(ctx, task, alt.ID)
 		if err != nil {
 			p.hit(alt.ID, "tier_unavailable", i18n.Args{"tier": task.Tier})
 			return false
 		}
-		launcher = s.models().StartLauncher(ctx, resolved)
+		launcher, task.Model = s.models().StartLauncher(ctx, resolved), selectedModel
 	}
 	if launcher != "" {
 		if !s.models().LauncherOn(ctx, alt.ID, launcher) {
 			p.hit(alt.ID, "launcher_missing", nil)
 			return false
 		}
-		if health, bad := s.models().LauncherUnusableNow(ctx, alt.ID, launcher); bad {
+		if health, bad := s.models().LauncherUnusableNowForModel(ctx, alt.ID, launcher, task.Model); bad {
 			p.hit(alt.ID, "launcher_unhealthy", i18n.Args{"launcher": launcher, "kind": health.Kind})
 			return false
 		}

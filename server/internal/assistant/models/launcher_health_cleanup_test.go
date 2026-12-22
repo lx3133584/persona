@@ -43,6 +43,12 @@ func (h *healthCleanupHost) Canonical(machine string) string                    
 func (h *healthCleanupHost) SameMachine(a, b string) bool                                 { return a == b }
 func (h *healthCleanupHost) DeviceLayer() DeviceLayer                                     { return nil }
 func (h *healthCleanupHost) PhysicalDeviceLayer() DeviceLayer                             { return nil }
+func (h *healthCleanupHost) GatewayPool(context.Context, string) (GatewayQuotaPool, bool) {
+	return GatewayQuotaPool{}, false
+}
+func (h *healthCleanupHost) AdmissionLauncherGroups(context.Context) ([]LauncherGroup, bool) {
+	return nil, false
+}
 func (h *healthCleanupHost) NodeSessionsWhere(string, func(*proto.Session) bool) ([]proto.Session, int) {
 	return nil, 0
 }
@@ -888,8 +894,8 @@ func TestMultiProtocolHealthStateAndRepairIsolation(t *testing.T) {
 			Agent:  "claude",
 			Source: HealthSourceCheck,
 		})
-		if agg.State != HealthFailing || agg.BlockedReason != "" {
-			t.Fatalf("aggregate after blocked endpoint recovered = %+v, want failing with cleared BlockedReason", agg)
+		if agg.State != HealthRepairing || agg.Kind != ErrKindAuth || agg.BlockedReason != "" {
+			t.Fatalf("aggregate after blocked endpoint recovered = %+v, want repairing(auth) with cleared BlockedReason", agg)
 		}
 	})
 
@@ -960,7 +966,8 @@ func TestMultiProtocolHealthStateAndRepairIsolation(t *testing.T) {
 		c.RecordHealth(ctx, "box", "relay-claude", HealthResult{
 			Agent:    "claude",
 			Kind:     ErrKindUsageLimit,
-			Err:      "usage limit reached",
+			Err:      "You've hit your weekly limit",
+			Model:    "claude-opus-4-6",
 			ResetsAt: &futureReset,
 			Source:   HealthSourceSession,
 		})
@@ -985,6 +992,7 @@ func TestMultiProtocolHealthStateAndRepairIsolation(t *testing.T) {
 		c.RecordHealth(ctx, "box", "relay-claude", HealthResult{
 			Ok:     true,
 			Agent:  "claude",
+			Model:  "claude-opus-4-6",
 			Source: HealthSourceCheck,
 		})
 		c.SetHealthState(ctx, "box", "relay-claude", HealthBlocked, "stale block", nil)

@@ -103,19 +103,20 @@ func TestQuotaSnapshotModelIsolationAndRecovery(t *testing.T) {
 	t.Run("check_candidates_fallback_and_earliest_reset", func(t *testing.T) {
 		later := base.Add(4 * time.Hour)
 		snap := NewQuotaSnapshot(base, canon)
-		snap.AddAccountLimit("m1", "relay", "", "ch-relay", "claude:a", "model-a", "429", true, later, base, false)
-		snap.AddAccountLimit("m1", "relay", "", "ch-relay", "claude:a", "model-b", "429", true, reset, base, false)
+		const a, b, c = "gemini-4-neon", "gemini-2.5-pro", "gemini-2.5-flash"
+		snap.AddAccountLimit("m1", "relay", "", "ch-relay", "claude:a", a, "429", true, later, base, false)
+		snap.AddAccountLimit("m1", "relay", "", "ch-relay", "claude:a", b, "429", true, reset, base, false)
 
-		candA := NewQuotaTarget("m1", "relay", "ch-relay", "claude:a", "model-a", nil, true)
-		candB := NewQuotaTarget("m1", "relay", "ch-relay", "claude:a", "model-b", nil, true)
-		candC := NewQuotaTarget("m1", "relay", "ch-relay", "claude:a", "model-c", nil, true)
+		candA := NewQuotaTarget("m1", "relay", "ch-relay", "claude:a", a, nil, true)
+		candB := NewQuotaTarget("m1", "relay", "ch-relay", "claude:a", b, nil, true)
+		candC := NewQuotaTarget("m1", "relay", "ch-relay", "claude:a", c, nil, true)
 
 		if blocked, detail := snap.CheckCandidates([]QuotaTarget{candA, candC}); blocked || detail != nil {
-			t.Fatalf("expected unblocked when fallback candC is healthy: %v %+v", blocked, detail)
+			t.Fatalf("expected unblocked when fallback %s is healthy: %v %+v", c, blocked, detail)
 		}
 		blocked, detail := snap.CheckCandidates([]QuotaTarget{candA, candB})
-		if !blocked || detail == nil || detail.Model != "model-b" || !detail.ResetAt.Equal(reset) {
-			t.Fatalf("expected earliest recovering candidate model-b @ %v, got blocked=%v detail=%+v", reset, blocked, detail)
+		if !blocked || detail == nil || detail.Model != b || !detail.ResetAt.Equal(reset) {
+			t.Fatalf("expected earliest recovering candidate %s @ %v, got blocked=%v detail=%+v", b, reset, blocked, detail)
 		}
 	})
 
@@ -218,5 +219,124 @@ func TestQuotaSnapshotModelIsolationAndRecovery(t *testing.T) {
 		if blocked, _ := snap.Check(NewQuotaTarget("m1", "managed-single", "managed-single", "", "any-model", nil, false)); !blocked {
 			t.Fatal("single-model managed launcher (multiModel=false) must remain launcher-scoped")
 		}
+	})
+
+	// 8. Cross-vendor isolation on multi-model launchers (Claude native limit allows Gemini/GPT, blocks Claude & unknown aliases).
+	t.Run("cross_vendor_multi_model_isolation", func(t *testing.T) {
+		snap := NewQuotaSnapshot(base, canon)
+		snap.AddHealth("m1", "gw-multi", "ch-multi\x00anthropic", proto.ChannelManaged, "claude", "failing", "usage_limit", "", "claude:scope-a", "You've hit your session limit · resets 4:20pm (UTC)", nil, &reset, nil, base, true)
+
+		if blocked, _ := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi\x00anthropic", "claude:scope-a", "gemini-4-neon", nil, true)); blocked {
+			t.Fatal("Claude native usage_limit on multi-model launcher must not block gemini-4-neon")
+		}
+		if blocked, _ := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi\x00anthropic", "claude:scope-a", "gpt-5.4", nil, true)); blocked {
+			t.Fatal("Claude native usage_limit on multi-model launcher must not block gpt-5.4")
+		}
+		if blocked, _ := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi\x00anthropic", "claude:scope-a", "claude-opus-4-6", nil, true)); !blocked {
+			t.Fatal("Claude native usage_limit on multi-model launcher must block claude-opus-4-6")
+		}
+		if blocked, _ := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi\x00anthropic", "claude:scope-a", "custom-unknown-alias", nil, true)); !blocked {
+			t.Fatal("Claude native usage_limit on multi-model launcher must fail-closed on unknown alias")
+		}
+	})
+
+	// 9. Multi-entry vendor + model LimitModels retain both active limits with per-entry resets.
+	t.Run("multi_vendor_limit_models_in_health", func(t *testing.T) {
+		snap := NewQuotaSnapshot(base, canon)
+		resetClaude := base.Add(2 * time.Hour)
+		resetGemini := base.Add(1 * time.Hour)
+		snap.AddHealth(
+			"m1", "gw-multi", "ch-multi\x00anthropic", proto.ChannelManaged,
+			"claude", "failing", "usage_limit", "gemini-4-neon", "claude:scope-a",
+			"API Error: 429 upstream account quota usage limit",
+			[]string{"vendor:claude", "model:gemini-4-neon"},
+			&resetClaude,
+			map[string]time.Time{"vendor:claude": resetClaude, "model:gemini-4-neon": resetGemini},
+			base, true,
+		)
+
+		if blocked, detail := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi\x00anthropic", "claude:scope-a", "claude-opus-4-6", nil, true)); !blocked || !detail.ResetAt.Equal(resetClaude) {
+			t.Fatalf("claude-opus-4-6 = (%v, %+v), want blocked until %v", blocked, detail, resetClaude)
+		}
+		if blocked, detail := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi\x00anthropic", "claude:scope-a", "gemini-4-neon", nil, true)); !blocked || !detail.ResetAt.Equal(resetGemini) {
+			t.Fatalf("gemini-4-neon = (%v, %+v), want blocked until %v", blocked, detail, resetGemini)
+		}
+		if blocked, _ := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi\x00anthropic", "claude:scope-a", "gpt-5.4", nil, true)); blocked {
+			t.Fatal("gpt-5.4 must not be blocked by Claude+Gemini limits")
+		}
+		if blocked, _ := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi\x00anthropic", "claude:scope-a", "custom-alias", nil, true)); !blocked {
+			t.Fatal("unknown alias must fail-closed under vendor:claude")
+		}
+	})
+
+	// 10. Concurrent vendor-scoped AccountQuotaLimits on shared scope + unattributed confirmed gateway usage_limit fail-closed.
+	t.Run("shared_scope_multi_vendor_account_limits_and_unattributed_gateway_quota", func(t *testing.T) {
+		snap := NewQuotaSnapshot(base, canon)
+		resetClaude := base.Add(2 * time.Hour)
+		resetCodex := base.Add(1 * time.Hour)
+		snap.AddAccountLimit("m1", "gw-multi", "", "ch-multi", "gw:shared", "", "You've hit your session limit.", true, resetClaude, base, false, "claude")
+		snap.AddAccountLimit("m1", "gw-multi", "", "ch-multi", "gw:shared", "", "You've hit your usage limit.", true, resetCodex, base, false, "openai")
+
+		if blocked, detail := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi", "gw:shared", "claude-opus-4-6", nil, true)); !blocked || !detail.ResetAt.Equal(resetClaude) {
+			t.Fatalf("claude-opus-4-6 = (%v, %+v), want blocked until %v", blocked, detail, resetClaude)
+		}
+		if blocked, detail := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi", "gw:shared", "gpt-5.4", nil, true)); !blocked || !detail.ResetAt.Equal(resetCodex) {
+			t.Fatalf("gpt-5.4 = (%v, %+v), want blocked until %v", blocked, detail, resetCodex)
+		}
+		if blocked, _ := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi", "gw:shared", "gemini-4-neon", nil, true)); blocked {
+			t.Fatal("gemini-4-neon must stay allowed under Claude+OpenAI shared limits")
+		}
+
+		// Confirmed gateway usage_limit without model or vendor fails closed.
+		snap2 := NewQuotaSnapshot(base, canon)
+		gwErr := "API Error: Request rejected (429) · upstream account quota usage limit has been reached; an account becomes available again at 15:04 UTC"
+		snap2.AddAccountLimit("m1", "gw-multi", "", "ch-multi", "gw:shared", "", gwErr, true, reset, base, false)
+		if blocked, _ := snap2.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi", "gw:shared", "gemini-4-neon", nil, true)); !blocked {
+			t.Fatal("unattributed confirmed gateway usage_limit must fail closed in autopull")
+		}
+	})
+}
+
+func TestQuotaReviewR5FamilyFailClosedAndSessionLimit(t *testing.T) {
+	base := time.Date(2026, 12, 22, 10, 0, 0, 0, time.UTC)
+	reset := base.Add(time.Hour)
+	canon := func(id string) string { return id }
+	const sonnetErr = "You've hit your Sonnet limit · resets 5pm (UTC)"
+
+	checkMatrix := func(t *testing.T, snap *QuotaSnapshot) {
+		t.Helper()
+		for _, blockedModel := range []string{"claude-sonnet-4-6", "custom-alias", ""} {
+			if blocked, _ := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi\x00anthropic", "claude:scope-a", blockedModel, nil, true)); !blocked {
+				t.Errorf("model %q was not blocked under Sonnet family limit", blockedModel)
+			}
+		}
+		for _, allowedModel := range []string{"claude-opus-4-6", "claude-haiku-4-5", "gemini-4-neon", "gpt-5.4"} {
+			if blocked, _ := snap.Check(NewQuotaTarget("m1", "gw-multi", "ch-multi\x00anthropic", "claude:scope-a", allowedModel, nil, true)); blocked {
+				t.Errorf("model %q was falsely blocked under Sonnet family limit", allowedModel)
+			}
+		}
+	}
+
+	t.Run("health_limit_models_sonnet", func(t *testing.T) {
+		snap := NewQuotaSnapshot(base, canon)
+		snap.AddHealth("m1", "gw-multi", "ch-multi\x00anthropic", proto.ChannelManaged, "claude", "failing", "usage_limit", "", "claude:scope-a", sonnetErr, []string{"sonnet"}, &reset, map[string]time.Time{"sonnet": reset}, base, true)
+		checkMatrix(t, snap)
+	})
+
+	t.Run("session_without_model_preserves_sonnet_family", func(t *testing.T) {
+		snap := NewQuotaSnapshot(base, canon)
+		sess := proto.Session{
+			SessionID: "s-sonnet", MachineID: "m1", Launcher: "gw-multi", Agent: "claude",
+			UpdatedAt: base, TurnErrorKind: proto.TurnErrorUsageLimit, TurnError: sonnetErr, TurnErrorResetsAt: &reset,
+		}
+		sess.SetQuotaScope("claude:scope-a")
+		snap.AddSession("m1", sess, "ch-multi\x00anthropic", true)
+		checkMatrix(t, snap)
+	})
+
+	t.Run("account_limit_preserves_sonnet_family", func(t *testing.T) {
+		snap := NewQuotaSnapshot(base, canon)
+		snap.AddAccountLimit("m1", "gw-multi", "gw-multi", "ch-multi\x00anthropic", "claude:scope-a", "", sonnetErr, true, reset, base, false, "claude")
+		checkMatrix(t, snap)
 	})
 }

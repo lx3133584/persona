@@ -510,3 +510,26 @@ func TestRetryOfFlexibleDefaultTaskOnUsageLimitedLauncher(t *testing.T) {
 		})
 	}
 }
+
+func TestQuotaReviewTaskStartUsesTierModel(t *testing.T) {
+	const machine, launcher, claude = "server", "relay", "claude-sonnet-4-6"
+	for _, tc := range []struct{ name, tier, launcher, model string }{{"tier_gemini", "dev", "", "gemini-4-neon"}, {"tier_claude", "dev", "", claude}, {"explicit_gemini", "", launcher, "gemini-4-neon"}, {"explicit_claude", "", launcher, claude}} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFakeHub().withMachine()
+			f.launcherList = []proto.Launcher{{Name: launcher, Source: "persona", Agent: "claude", Model: claude}}
+			s := newTestService(t, f)
+			putLaunchers(t, s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: launcher, Agent: "claude", BaseURL: "https://relay.example/v1", Model: claude}})
+			task := &PlanTask{Machine: machine, MachinePolicy: machineFixed, Tier: tc.tier, Launcher: tc.launcher, Cwd: "/work"}
+			if tc.tier != "" {
+				saveTier(t, s, tc.tier, models.ModelTier{Launcher: launcher, Model: tc.model})
+			} else {
+				task.Model = tc.model
+			}
+			ctx := models.WithDeferUnhealthyKinds(t.Context(), models.ErrKindUsageLimit)
+			s.models().RecordHealth(ctx, machine, launcher, models.HealthResult{Agent: "claude", Model: claude, Kind: models.ErrKindUsageLimit, Source: models.HealthSourceCheck, Err: "You've hit your weekly limit"})
+			if _, _, err := s.startTaskAgent(ctx, task, false); (err == nil && len(taskStartMachines(f)) == 1) != (tc.model != claude) || (tc.model != claude && (task.Launcher != launcher || task.Model != tc.model)) {
+				t.Errorf("start(%s): launcher=%s model=%s, starts=%v, err=%v", tc.name, task.Launcher, task.Model, taskStartMachines(f), err)
+			}
+		})
+	}
+}

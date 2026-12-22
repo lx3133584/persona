@@ -120,7 +120,7 @@ func TestTaskStartLauncherIsTheLauncherResolveLaunchStarts(t *testing.T) {
 			draft := tc.draft
 			draft.Workdir = "/code/app"
 			req := LaunchResolveReq{Draft: draft, DraftFn: launchadapt.DraftFromTaskPlan, DirectionID: tc.dir, SpaceDefaults: tc.space, TaskDispatch: true}
-			got, err := c.TaskStartLauncher(ctx, req, "box")
+			got, _, err := c.TaskStartLauncher(ctx, req, "box")
 			if err != nil || got != tc.want {
 				t.Fatalf("TaskStartLauncher = %q, %v; want %q", got, err, tc.want)
 			}
@@ -132,7 +132,7 @@ func TestTaskStartLauncherIsTheLauncherResolveLaunchStarts(t *testing.T) {
 		})
 	}
 	putRoleLaunchProfile(t, h, map[string]ModelTier{"dev": {Launcher: "codex", Model: "m1"}})
-	if got, err := c.TaskStartLauncher(ctx, LaunchResolveReq{Draft: assistantwire.LaunchDraftInput{Workdir: "/code/app"}}, "box"); err != nil || got != "claude" {
+	if got, _, err := c.TaskStartLauncher(ctx, LaunchResolveReq{Draft: assistantwire.LaunchDraftInput{Workdir: "/code/app"}}, "box"); err != nil || got != "claude" {
 		t.Fatalf("no balanced pool: TaskStartLauncher = %q, %v; want the agent.new launcher claude", got, err)
 	}
 }

@@ -210,7 +210,7 @@ func TestGatewayQuotaBeforeDispatch(t *testing.T) {
 	}
 	s.RecordLauncherSessionLimit(ctx, "server", row)
 	for _, model := range []string{limited, other, ""} {
-		if _, blocked := s.FallbackRestoreBlocked(ctx, "server", "gateway", model); blocked != (model == limited) {
+		if _, blocked := s.FallbackRestoreBlocked(ctx, "server", "gateway", model); blocked != (model == limited || model == "") {
 			t.Errorf("restore %q blocked=%v", model, blocked)
 		}
 	}

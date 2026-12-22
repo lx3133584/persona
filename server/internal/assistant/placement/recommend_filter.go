@@ -66,9 +66,9 @@ func NormalizePlacementRecommendRequest(req assistantwire.PlacementRecommendRequ
 // callers cannot replace one check while reusing another.
 type DispatchHooks struct {
 	canonical          func(string) string
-	resolveLauncher    func(context.Context, string) (string, error)
+	resolveLauncher    func(context.Context, string) (string, string, error)
 	launcherOn         func(context.Context, string, string) bool
-	launcherUnusable   func(context.Context, string, string) (string, bool)
+	launcherUnusable   func(context.Context, string, string, string) (string, bool)
 	assistantWorkspace func(assistantwire.Device, string) bool
 	directoryStatus    func(context.Context, string, string) string
 }
@@ -77,9 +77,9 @@ type DispatchHooks struct {
 // existing dirStatus cache; BuildDispatchRecommendations calls it only when check_cwd is true.
 func NewDispatchHooks(
 	canonical func(string) string,
-	resolveLauncher func(context.Context, string) (string, error),
+	resolveLauncher func(context.Context, string) (string, string, error),
 	launcherOn func(context.Context, string, string) bool,
-	launcherUnusable func(context.Context, string, string) (string, bool),
+	launcherUnusable func(context.Context, string, string, string) (string, bool),
 	assistantWorkspace func(assistantwire.Device, string) bool,
 	directoryStatus func(context.Context, string, string) string,
 ) DispatchHooks {
@@ -152,7 +152,7 @@ func filterDispatchCandidate(ctx context.Context, req assistantwire.PlacementRec
 			return []Hit{NewHit("assistant_workspace", nil)}, false, false
 		}
 	}
-	resolved, err := hooks.resolveLauncher(ctx, d.ID)
+	resolved, model, err := hooks.resolveLauncher(ctx, d.ID)
 	if err != nil {
 		var line *i18n.Message
 		if errors.As(err, &line) {
@@ -169,7 +169,7 @@ func filterDispatchCandidate(ctx context.Context, req assistantwire.PlacementRec
 		}
 	}
 	if hooks.launcherUnusable != nil {
-		if kind, bad := hooks.launcherUnusable(ctx, d.ID, resolved); bad {
+		if kind, bad := hooks.launcherUnusable(ctx, d.ID, resolved, model); bad {
 			return []Hit{NewHit("launcher_unhealthy", i18n.Args{"launcher": resolved, "kind": cmp.Or(kind, "unhealthy")})}, false, true
 		}
 	}

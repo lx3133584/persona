@@ -591,14 +591,14 @@ func (s *Service) autopullQuotaSnapshot(ctx context.Context, now time.Time, sess
 			if slices.ContainsFunc(mRecs, func(r models.LauncherHealth) bool { return mc.QuotaRecoveredForSession(ctx, r, sess, mm) }) {
 				continue
 			}
-			snap.AddSession(canonMachine, sess, ch, mm)
+			snap.AddSession(canonMachine, sess, ch, mm, mc.LauncherModelAliases(ctx, canonMachine, sess.Launcher, autopull.SessionModel(sess))...)
 		}
 	}
 	for _, lim := range limits {
 		l := cmp.Or(lim.Launcher, lim.FallbackLauncher)
 		ch, _, mm := info(lim.Machine, l, "")
 		rec := slices.ContainsFunc(recsByMachine[s.canonical(lim.Machine)], func(r models.LauncherHealth) bool { return mc.QuotaRecoveredFor(ctx, r, lim) })
-		snap.AddAccountLimit(lim.Machine, lim.Launcher, lim.FallbackLauncher, ch, lim.Scope, lim.Model, lim.Error, mm, lim.Reset, lim.At, rec)
+		snap.AddAccountLimit(lim.Machine, lim.Launcher, lim.FallbackLauncher, ch, lim.Scope, lim.Model, lim.Error, mm, lim.Reset, lim.At, rec, lim.Vendor, lim.Family)
 	}
 	return snap
 }

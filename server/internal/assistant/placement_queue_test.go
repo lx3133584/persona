@@ -992,155 +992,83 @@ func failingOther(machine, launcher string) *models.LauncherHealth {
 // candidate) on every candidate and enforce launcherOn + launcherUnusable there, instead of recommending a computer
 // whose launcher is missing or unhealthy and livelocking on the same failure until the 30m deadline.
 func TestPlacementFallbackChecksResolvedLauncherHealthAndPresence(t *testing.T) {
-	t.Run("unhealthy default launcher skips lowest load and picks healthy machine", func(t *testing.T) {
-		e := newPlacementTestEnv(t)
-		ctx := context.Background()
-		// pt.Launcher == "" resolves to claude; the lowest-load linux-idle has it failing.
-		e.s.models().HealthState().Recs = map[string]*models.LauncherHealth{"linux-idle/claude": failingUsageLimit("linux-idle", "claude")}
-		planID := createFallbackPlan(t, e, queuedFallbackTask(t, nil))
-
-		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "fallback starts on the healthy machine", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
-		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-heavy" {
-			t.Fatalf("fallback picked %v, want [linux-heavy]", starts)
-		}
-		p, _ := e.s.loadPlan(ctx, planID)
-		if p.Tasks[0].Queue != nil {
-			t.Fatalf("task must leave the queue, still queued: %+v", p.Tasks[0].Queue)
-		}
-		if got := placementAuditHitKeys(t, p.Tasks[0].Placement, "linux-idle"); !slices.Contains(got, "launcher_unhealthy") {
-			t.Fatalf("linux-idle audit hits = %v, want launcher_unhealthy", got)
-		}
-	})
-
-	t.Run("missing configured agent.new launcher skips lowest load and picks machine that has it", func(t *testing.T) {
-		e := newPlacementTestEnv(t)
-		ctx := context.Background()
-		setModel(t, e.s, "agent.new", ModelBinding{Provider: "launcher.codex"})
-		// linux-idle no longer lists codex; the other machines still use the fixture's [codex, claude] list.
-		e.f.Hub.(*fakeHub).zshrc = map[string][]proto.Launcher{"linux-idle": {{Name: "claude"}}}
-		planID := createFallbackPlan(t, e, queuedFallbackTask(t, nil))
-
-		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "fallback starts where the default launcher exists", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
-		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-heavy" {
-			t.Fatalf("fallback picked %v, want [linux-heavy]", starts)
-		}
-		p, _ := e.s.loadPlan(ctx, planID)
-		if got := placementAuditHitKeys(t, p.Tasks[0].Placement, "linux-idle"); !slices.Contains(got, "launcher_missing") {
-			t.Fatalf("linux-idle audit hits = %v, want launcher_missing", got)
-		}
-	})
-
-	t.Run("unhealthy tier launcher skips lowest load on the per-machine tier resolution", func(t *testing.T) {
-		e := newPlacementTestEnv(t)
-		ctx := context.Background()
-		saveTier(t, e.s, "dev", models.ModelTier{Launcher: "codex", Model: "m1"})
-		e.s.models().HealthState().Recs = map[string]*models.LauncherHealth{"linux-idle/codex": failingUsageLimit("linux-idle", "codex")}
-		planID := createFallbackPlan(t, e, queuedFallbackTask(t, map[string]any{"tier": "dev"}))
-
-		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "fallback starts on a machine with a healthy tier launcher", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
-		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-heavy" {
-			t.Fatalf("fallback picked %v, want [linux-heavy]", starts)
-		}
-		p, _ := e.s.loadPlan(ctx, planID)
-		if got := placementAuditHitKeys(t, p.Tasks[0].Placement, "linux-idle"); !slices.Contains(got, "launcher_unhealthy") {
-			t.Fatalf("linux-idle audit hits = %v, want launcher_unhealthy", got)
-		}
-	})
-
-	t.Run("healthy tier candidate accepted even when the default launcher is unhealthy there", func(t *testing.T) {
-		e := newPlacementTestEnv(t)
-		ctx := context.Background()
-		saveTier(t, e.s, "dev", models.ModelTier{
-			Launcher: "codex", Model: "m1",
-			Candidates: []models.TierCandidate{{Launcher: "codex", Model: "m1"}, {Launcher: "claude", Model: "m2"}},
-		})
-		// The default claude launcher fails on the lowest-load machine, but the tier's first candidate codex is fine:
-		// filtering the default launcher instead of the tier-resolved one would wrongly skip this machine.
-		e.s.models().HealthState().Recs = map[string]*models.LauncherHealth{"linux-idle/claude": failingUsageLimit("linux-idle", "claude")}
-		planID := createFallbackPlan(t, e, queuedFallbackTask(t, map[string]any{"tier": "dev"}))
-
-		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "fallback starts on the lowest-load machine", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
-		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-idle" {
-			t.Fatalf("fallback picked %v, want [linux-idle]", starts)
-		}
-		p, _ := e.s.loadPlan(ctx, planID)
-		got := placementAuditHitKeys(t, p.Tasks[0].Placement, "linux-idle")
-		if slices.Contains(got, "launcher_unhealthy") || slices.Contains(got, "launcher_missing") {
-			t.Fatalf("linux-idle audit hits = %v, want no launcher failure", got)
-		}
-	})
-
-	t.Run("missing default launcher on every machine still starts through the assignment swap", func(t *testing.T) {
-		e := newPlacementTestEnv(t)
-		ctx := context.Background()
-		setModel(t, e.s, "agent.new", ModelBinding{Provider: "launcher.codex"})
-		// No candidate machine offers codex: fitLauncher swaps a missing default launcher rather than refusing, so
-		// the fallback must not starve the task at the queue deadline (it keeps preferring machines that offer it).
-		e.f.Hub.(*fakeHub).zshrc = map[string][]proto.Launcher{
-			"linux-idle":  {{Name: "claude"}},
-			"linux-heavy": {{Name: "claude"}},
-		}
-		planID := createFallbackPlan(t, e, queuedFallbackTask(t, nil))
-
-		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "task starts despite the missing default launcher", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
-		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-idle" {
-			t.Fatalf("fallback picked %v, want [linux-idle]", starts)
-		}
-		p, _ := e.s.loadPlan(ctx, planID)
-		if p.Tasks[0].Queue != nil {
-			t.Fatalf("task must not starve in the queue: %+v", p.Tasks[0].Queue)
-		}
-	})
-
-	t.Run("stale failing launcher record is probed on the spot and cleared", func(t *testing.T) {
-		e := newPlacementTestEnv(t)
-		ctx := context.Background()
-		// The fake node answers a passing launchers.check, so launcherUnusableNow clears the stale record instead of
-		// requeuing a task this healthy machine can start.
-		e.s.models().HealthState().Recs = map[string]*models.LauncherHealth{"linux-idle/claude": failingOther("linux-idle", "claude")}
-		_ = createFallbackPlan(t, e, queuedFallbackTask(t, nil))
-
-		e.s.sweepPendingPlacement(ctx)
-		waitFor(t, "fallback starts on the probed machine", func() bool { return len(taskStartMachines(e.f.Hub.(*fakeHub))) == 1 })
-		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); starts[0] != "linux-idle" {
-			t.Fatalf("fallback picked %v, want [linux-idle]", starts)
-		}
-		if !slices.Contains(e.f.Hub.(*fakeHub).checked, "linux-idle/claude") {
-			t.Fatalf("no on-the-spot health probe ran for linux-idle/claude: %v", e.f.Hub.(*fakeHub).checked)
-		}
-	})
-
-	t.Run("all machines unusable keeps the safe queue-and-retry behavior without starting", func(t *testing.T) {
-		e := newPlacementTestEnv(t)
-		ctx := context.Background()
-		e.s.models().HealthState().Recs = map[string]*models.LauncherHealth{
-			"linux-idle/claude":  failingUsageLimit("linux-idle", "claude"),
-			"linux-heavy/claude": failingUsageLimit("linux-heavy", "claude"),
-		}
-		planID := createFallbackPlan(t, e, queuedFallbackTask(t, nil))
-
-		e.s.sweepPendingPlacement(ctx)
-		if starts := taskStartMachines(e.f.Hub.(*fakeHub)); len(starts) != 0 {
-			t.Fatalf("no machine is usable, but started on %v", starts)
-		}
-		p, _ := e.s.loadPlan(ctx, planID)
-		if p.Tasks[0].Queue == nil || p.Tasks[0].Queue.Key != pendingPlacementQueueKey || p.Tasks[0].Queue.Attempt != 1 {
-			t.Fatalf("task with no usable machine must stay queued for retry: %+v", p.Tasks[0].Queue)
-		}
-		if p.Tasks[0].Queue.Reason == "" {
-			t.Fatal("queued task must record why no machine matched")
-		}
-		for _, machine := range []string{"linux-idle", "linux-heavy"} {
-			if got := placementAuditHitKeys(t, p.Tasks[0].Placement, machine); !slices.Contains(got, "launcher_unhealthy") {
-				t.Fatalf("%s audit hits = %v, want launcher_unhealthy", machine, got)
+	for _, tc := range []struct {
+		name, tier, failed, destination, hit string
+		missing, probe, allUnusable          bool
+	}{
+		{name: "unhealthy default", failed: "claude", destination: "linux-heavy", hit: "launcher_unhealthy"},
+		{name: "missing agent.new", destination: "linux-heavy", hit: "launcher_missing", missing: true},
+		{name: "unhealthy tier", tier: "dev", failed: "codex", destination: "linux-heavy", hit: "launcher_unhealthy"},
+		{name: "healthy tier despite unhealthy default", tier: "dev", failed: "claude", destination: "linux-idle"},
+		{name: "missing default on all workers", destination: "linux-idle", missing: true},
+		{name: "stale failure is probed", failed: "claude", destination: "linux-idle", probe: true},
+		{name: "all machines unusable stays queued", failed: "claude", hit: "launcher_unhealthy", allUnusable: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newPlacementTestEnv(t)
+			ctx := t.Context()
+			f := e.f.Hub.(*fakeHub)
+			fields := map[string]any{}
+			if tc.tier != "" {
+				tier := models.ModelTier{Launcher: "codex", Model: "m1"}
+				if tc.failed == "claude" {
+					tier.Candidates = []models.TierCandidate{{Launcher: "codex", Model: "m1"}, {Launcher: "claude", Model: "m2"}}
+				}
+				saveTier(t, e.s, tc.tier, tier)
+				fields["tier"] = tc.tier
 			}
-		}
-	})
+			if tc.missing {
+				setModel(t, e.s, "agent.new", ModelBinding{Provider: "launcher.codex"})
+				f.zshrc = map[string][]proto.Launcher{"linux-idle": {{Name: "claude"}}}
+				if tc.hit == "" {
+					f.zshrc["linux-heavy"] = f.zshrc["linux-idle"]
+				}
+			}
+			if tc.failed != "" {
+				failure := failingUsageLimit
+				if tc.probe {
+					failure = failingOther
+				}
+				recs := map[string]*models.LauncherHealth{"linux-idle/" + tc.failed: failure("linux-idle", tc.failed)}
+				if tc.allUnusable {
+					recs["linux-heavy/"+tc.failed] = failure("linux-heavy", tc.failed)
+				}
+				e.s.models().HealthState().Recs = recs
+			}
+			id := createFallbackPlan(t, e, queuedFallbackTask(t, fields))
+			e.s.sweepPendingPlacement(ctx)
+			if tc.allUnusable {
+				if starts := taskStartMachines(f); len(starts) != 0 {
+					t.Fatalf("no machine is usable, but started on %v", starts)
+				}
+				plan, _ := e.s.loadPlan(ctx, id)
+				if plan.Tasks[0].Queue == nil || plan.Tasks[0].Queue.Key != pendingPlacementQueueKey || plan.Tasks[0].Queue.Attempt != 1 || plan.Tasks[0].Queue.Reason == "" {
+					t.Fatalf("task with no usable machine must stay queued for retry: %+v", plan.Tasks[0].Queue)
+				}
+				for _, m := range []string{"linux-idle", "linux-heavy"} {
+					if got := placementAuditHitKeys(t, plan.Tasks[0].Placement, m); !slices.Contains(got, tc.hit) {
+						t.Fatalf("%s audit hits = %v, want %s", m, got, tc.hit)
+					}
+				}
+				return
+			}
+			waitFor(t, "fallback starts", func() bool { return len(taskStartMachines(f)) == 1 })
+			if got := taskStartMachines(f); got[0] != tc.destination {
+				t.Fatalf("fallback picked %v, want %s", got, tc.destination)
+			}
+			plan, _ := e.s.loadPlan(ctx, id)
+			if plan.Tasks[0].Queue != nil {
+				t.Fatalf("started task still queued: %+v", plan.Tasks[0].Queue)
+			}
+			hits := placementAuditHitKeys(t, plan.Tasks[0].Placement, "linux-idle")
+			if tc.hit != "" && !slices.Contains(hits, tc.hit) || tc.tier != "" && tc.hit == "" && (slices.Contains(hits, "launcher_unhealthy") || slices.Contains(hits, "launcher_missing")) {
+				t.Fatalf("linux-idle hits = %v, expected launcher refusal %q", hits, tc.hit)
+			}
+			if tc.probe && !slices.Contains(f.checked, "linux-idle/claude") {
+				t.Fatal("on-the-spot health probe did not run")
+			}
+		})
+	}
 }
 
 // TestFallbackTaskLauncherJudgesTheLauncherResolveLaunchStarts: the fallback judges a deferred task by the launcher
@@ -1177,13 +1105,13 @@ func TestFallbackTaskLauncherJudgesTheLauncherResolveLaunchStarts(t *testing.T) 
 			{"no pin: the balanced pool", PlanTask{DirectionID: "not-a-lead"}, "codex"},
 			{"nothing chosen: the balanced pool", PlanTask{}, "codex"},
 		} {
-			got, err := e.s.fallbackTaskLauncher(ctx, tc.pt, "linux-idle")
+			got, _, err := e.s.fallbackTaskLauncher(ctx, tc.pt, "linux-idle")
 			if err != nil || got != tc.want {
 				t.Fatalf("%s: fallbackTaskLauncher = %q, %v; want %q", tc.name, got, err, tc.want)
 			}
 		}
 		saveTiers(t, e.s, map[string]models.ModelTier{"dev": {Launcher: "codex", Model: "m1"}})
-		if got, err := e.s.fallbackTaskLauncher(ctx, PlanTask{}, "linux-idle"); err != nil || got != "claude" {
+		if got, _, err := e.s.fallbackTaskLauncher(ctx, PlanTask{}, "linux-idle"); err != nil || got != "claude" {
 			t.Fatalf("no balanced pool: fallbackTaskLauncher = %q, %v; want the agent.new launcher claude", got, err)
 		}
 	})
@@ -1229,6 +1157,54 @@ func TestPlacementAssignUnhealthyDefaultLauncherNamesResolvedLauncher(t *testing
 	}
 	if starts := taskStartMachines(e.f.Hub.(*fakeHub)); len(starts) != 0 {
 		t.Fatalf("refused assignment must not start an agent: %v", starts)
+	}
+}
+
+func TestQuotaReviewTierPlacement(t *testing.T) {
+	const machine, launcher, claude, gemini = "linux-idle", "relay", "claude-sonnet-4-6", "gemini-4-neon"
+	for _, src := range []string{"tier", "agent_new", "direction_pin", "space"} {
+		t.Run(src, func(t *testing.T) {
+			e, ctx := newPlacementTestEnv(t), t.Context()
+			f := e.f.Hub.(*fakeHub)
+			f.launcherList = append(f.launcherList, proto.Launcher{Name: launcher, Source: "persona", Agent: "claude", Model: claude})
+			putLaunchers(t, e.s, models.StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: launcher, Agent: "claude", BaseURL: "https://relay.example/v1", Model: claude, Models: []proto.ProviderModel{{ID: claude}, {ID: gemini}}}})
+			var extra map[string]any
+			switch src {
+			case "tier":
+				saveTier(t, e.s, "dev", models.ModelTier{Launcher: launcher, Model: gemini})
+				extra = map[string]any{"tier": "dev"}
+			case "agent_new":
+				setModel(t, e.s, "agent.new", ModelBinding{Provider: "launcher." + launcher, Model: gemini})
+			case "direction_pin":
+				setSettings(t, e.s, func(v *Settings) { _ = json.Unmarshal([]byte(`{"leaders":["lead-pin"]}`), v) })
+				_ = e.s.store().PutSetting(ctx, models.DirectionPinsKey, map[string]assistantwire.ModelDirectionPin{"lead-pin": {Provider: "launcher." + launcher, Model: gemini}})
+			case "space":
+				f.hello.Assistant.MachineID = "hub-1"
+				e.s.trackReg.list, e.s.trackReg.at = []trackEntry{{Slug: SpaceHealth, Builtin: true, Config: assistantwire.TrackKindConfig{Dispatch: &assistantwire.TrackDispatchDefaults{Launcher: launcher, Model: gemini}}}}, time.Now()
+			}
+			p, _ := e.s.loadPlan(ctx, createFallbackPlan(t, e, queuedFallbackTask(t, extra)))
+			if src == "direction_pin" {
+				p.Tasks[0].DirectionID = "lead-pin"
+			} else if src == "space" {
+				p.Tasks[0].Supervisor = "conv_priv"
+			}
+			_ = e.s.savePlan(ctx, p)
+			e.s.models().HealthState().Recs = make(map[string]*models.LauncherHealth)
+			e.s.models().RecordHealth(ctx, machine, launcher, models.HealthResult{Agent: "claude", Model: claude, Kind: models.ErrKindUsageLimit, Source: models.HealthSourceCheck, Err: "You've hit your weekly limit"})
+			d, _ := e.s.machineByName(ctx, machine)
+			if ok, _ := e.s.devicePassesPlacementHardConstraints(ctx, p.Tasks[0], d, false, true, newPlacement("auto", "enforce")); !ok {
+				t.Errorf("%s: candidate filtered by Claude default quota instead of Gemini", src)
+			}
+			_ = e.doReq(http.MethodGet, "/api/v1/assistant/placement/pending", roleExtension, "sched-ext", "")
+			if rec := e.doReq(http.MethodPost, "/api/v1/assistant/placement/"+p.Tasks[0].TodoID+"/assign", roleExtension, "sched-ext", `{"machine":"linux-idle","reason":"select model","version":1}`); rec.Code != http.StatusOK {
+				t.Fatalf("%s: Gemini assignment = %d %s, want 200", src, rec.Code, rec.Body.String())
+			}
+			waitFor(t, "assigned model starts", func() bool { return len(taskStartMachines(f)) == 1 })
+			e.s.models().RecordHealth(ctx, machine, launcher, models.HealthResult{Agent: "claude", Model: gemini, Kind: models.ErrKindUsageLimit, Source: models.HealthSourceCheck, Err: "usage_limit_exceeded"})
+			if ok, _ := e.s.devicePassesPlacementHardConstraints(ctx, p.Tasks[0], d, false, true, newPlacement("auto", "enforce")); ok {
+				t.Errorf("%s: candidate passed with its own Gemini quota exhausted", src)
+			}
+		})
 	}
 }
 

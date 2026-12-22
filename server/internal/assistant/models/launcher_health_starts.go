@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -56,7 +57,11 @@ func (c *Component) StartEnded(ctx context.Context, r assistantwire.StartEnded) 
 	}
 	launcher := cmp.Or(r.Launcher, "claude")
 	if !r.OK {
-		c.recordStartFailure(ctx, r.MachineID, launcher, r.Error, startfailure.ObserveAppStart(r))
+		reqModel := ""
+		if r.Result != nil {
+			reqModel = cmp.Or(r.Result.Model, r.Result.PlannedModel, r.Result.PickedModel)
+		}
+		c.recordStartFailure(ctx, r.MachineID, launcher, reqModel, r.Error, startfailure.ObserveAppStart(r))
 		return
 	}
 	if r.Started != nil {
@@ -213,7 +218,7 @@ func (c *Component) FollowStarts(ctx context.Context, d assistantwire.DeviceSess
 		}
 	}
 	for _, sess := range failed {
-		c.recordStartFailure(ctx, d.MachineID, cmp.Or(sess.Launcher, "claude"), sess.StartError, startfailure.Observe(nil, sess, ""))
+		c.recordStartFailure(ctx, d.MachineID, cmp.Or(sess.Launcher, "claude"), usagelimit.SessionModel(sess), sess.StartError, startfailure.Observe(nil, sess, ""))
 	}
 }
 

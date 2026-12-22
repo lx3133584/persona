@@ -26,6 +26,9 @@ type launchCustodyMeta struct {
 }
 
 func (s *Service) startResolved(ctx context.Context, r assistantwire.ResolvedLaunchWire, params map[string]any, custody launchCustodyMeta) (proto.Session, error) {
+	if err := s.models().ResolvedModelQuotaRefusal(ctx, r); err != nil {
+		return proto.Session{}, err
+	}
 	s.models().ApplyResolvedToParams(ctx, r, params)
 	if params["permission_mode"] == "plan" {
 		s.setPlanThen(ctx, string(r.Machine), params, r.Capability)
@@ -42,7 +45,7 @@ func (s *Service) startResolved(ctx context.Context, r assistantwire.ResolvedLau
 	}
 	if err != nil {
 		launcher, _ := params["launcher"].(string)
-		s.models().RecordStartFailure(ctx, mid, cmp.Or(launcher, r.LegacyLauncher, r.Runtime), err)
+		s.models().RecordStartFailure(ctx, mid, cmp.Or(launcher, r.LegacyLauncher, r.Runtime), err, r.EffectiveModel())
 	} else if res.Session.SessionID != "" {
 		s.recordCustodyResolvedLaunch(ctx, mid, res.Session.SessionID, r, custody)
 	}

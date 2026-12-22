@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -42,8 +43,8 @@ func (c *Component) ProbeLauncherHealth(ctx context.Context, machine, launcher s
 			params["model"] = model
 		}
 	} else if observed.Kind == ErrKindUsageLimit && observed.Unusable() {
-		if models := observed.LimitFamilies(); len(models) > 0 {
-			params["model"] = strings.TrimPrefix(models[0], "model:") // one known family or exact model per probe
+		if probeModel := usagelimit.ProbeModelForLimitEntries(activeLimitEntries(observed, time.Now()), c.launcherOfferedModels(ctx, machine, launcher, observed.Agent)); probeModel != "" {
+			params["model"] = probeModel
 		}
 	}
 	var res proto.LauncherCheck
@@ -52,9 +53,6 @@ func (c *Component) ProbeLauncherHealth(ctx context.Context, machine, launcher s
 		return HealthResult{}, false
 	}
 	res.FailOnCLIError() // a node from before #18444 passes a check answered with the CLI's quota line
-	if !res.OK && res.Model == "" && ClassifyLauncherError(res.Error) == ErrKindUsageLimit {
-		res.Model, _ = params["model"].(string)
-	}
 	if res.Agent == "" {
 		res.Agent = observed.Agent
 	}
@@ -203,7 +201,7 @@ func (r LauncherHealth) quotaResetRetryAt() time.Time {
 // different endpoint from the one that needs a retry.
 func (r LauncherHealth) probeRecords(yield func(LauncherHealth) bool) {
 	if len(r.Endpoints) == 0 {
-		yield(r)
+		yield(r.quotaHealth())
 		return
 	}
 	for _, ep := range r.Endpoints {
@@ -265,20 +263,25 @@ func (c *Component) HealthMachineConnected(ctx context.Context, machine string) 
 	}
 	b := &c.health
 	b.Mu.Lock()
+	defer b.Mu.Unlock()
 	c.HealthLoadLocked(ctx)
 	delete(b.online, id)
 	now := time.Now()
 	for _, r := range b.Recs {
-		if r != nil && r.Machine == id && r.State != HealthOK && !r.CheckedAt.IsZero() && now.Sub(r.CheckedAt) >= HealthOnlineRecheck {
-			if b.reconnectPending == nil {
-				b.reconnectPending = map[string]bool{}
+		if r == nil || r.Machine != id {
+			continue
+		}
+		for view := range r.probeRecords {
+			if view.State != HealthOK && !view.CheckedAt.IsZero() && now.Sub(view.CheckedAt) >= HealthOnlineRecheck {
+				if b.reconnectPending == nil {
+					b.reconnectPending = map[string]bool{}
+				}
+				b.reconnectPending[id] = true
+				b.wakeForRecovery()
+				return
 			}
-			b.reconnectPending[id] = true
-			b.wakeForRecovery()
-			break
 		}
 	}
-	b.Mu.Unlock()
 }
 
 // HealthRound is one look at the machines: the launchers due on each reachable one are checked (each machine's one
@@ -431,7 +434,6 @@ func (c *Component) CheckMachine(ctx context.Context, d assistantwire.Device, cf
 				continue
 			}
 			if len(dropped) > 0 {
-				r.Endpoints = kept
 				if len(r.TransientMisses) > 0 {
 					r.TransientMisses = maps.Clone(r.TransientMisses)
 				}
@@ -444,10 +446,14 @@ func (c *Component) CheckMachine(ctx context.Context, d assistantwire.Device, cf
 				if len(r.TransientMisses) == 0 {
 					r.TransientMisses = nil
 				}
-				if !slices.ContainsFunc(kept, func(ep assistantwire.EndpointHealth) bool {
-					return ep.Kind == assistantwire.LauncherErrorKind(ErrKindUsageLimit)
-				}) {
-					r.ResetsAt, r.LimitModels, r.LimitResets = nil, nil, nil
+				for _, ep := range dropped {
+					base := materializeEndpointLimits(*r, ep.Protocol)
+					r.LimitModels, r.LimitResets, r.ResetsAt = dropEndpointLimits(base, ep.Protocol)
+					r.setQuotaObservation(ep.Protocol, LauncherHealth{}, false)
+				}
+				r.Endpoints = kept
+				if !slices.ContainsFunc(kept, func(ep assistantwire.EndpointHealth) bool { return string(ep.Kind) == ErrKindUsageLimit }) && len(r.quotaObservations) == 0 {
+					r.LimitModels, r.LimitResets, r.ResetsAt = nil, nil, nil
 				}
 				aggregateEndpoints(r, cmp.Or(kept[0].Launcher, r.Launcher))
 				b.rev++
@@ -790,6 +796,13 @@ func (c *Component) LauncherUnusableNow(ctx context.Context, machine, launcher s
 	return c.LauncherUnusable(ctx, machine, launcher)
 }
 
+func (c *Component) LauncherUnusableNowForModel(ctx context.Context, machine, launcher, model string) (LauncherHealth, bool) {
+	if r, bad := c.LauncherUnusableNow(ctx, machine, launcher); bad && r.Kind != ErrKindUsageLimit {
+		return r, true
+	}
+	return c.modelQuotaUnavailable(ctx, machine, launcher, model, false)
+}
+
 // HealthDetour is where a start with launcher on machine m goes instead: another machine when its last check failed
 // there and another has it healthy (moved), with a line saying so for whoever started it; no other: m, and the line
 // says it may fail. A usage limit with a known reset says when that is, and a saturated account pool (capacity.go)
@@ -880,11 +893,12 @@ func (c *Component) WithHealth(ctx context.Context, machine string, list []assis
 	for _, l := range list {
 		v := LauncherWithHealth{ConfiguredLauncher: l}
 		if r, ok := c.LauncherHealth(ctx, machine, l.Name); ok {
-			if r.Unusable() && !r.AgyQuota() && r.Kind != ErrKindNotInTerminal && (l.Name != keep || r.SignedOut(now)) {
+			partialQuota := c.isPartialVendorUsageLimit(ctx, machine, l.Name, r)
+			if r.Unusable() && !partialQuota && r.Kind != ErrKindNotInTerminal && (l.Name != keep || r.SignedOut(now)) {
 				left = append(left, UnhealthyLauncher{ConfiguredLauncher: l, Record: r})
 				continue
 			}
-			if r.State == HealthOK || r.Unusable() { // not a failure too old to count
+			if (r.State == HealthOK || r.Unusable()) && (!partialQuota || r.AgyQuota()) { // not a failure too old to count
 				v.Health = &launcherHealthView{State: r.State, Kind: r.Kind, Error: r.Error, CheckedAt: r.CheckedAt}
 				if reset, limited := r.LimitReset(); limited {
 					v.Health.ResetsAt = &reset

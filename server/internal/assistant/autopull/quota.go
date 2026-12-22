@@ -6,12 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-var familyLimitRe = lazyre.New(`(?i)\b(opus|sonnet|haiku)\s+limit\b`)
 
 // QuotaTarget identifies one concrete (machine, launcher, model) candidate checked against a QuotaSnapshot.
 type QuotaTarget struct {
@@ -44,8 +42,10 @@ type quotaEntry struct {
 	scope       string
 	model       string
 	family      string
+	vendor      string
 	modelScoped bool
 	multiModel  bool
+	agy         bool
 	resetAt     time.Time
 }
 
@@ -154,7 +154,7 @@ func (s *QuotaSnapshot) validReset(reset *time.Time, recordedAt time.Time) (time
 }
 
 // AddSession adds active usage-limit evidence from one listed session without consulting time.Now.
-func (s *QuotaSnapshot) AddSession(canonMachine string, sess proto.Session, channel string, multiModel bool) {
+func (s *QuotaSnapshot) AddSession(canonMachine string, sess proto.Session, channel string, multiModel bool, aliases ...string) {
 	if s == nil || sess.Archived || sess.IsDeleted() || sess.Status == proto.StatusWorking || sess.TurnErrorKind != proto.TurnErrorUsageLimit {
 		return
 	}
@@ -180,37 +180,27 @@ func (s *QuotaSnapshot) AddSession(canonMachine string, sess proto.Session, chan
 	launcher := strings.TrimSpace(sess.Launcher)
 	agy := sess.Agent == "agy" || proto.IsAgyAccountLauncher(launcher)
 	isMulti := multiModel || agy
-	model := SessionModel(sess)
-	nativeAccount := assistantwire.NativeAccountUsageLimitText(sess.TurnError)
-	gwQuota := assistantwire.GatewayQuotaText(sess.TurnError)
-	modelScoped := agy || gwQuota || (isMulti && !nativeAccount)
-
-	if modelScoped && model == "" {
-		if isMulti {
+	entry := quotaEntry{machine: s.canon(cmp.Or(canonMachine, sess.MachineID)), launcher: launcher,
+		channel: strings.TrimSpace(channel), scope: strings.TrimSpace(proto.AgyAccountScope(launcher, sess.QuotaScope())),
+		multiModel: isMulti, agy: agy, resetAt: resetAt}
+	if agy {
+		entry.model = SessionModel(sess)
+		if entry.model == "" {
 			return
 		}
-		modelScoped = false
-	}
-
-	entry := quotaEntry{
-		machine:     s.canon(cmp.Or(canonMachine, sess.MachineID)),
-		launcher:    launcher,
-		channel:     strings.TrimSpace(channel),
-		scope:       strings.TrimSpace(proto.AgyAccountScope(launcher, sess.QuotaScope())),
-		modelScoped: modelScoped,
-		multiModel:  isMulti,
-		resetAt:     resetAt,
-	}
-	if modelScoped {
-		entry.model = model
-	} else if !isMulti {
-		if fams := extractLimitFamilies(sess.TurnError); len(fams) > 0 {
-			for _, f := range fams {
-				fe := entry
-				fe.family = f
-				fe.modelScoped = true
-				s.entries = append(s.entries, fe)
+		entry.modelScoped = true
+	} else {
+		attr := usagelimit.AttributeSessionQuota(&sess, multiModel, aliases...)
+		if len(attr.Families()) > 0 {
+			for _, family := range attr.Families() {
+				row := entry
+				row.family, row.modelScoped = family, true
+				s.entries = append(s.entries, row)
 			}
+			return
+		}
+		entry.model, entry.modelScoped, entry.vendor = attr.Model(), attr.Model() != "", attr.Vendor()
+		if isMulti && entry.model == "" && entry.vendor == "" && !usagelimit.ConfirmedUsageLimitText(sess.TurnError) {
 			return
 		}
 	}
@@ -252,7 +242,7 @@ func (s *QuotaSnapshot) AddHealth(
 			}
 			s.entries = append(s.entries, quotaEntry{
 				machine: cm, launcher: l, channel: ch, scope: sc,
-				model: id, modelScoped: true, multiModel: true, resetAt: rAt,
+				model: id, modelScoped: true, multiModel: true, agy: true, resetAt: rAt,
 			})
 			added = true
 		}
@@ -260,7 +250,7 @@ func (s *QuotaSnapshot) AddHealth(
 			rAt := s.aggregateHealthReset(resetsAt, limitResets, checkedAt)
 			s.entries = append(s.entries, quotaEntry{
 				machine: cm, launcher: l, channel: ch, scope: sc,
-				model: cleanM, modelScoped: true, multiModel: true, resetAt: rAt,
+				model: cleanM, modelScoped: true, multiModel: true, agy: true, resetAt: rAt,
 			})
 		}
 		return
@@ -276,7 +266,16 @@ func (s *QuotaSnapshot) AddHealth(
 			if !active {
 				continue
 			}
-			if id, ok := strings.CutPrefix(low, "model:"); ok && id != "" {
+			if v, ok := strings.CutPrefix(low, "vendor:"); ok && v != "" {
+				entry := quotaEntry{
+					machine: cm, launcher: l, channel: ch, scope: sc,
+					modelScoped: false, multiModel: multiModel, resetAt: rAt,
+				}
+				if v != "*" {
+					entry.vendor = v
+				}
+				s.entries = append(s.entries, entry)
+			} else if id, ok := strings.CutPrefix(low, "model:"); ok && id != "" {
 				s.entries = append(s.entries, quotaEntry{
 					machine: cm, launcher: l, channel: ch, scope: sc,
 					model: id, modelScoped: true, multiModel: multiModel, resetAt: rAt,
@@ -292,6 +291,17 @@ func (s *QuotaSnapshot) AddHealth(
 	}
 
 	aggReset := s.aggregateHealthReset(resetsAt, limitResets, checkedAt)
+	if !assistantwire.GatewayQuotaText(errText) {
+		if fams := usagelimit.LimitFamilies(errText); len(fams) > 0 {
+			for _, f := range fams {
+				s.entries = append(s.entries, quotaEntry{
+					machine: cm, launcher: l, channel: ch, scope: sc,
+					family: f, modelScoped: true, multiModel: multiModel, resetAt: aggReset,
+				})
+			}
+			return
+		}
+	}
 	nativeAccount := assistantwire.NativeAccountUsageLimitText(errText)
 	if (multiModel || assistantwire.GatewayQuotaText(errText)) && !nativeAccount {
 		if cleanM != "" {
@@ -302,23 +312,23 @@ func (s *QuotaSnapshot) AddHealth(
 			return
 		}
 		if multiModel {
-			return
-		}
-	}
-	if !multiModel {
-		if fams := extractLimitFamilies(errText); len(fams) > 0 {
-			for _, f := range fams {
+			v := usagelimit.LimitSourceVendor("", "", errText, nil)
+			if v != "" || usagelimit.ConfirmedUsageLimitText(errText) {
 				s.entries = append(s.entries, quotaEntry{
 					machine: cm, launcher: l, channel: ch, scope: sc,
-					family: f, modelScoped: true, multiModel: false, resetAt: aggReset,
+					vendor: v, multiModel: true, resetAt: aggReset,
 				})
 			}
 			return
 		}
 	}
+	vendor := ""
+	if multiModel {
+		vendor = usagelimit.LimitSourceVendor(cleanM, sc, errText, nil)
+	}
 	s.entries = append(s.entries, quotaEntry{
 		machine: cm, launcher: l, channel: ch, scope: sc,
-		modelScoped: false, multiModel: multiModel, resetAt: aggReset,
+		vendor: vendor, modelScoped: false, multiModel: multiModel, resetAt: aggReset,
 	})
 }
 
@@ -375,6 +385,7 @@ func (s *QuotaSnapshot) AddAccountLimit(
 	multiModel bool,
 	reset, recordedAt time.Time,
 	recovered bool,
+	explicitVendor ...string,
 ) {
 	if s == nil || recovered || !AccountQuotaActive(reset, recordedAt, s.now) {
 		return
@@ -383,21 +394,49 @@ func (s *QuotaSnapshot) AddAccountLimit(
 	agy := proto.IsAgyAccountLauncher(l)
 	isMulti := multiModel || agy
 	cleanM := cleanQuotaModel(model)
-	if isMulti && cleanM == "" && !assistantwire.NativeAccountUsageLimitText(errText) {
-		return
+	sc := strings.TrimSpace(proto.AgyAccountScope(l, strings.TrimSpace(scope)))
+	vendor, family := "", ""
+	if len(explicitVendor) > 0 {
+		vendor = strings.ToLower(strings.TrimSpace(explicitVendor[0]))
+	}
+	if len(explicitVendor) > 1 {
+		family = strings.ToLower(strings.TrimSpace(explicitVendor[1]))
 	}
 	var resetAt time.Time
 	if rAt, ok := s.validReset(&reset, recordedAt); ok {
 		resetAt = rAt
 	}
+	if !agy && cleanM == "" {
+		fams := usagelimit.LimitFamilies(errText)
+		if family != "" {
+			fams = []string{family}
+		}
+		if len(fams) > 0 {
+			for _, f := range fams {
+				s.entries = append(s.entries, quotaEntry{
+					machine: s.canon(machine), launcher: l, channel: strings.TrimSpace(channel), scope: sc,
+					family: f, modelScoped: true, multiModel: isMulti, resetAt: resetAt,
+				})
+			}
+			return
+		}
+	}
+	if isMulti && cleanM == "" {
+		vendor = usagelimit.AccountLimitVendor(vendor, sc, errText)
+		if vendor == "" && !usagelimit.IsNativeAccountUsageLimitText(errText) && !usagelimit.ConfirmedUsageLimitText(errText) {
+			return
+		}
+	}
 	s.entries = append(s.entries, quotaEntry{
 		machine:     s.canon(machine),
 		launcher:    l,
 		channel:     strings.TrimSpace(channel),
-		scope:       strings.TrimSpace(proto.AgyAccountScope(l, strings.TrimSpace(scope))),
+		scope:       sc,
 		model:       cleanM,
+		vendor:      vendor,
 		modelScoped: cleanM != "",
 		multiModel:  isMulti,
+		agy:         agy,
 		resetAt:     resetAt,
 	})
 }
@@ -452,18 +491,6 @@ func (s *QuotaSnapshot) CheckCandidates(targets []QuotaTarget) (bool, *assistant
 	return earliest != nil, earliest
 }
 
-func extractLimitFamilies(text string) []string {
-	var out []string
-	for _, m := range familyLimitRe.FindAllStringSubmatch(text, -1) {
-		if len(m) == 2 {
-			if f := strings.ToLower(m[1]); !slices.Contains(out, f) {
-				out = append(out, f)
-			}
-		}
-	}
-	return out
-}
-
 func entryMatchesLauncher(entry quotaEntry, target QuotaTarget) bool {
 	if proto.IsAgyAccountLauncher(entry.launcher) || proto.IsAgyAccountLauncher(target.launcher) {
 		if entry.scope != "" && target.scope != "" {
@@ -496,47 +523,28 @@ func entryMatchesLauncher(entry quotaEntry, target QuotaTarget) bool {
 
 func entryMatchesModel(entry quotaEntry, target QuotaTarget) bool {
 	if !entry.modelScoped {
+		if entry.multiModel && entry.vendor != "" {
+			return usagelimit.VendorBlocksTarget(entry.vendor, target.model, target.aliases)
+		}
 		return true
 	}
 	if entry.model != "" {
-		if target.model != "" && proto.SameLauncherModel(entry.model, target.model) {
-			return true
+		if entry.agy || proto.IsAgyAccountLauncher(target.launcher) {
+			return usagelimit.MatchesModelAliases(entry.model, target.model, target.aliases)
 		}
-		return slices.ContainsFunc(target.aliases, func(a string) bool { return proto.SameLauncherModel(entry.model, a) })
+		return usagelimit.LimitEntryBlocksTarget("model:"+entry.model, target.model, target.aliases)
 	}
 	if entry.family != "" {
-		check := func(id string) bool {
-			for _, w := range strings.FieldsFunc(strings.ToLower(id), func(r rune) bool { return r < 'a' || r > 'z' }) {
-				if w == entry.family {
-					return true
-				}
-			}
-			return false
-		}
-		return (target.model != "" && check(target.model)) || slices.ContainsFunc(target.aliases, check)
+		return usagelimit.LimitEntryBlocksTarget(entry.family, target.model, target.aliases)
 	}
 	return false
 }
 
-func cleanQuotaModel(raw string) string {
-	m := strings.ToLower(strings.TrimSpace(raw))
-	if m == "" || (strings.HasPrefix(m, "<") && strings.HasSuffix(m, ">")) {
-		return ""
-	}
-	return m
-}
+func cleanQuotaModel(raw string) string { return usagelimit.CleanModel(raw) }
 
 // SessionModel returns the normalized model attributed to sess, ignoring bracketed placeholders
 // such as "<synthetic>" and falling back to RequestedModel.
-func SessionModel(sess proto.Session) string {
-	if m := cleanQuotaModel(sess.Model); m != "" {
-		return m
-	}
-	if sess.RequestedModel != nil {
-		return cleanQuotaModel(*sess.RequestedModel)
-	}
-	return ""
-}
+func SessionModel(sess proto.Session) string { return usagelimit.SessionModel(&sess) }
 
 // CloneQuotaDetail returns a defensive shallow copy of d, or nil when d is nil.
 func CloneQuotaDetail(d *assistantwire.SelfCheckAutopullQuotaLimitDetail) *assistantwire.SelfCheckAutopullQuotaLimitDetail {

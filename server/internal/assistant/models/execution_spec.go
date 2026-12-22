@@ -89,8 +89,11 @@ type ExecDecl struct {
 	channelNotLoggedIn map[string]map[string]bool
 	// unhealthyPairs tracks (machine -> [][2]{runtime, channel}) from the same failing health source as machines_list.
 	// unhealthyPairKinds stores the corresponding LauncherHealth.Kind for each entry in unhealthyPairs[machine].
+	// unhealthyUsageLimits retains source metadata for usage_limit entries so post-hydrate model loading can
+	// re-evaluate partial-vendor eligibility without rebuilding the whole ExecDecl.
 	unhealthyPairs           map[string][][2]string
 	unhealthyPairKinds       map[string][]string
+	unhealthyUsageLimits     map[string][]*unhealthyUsageLimitMeta
 	readonlyUnsupported      map[string][]string
 	enforcedReadonlyRuntimes map[string][]string
 	modelAliases             map[execModelScope]execModelAliases

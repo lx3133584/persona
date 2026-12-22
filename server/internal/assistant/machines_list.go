@@ -239,12 +239,12 @@ func (s *Service) dispatchPlacementRecommendations(ctx context.Context, snaps []
 	}
 	probe := &placement{ID: "placement-recommend"}
 	hooks := placementrank.NewDispatchHooks(s.canonical,
-		func(ctx context.Context, machine string) (string, error) {
+		func(ctx context.Context, machine string) (string, string, error) {
 			return s.fallbackTaskLauncher(ctx, task, machine)
 		},
 		s.models().LauncherOn,
-		func(ctx context.Context, machine, launcher string) (string, bool) {
-			health, bad := s.models().LauncherUnusableNow(ctx, machine, launcher)
+		func(ctx context.Context, machine, launcher, model string) (string, bool) {
+			health, bad := s.models().LauncherUnusableNowForModel(ctx, machine, launcher, model)
 			return health.Kind, bad
 		},
 		assistantWorkspace,

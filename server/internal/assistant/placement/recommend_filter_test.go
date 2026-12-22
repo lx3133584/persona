@@ -36,9 +36,9 @@ func dispatchReview(machineID string, _ *int, _ bool) ResourceReview {
 func dispatchHooks() DispatchHooks {
 	return NewDispatchHooks(
 		func(id string) string { return id },
-		func(context.Context, string) (string, error) { return "fast", nil },
+		func(context.Context, string) (string, string, error) { return "fast", "", nil },
 		func(context.Context, string, string) bool { return true },
-		func(context.Context, string, string) (string, bool) { return "", false },
+		func(context.Context, string, string, string) (string, bool) { return "", false },
 		func(assistantwire.Device, string) bool { return false },
 		func(context.Context, string, string) string { return "" },
 	)
@@ -111,7 +111,7 @@ func TestBuildDispatchRecommendationsFallsBackOnlyWithoutStructuralNonHub(t *tes
 
 	t.Run("unhealthy worker keeps hub protected", func(t *testing.T) {
 		hooks := dispatchHooks()
-		hooks.launcherUnusable = func(_ context.Context, machine, _ string) (string, bool) { return "quota", machine == "worker" }
+		hooks.launcherUnusable = func(_ context.Context, machine, _, _ string) (string, bool) { return "quota", machine == "worker" }
 		snaps := []ResourceSnapshot{dispatchSnapshot("worker", false, "online", "linux", "amd64"), dispatchSnapshot("hub", true, "online", "linux", "amd64")}
 		response := BuildDispatchRecommendations(context.Background(), snaps, assistantwire.PlacementRecommendRequest{}, i18n.En, false, dispatchReview, hooks)
 		if response.AutoMachineID != "" || response.HubFallback {

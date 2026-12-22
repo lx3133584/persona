@@ -1289,7 +1289,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		resolved.DelegatedReadScopes = grant
 		tier := resolved.Preset
-		if err := checkAliasAgent(a.ModelAliases, fit); err != nil {
+		if err := cmp.Or(checkAliasAgent(a.ModelAliases, fit), s.models().ResolvedModelQuotaRefusal(ctx, resolved)); err != nil {
 			return "", err
 		}
 		if resolved.Host == "companion" && resolved.Runtime != "agy" {
@@ -1595,7 +1595,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		values.wipe()
 		if err != nil {
-			s.models().RecordStartFailure(ctx, am.ID, launcher, err)
+			s.models().RecordStartFailure(ctx, am.ID, launcher, err, resolved.EffectiveModel())
 			if startResultUnknown(err) {
 				// The node may already have the session and a running agent although the answer never came back:
 				// do not report failure (the model would start it again, duplicating the run).

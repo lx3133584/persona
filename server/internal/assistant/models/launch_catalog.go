@@ -488,13 +488,15 @@ func (c *Component) hydrateExecDeclTarget(
 		d.Machines[machine] = mr
 	}
 	_, bare := bareModelFamily(wantModel)
-	wantHydrate := exists && wantModel != "" && (bare || proto.ModelFamily(proto.ChannelModel{}, wantModel) != "" ||
+	hasUnhealthyUsageLimit := slices.ContainsFunc(d.unhealthyUsageLimits[machine], func(m *unhealthyUsageLimitMeta) bool { return m != nil })
+	wantModelHydrate := wantModel != "" && (bare || proto.ModelFamily(proto.ChannelModel{}, wantModel) != "" ||
+		hasUnhealthyUsageLimit ||
 		slices.ContainsFunc(aliases, func(a string) bool {
 			al, ok := d.Alias(strings.TrimSpace(a))
 			return ok && al.Spec.Runtime == "cursor"
 		}) ||
 		slices.ContainsFunc(list, func(l proto.Launcher) bool { return l.Agent == "cursor" || l.Name == "cursor" }))
-	if wantHydrate {
+	if exists && (wantModelHydrate || hasUnhealthyUsageLimit) {
 		if d.machineChannels[machine] == nil {
 			d.machineChannels[machine] = map[string]proto.ChannelSupply{}
 		}
@@ -505,7 +507,12 @@ func (c *Component) hydrateExecDeclTarget(
 		for _, name := range names {
 			name = strings.TrimSpace(name)
 			a, ok := d.Alias(name)
-			if name == "" || proto.IsExternalLauncher(name) || !ok || len(d.machineChannels[machine][a.Spec.Channel].Models) > 0 || len(d.Channels[a.Spec.Channel].Models) > 0 {
+			if name == "" || proto.IsExternalLauncher(name) || !ok || len(d.channelOn(a.Spec.Channel, machine).Models) > 0 {
+				continue
+			}
+			if !wantModelHydrate && !slices.ContainsFunc(d.unhealthyUsageLimits[machine], func(m *unhealthyUsageLimitMeta) bool {
+				return m != nil && m.channel == a.Spec.Channel
+			}) {
 				continue
 			}
 			c.loadChannelModels(ctx, d, machine, name, a.Spec.Channel, effHost)
@@ -546,6 +553,7 @@ func (c *Component) loadChannelModels(ctx context.Context, d *ExecDecl, machine,
 		d.machineChannels[machine] = map[string]proto.ChannelSupply{}
 	}
 	d.machineChannels[machine][channel] = supply
+	d.reconcileUsageLimitUnhealthy(machine, channel)
 	return true
 }
 
@@ -1286,6 +1294,27 @@ func (s launchSelection) launcher() string {
 	return cmp.Or(sel, strings.TrimSpace(s.spaceDefs.Launcher), strings.TrimSpace(s.modelDefs.Launcher))
 }
 
+func (s launchSelection) model() string {
+	var preset assistantwire.LaunchDefaultsInput
+	if s.presetInput != nil {
+		preset = assistantwire.LaunchDefaultsInput{Launcher: s.presetInput.Launcher, Runtime: s.presetInput.Runtime, Channel: s.presetInput.Channel, Model: s.presetInput.Model}
+		if preset.Model == "" && s.pick != nil {
+			preset.Model = s.pick.ResolvedModel
+		}
+	}
+	for _, layer := range []assistantwire.LaunchDefaultsInput{
+		{Model: s.draft.Model}, preset, {Launcher: s.draft.Launcher, Runtime: s.draft.Runtime, Channel: s.draft.Channel}, s.spaceDefs, s.modelDefs,
+	} {
+		if m := strings.TrimSpace(layer.Model); m != "" {
+			return m
+		}
+		if hasLaunchSelection(layer.Launcher, layer.Runtime, layer.Channel) {
+			return ""
+		}
+	}
+	return ""
+}
+
 // selectLaunch is the first step of resolveLaunch, which TaskStartLauncher shares so the two judge a start the same
 // way: own launcher, then the tier pick (the start's own tier, or under collaboration roles the default role), then a
 // direction pin or the space's defaults, then the profile's balanced pool, then agent.new. A direction pin sets
@@ -1373,19 +1402,19 @@ func (c *Component) selectLaunch(ctx context.Context, req *LaunchResolveReq, dra
 // TaskStartLauncher is the launcher a queued task would start on machine, judged by the same selection ResolveLaunch
 // starts it with (selectLaunch), before that computer's stand-ins: placement's fallback must judge this launcher, or a
 // task that follows a direction pin, its space's default or the balanced pool gets recommended a computer without it.
-// req is the task's dispatch request without a target; a selection that names no launcher is the agent.new default.
-func (c *Component) TaskStartLauncher(ctx context.Context, req LaunchResolveReq, machine string) (string, error) {
+// req is the task's dispatch request without a target; also returns the model selected by the draft or preset.
+func (c *Component) TaskStartLauncher(ctx context.Context, req LaunchResolveReq, machine string) (launcher, model string, err error) {
 	if own := strings.TrimSpace(req.Draft.Launcher); own != "" {
-		return own, nil // the selection's first step, without rolling a tier pick it would bypass
+		return own, strings.TrimSpace(req.Draft.Model), nil // the selection's first step, without rolling a tier pick it would bypass
 	}
 	req.TaskDispatch, req.Target = true, nil
 	draft := req.Draft
 	draft.Machine = machine
 	sel, err := c.selectLaunch(ctx, &req, draft, machine, nil)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return c.StartLauncher(ctx, sel.launcher()), nil
+	return c.StartLauncher(ctx, sel.launcher()), sel.model(), nil
 }
 
 // targetCompatibilityLauncher finds the failed channel's launcher among the launchers the target computer actually
@@ -1473,7 +1502,7 @@ func targetCompatibilityLauncher(d ExecDecl, target []proto.Launcher, channel st
 // TaskStartCompatibility is TaskStartLauncher plus target-side validation of explicit runtime,
 // channel and speed choices. Automatic placement must not judge only the default launcher and then
 // choose a computer where the real start is refused for one of those constraints.
-func (c *Component) TaskStartCompatibility(ctx context.Context, req LaunchResolveReq, machine string) (string, error) {
+func (c *Component) TaskStartCompatibility(ctx context.Context, req LaunchResolveReq, machine string) (launcher, model string, err error) {
 	if strings.TrimSpace(req.Draft.Runtime) == "" && strings.TrimSpace(req.Draft.Channel) == "" &&
 		strings.TrimSpace(req.Draft.Speed) == "" && strings.TrimSpace(req.Draft.Preset) == "" {
 		return c.TaskStartLauncher(ctx, req, machine)
@@ -1488,14 +1517,23 @@ func (c *Component) TaskStartCompatibility(ctx context.Context, req LaunchResolv
 	if req.Caller.Ceiling == "" {
 		req.Caller.Ceiling, req.Caller.Outbound = "full", "allowed"
 	}
-	resolved, _, err := c.ResolveLaunch(ctx, req)
+	resolved, pick, err := c.ResolveLaunch(ctx, req)
 	if blocked := HealthBlockedLauncher(err); blocked != "" {
-		return blocked, nil // the caller's launcher-health path decides whether this is only a transient failure
+		// The caller still checks health on the exact launcher. Preserve the selection even on a health refusal.
+		model := strings.TrimSpace(req.Draft.Model)
+		if pick != nil && !pick.Bypass && pick.Tier.Launcher == blocked {
+			model = cmp.Or(model, pick.ResolvedModel, pick.Tier.Model)
+		} else if model == "" {
+			if sel, serr := c.selectLaunch(ctx, &req, req.Draft, machine, nil); serr == nil && c.StartLauncher(ctx, sel.launcher()) == blocked {
+				model = sel.model()
+			}
+		}
+		return blocked, model, nil
 	}
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
-	return c.StartLauncher(ctx, cmp.Or(resolved.LegacyLauncher, resolved.Runtime)), nil
+	return c.StartLauncher(ctx, cmp.Or(resolved.LegacyLauncher, resolved.Runtime)), resolved.EffectiveModel(), nil
 }
 
 // FitTaskLaunch rechecks launch compatibility on the destination after placement reroutes a task.

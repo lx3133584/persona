@@ -435,7 +435,11 @@ func (h *serviceHost) deviceCall(ctx context.Context, p assistantwire.DeviceCall
 		return nil, fmt.Errorf("%w %q", assistantwire.ErrNoDevice, p.Device)
 	}
 	if answer := h.nodes[p.Method]; answer != nil {
-		out, err := answer(p.Device, p.Params)
+		out, err := func() (any, error) {
+			h.mu.Unlock() // the real hub holds no lock across a node RPC callback that re-enters Component
+			defer h.mu.Lock()
+			return answer(p.Device, p.Params)
+		}()
 		if err != nil {
 			return nil, err
 		}

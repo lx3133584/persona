@@ -15,7 +15,9 @@ import { LarkPeopleMenu, useLarkPeoplePicker } from "../../ui/LarkPeoplePicker";
 import { Empty, Segmented } from "../session/files/parts";
 import { docErrorFromBody, docErrorText } from "./feishu-doc";
 import { t } from "../../i18n";
+import { useComposition } from "../../lib/ime";
 import { composing } from "../../lib/send-history";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 
 export interface DocComments {
   threads: DocThread[] | null;
@@ -285,6 +287,8 @@ function targetLine(tg: CommentTarget): { label: string; text: string } | null {
 function CommentBox({ url, model, box, focus }: { url: string; model: DocComments; box: React.RefObject<HTMLTextAreaElement | null>; focus: number }) {
   const [caret, setCaret] = useState(0);
   const [focused, setFocused] = useState(false);
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   // where the caret goes once a picked name is in the text: set as soon as React has put it there, before the next
   // key (a frame later, the first letter typed after a pick would be left behind the caret)
   const place = useRef<number | null>(null);
@@ -346,19 +350,33 @@ function CommentBox({ url, model, box, focus }: { url: string; model: DocComment
           ref={box}
           rows={1}
           value={draft}
+          enterKeyHint={enterSend ? "send" : "enter"}
           aria-label={t("link-doccomments.write")}
           placeholder={placeholder}
+          {...ime.handlers}
           onChange={(e) => {
             setDraft(e.target.value);
             setCaret(e.target.selectionStart);
           }}
           onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
           onFocus={() => setFocused(true)}
-          onBlur={() => setFocused(false)}
+          onBlur={() => {
+            ime.onBlur();
+            setFocused(false);
+          }}
           onKeyDown={(e) => {
+            if (ime.busy(e.nativeEvent)) return;
+            if (enterInsertsNewline(e)) {
+              e.preventDefault();
+              insertTextareaNewline(e.currentTarget, (next, at) => {
+                place.current = at;
+                setDraft(next);
+                setCaret(at);
+              });
+              return;
+            }
             if (picker.onKeyDown(e)) return;
-            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-            if (e.key === "Enter" && !e.shiftKey) {
+            if (enterSends(e) && !e.altKey) {
               e.preventDefault();
               void model.send();
             } else if (e.key === "Escape" && target.kind !== "document") {

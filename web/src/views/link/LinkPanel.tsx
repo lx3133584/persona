@@ -33,6 +33,8 @@ import {
 } from "./web-preview-toolbar-placements";
 import { t } from "../../i18n";
 import { tRich } from "../../i18n/rich";
+import { useComposition } from "../../lib/ime";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 
 /** `manager`: the one whose chat the link was in; everything the panel reads, and the links in it, go as it. */
 export function LinkPanel({ url, title, manager, onClose }: { url: string; title?: string; manager?: string; onClose: () => void }) {
@@ -815,6 +817,8 @@ function PickButton({ onClick, label, title, children }: { onClick: () => void; 
 // "AI edit": what to change, then it goes at once.
 function EditDialog({ editing, onClose }: { editing: ContextRef | null; onClose: () => void }) {
   const [ask, setAsk] = useState("");
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   useEffect(() => setAsk(""), [editing]);
   const send = () => {
     if (!editing) return;
@@ -845,10 +849,18 @@ function EditDialog({ editing, onClose }: { editing: ContextRef | null; onClose:
         autoFocus
         rows={3}
         value={ask}
+        enterKeyHint={enterSend ? "send" : "enter"}
+        {...ime.handlers}
+        onBlur={ime.onBlur}
         onChange={(e) => setAsk(e.target.value)}
         onKeyDown={(e) => {
-          if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-          if (e.key === "Enter" && !e.shiftKey) {
+          if (ime.busy(e.nativeEvent)) return;
+          if (enterInsertsNewline(e)) {
+            e.preventDefault();
+            insertTextareaNewline(e.currentTarget, setAsk);
+            return;
+          }
+          if (enterSends(e) && !e.altKey) {
             e.preventDefault();
             send();
           }

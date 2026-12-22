@@ -99,7 +99,7 @@ export function useLarkPeoplePicker({ text, caret, open, find, apply, onPicked }
         return true;
       case "Enter":
       case "Tab":
-        if (e.shiftKey) return false;
+        if (e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return false;
         if (shown.query !== token.query) {
           // still looking up what is typed now: the rows shown answer an older query, so take the key (the text is not
           // sent) without picking from them

@@ -45,14 +45,25 @@ export function useKeyboardFrame(ref: RefObject<HTMLElement | null>) {
     // short of the tallest it was at this width while something takes typing. Turning the phone starts over.
     let width = 0;
     let tallest = 0;
+    let hadVisualKb = false;
+    const pageResizeKb = () => matches(COARSE) || !matches(PRIMARY_FINE);
     const update = () => {
-      if (window.innerWidth !== width) {
+      const allowPageResizeKb = pageResizeKb();
+      if (window.innerWidth !== width || !allowPageResizeKb) {
         width = window.innerWidth;
-        tallest = 0;
+        tallest = window.innerHeight;
+      } else {
+        tallest = Math.max(tallest, window.innerHeight);
       }
-      tallest = Math.max(tallest, window.innerHeight);
       const f = keyboardFrame(window.innerHeight, vv);
-      html.toggleAttribute("data-kb", Boolean(f) || (tallest - window.innerHeight >= KEYBOARD_MIN && typesInto(document.activeElement)));
+      const hadKb = html.hasAttribute("data-kb");
+      const nextVisualKb = Boolean(f);
+      const nextKb = nextVisualKb || (allowPageResizeKb && tallest - window.innerHeight >= KEYBOARD_MIN && typesInto(document.activeElement));
+      html.toggleAttribute("data-kb", nextKb);
+      if (nextKb !== hadKb || nextVisualKb !== hadVisualKb) {
+        hadVisualKb = nextVisualKb;
+        notifyEnterSend();
+      }
       // the visual viewport scrolls while the keyboard stands still: a root variable restyles the whole page, so only
       // a frame that moved is written
       const key = f ? `${f.top}/${f.height}` : "";
@@ -71,12 +82,19 @@ export function useKeyboardFrame(ref: RefObject<HTMLElement | null>) {
     vv.addEventListener("resize", update);
     vv.addEventListener("scroll", update);
     window.addEventListener("resize", update);
+    const pointerQueries = [mediaList(PRIMARY_FINE), mediaList(COARSE)];
+    pointerQueries.forEach((q) => q?.addEventListener?.("change", update));
     return () => {
       vv.removeEventListener("resize", update);
       vv.removeEventListener("scroll", update);
       window.removeEventListener("resize", update);
+      pointerQueries.forEach((q) => q?.removeEventListener?.("change", update));
       KB_VARS.forEach((k) => root.removeProperty(k));
-      html.removeAttribute("data-kb");
+      if (html.hasAttribute("data-kb") || hadVisualKb) {
+        hadVisualKb = false;
+        html.removeAttribute("data-kb");
+        notifyEnterSend();
+      }
     };
   }, [ref]);
 }
@@ -92,18 +110,30 @@ function mediaList(q: string): MediaQueryList | undefined {
 const matches = (q: string) => Boolean(mediaList(q)?.matches);
 
 const FINE = "(any-pointer: fine)";
+const PRIMARY_FINE = "(pointer: fine)";
 const COARSE = "(pointer: coarse)";
+const KB_ATTR = "data-kb";
 let lastPointerType: string | undefined;
+let sawMouse = false;
 let watchingPointer = false;
 const fineListeners = new Set<() => void>();
+const enterSendListeners = new Set<() => void>();
+let kbObserver: MutationObserver | undefined;
+
+function notifyEnterSend() {
+  enterSendListeners.forEach((listener) => listener());
+}
 
 function pointerInput(e: PointerEvent) {
   // Mouse movement restores desktop input before the first click; touch/pen movement never changes the mode.
   if (e.type === "pointermove" && (e.pointerType !== "mouse" || lastPointerType === "mouse")) return;
   if (e.pointerType !== "mouse" && e.pointerType !== "touch" && e.pointerType !== "pen") return;
-  const before = hasFinePointer();
+  const beforeFine = hasFinePointer();
+  const beforeEnter = prefersEnterSend();
+  if (e.pointerType === "mouse") sawMouse = true;
   lastPointerType = e.pointerType;
-  if (hasFinePointer() !== before) fineListeners.forEach((listener) => listener());
+  if (hasFinePointer() !== beforeFine) fineListeners.forEach((listener) => listener());
+  if (prefersEnterSend() !== beforeEnter) notifyEnterSend();
 }
 
 function watchPointer() {
@@ -115,18 +145,63 @@ function watchPointer() {
   window.addEventListener("pointermove", pointerInput, { capture: true, passive: true });
 }
 
-/** The latest pointer press or mouse movement decides focus restoration and Enter sending: mouse/trackpad enables
- *  them, touch/pen presses do not. Before input, prefer a coarse primary pointer over a tablet's fine stylus. */
+/** The latest pointer press or mouse movement decides focus restoration: mouse/trackpad enables auto-focusing,
+ *  touch/pen presses do not (avoiding unexpected soft keyboards on touch tablets). Before input, prefer a coarse
+ *  primary pointer over a tablet's fine stylus. */
 export function hasFinePointer(): boolean {
   watchPointer();
   return lastPointerType ? lastPointerType === "mouse" : !matches(COARSE) && matches(FINE);
 }
 
-/** Whether Enter (without Shift) sends: with a precise pointer, yes; on a touch screen alone it is a new line there and
- *  only the button sends. Mod+Enter always sends, but Mod+Alt+Enter is left out: that is the waiting-card shortcut
- *  (lib/shortcuts.ts), and the composer must not swallow the key before the shortcut dispatcher sees it. */
-export function enterSends(e: { key: string; shiftKey: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }, fine: boolean): boolean {
-  return e.key === "Enter" && !e.shiftKey && (e.ctrlKey || e.metaKey ? !e.altKey : fine);
+const softKeyboardOpen = () =>
+  typeof document !== "undefined" && document.documentElement.hasAttribute(KB_ATTR);
+
+const visualViewportKeyboardOpen = () =>
+  typeof window !== "undefined" && Boolean(keyboardFrame(window.innerHeight, window.visualViewport));
+
+/** Whether plain Enter should send instead of inserting a newline.
+ *  Whenever `visualViewport` confirms an on-screen soft keyboard covering the bottom of the page (including on
+ *  primary-fine hybrid touchscreen devices), or while `data-kb` is active on a coarse-primary or non-fine device,
+ *  Return stays a newline even if a mouse or trackpad moves, so soft-keyboard taps never send accidentally. Desktop
+ *  whole-window resizes shrink `innerHeight` and `visualViewport.height` together (not a `visualViewport` keyboard)
+ *  and stay gated by the primary pointer, keeping plain Enter sending on desktop and hybrid laptops. */
+export function prefersEnterSend(): boolean {
+  watchPointer();
+  if (visualViewportKeyboardOpen()) return false;
+  if (softKeyboardOpen() && (matches(COARSE) || !matches(FINE))) return false;
+  if (lastPointerType === "mouse" || sawMouse) return true;
+  return matches(FINE);
+}
+
+/** Whether Enter (without Shift or Ctrl) sends: with desktop/hybrid Enter-send input (`prefersEnterSend()`), yes;
+ *  on a touch-only screen or open tablet soft keyboard it is a new line and only the button sends. Cmd+Enter sends
+ *  on any pointer, while Ctrl+Enter inserts a new line.
+ *  Mod+Alt+Enter and Mod+Shift+Enter are left out for window shortcuts (lib/shortcuts.ts). */
+export function enterSends(
+  e: { key: string; shiftKey: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean },
+  fine: boolean = prefersEnterSend(),
+): boolean {
+  if (e.key !== "Enter" || e.shiftKey || e.ctrlKey) return false;
+  return e.metaKey ? !e.altKey : fine;
+}
+
+/** Whether Ctrl+Enter explicitly inserts a new line in a chat/reply composer without stealing Ctrl+Alt/Shift+Enter. */
+export function enterInsertsNewline(e: { key: string; shiftKey?: boolean; altKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }): boolean {
+  return e.key === "Enter" && Boolean(e.ctrlKey) && !e.metaKey && !e.altKey && !e.shiftKey;
+}
+
+/** Inserts `\n` at the current selection of a controlled `<textarea>` and restores the caret right after `\n`. */
+export function insertTextareaNewline(el: HTMLTextAreaElement, apply: (next: string, caret: number) => void): void {
+  if (el.disabled || el.readOnly) return;
+  const start = el.selectionStart ?? el.value.length;
+  const end = el.selectionEnd ?? start;
+  const next = `${el.value.slice(0, start)}\n${el.value.slice(end)}`;
+  if (el.maxLength >= 0 && next.length > el.maxLength) return;
+  const caret = start + 1;
+  apply(next, caret);
+  queueMicrotask(() => {
+    if (el.isConnected && el.value === next) el.setSelectionRange(caret, caret);
+  });
 }
 
 /** The narrow layout (below lg: the sidebar is a drawer, the side panel covers the page): Tailwind's `max-lg:`, kept in step. */
@@ -166,4 +241,36 @@ function subscribeFine(listener: () => void) {
 /** Follows pointer presses and mouse movement; before input, follows the primary/available pointer queries. */
 export function useFinePointer(): boolean {
   return useSyncExternalStore(subscribeFine, hasFinePointer, () => false);
+}
+
+function subscribeEnterSend(listener: () => void) {
+  enterSendListeners.add(listener);
+  watchPointer();
+  if (!kbObserver && typeof MutationObserver !== "undefined" && typeof document !== "undefined") {
+    kbObserver = new MutationObserver((records) => {
+      if (records.some((record) => record.attributeName === KB_ATTR)) notifyEnterSend();
+    });
+    kbObserver.observe(document.documentElement, { attributes: true });
+  }
+  const queries = [mediaList(FINE), mediaList(COARSE)];
+  queries.forEach((q) => q?.addEventListener?.("change", listener));
+  const vv = typeof window === "undefined" ? undefined : window.visualViewport;
+  vv?.addEventListener("resize", listener);
+  if (typeof window !== "undefined") window.addEventListener("resize", listener);
+  return () => {
+    enterSendListeners.delete(listener);
+    queries.forEach((q) => q?.removeEventListener?.("change", listener));
+    vv?.removeEventListener("resize", listener);
+    if (typeof window !== "undefined") window.removeEventListener("resize", listener);
+    if (enterSendListeners.size === 0 && kbObserver) {
+      kbObserver.disconnect();
+      kbObserver = undefined;
+    }
+  };
+}
+
+/** Follows whether plain Enter sends (`prefersEnterSend()`), reacting to pointer changes, media queries, and
+ *  `:root[data-kb]` soft-keyboard state so placeholders and `enterKeyHint` never contradict actual Enter behavior. */
+export function usePrefersEnterSend(): boolean {
+  return useSyncExternalStore(subscribeEnterSend, prefersEnterSend, () => false);
 }

@@ -44,7 +44,7 @@ const flush = async () => {
 };
 const option = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) => b.textContent?.includes(label))!;
 const sendArrow = () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-interactions.send_answer")}"]`)!;
-const customAnswer = () => host.querySelector<HTMLInputElement>(`input[aria-label="${t("chat-interactions.custom_answer")}"]`)!;
+const customAnswer = () => host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat-interactions.custom_answer")}"]`)!;
 
 beforeEach(() => {
   calls.length = 0;
@@ -73,7 +73,7 @@ describe("question card submission", () => {
     act(() => root.render(<InteractionCard ix={single} />));
     const field = customAnswer();
     act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "  Custom library  ");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "  Custom library  ");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     act(() => option("A").click());
@@ -125,7 +125,7 @@ describe("question card submission", () => {
 
     const field = customAnswer();
     act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Custom choice");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Custom choice");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(host.querySelector("[data-single-choice-hint]")).toBeNull();

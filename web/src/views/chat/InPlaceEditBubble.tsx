@@ -2,7 +2,8 @@
 // Loaded lazily off the first screen on Edit / ↑ / Esc Esc so FIRST_SCREEN_BUDGET adds zero bytes.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
-import { hasFinePointer } from "../../lib/viewport";
+import { useComposition } from "../../lib/ime";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { Button, Spinner } from "../../ui/atoms";
 import { QuoteStack } from "./Quote";
 
@@ -42,6 +43,8 @@ export function InPlaceEditBubble({
 }: InPlaceEditBubbleProps) {
   const [value, setValue] = useState(initialText);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
 
   useEffect(() => {
     const el = inputRef.current;
@@ -97,15 +100,27 @@ export function InPlaceEditBubble({
           ref={inputRef}
           value={value}
           rows={1}
+          enterKeyHint={enterSend ? "send" : "enter"}
           aria-label={t("chat-rewind-edit.editor_label")}
           data-in-place-edit-input
+          {...ime.handlers}
+          onBlur={ime.onBlur}
           onChange={(e) => {
             setValue(e.target.value);
             if (error) onClearError?.();
           }}
           onKeyDown={(e) => {
-            if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) {
+            if (ime.busy(e.nativeEvent)) {
               if (e.key === "Escape") e.stopPropagation();
+              return;
+            }
+            if (enterInsertsNewline(e)) {
+              e.preventDefault();
+              e.stopPropagation();
+              insertTextareaNewline(e.currentTarget, (next) => {
+                setValue(next);
+                if (error) onClearError?.();
+              });
               return;
             }
             if (e.key === "Escape") {
@@ -114,9 +129,7 @@ export function InPlaceEditBubble({
               onCancel();
               return;
             }
-            const isModEnter = e.key === "Enter" && (e.ctrlKey || e.metaKey);
-            const isPlainEnter = e.key === "Enter" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && hasFinePointer();
-            if (isModEnter || isPlainEnter) {
+            if (enterSends(e)) {
               e.preventDefault();
               e.stopPropagation();
               if (canSubmit) onSubmit(value);

@@ -1,4 +1,5 @@
 import { t } from "../../i18n";
+import { currentPlatform, type Platform } from "../../lib/platform";
 import { cx } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 
@@ -9,14 +10,19 @@ export interface FollowUpModeToggleProps {
   busy?: boolean;
   /** Flips the unified Queue / Steer preference (syncs PUT /api/v1/assistant). */
   onToggle: () => void;
+  /** Optional platform override (defaults to `currentPlatform()`). */
+  platform?: Platform;
 }
 
 /**
  * Contextual busy-turn form control next to Stop/Send showing whether follow-ups will Queue or Steer,
  * letting the user flip the unified preference in one click without cluttering the idle composer.
  */
-export function FollowUpModeToggle({ steer, busy, onToggle }: FollowUpModeToggleProps) {
-  const tip = steer ? t("chat-composer.follow_up_steer_tip") : t("chat-composer.follow_up_queue_tip");
+export function FollowUpModeToggle({ steer, busy, onToggle, platform }: FollowUpModeToggleProps) {
+  const mac = (platform ?? currentPlatform()) === "mac";
+  const tip = mac
+    ? (steer ? t("chat-composer.follow_up_steer_tip_mac") : t("chat-composer.follow_up_queue_tip_mac"))
+    : (steer ? t("chat-composer.follow_up_steer_tip") : t("chat-composer.follow_up_queue_tip"));
   return (
     <button
       type="button"

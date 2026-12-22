@@ -7,8 +7,23 @@ import { StrictMode, act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const mediaState = vi.hoisted(() => ({ fine: true, coarse: false }));
+
 vi.hoisted(() => {
-  window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+  window.matchMedia = ((query: string) => ({
+    get matches() {
+      if (query.includes("fine")) return mediaState.fine;
+      if (query.includes("coarse")) return mediaState.coarse;
+      return false;
+    },
+    media: query,
+    onchange: null,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
   Object.assign(globalThis, {
     ResizeObserver: globalThis.ResizeObserver ?? class { observe() {} unobserve() {} disconnect() {} },
     IntersectionObserver: globalThis.IntersectionObserver ?? class { observe() {} unobserve() {} disconnect() {} takeRecords() { return []; } },
@@ -47,7 +62,6 @@ import { resetInboxForTests } from "../../lib/inbox";
 import { resetMailForTests } from "../../lib/mail";
 import { getState } from "../../lib/store";
 import { settleRosterDefault } from "../../lib/manager-choice";
-import { COMPOSITION_TAIL_MS } from "../../lib/ime";
 import { suggestionButtons } from "../../lib/inbox-events";
 import { t } from "../../i18n";
 import { EventBody, SuggestionCard } from "./InboxEvent";
@@ -150,23 +164,18 @@ describe("InboxEvent edit preservation, IME, StrictMode, keying, and double-subm
     const input = host.querySelector<HTMLInputElement>("[data-event-say-input]")!;
     await setInputValue(input, "Check timeline");
 
-    // Safari IME keyCode 229 Enter must not submit.
+    // Safari IME keyCode 229 and active compositionstart..compositionend Enter must not submit.
     await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }));
+      input.dispatchEvent(new Event("compositionstart", { bubbles: true }));
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true }));
+      input.dispatchEvent(new Event("compositionend", { bubbles: true }));
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }));
     });
     expect(sentSuggestions()).toHaveLength(0);
 
-    // macOS Safari/WKWebView fires compositionend right before keydown(Enter, keyCode: 13).
-    await act(async () => {
-      input.dispatchEvent(new Event("compositionstart", { bubbles: true }));
-      input.dispatchEvent(new Event("compositionend", { bubbles: true }));
-      now += COMPOSITION_TAIL_MS - 10;
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true }));
-    });
-    expect(sentSuggestions()).toHaveLength(0);
-
-    // After the composition tail passes, rapid double Enter submits exactly once and disables the input.
-    now += 20;
+    // Immediately after compositionend, rapid double Enter submits exactly once and disables the input.
+    now += 10;
     await act(async () => {
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true }));
       input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true }));
@@ -196,7 +205,7 @@ describe("InboxEvent edit preservation, IME, StrictMode, keying, and double-subm
     await flush();
   });
 
-  it("guards Safari compositionend->Enter(13), disables editor while busy, preserves draft on confirm failure, and unlocks retry", async () => {
+  it("guards active IME composition and Safari keyCode 229, disables editor while busy, preserves draft on confirm failure, and unlocks retry", async () => {
     let now = 2_000;
     vi.spyOn(performance, "now").mockImplementation(() => now);
     let rejectReq!: (e: Error) => void;
@@ -219,13 +228,13 @@ describe("InboxEvent edit preservation, IME, StrictMode, keying, and double-subm
     await setInputValue(editor, "Edited agent plan");
     await setInputValue(sayInput, "Keep it brief");
 
-    // Suppress both keyCode 229 and macOS Safari compositionend -> Enter(13) tail.
+    // Suppress active composition and Safari keyCode 229 Enter.
     await act(async () => {
       sayInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }));
       sayInput.dispatchEvent(new Event("compositionstart", { bubbles: true }));
-      sayInput.dispatchEvent(new Event("compositionend", { bubbles: true }));
-      now += COMPOSITION_TAIL_MS - 10;
       sayInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true }));
+      sayInput.dispatchEvent(new Event("compositionend", { bubbles: true }));
+      sayInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }));
     });
     expect(sentSuggestions()).toHaveLength(0);
 
@@ -314,5 +323,94 @@ describe("InboxEvent edit preservation, IME, StrictMode, keying, and double-subm
 
     resolveReq({ ...todoItem, done_at: "2026-01-01T10:00:00Z", done_by: "user" });
     await flush();
+  });
+
+  it("EventBody and TextSuggestion say fields: Ctrl+Enter inserts a newline without submitting, plain Enter sends on desktop, and coarse-only mobile keeps Return as newline", async () => {
+    mediaState.fine = true;
+    mediaState.coarse = false;
+    document.documentElement.removeAttribute("data-kb");
+
+    // 1. HandlingLine ("Say something")
+    calls.suggestion = () => Promise.resolve({ ...open, handling: { owner: "manager", state: "looking" } });
+    await act(async () => root.render(<EventBody item={open} onSource={() => {}} />));
+    await pressButton(t("inbox-inboxdetail.say_something"));
+    const eventSay = host.querySelector<HTMLTextAreaElement>("[data-event-say-input]")!;
+    await setInputValue(eventSay, "先确认时间再回复");
+    eventSay.setSelectionRange(5, 5);
+
+    const ctrlEv = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, ctrlKey: true, bubbles: true, cancelable: true });
+    await act(async () => { eventSay.dispatchEvent(ctrlEv); });
+    await flush();
+    expect(sentSuggestions()).toHaveLength(0);
+    expect(eventSay.tagName).toBe("TEXTAREA");
+    expect(ctrlEv.defaultPrevented).toBe(true);
+    expect(eventSay.value).toBe("先确认时间\n再回复");
+    expect([eventSay.selectionStart, eventSay.selectionEnd]).toEqual([6, 6]);
+
+    // Shift+Enter, Alt+Enter, and Mod+Alt/Shift+Enter never submit.
+    for (const mods of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true, altKey: true }, { metaKey: true, shiftKey: true }]) {
+      const ev = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true, ...mods });
+      await act(async () => { eventSay.dispatchEvent(ev); });
+      expect(ev.defaultPrevented).toBe(false);
+    }
+    expect(sentSuggestions()).toHaveLength(0);
+
+    // Coarse-only mobile keeps unmodified Return as newline without submitting.
+    mediaState.fine = false;
+    mediaState.coarse = true;
+    const mobileEv = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true });
+    await act(async () => { eventSay.dispatchEvent(mobileEv); });
+    expect(mobileEv.defaultPrevented).toBe(false);
+    expect(sentSuggestions()).toHaveLength(0);
+
+    // Back on desktop, plain Enter sends the multi-line instruction once.
+    mediaState.fine = true;
+    mediaState.coarse = false;
+    const sendEv = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true });
+    await act(async () => { eventSay.dispatchEvent(sendEv); });
+    await flush();
+    expect(sendEv.defaultPrevented).toBe(true);
+    expect(sentSuggestions()).toHaveLength(1);
+    expect(sentSuggestions()[0].json).toMatchObject({ action: "instruct", text: "先确认时间\n再回复" });
+
+    // 2. TextSuggestion edit-mode instruction input ("data-suggestion-say")
+    calls.list = [];
+    const replyItem: InboxItem = {
+      ...withSuggestion,
+      suggestion: { version: 3, kind: "reply", text: "Original reply", at: "2026-01-01T09:00:00Z" },
+    };
+    calls.suggestion = () => Promise.resolve({ ...replyItem, handling: { owner: "manager", state: "looking" } });
+    await act(async () => root.render(<EventBody item={replyItem} onSource={() => {}} />));
+    await pressButton(t("inbox-inboxevent.edit"));
+    const suggestionSay = host.querySelector<HTMLTextAreaElement>("[data-suggestion-say]")!;
+    expect(suggestionSay.tagName).toBe("TEXTAREA");
+    await setInputValue(suggestionSay, "语气委婉点加日期");
+    suggestionSay.setSelectionRange(5, 5);
+
+    const ctrlSug = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, ctrlKey: true, bubbles: true, cancelable: true });
+    await act(async () => { suggestionSay.dispatchEvent(ctrlSug); });
+    await flush();
+    expect(ctrlSug.defaultPrevented).toBe(true);
+    expect(suggestionSay.value).toBe("语气委婉点\n加日期");
+    expect([suggestionSay.selectionStart, suggestionSay.selectionEnd]).toEqual([6, 6]);
+    expect(sentSuggestions()).toHaveLength(0);
+
+    // Coarse-only mobile keeps unmodified Return as newline without calling act("instruct").
+    mediaState.fine = false;
+    mediaState.coarse = true;
+    const mobileSug = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true });
+    await act(async () => { suggestionSay.dispatchEvent(mobileSug); });
+    expect(mobileSug.defaultPrevented).toBe(false);
+    expect(sentSuggestions()).toHaveLength(0);
+
+    // Desktop plain Enter sends the multi-line instruction once.
+    mediaState.fine = true;
+    mediaState.coarse = false;
+    const sendSug = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true });
+    await act(async () => { suggestionSay.dispatchEvent(sendSug); });
+    await flush();
+    expect(sendSug.defaultPrevented).toBe(true);
+    expect(sentSuggestions()).toHaveLength(1);
+    expect(sentSuggestions()[0].json).toMatchObject({ version: 3, action: "instruct", text: "语气委婉点\n加日期" });
   });
 });

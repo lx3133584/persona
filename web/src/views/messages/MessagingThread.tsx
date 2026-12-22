@@ -13,6 +13,8 @@ import {
   type MessagingSourceProvider,
 } from "../../lib/messaging-sources";
 import { onHubEvent } from "../../lib/store";
+import { useComposition } from "../../lib/ime";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { Button, cx, Loading, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { SignedImg } from "../../ui/SignedImg";
@@ -69,6 +71,8 @@ export function MessagingThread({ provider, conversationId, account }: Messaging
   const endRef = useRef<HTMLDivElement>(null);
   const sendingRef = useRef(false);
   const sendSeqRef = useRef(0);
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const convKey = `${source.id}\0${conversationId}\0${account ?? ""}`;
   const convKeyRef = useRef(convKey);
   convKeyRef.current = convKey;
@@ -270,14 +274,23 @@ export function MessagingThread({ provider, conversationId, account }: Messaging
             <div className="flex items-end gap-2">
               <textarea
                 value={draft}
+                {...ime.handlers}
+                onBlur={ime.onBlur}
                 onChange={(e) => setDraft(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing) {
+                  if (ime.busy(e.nativeEvent)) return;
+                  if (enterInsertsNewline(e)) {
+                    e.preventDefault();
+                    insertTextareaNewline(e.currentTarget, setDraft);
+                    return;
+                  }
+                  if (enterSends(e) && !e.altKey) {
                     e.preventDefault();
                     void handleSend();
                   }
                 }}
                 rows={1}
+                enterKeyHint={enterSend ? "send" : "enter"}
                 placeholder={t("messages.composer_placeholder", { name: source.name })}
                 aria-label={t("messages.composer_placeholder", { name: source.name })}
                 className="max-h-32 min-h-[38px] flex-1 resize-none rounded-control bg-field px-3 py-2 text-tree-row text-ink outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]"

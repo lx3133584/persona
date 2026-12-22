@@ -17,6 +17,8 @@ import { api, ApiError, enc, errorText, imageURL, sessionPath } from "../../lib/
 import { SignedImg } from "../../ui/SignedImg";
 import { conversationPage } from "../../lib/conversation-page";
 import { uuid } from "../../lib/format";
+import { useComposition } from "../../lib/ime";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { type KBDetail, type LiveLine, type MeetingConversation, type MeetingRoom, type MeetingTopic, type RecordingAsk, type RecordingLive, type RecordingPhoto } from "../../lib/kb";
 import { countsAsMeeting, meetingConversation, meetingKind, meetingMeta, meetingRoom, recordingPhotos, type RecordingView } from "./recording-view";
 import { messageManager } from "../../lib/manager-choice";
@@ -888,6 +890,8 @@ function FollowupComposer({ id, auth, current, manager, onMade }: { id: string; 
   const [error, setError] = useState("");
   const op = useRef("");
   const sending = useRef(false);
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const send = async () => {
     const words = text.trim();
     if (!words || sending.current) return;
@@ -920,8 +924,22 @@ function FollowupComposer({ id, auth, current, manager, onMade }: { id: string; 
     <form className="px-4 py-3" onSubmit={(ev) => { ev.preventDefault(); void send(); }}>
       <label htmlFor={field} className="mb-1.5 block text-label font-medium text-ink-2">{t("recording.followup_label")}</label>
       <textarea id={field} value={text} rows={2} disabled={busy} placeholder={t("recording.followup_placeholder")}
+        enterKeyHint={enterSend ? "send" : "enter"}
+        {...ime.handlers}
+        onBlur={ime.onBlur}
         onChange={(ev) => { setText(ev.target.value); op.current = ""; }}
-        onKeyDown={(ev) => { if (ev.key === "Enter" && (ev.metaKey || ev.ctrlKey) && !ev.nativeEvent.isComposing) { ev.preventDefault(); void send(); } }}
+        onKeyDown={(ev) => {
+          if (ime.busy(ev.nativeEvent)) return;
+          if (enterInsertsNewline(ev)) {
+            ev.preventDefault();
+            insertTextareaNewline(ev.currentTarget, (next) => { setText(next); op.current = ""; });
+            return;
+          }
+          if (enterSends(ev) && !ev.altKey) {
+            ev.preventDefault();
+            void send();
+          }
+        }}
         className="block w-full resize-y rounded-control bg-field px-3 py-2 text-meta leading-relaxed text-ink shadow-btn outline-none placeholder:text-ink-3 focus:ring-1 focus:ring-accent disabled:opacity-70" />
       {error && <p role="alert" className="mt-2 text-label leading-relaxed break-words text-red">{error}</p>}
       <div className="mt-2 flex items-center justify-end gap-2">

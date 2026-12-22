@@ -53,18 +53,17 @@ export function SlashSkillPalette(input: SlashPaletteInput) {
   useEffect(() => {
     const root = within?.current;
     if (!root) return;
-    // The composer's input-method state where it passes one (lib/ime.ts): Safari's Enter right after compositionend is
-    // still the IME's, and that compositionend came before this palette mounted. Without one, a state of its own.
-    const own = { current: { active: false, endedAt: -Infinity } as ImeState };
+    // Share the composer's input-method state when passed; without one, track compositionstart/compositionend locally.
+    const own = { current: { active: false } as ImeState };
     const ime = shared ?? own;
     const start = () => { own.current.active = true; };
-    const end = () => { own.current = { active: false, endedAt: performance.now() }; };
+    const end = () => { own.current = { active: false }; };
     // a field that loses focus mid-composition may never get its compositionend
     const out = () => { own.current.active = false; };
     const key = (e: KeyboardEvent) => {
       if (imeKey(e, ime.current)) return;
       const { entries, current, pick, select } = latest.current;
-      // a plain Enter picks; Shift+Enter and Alt+Enter stay a new line, Mod+Enter sends
+      // a plain Enter picks; Shift+Enter, Ctrl+Enter and Alt+Enter do not pick, Cmd+Enter sends
       const pickEnter = e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
       if ((e.key === "ArrowDown" || e.key === "ArrowUp") && entries.length) {
         e.preventDefault();

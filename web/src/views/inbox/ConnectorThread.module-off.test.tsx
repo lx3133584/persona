@@ -15,6 +15,12 @@ import { ConnectorBody } from "./ConnectorThread";
 import { LarkWriteGate } from "./LarkThread";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia ??= ((query: string) => ({
+  matches: query.includes("fine"),
+  media: query,
+  addEventListener() {},
+  removeEventListener() {},
+})) as unknown as typeof window.matchMedia;
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}

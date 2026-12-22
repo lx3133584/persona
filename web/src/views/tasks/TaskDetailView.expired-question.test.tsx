@@ -132,12 +132,24 @@ describe("an expired ask_user question on the task page", () => {
 
   it("submits custom text replies through the asks route", async () => {
     await renderExpiredAsk();
-    const input = card().querySelector<HTMLInputElement>("input")!;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const input = card().querySelector<HTMLTextAreaElement>("textarea")!;
+    const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
     await act(async () => {
       setter.call(input, "Custom note");
+      input.setSelectionRange(11, 11);
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
+    // Ctrl+Enter inserts a newline without submitting; IME composing never submits.
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true }));
+      await Promise.resolve();
+    });
+    expect(input.value).toBe("Custom note\n");
+    expect(posts).toEqual([]);
+    await act(async () => {
+      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", isComposing: true, bubbles: true, cancelable: true }));
+    });
+    expect(posts).toEqual([]);
     await act(async () => button(t("tasks-core.ask_send"))!.click());
     await flush();
     const askPath = `/api/v1/tasks/todo_ask_q1/asks/${encodeURIComponent(`todo:decision@${asked}`)}/answer`;

@@ -29,7 +29,7 @@
   "interrupt_hint": "中断（Esc）",
   "stopping": "正在中断…",
   "send": "发送",
-  "send_hint": "发送（Enter）· 换行（Shift+Enter）",
+  "send_hint": "发送（Enter）· 换行（Ctrl+Enter）",
   "send_immediately": "立即发送",
   "send_immediately_hint": "立即发送（Enter）",
   "blocked_hint": "暂未发送：{label}。草稿已保留。",
@@ -48,8 +48,10 @@
   "saved_prompts_bar": "常用提示词快捷入口",
   "follow_up_queue_short": "排队",
   "follow_up_steer_short": "立即发送",
-  "follow_up_queue_tip": "回复时排队等待 · 点击切换为立即发送（单次 Cmd/Ctrl+Enter）",
-  "follow_up_steer_tip": "回复时立即发送 · 点击切换为排队等待（单次 Cmd/Ctrl+Enter）",
+  "follow_up_queue_tip": "回复时排队等待 · 点击切换为立即发送",
+  "follow_up_queue_tip_mac": "回复时排队等待 · 点击切换为立即发送（单次 Cmd+Enter）",
+  "follow_up_steer_tip": "回复时立即发送 · 点击切换为排队等待",
+  "follow_up_steer_tip_mac": "回复时立即发送 · 点击切换为排队等待（单次 Cmd+Enter）",
   "follow_up_toggle_failed": "无法更新回复时发送方式：{error}",
   "follow_up_toggle_unconfirmed": "服务器未能确认该更改。"
 }

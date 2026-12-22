@@ -69,7 +69,7 @@ describe("the draft dialog's focus (audit item 16)", () => {
     let answer!: (v: unknown) => void;
     request.mockImplementation(() => new Promise((yes) => { answer = yes; }));
     await act(async () => root.render(<DraftDialog item={item({ agent: undefined })} onClose={() => {}} />));
-    const instruction = document.querySelector<HTMLInputElement>("[role=dialog] input")!;
+    const instruction = document.querySelector<HTMLTextAreaElement>("[role=dialog] form textarea")!;
     act(() => instruction.focus());
     await act(async () => answer({ text: "Fresh draft" }));
     expect(document.activeElement).toBe(instruction);

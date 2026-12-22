@@ -2,33 +2,30 @@
 import { useCallback, useRef, useState } from "react";
 import { composing } from "./send-history";
 
-/** How long after `compositionend` a key still belongs to the composition. macOS Safari and WKWebView fire
- *  `compositionend` just before the `keydown` of the Enter that committed the candidate, with `isComposing` false. */
-export const COMPOSITION_TAIL_MS = 80;
-
 export interface ImeState {
   /** Between `compositionstart` and `compositionend`. */
   active: boolean;
-  /** `performance.now()` at the last `compositionend`; -Infinity before any. */
-  endedAt: number;
 }
 
-/** Whether a key event is the input method's own: composing, Safari's 229, Process key, or right after composition ended. */
-export function imeKey(e: { isComposing?: boolean; keyCode?: number; key?: string }, state: ImeState, now = performance.now()): boolean {
-  return composing(e) || e.key === "Process" || state.active || now - state.endedAt < COMPOSITION_TAIL_MS;
+/** Whether a key event belongs to an active IME composition: browser `isComposing`, legacy/WebKit `keyCode === 229`
+ *  (including macOS Safari's post-compositionend committing Enter), W3C `"Process"` key, or an open composition.
+ *  Never applies a wall-clock cooldown after `compositionend`: once a candidate is committed, an immediate
+ *  non-composing Enter (`!isComposing && keyCode !== 229`) must take effect right away. */
+export function imeKey(e: { isComposing?: boolean; keyCode?: number; key?: string }, state: ImeState): boolean {
+  return composing(e) || e.key === "Process" || state.active;
 }
 
 /** A field's composition tracking: spread `handlers` on it and ask `busy(e.nativeEvent)` before acting on a key.
  *  `composing` re-renders while a composition is open (palettes wait for it to end); `tracker` is the live state. */
 export function useComposition() {
-  const tracker = useRef<ImeState>({ active: false, endedAt: -Infinity });
+  const tracker = useRef<ImeState>({ active: false });
   const [open, setOpen] = useState(false);
   const onCompositionStart = useCallback(() => {
     tracker.current.active = true;
     setOpen(true);
   }, []);
   const onCompositionEnd = useCallback(() => {
-    tracker.current = { active: false, endedAt: performance.now() };
+    tracker.current = { active: false };
     setOpen(false);
   }, []);
   // a field that loses focus mid-composition may never get its compositionend
@@ -38,7 +35,7 @@ export function useComposition() {
     setOpen(false);
   }, []);
   const reset = useCallback(() => {
-    tracker.current = { active: false, endedAt: -Infinity };
+    tracker.current = { active: false };
     setOpen(false);
   }, []);
   const busy = useCallback((e: { isComposing?: boolean; keyCode?: number; key?: string }) => imeKey(e, tracker.current), []);

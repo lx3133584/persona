@@ -41,7 +41,7 @@ import { Markdown } from "../../ui/Markdown";
 import { Empty } from "../session/files/parts";
 import { SearchField } from "../../ui/SearchField";
 import { formatDate, t } from "../../i18n";
-import { composing } from "../../lib/send-history";
+import { useComposition } from "../../lib/ime";
 import { storedPageDraft, storePageDraft } from "../../lib/drafts";
 import { fetchHiddenSessions, personalHideDeps, personalOrder, personalSessions, restoreAgentSession, type AgentSession } from "../../lib/agents";
 import { SESSIONS_LIST_FEATURE } from "../../lib/session-list";
@@ -50,7 +50,7 @@ import { remoteImageURL, REMOTE_IMAGES_FEATURE } from "../../lib/reply-images";
 import { SignedImg } from "../../ui/SignedImg";
 import { ExternalImage } from "../../ui/ExternalImage";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
-import { PHONE, useMedia } from "../../lib/viewport";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, PHONE, useMedia, usePrefersEnterSend } from "../../lib/viewport";
 import { PagedSessionList } from "./PagedSessionList";
 import { useAccountGroups } from "./account-groups";
 import { SESSION_LIST_METRICS, SESSION_LIST_STYLE } from "../../ui/list-metrics";
@@ -510,6 +510,8 @@ const ATTACHMENT_IMAGE_SIZE = 720;
 export function AgentComposer({ id, disabled, reason, onSend }: { id: string; disabled: boolean; reason: string; onSend: (text: string) => void }) {
   const draftKey = personalAgentDraftKey(id);
   const [text, setText] = useState(() => storedPageDraft(draftKey));
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   useEffect(() => {
     storePageDraft(draftKey, text);
   }, [draftKey, text]);
@@ -527,15 +529,24 @@ export function AgentComposer({ id, disabled, reason, onSend }: { id: string; di
         <textarea
           value={text}
           disabled={disabled}
+          {...ime.handlers}
+          onBlur={ime.onBlur}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey && !composing(e.nativeEvent)) {
+            if (ime.busy(e.nativeEvent)) return;
+            if (enterInsertsNewline(e)) {
+              e.preventDefault();
+              insertTextareaNewline(e.currentTarget, setText);
+              return;
+            }
+            if (enterSends(e) && !e.altKey) {
               e.preventDefault();
               submit();
             }
           }}
           rows={Math.min(8, Math.max(1, text.split("\n").length))}
-          placeholder={disabled ? reason : t("agents-agentsview.composer_placeholder")}
+          enterKeyHint={enterSend ? "send" : "enter"}
+          placeholder={disabled ? reason : t(enterSend ? "agents-agentsview.composer_placeholder" : "agents-agentsview.composer_placeholder_touch")}
           className="min-h-8 flex-1 resize-none bg-transparent px-1.5 py-1 text-[13.5px] text-ink outline-none placeholder:text-ink-3 disabled:cursor-not-allowed"
         />
         {/* host-protected message send button */}

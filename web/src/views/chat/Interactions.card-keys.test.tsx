@@ -8,7 +8,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
-  window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+  window.matchMedia ??= ((query: string) => ({ matches: query.includes("fine"), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 const calls = vi.hoisted(() => [] as { path: string; body: Record<string, unknown> }[]);
 // the rest of lib/ops stays real: pages that loadPages() loads read its constants as they load
@@ -248,10 +248,10 @@ describe("a card answering from the keyboard", () => {
 
   it("keeps typing and IME composition to the fields: a digit in the card's input picks nothing", async () => {
     act(() => root.render(<InteractionCard ix={question} />));
-    const field = host.querySelector("input")!;
+    const field = host.querySelector("textarea")!;
     act(() => field.focus());
-    await press("1", "input");
-    await press("1", "input", { isComposing: true });
+    await press("1", "textarea");
+    await press("1", "textarea", { isComposing: true });
     await flush();
     for (const b of host.querySelectorAll("button[aria-pressed]")) expect(b.getAttribute("aria-pressed")).toBe("false");
     expect(calls).toEqual([]);
@@ -443,7 +443,7 @@ describe("a card answering from the keyboard", () => {
     vi.useFakeTimers();
     try {
       const option = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) => b.textContent?.includes(label))!;
-      const customInput = () => host.querySelector<HTMLInputElement>(`input[aria-label="${t("chat-interactions.custom_answer")}"]`)!;
+      const customInput = () => host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat-interactions.custom_answer")}"]`)!;
 
       // 1. Rapid re-pick A -> B within 380ms advances once (to Q2), not twice (skipping Q2 to Q3).
       act(() => root.render(<InteractionCard ix={threeQuestions} />));
@@ -511,7 +511,7 @@ describe("a card answering from the keyboard", () => {
       act(() => vi.advanceTimersByTime(100));
       const field = customInput();
       act(() => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "自定义");
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "自定义");
         field.dispatchEvent(new Event("input", { bubbles: true }));
       });
       act(() => vi.advanceTimersByTime(400));

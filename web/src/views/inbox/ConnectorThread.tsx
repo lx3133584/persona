@@ -28,7 +28,8 @@ import { imageAspectRatio, useIntrinsicImageSize } from "../../ui/use-intrinsic-
 import { LarkInboxContent } from "./LarkInboxContent";
 import { ConnectorReadNotice, ConnectorReplyTarget, conversationFailure, type ConversationFailure } from "./ConnectorReadNotice";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
-import { PHONE, useMedia } from "../../lib/viewport";
+import { useComposition } from "../../lib/ime";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, PHONE, useMedia, usePrefersEnterSend } from "../../lib/viewport";
 import { INBOX_REPLY_QUOTE, projectInboxDetailToolbar } from "./inbox-detail-toolbar-placements";
 
 const OPAQUE_SYSTEM_PROTOCOLS = new Set(["sms:", "mailto:", "tel:"]);
@@ -299,6 +300,8 @@ function ThreadComposer({ placeholder, replyTo, onClearReply, onSend }: {
   const sendPending = useRef(false);
   const draftRevision = useRef(0);
   const ref = useRef<HTMLTextAreaElement>(null);
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   useLayoutEffect(() => {
     draftRevision.current++;
   }, [replyTo]);
@@ -343,8 +346,11 @@ function ThreadComposer({ placeholder, replyTo, onClearReply, onSend }: {
             ref={ref}
             value={text}
             rows={1}
+            enterKeyHint={enterSend ? "send" : "enter"}
             aria-label={placeholder}
             placeholder={placeholder}
+            {...ime.handlers}
+            onBlur={ime.onBlur}
             onChange={(e) => {
               draftRevision.current++;
               setText(e.target.value);
@@ -352,8 +358,22 @@ function ThreadComposer({ placeholder, replyTo, onClearReply, onSend }: {
               e.target.style.height = `${Math.min(e.target.scrollHeight, 140)}px`;
             }}
             onKeyDown={(e) => {
-              if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (ime.busy(e.nativeEvent)) return;
+              if (enterInsertsNewline(e)) {
+                e.preventDefault();
+                const el = e.currentTarget;
+                insertTextareaNewline(el, (next) => {
+                  draftRevision.current++;
+                  setText(next);
+                  queueMicrotask(() => {
+                    if (!el.isConnected) return;
+                    el.style.height = "auto";
+                    el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+                  });
+                });
+                return;
+              }
+              if (enterSends(e) && !e.altKey) {
                 e.preventDefault();
                 void submit();
               }

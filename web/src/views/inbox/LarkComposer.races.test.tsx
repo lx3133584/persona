@@ -21,6 +21,7 @@ vi.mock("../../ui/atoms", async (orig) => ({
 import { LarkComposer } from "./LarkComposer";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia ??= ((query: string) => ({ matches: query.includes("fine"), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 
 let host: HTMLDivElement;
 let root: Root;
@@ -167,7 +168,7 @@ describe("LarkComposer lifecycle, double-submit, attachment leaks, and Safari IM
     expect(releaseMock).toHaveBeenCalledWith([att]);
   });
 
-  it("ignores macOS Safari/WKWebView compositionend-to-Enter tail and sends after tail expires", async () => {
+  it("blocks active IME composition and Safari keyCode 229, then sends immediately on normal Enter after compositionend", async () => {
     let now = 1000;
     vi.spyOn(performance, "now").mockImplementation(() => now);
     const onSend = vi.fn(async () => true);
@@ -176,15 +177,15 @@ describe("LarkComposer lifecycle, double-submit, attachment leaks, and Safari IM
 
     await act(async () => {
       box().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-      box().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-      // Safari/WKWebView delivers Enter with isComposing=false, keyCode=13 right after compositionend.
-      now += 15;
       box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, isComposing: false, bubbles: true, cancelable: true }));
+      box().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      // Safari/WKWebView's committing Enter carries keyCode 229 even when isComposing is false.
+      box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, isComposing: false, bubbles: true, cancelable: true }));
     });
     expect(onSend).not.toHaveBeenCalled();
 
-    // Once past the 80ms composition tail, Enter sends normally.
-    now += 100;
+    // Immediately after compositionend, normal Enter sends without a cooldown pause.
+    now += 10;
     await act(async () => {
       box().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, isComposing: false, bubbles: true, cancelable: true }));
     });

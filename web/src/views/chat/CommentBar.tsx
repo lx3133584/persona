@@ -10,7 +10,7 @@ import { MAX_COMMENT_CHARS } from "../../lib/comments";
 import type { CommentImage } from "../../lib/drafts";
 import { useComposition } from "../../lib/ime";
 import { useMessageActions } from "../shell/chat/message-action-model";
-import { enterSends, hasFinePointer, NO_HOVER, PHONE, useMedia } from "../../lib/viewport";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, NO_HOVER, PHONE, useMedia, usePrefersEnterSend } from "../../lib/viewport";
 import { Button, copyText, cx, EASE, IconButton } from "../../ui/atoms";
 import { dataSaverEnabled } from "../../lib/lazy-page";
 import { loadSideQuestionTabs } from "../../lib/side-chat";
@@ -264,6 +264,7 @@ export function CommentBar({
   const onYieldRef = useRef(onYield);
   onYieldRef.current = onYield;
   const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const fileInput = useRef<HTMLInputElement>(null);
   const reads = useRef<AbortController | null>(null);
   const [preparing, setPreparing] = useState(0);
@@ -610,6 +611,7 @@ export function CommentBar({
             rows={1}
             value={body}
             maxLength={MAX_COMMENT_CHARS}
+            enterKeyHint={enterSend ? "send" : "enter"}
             aria-label={ariaLabel ?? t("chat-comments.placeholder")}
             aria-keyshortcuts={visibleShortcut}
             placeholder={t(compactSelection ? "chat-comments.short_placeholder" : "chat-comments.placeholder")}
@@ -650,12 +652,20 @@ export function CommentBar({
             })}
             onKeyDown={(e) => {
               if (ime.busy(e.nativeEvent)) return;
+              if (enterInsertsNewline(e)) {
+                e.preventDefault();
+                insertTextareaNewline(e.currentTarget, (next) => {
+                  setBody(next);
+                  onDraftChange?.(next);
+                });
+                return;
+              }
               if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "c") {
                 const text = passageToCopy(e.currentTarget);
                 if (!text) return;
                 e.preventDefault();
                 void copySelection(text, selectionRange);
-              } else if (enterSends(e, hasFinePointer())) {
+              } else if (enterSends(e)) {
                 e.preventDefault();
                 submit();
               } else if (e.key === "Escape") {

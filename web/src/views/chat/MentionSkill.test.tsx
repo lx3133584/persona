@@ -110,12 +110,18 @@ it("searches name/description locally, disambiguates equal names, selects with k
   expect(getContexts("skill-test")).toHaveLength(0);
 });
 
-it("sends on Ctrl+Enter with a highlighted @ skill instead of inserting its chip", async () => {
+it("inserts a newline on Ctrl+Enter and sends on Cmd+Enter with a highlighted @ skill instead of inserting its chip", async () => {
   render();
   await type("@security");
   await waitForOptions(1);
   expect(options()[0].getAttribute("aria-selected")).toBe("true");
   expect((await press("Enter", { ctrlKey: true })).defaultPrevented).toBe(true);
+  expect(onSend).not.toHaveBeenCalled();
+  expect(text()).toBe("@security\n");
+
+  await type("@security");
+  await waitForOptions(1);
+  expect((await press("Enter", { metaKey: true })).defaultPrevented).toBe(true);
   expect(onSend.mock.calls.map(([message]) => message.text)).toEqual(["@security"]);
   expect(text()).toBe("");
   expect(getContexts("skill-test").filter((row) => row.kind === "skill")).toHaveLength(0);
@@ -340,12 +346,19 @@ it("selects a slash skill with the keyboard and retains its identity through ret
   expect(tokens()[0]!.title).toBe("project · .");
 });
 
-it.each([{ name: "Ctrl", modifier: { ctrlKey: true } }, { name: "Cmd", modifier: { metaKey: true } }])("sends the draft on $name+Enter instead of picking the highlighted slash skill", async ({ modifier }) => {
+it("inserts a newline on Ctrl+Enter and sends on Cmd+Enter instead of picking the highlighted slash skill", async () => {
   render(source, COMMANDS);
   await type("/security");
   await waitForOptions(1);
   expect(focused()?.textContent).toContain("Inspect security boundaries");
-  expect((await press("Enter", modifier)).defaultPrevented).toBe(true);
+  expect((await press("Enter", { ctrlKey: true })).defaultPrevented).toBe(true);
+  expect(onSend).not.toHaveBeenCalled();
+  expect(text()).toBe("/security\n");
+  expect(getContexts("skill-test").filter((row) => row.kind === "skill")).toHaveLength(0);
+
+  await type("/security");
+  await waitForOptions(1);
+  expect((await press("Enter", { metaKey: true })).defaultPrevented).toBe(true);
   expect(onSend.mock.calls.map(([message]) => message.text)).toEqual(["/security"]);
   expect(text()).toBe("");
   expect(getContexts("skill-test").filter((row) => row.kind === "skill")).toHaveLength(0);

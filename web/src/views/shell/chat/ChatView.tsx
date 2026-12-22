@@ -2944,7 +2944,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const [stageEl, setStageEl] = useState<HTMLDivElement | null>(null);
   // a module's bar in the composer's place (a live voice call): the composer and the Assistant's action rows give way
   const takeover = chatBar.taken;
-  // Ctrl/⌘+Enter in the box: the queue panel's Send now (QueuePanel.tsx), after the message is queued
+  // ⌘+Enter in the box: the queue panel's Send now (QueuePanel.tsx), after the message is queued
   const sendQueueNow = useCallback(async () => {
     try {
       await api(`${sessionPath(mid, sid)}/queue/send-now`, { method: "POST", json: {} });

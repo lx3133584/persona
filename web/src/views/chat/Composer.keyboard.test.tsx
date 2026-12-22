@@ -97,14 +97,14 @@ describe("composer Send button", () => {
     expect(box().value).toBe("Keep this draft");
   });
 
-  it.each(["click", "Ctrl+Enter"])("submits the draft once with %s", async (activation) => {
+  it.each(["click", "Cmd+Enter"])("submits the draft once with %s", async (activation) => {
     const onSend = vi.fn(async (_message: Outgoing) => true);
     mount({ onSend });
     await type("Send this draft");
     expect(sendButton().disabled).toBe(false);
 
     if (activation === "click") await act(async () => sendButton().click());
-    else expect((await press({ ctrlKey: true })).defaultPrevented).toBe(true);
+    else expect((await press({ metaKey: true })).defaultPrevented).toBe(true);
 
     expect(onSend).toHaveBeenCalledExactlyOnceWith({ text: "Send this draft", images: [] });
     expect(box().value).toBe("");
@@ -113,12 +113,18 @@ describe("composer Send button", () => {
 });
 
 describe.sequential("composer keyboard sending without a reliable pointer query", () => {
-  it("sends on the first Ctrl+Enter with a selectable slash row open", async () => {
+  it("inserts a newline on Ctrl+Enter and sends on the first Cmd+Enter with a selectable slash row open", async () => {
     const onSend = vi.fn(async (_m: Outgoing) => true);
     mount({ commands: [{ word: "/compact", desc: "Compact", text: "/compact" }], onSend });
     await type("/compact");
     await rowReady("[data-slash-palette] [role=option]");
     expect((await press({ ctrlKey: true })).defaultPrevented).toBe(true);
+    expect(onSend).not.toHaveBeenCalled();
+    expect(box().value).toBe("/compact\n");
+
+    await type("/compact");
+    await rowReady("[data-slash-palette] [role=option]");
+    expect((await press({ metaKey: true })).defaultPrevented).toBe(true);
     expect(onSend.mock.calls.map(([message]) => message.text)).toEqual(["/compact"]);
     expect(box().value).toBe("");
   });
@@ -133,7 +139,7 @@ describe.sequential("composer keyboard sending without a reliable pointer query"
     expect(onSend.mock.calls.map(([message]) => message.text)).toEqual(["see @links"]);
     expect(box().value).toBe("");
   });
-  it("keeps plain Enter as a newline, sends Ctrl/Cmd+Enter and the command pickers, then promotes Enter after a mouse", async () => {
+  it("keeps plain Enter and Ctrl+Enter as newlines before a mouse, sends Cmd+Enter and command pickers, then promotes Enter after a mouse", async () => {
     const onSend = vi.fn(async (_m: Outgoing) => true);
     mount({ onSend });
     await type("first");
@@ -141,52 +147,58 @@ describe.sequential("composer keyboard sending without a reliable pointer query"
     expect(box().value).toBe("first\n");
     expect(onSend).not.toHaveBeenCalled();
 
-    await type("from ctrl");
     expect((await press({ ctrlKey: true })).defaultPrevented).toBe(true);
+    expect(box().value).toBe("first\n\n");
+    expect(onSend).not.toHaveBeenCalled();
+
     await type("from cmd");
     expect((await press({ metaKey: true })).defaultPrevented).toBe(true);
 
     const model = vi.fn(), permissions = vi.fn();
     cleanups.push(onModelPicker("keyboard", model), onPermissionPicker("keyboard", permissions));
     await type("/model");
-    await press({ ctrlKey: true });
+    await press({ metaKey: true });
     expect(model).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend).toHaveBeenCalledTimes(1);
     await type("/permissions");
     await press({ metaKey: true });
     expect(permissions).toHaveBeenCalledTimes(1);
-    expect(onSend).toHaveBeenCalledTimes(2);
+    expect(onSend).toHaveBeenCalledTimes(1);
 
     act(() => window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true })));
     await type("after mouse");
     expect((await plainEnter()).defaultPrevented).toBe(true);
-    expect(onSend.mock.calls.map(([message]) => message.text)).toEqual(["from ctrl", "from cmd", "after mouse"]);
+    expect(onSend.mock.calls.map(([message]) => message.text)).toEqual(["from cmd", "after mouse"]);
   });
 
-  it("gives the existing blocked nudge on Mod+Enter, once per fresh press", async () => {
+  it("gives the existing blocked nudge on Cmd+Enter, once per fresh press, while Ctrl+Enter inserts a newline", async () => {
     const onNudge = vi.fn(), onSend = vi.fn(async (_m: Outgoing) => true);
     mount({ blocked: { label: "Finish setup", onNudge }, onSend });
     await type("keep me");
     expect((await press({ ctrlKey: true })).defaultPrevented).toBe(true);
+    expect(box().value).toBe("keep me\n");
+    expect(onNudge).not.toHaveBeenCalled();
+
+    expect((await press({ metaKey: true })).defaultPrevented).toBe(true);
     expect(host.querySelector('[data-testid="composer-nudge"]')).not.toBeNull();
-    expect(box().value).toBe("keep me");
-    await press({ ctrlKey: true, repeat: true });
+    expect(box().value).toBe("keep me\n");
+    await press({ metaKey: true, repeat: true });
     expect(onNudge).toHaveBeenCalledTimes(1);
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it("marks Mod+Enter as Send now only where the running chat supports it", async () => {
+  it("marks Cmd+Enter as Send now only where the running chat supports it", async () => {
     const onSend = vi.fn(async (_m: Outgoing) => true);
     const onSendNow = vi.fn();
     mount({ working: true, deliveryMode: "queue", onSend, onSendNow });
     await type("Send this now");
-    await press({ ctrlKey: true });
+    await press({ metaKey: true });
     expect(onSend).toHaveBeenLastCalledWith({ text: "Send this now", images: [], sendNow: true });
     expect(onSendNow).toHaveBeenCalledTimes(1);
 
     mount({ working: true, deliveryMode: "queue", onSend });
     await type("Wait for the turn");
-    await press({ ctrlKey: true });
+    await press({ metaKey: true });
     expect(onSend).toHaveBeenLastCalledWith({ text: "Wait for the turn", images: [] });
     expect(onSendNow).toHaveBeenCalledTimes(1);
   });
@@ -228,19 +240,21 @@ describe.sequential("composer keyboard sending without a reliable pointer query"
     expect(box().value).toBe("/compact");
     expect(onSend).not.toHaveBeenCalled();
   });
-  it("Ctrl/Cmd+Enter hands the queue over now while the agent works, after the message is queued", async () => {
+  it("Cmd+Enter hands the queue over now while the agent works, while Ctrl+Enter inserts a newline", async () => {
     const order: string[] = [];
     const onSend = vi.fn(async (m: Outgoing) => { order.push(`send:${m.text}`); return true; });
     const onSendNow = vi.fn(async () => { order.push("now"); });
     mount({ working: true, deliveryMode: "queue", onSend, onSendNow });
     await type("steer");
     await press({ ctrlKey: true });
+    expect(box().value).toBe("steer\n");
+    expect(order).toEqual([]);
     await type("steer too");
     await press({ metaKey: true });
-    expect(order).toEqual(["send:steer", "now", "send:steer too", "now"]);
+    expect(order).toEqual(["send:steer too", "now"]);
   });
 
-  it("Ctrl+Enter also sends now while the agent waits on you; plain Enter only queues", async () => {
+  it("Cmd+Enter also sends now while the agent waits on you; plain Enter only queues", async () => {
     const onSend = vi.fn(async (_m: Outgoing) => true);
     const onSendNow = vi.fn();
     mount({ needsYou: true, deliveryMode: "queue", onSend, onSendNow });
@@ -249,31 +263,31 @@ describe.sequential("composer keyboard sending without a reliable pointer query"
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(onSendNow).not.toHaveBeenCalled();
     await type("now");
-    await press({ ctrlKey: true });
+    await press({ metaKey: true });
     expect(onSendNow).toHaveBeenCalledTimes(1);
   });
 
-  it("Ctrl+Enter on an idle agent is a normal send, and an empty box sends nothing", async () => {
+  it("Cmd+Enter on an idle agent is a normal send, and an empty box sends nothing", async () => {
     const onSend = vi.fn(async (_m: Outgoing) => true);
     const onSendNow = vi.fn();
     mount({ onSend, onSendNow });
     await type("hello");
-    await press({ ctrlKey: true });
+    await press({ metaKey: true });
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(onSendNow).not.toHaveBeenCalled();
     mount({ working: true, onSend, onSendNow });
     await type("");
-    await press({ ctrlKey: true });
+    await press({ metaKey: true });
     expect(onSend).toHaveBeenCalledTimes(1);
     expect(onSendNow).not.toHaveBeenCalled();
   });
 
-  it("Ctrl+Enter in immediate delivery mode sends without handing over the queue", async () => {
+  it("Cmd+Enter in immediate delivery mode sends without handing over the queue", async () => {
     const onSend = vi.fn(async (_m: Outgoing) => true);
     const onSendNow = vi.fn();
     mount({ working: true, deliveryMode: "immediate", onSend, onSendNow });
     await type("Follow-up");
-    await press({ ctrlKey: true });
+    await press({ metaKey: true });
     expect(onSend).toHaveBeenCalledExactlyOnceWith({ text: "Follow-up", images: [] });
     expect(onSendNow).not.toHaveBeenCalled();
   });
@@ -282,16 +296,16 @@ describe.sequential("composer keyboard sending without a reliable pointer query"
     const onSendNow = vi.fn();
     mount({ working: true, deliveryMode: "queue", onSend: async () => false, onSendNow });
     await type("lost");
-    await press({ ctrlKey: true });
+    await press({ metaKey: true });
     expect(onSendNow).not.toHaveBeenCalled();
   });
 
-  it("uses single-message followUpOverride on Ctrl/Cmd+Enter when canSteer is enabled", async () => {
+  it("uses single-message followUpOverride on Cmd+Enter when canSteer is enabled", async () => {
     const onSend = vi.fn(async (_m: Outgoing) => true);
     const onSendNow = vi.fn();
     mount({ working: true, deliveryMode: "queue", canSteer: true, onSend, onSendNow });
     await type("Steer this once");
-    await press({ ctrlKey: true });
+    await press({ metaKey: true });
     expect(onSend).toHaveBeenLastCalledWith({ text: "Steer this once", images: [], followUpOverride: "immediate" });
     expect(onSendNow).not.toHaveBeenCalled();
 

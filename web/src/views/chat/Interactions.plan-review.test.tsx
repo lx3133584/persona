@@ -28,7 +28,7 @@ let root: Root;
 beforeEach(() => {
   read.mockReset().mockResolvedValue(history());
   answer.mockReset().mockResolvedValue({});
-  window.matchMedia ??= ((media: string) => ({ matches: false, media, addEventListener() {}, removeEventListener() {} })) as typeof window.matchMedia;
+  window.matchMedia ??= ((media: string) => ({ matches: media.includes("fine"), media, addEventListener() {}, removeEventListener() {} })) as typeof window.matchMedia;
   Object.assign(getState(), { sessions: { m: [{ machine_id: "m", session_id: "s" } as Session] }, interactions: [], answered: {} });
   host = document.createElement("div");
   document.body.append(host);
@@ -73,12 +73,12 @@ it("sends section notes in plan order with optional general feedback and keeps t
   await click(button(t("chat-interactions.request_changes")));
   const send = button(t("chat-interactions.reject"));
   expect(send.disabled).toBe(false);
-  input(host.querySelector("input")!, "  Keep the current budget. ");
+  input(host.querySelector("textarea")!, "  Keep the current budget. ");
   answer.mockRejectedValueOnce(new Error("Try again"));
   await click(send);
   const feedback = [t("chat-interactions.plan_notes", { count: 2 }), "> 1. Path\n\nUse a wider path.", "> 2. Planting\n\nKeep room for mint.", `${t("chat-interactions.plan_more_feedback")}\n\nKeep the current budget.`].join("\n\n");
   expect(answer).toHaveBeenLastCalledWith("/interactions/garden-v2/resolve", expect.objectContaining({ json: { approve: false, feedback } }));
-  expect(host.querySelector<HTMLInputElement>("input")?.value).toBe("  Keep the current budget. ");
+  expect(host.querySelector<HTMLTextAreaElement>("textarea")?.value).toBe("  Keep the current budget. ");
   expect(host.querySelector("[data-plan-notes]")?.textContent).toContain(t("chat-interactions.plan_notes", { count: 2 }));
   await click(send);
   expect(answer).toHaveBeenCalledTimes(2);
@@ -98,7 +98,7 @@ it("edits and removes notes, then keeps the original free-text request", async (
   expect(host.querySelector("[data-plan-notes]")).toBeNull();
   expect(button(t("chat-interactions.approve"))).toBeDefined();
   await click(button(t("chat-interactions.request_changes")));
-  const field = host.querySelector("input")!;
+  const field = host.querySelector("textarea")!;
   input(field, "  Add rosemary. ");
   await act(async () => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, isComposing: true })); });
   expect(answer).not.toHaveBeenCalled();

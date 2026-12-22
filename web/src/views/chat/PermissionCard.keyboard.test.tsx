@@ -3,7 +3,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
-import { COMPOSITION_TAIL_MS } from "../../lib/ime";
 import { loadPages } from "../../lib/lazy-page";
 import { apiOp } from "../../lib/ops";
 import { getState, reset } from "../../lib/store";
@@ -127,26 +126,21 @@ it("leaves text editing alone and cannot approve a missing required field", asyn
   expect(calls).toEqual([]);
 });
 
-it("keeps field focus through IME confirmation and blurs only on a later Enter", async () => {
+it("keeps field focus through IME confirmation and Safari 229, and blurs immediately on a normal Enter after compositionend", async () => {
   const card = show({ fields: [{ key: "note", label: "Note", optional: true }] });
   const input = card.querySelector("input")!;
   act(() => input.focus());
-  const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
-  try {
-    act(() => { input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
-    expect(await press("Enter")).toBe(false);
-    expect(document.activeElement).toBe(input);
-    act(() => { input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
-    clock.mockReturnValue(1000 + COMPOSITION_TAIL_MS - 1);
-    expect(await press("Enter")).toBe(false);
-    expect(document.activeElement).toBe(input);
-    clock.mockReturnValue(1000 + COMPOSITION_TAIL_MS + 1);
-    expect(await press("Enter")).toBe(true);
-    expect(document.activeElement).not.toBe(input);
-    expect(calls).toEqual([]);
-  } finally {
-    clock.mockRestore();
-  }
+  act(() => { input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+  expect(await press("Enter")).toBe(false);
+  expect(document.activeElement).toBe(input);
+  act(() => { input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
+  const safari229 = new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true });
+  await act(async () => { input.dispatchEvent(safari229); });
+  expect(safari229.defaultPrevented).toBe(false);
+  expect(document.activeElement).toBe(input);
+  expect(await press("Enter")).toBe(true);
+  expect(document.activeElement).not.toBe(input);
+  expect(calls).toEqual([]);
 });
 
 it("keeps the menu trigger's own keys and the outward confirmation step", async () => {

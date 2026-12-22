@@ -4,7 +4,8 @@ import { useState } from "react";
 import { APPROVAL_QUESTION_MAX, approvalQuestionReady, askApprovalQuestion } from "../../lib/approval-question";
 import { errorText } from "../../lib/api";
 import { uuid } from "../../lib/format";
-import { composing } from "../../lib/send-history";
+import { useComposition } from "../../lib/ime";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import type { Interaction } from "../../lib/types";
 import { t } from "../../i18n";
 import { Button, cx, toast } from "../../ui/atoms";
@@ -22,6 +23,8 @@ export interface ApprovalQuestionProps {
 
 export function ApprovalQuestion({ ix, busy, onClose, onSubmitQuestion, onSuccess, onError, editor }: ApprovalQuestionProps) {
   const [local, setLocal] = useState<EditorDraft>({ version: "", open: true, text: "" });
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const draft = editor?.value ?? local;
   const { text: question, sending } = draft;
   const ask = async () => {
@@ -60,14 +63,28 @@ export function ApprovalQuestion({ ix, busy, onClose, onSubmitQuestion, onSucces
         autoFocus
         rows={3}
         value={question}
+        enterKeyHint={enterSend ? "send" : "enter"}
         disabled={busy || sending}
+        {...ime.handlers}
+        onBlur={ime.onBlur}
         onChange={(e) => {
           const next = { ...draft, text: e.target.value };
           if (editor) editor.change(next);
           else setLocal(next);
         }}
         onKeyDown={(e) => {
-          if (e.key !== "Enter" || e.shiftKey || composing(e.nativeEvent)) return;
+          if (ime.busy(e.nativeEvent)) return;
+          if (enterInsertsNewline(e)) {
+            e.preventDefault();
+            e.stopPropagation();
+            insertTextareaNewline(e.currentTarget, (text) => {
+              const next = { ...draft, text };
+              if (editor) editor.change(next);
+              else setLocal(next);
+            });
+            return;
+          }
+          if (!enterSends(e) || e.altKey) return;
           e.preventDefault();
           e.stopPropagation();
           void ask();

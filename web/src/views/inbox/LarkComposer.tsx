@@ -9,7 +9,7 @@ import { fitPick, releaseLarkAttachments, stageLarkAttachment, type LarkAttachme
 import { chatMembers, loadDraft, saveDraft, withEveryone } from "../../lib/lark-chat";
 import { useItemManager } from "../../lib/manager-choice";
 import { mentionsIn, type LarkPerson } from "../../lib/lark-people";
-import { PHONE, useMedia } from "../../lib/viewport";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, PHONE, useMedia, usePrefersEnterSend } from "../../lib/viewport";
 import { t } from "../../i18n";
 import { AttachmentTray } from "../../ui/AttachmentTray";
 import { Button, cx, Spinner, toast } from "../../ui/atoms";
@@ -68,6 +68,7 @@ export const LarkComposer = forwardRef<LarkComposerHandle, LarkComposerProps>(fu
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const mountedRef = useRef(true);
   const sendingRef = useRef(false);
   const draftRevRef = useRef(0);
@@ -265,8 +266,18 @@ export const LarkComposer = forwardRef<LarkComposerHandle, LarkComposerProps>(fu
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (ime.busy(e.nativeEvent)) return;
+    if (enterInsertsNewline(e)) {
+      e.preventDefault();
+      insertTextareaNewline(e.currentTarget, (next, at) => {
+        draftRevRef.current += 1;
+        place.current = at;
+        setText(next);
+        setCaret(at);
+      });
+      return;
+    }
     if (people.onKeyDown(e)) return;
-    if (e.key === "Enter" && !e.shiftKey && !e.altKey) {
+    if (enterSends(e) && !e.altKey) {
       e.preventDefault();
       void submit();
     }
@@ -373,6 +384,7 @@ export const LarkComposer = forwardRef<LarkComposerHandle, LarkComposerProps>(fu
           <textarea
             ref={input}
             value={text}
+            enterKeyHint={enterSend ? "send" : "enter"}
             {...ime.handlers}
             onChange={handleChange}
             onSelect={(e) => setCaret(e.currentTarget.selectionStart)}

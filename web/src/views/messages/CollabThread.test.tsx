@@ -13,6 +13,38 @@ import { seatCandidates, seatMember } from "./CollabGroupModal";
 import { CollabThread, mentionsIn, turnApproval } from "./CollabThread";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+let finePointer = true;
+let coarsePointer = false;
+const mediaListeners = new Map<string, Set<() => void>>();
+const setPointerMode = (fine: boolean, coarse: boolean) => {
+  finePointer = fine;
+  coarsePointer = coarse;
+  for (const listeners of mediaListeners.values()) listeners.forEach((l) => l());
+};
+Object.defineProperty(window, "matchMedia", {
+  configurable: true,
+  writable: true,
+  value: ((query: string) => ({
+    get matches() {
+      if (query.includes("fine")) return finePointer;
+      if (query.includes("coarse")) return coarsePointer;
+      return false;
+    },
+    media: query,
+    onchange: null,
+    addEventListener(type: string, listener: () => void) {
+      if (type !== "change") return;
+      if (!mediaListeners.has(query)) mediaListeners.set(query, new Set());
+      mediaListeners.get(query)!.add(listener);
+    },
+    removeEventListener(type: string, listener: () => void) {
+      if (type === "change") mediaListeners.get(query)?.delete(listener);
+    },
+    addListener() {},
+    removeListener() {},
+    dispatchEvent: () => false,
+  })) as unknown as typeof window.matchMedia,
+});
 
 let host: HTMLDivElement;
 let root: Root;
@@ -87,6 +119,9 @@ export const collabCalls = () => calls;
 
 beforeEach(() => {
   calls = [];
+  finePointer = true;
+  coarsePointer = false;
+  document.documentElement.removeAttribute("data-kb");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -95,6 +130,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  document.documentElement.removeAttribute("data-kb");
   vi.unstubAllGlobals();
 });
 
@@ -371,9 +407,9 @@ describe("CollabThread annotations", () => {
     const annotate = [...row.querySelectorAll("button")].find((b) => /Annotate|批注|注記/.test(b.textContent ?? ""))!;
     await act(async () => annotate.click());
     const form = host.querySelector<HTMLFormElement>('[data-testid="collab-annotate-msg_1"]')!;
-    const input = form.querySelector("input")!;
+    const input = form.querySelector("textarea")!;
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Keep the old shortcut.");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Keep the old shortcut.");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await act(async () => { form.requestSubmit(); });
@@ -386,6 +422,192 @@ describe("CollabThread annotations", () => {
     await act(async () => back.click());
     await flush();
     expect(collabCalls().some((c) => c.method === "POST" && c.url.endsWith("/collab/groups/grp_1/messages/msg_1/request-revision"))).toBe(true);
+  });
+
+  it("uses a multiline textarea with Enter=send, Ctrl+Enter=newline, IME guards, and touch Return=newline in the collaboration annotation composer", async () => {
+    const detail = groupDetail();
+    detail.active_run = undefined;
+    detail.group.active_run_id = undefined;
+    stubCollabFetch(detail);
+    await act(async () => { root.render(<CollabThread provider={collabProvider()} conversationId="grp_1" />); });
+    await flush();
+
+    const row = host.querySelector('[data-testid="collab-msg-msg_1"]')!;
+    const annotate = [...row.querySelectorAll("button")].find((b) => /Annotate|批注|注記/.test(b.textContent ?? ""))!;
+    await act(async () => annotate.click());
+    const form = host.querySelector<HTMLFormElement>('[data-testid="collab-annotate-msg_1"]')!;
+    expect(form.querySelector("input")).toBeNull();
+    const box = form.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(box).not.toBeNull();
+    expect(box.getAttribute("enterKeyHint")).toBe("send");
+
+    const setVal = async (val: string, caret = val.length) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, val);
+        box.setSelectionRange(caret, caret);
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const keyEnter = async (opts: KeyboardEventInit & { keyCode?: number } = {}) => {
+      const ev = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...opts });
+      if (opts.keyCode !== undefined) Object.defineProperty(ev, "keyCode", { value: opts.keyCode });
+      await act(async () => { box.dispatchEvent(ev); });
+      return ev;
+    };
+    const notePosts = () => collabCalls().filter((c) => c.method === "POST" && c.url.endsWith("/collab/groups/grp_1/messages/msg_1/annotations"));
+
+    await setVal("Point 1Point 2", 7);
+    // Ctrl+Enter inserts and preserves a newline without submitting.
+    const ctrlEv = await keyEnter({ ctrlKey: true });
+    await flush(4);
+    expect(ctrlEv.defaultPrevented).toBe(true);
+    expect(box.value).toBe("Point 1\nPoint 2");
+    expect(notePosts()).toHaveLength(0);
+
+    // Active IME composition, isComposing, and keyCode 229 must not submit.
+    await act(async () => { box.dispatchEvent(new Event("compositionstart", { bubbles: true })); });
+    await keyEnter();
+    await keyEnter({ isComposing: true });
+    await keyEnter({ keyCode: 229 });
+    expect(notePosts()).toHaveLength(0);
+
+    // Immediately after compositionend, plain Enter submits once (and a rapid second Enter does not double-post).
+    await act(async () => { box.dispatchEvent(new Event("compositionend", { bubbles: true })); });
+    const sendEv = await keyEnter({ keyCode: 13 });
+    expect(sendEv.defaultPrevented).toBe(true);
+    await flush();
+    expect(notePosts()).toHaveLength(1);
+    expect(JSON.parse(notePosts()[0].body ?? "{}")).toEqual({
+      kind: "critique",
+      text: "Point 1\nPoint 2",
+      target_revision: 1,
+    });
+
+    // Pure coarse touch device keeps Return as newline and advertises enterKeyHint="enter".
+    act(() => setPointerMode(false, true));
+    const annotateAgain = [...host.querySelector('[data-testid="collab-msg-msg_1"]')!.querySelectorAll("button")]
+      .find((b) => /Annotate|批注|注記/.test(b.textContent ?? ""))!;
+    await act(async () => annotateAgain.click());
+    const touchBox = host.querySelector<HTMLTextAreaElement>('[data-testid="collab-annotate-msg_1"] textarea')!;
+    expect(touchBox.getAttribute("enterKeyHint")).toBe("enter");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(touchBox, "Touch note");
+      touchBox.setSelectionRange(10, 10);
+      touchBox.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const touchEnter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(async () => { touchBox.dispatchEvent(touchEnter); });
+    expect(touchEnter.defaultPrevented).toBe(false);
+    expect(notePosts()).toHaveLength(1);
+    const touchCmd = new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true });
+    await act(async () => { touchBox.dispatchEvent(touchCmd); });
+    await flush();
+    expect(touchCmd.defaultPrevented).toBe(true);
+    expect(notePosts()).toHaveLength(2);
+  });
+
+  it("handles Enter=send, Ctrl+Enter=newline, IME guards, and touch Return=newline in the collaboration relay composer", async () => {
+    const d = groupDetail();
+    const target = "club:agents/review";
+    d.active_run!.active_turn!.speaker_id = "verifier";
+    d.members.push({
+      ...d.members[2],
+      participant_id: "verifier",
+      kind: "personal_agent",
+      display_name: "Verifier",
+      binding: { endpoint_kind: "ensemble_relay", conversation_id: target },
+    });
+    d.messages.push({
+      ...d.messages[0],
+      id: "draft",
+      kind: "relay_draft",
+      sender_id: "verifier",
+      sender_kind: "personal_agent",
+      sender_name: "Verifier",
+      text: "Do not forward automatically",
+    });
+    stubCollabFetch(d);
+    await act(async () => root.render(<CollabThread provider={collabProvider()} conversationId="grp_1" />));
+    await flush();
+
+    const row = host.querySelector('[data-testid="collab-msg-draft"]')!;
+    await act(async () => row.querySelector("button")!.click());
+    const box = row.querySelector<HTMLTextAreaElement>("textarea")!;
+
+    const setVal = async (val: string, caret = val.length) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(box, val);
+        box.setSelectionRange(caret, caret);
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    const keyEnter = async (opts: KeyboardEventInit & { keyCode?: number } = {}) => {
+      const ev = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true, ...opts });
+      if (opts.keyCode !== undefined) Object.defineProperty(ev, "keyCode", { value: opts.keyCode });
+      await act(async () => { box.dispatchEvent(ev); });
+      return ev;
+    };
+    const relayPosts = () => collabCalls().filter((c) => c.method === "POST" && c.url.endsWith("/messages/draft/relay"));
+
+    await setVal("Line ALine B", 6);
+    // Ctrl+Enter inserts a newline without sending.
+    const ctrlEv = await keyEnter({ ctrlKey: true });
+    await flush(4);
+    expect(ctrlEv.defaultPrevented).toBe(true);
+    expect(box.value).toBe("Line A\nLine B");
+    expect(relayPosts()).toHaveLength(0);
+
+    // IME composing (active composition, isComposing, keyCode 229) must not send.
+    await act(async () => { box.dispatchEvent(new Event("compositionstart", { bubbles: true })); });
+    await keyEnter();
+    await keyEnter({ isComposing: true });
+    await keyEnter({ keyCode: 229 });
+    expect(relayPosts()).toHaveLength(0);
+
+    // Plain Enter right after compositionend sends relayCollabDraft exactly once.
+    expect(box.getAttribute("enterKeyHint")).toBe("send");
+    await act(async () => { box.dispatchEvent(new Event("compositionend", { bubbles: true })); });
+    const sendEv = await keyEnter({ keyCode: 13 });
+    expect(sendEv.defaultPrevented).toBe(true);
+    await flush();
+    expect(relayPosts()).toHaveLength(1);
+    expect(JSON.parse(relayPosts()[0].body ?? "{}")).toEqual({ text: "Line A\nLine B" });
+
+    // Pure coarse touch device keeps Return as newline with enterKeyHint="enter", while Cmd+Enter still sends.
+    act(() => root.unmount());
+    root = createRoot(host);
+    calls = [];
+    setPointerMode(false, true);
+    stubCollabFetch(d);
+    await act(async () => root.render(<CollabThread provider={collabProvider()} conversationId="grp_1" />));
+    await flush();
+
+    const touchRow = host.querySelector('[data-testid="collab-msg-draft"]')!;
+    await act(async () => touchRow.querySelector("button")!.click());
+    const touchBox = touchRow.querySelector<HTMLTextAreaElement>("textarea")!;
+    expect(touchBox.getAttribute("enterKeyHint")).toBe("enter");
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(touchBox, "Touch relay");
+      touchBox.setSelectionRange(11, 11);
+      touchBox.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const touchEnter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    await act(async () => { touchBox.dispatchEvent(touchEnter); });
+    expect(touchEnter.defaultPrevented).toBe(false);
+    expect(relayPosts()).toHaveLength(0);
+
+    const touchCtrl = new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true, cancelable: true });
+    await act(async () => { touchBox.dispatchEvent(touchCtrl); });
+    await flush(4);
+    expect(touchCtrl.defaultPrevented).toBe(true);
+    expect(touchBox.value).toBe("Touch relay\n");
+    expect(relayPosts()).toHaveLength(0);
+
+    const touchCmd = new KeyboardEvent("keydown", { key: "Enter", metaKey: true, bubbles: true, cancelable: true });
+    await act(async () => { touchBox.dispatchEvent(touchCmd); });
+    await flush();
+    expect(touchCmd.defaultPrevented).toBe(true);
+    expect(relayPosts()).toHaveLength(1);
   });
 
   it("offers no send-back while a run is in flight, and none on the owner's or a late message", async () => {

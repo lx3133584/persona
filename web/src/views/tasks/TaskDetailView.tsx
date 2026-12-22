@@ -27,7 +27,9 @@ import {
 } from "../../features/external-sources/api";
 import { itemRoute } from "../../lib/inbox";
 import { href, navigate, onLinkClick } from "../../lib/router";
+import { useComposition } from "../../lib/ime";
 import { composing } from "../../lib/send-history";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { todoStageIndex } from "../../lib/todo-stage";
 import { hubHas, useStore } from "../../lib/store";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
@@ -621,6 +623,8 @@ export function TaskDetailView({
 
   // Loop 3: Ask reply & manual decision recording
   const [askReplyText, setAskReplyText] = useState("");
+  const askReplyIme = useComposition();
+  const enterSend = usePrefersEnterSend();
   const [dismissReceipt, setDismissReceipt] = useState<{ dismissalId: string; reviewAt: string } | null>(null);
   const [decisionFormOpen, setDecisionFormOpen] = useState(false);
   const [decisionQuestion, setDecisionQuestion] = useState("");
@@ -2519,19 +2523,29 @@ export function TaskDetailView({
                         </div>
 
                         {(!expiredQuestions || expiredQuestions.length <= 1) && (
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="text"
+                          <div className="flex items-end gap-2">
+                            <textarea
+                              rows={Math.min(6, Math.max(1, askReplyText.split("\n").length))}
                               value={askReplyText}
+                              enterKeyHint={enterSend ? "send" : "enter"}
                               placeholder={t("tasks-core.ask_reply_placeholder")}
+                              aria-label={t("tasks-core.ask_reply_placeholder")}
+                              {...askReplyIme.handlers}
+                              onBlur={askReplyIme.onBlur}
                               onChange={(e) => setAskReplyText(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === "Enter" && askReplyText.trim()) {
+                                if (askReplyIme.busy(e.nativeEvent)) return;
+                                if (enterInsertsNewline(e)) {
                                   e.preventDefault();
-                                  answerAskText();
+                                  insertTextareaNewline(e.currentTarget, setAskReplyText);
+                                  return;
+                                }
+                                if (enterSends(e) && !e.altKey) {
+                                  e.preventDefault();
+                                  if (askReplyText.trim()) answerAskText();
                                 }
                               }}
-                              className="tasks-core-input flex-1"
+                              className="tasks-core-input max-h-32 min-h-8 flex-1 resize-none overflow-y-auto"
                             />
                             {/* sends a custom text reply to the active ask card */}
                             <Button

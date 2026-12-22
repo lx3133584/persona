@@ -30,6 +30,8 @@ import type { MessagingSourceProvider } from "../../lib/messaging-sources";
 import { isResumed } from "../../lib/reconnect";
 import type { Route } from "../../lib/router";
 import { onHubEvent, useStore } from "../../lib/store";
+import { useComposition } from "../../lib/ime";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { userCards } from "../../lib/supervisor-held";
 import type { Interaction } from "../../lib/types";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
@@ -127,6 +129,8 @@ export function CollabThread({ provider, conversationId, account }: CollabThread
   const readOnly = useStore((s) => s.readOnlySession) || !provider.send || !provider.capabilities.canSend;
   const pendingSend = useRef<MessagingOutgoing | null>(null);
   const [sending, setSending] = useState(false);
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const [busy, setBusy] = useState("");
   const [lateOpen, setLateOpen] = useState(false);
   const [roundtableDraft, setRoundtable] = useState<string | null>(null);
@@ -433,14 +437,23 @@ export function CollabThread({ provider, conversationId, account }: CollabThread
               <div className="flex items-end gap-2">
                 <textarea
                   value={draft}
+                  {...ime.handlers}
+                  onBlur={ime.onBlur}
                   onChange={(e) => setDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === "Enter" && !e.shiftKey && !e.altKey && !e.nativeEvent.isComposing) {
+                    if (ime.busy(e.nativeEvent)) return;
+                    if (enterInsertsNewline(e)) {
+                      e.preventDefault();
+                      insertTextareaNewline(e.currentTarget, setDraft);
+                      return;
+                    }
+                    if (enterSends(e) && !e.altKey) {
                       e.preventDefault();
                       void send();
                     }
                   }}
                   rows={1}
+                  enterKeyHint={enterSend ? "send" : "enter"}
                   placeholder={t("messages.collab_composer")}
                   aria-label={t("messages.collab_composer")}
                   className="min-w-0 max-h-32 min-h-[38px] flex-1 resize-none rounded-control bg-field px-3 py-2 text-tree-row text-ink outline-none placeholder:text-ink-3"
@@ -474,7 +487,8 @@ function CollabRow({ message: m, member, members, groupId, onChanged, canWrite, 
 }) {
   const [relay, setRelay] = useState<string | null>(null);
   const [relaying, setRelaying] = useState(false);
-  const cancel = () => { if (!relaying) setRelay(null); };
+  const relayBusyRef = useRef(false);
+  const cancel = () => { if (!relaying && !relayBusyRef.current) setRelay(null); };
   const [relayedTo, setRelayedTo] = useState<string>();
   const relayName = member ? memberLabel(member) : t("messages.kind_agent");
   const target = canWrite && canRelay && member?.binding?.endpoint_kind === "ensemble_relay"
@@ -483,6 +497,10 @@ function CollabRow({ message: m, member, members, groupId, onChanged, canWrite, 
   const agentChat: Route | undefined = target && relayedTo === target ? { name: "messages", path: ["agent", target] } : undefined;
   const [note, setNote] = useState<{ kind: CollabAnnotation["kind"]; text: string } | null>(null);
   const [working, setWorking] = useState("");
+  const noteBusyRef = useRef(false);
+  const noteIme = useComposition();
+  const relayIme = useComposition();
+  const enterSend = usePrefersEnterSend();
   const byAgent = canWrite && Boolean(member && member.kind !== "human" && member.role !== "observer") && m.kind !== "relay_draft" && !m.returned_after_takeover;
   const act = (name: string, fn: () => Promise<unknown>, after?: () => void) => {
     setWorking(name);
@@ -490,6 +508,34 @@ function CollabRow({ message: m, member, members, groupId, onChanged, canWrite, 
       .then(() => { after?.(); return onChanged(); })
       .catch((err) => toast(errorText(err)))
       .finally(() => setWorking(""));
+  };
+  const submitNote = () => {
+    if (!note || working === "note" || noteBusyRef.current) return;
+    const text = note.text.trim();
+    if (!text) return;
+    noteBusyRef.current = true;
+    setWorking("note");
+    annotateCollabMessage(groupId, m.id, { kind: note.kind, text, target_revision: m.revision })
+      .then(() => { setNote(null); return onChanged(); })
+      .catch((err) => toast(errorText(err)))
+      .finally(() => {
+        noteBusyRef.current = false;
+        setWorking("");
+      });
+  };
+  const submitRelay = () => {
+    if (relay === null || relaying || relayBusyRef.current || !target) return;
+    const text = relay.trim();
+    if (!text) return;
+    relayBusyRef.current = true;
+    setRelaying(true);
+    relayCollabDraft(groupId, m.id, text)
+      .then(() => { setRelayedTo(target); setRelay(null); return onChanged(); })
+      .catch((err) => toast(errorText(err)))
+      .finally(() => {
+        relayBusyRef.current = false;
+        setRelaying(false);
+      });
   };
   if (m.kind === "system") {
     return <div className="py-1 text-center text-submeta text-ink-3">{m.text}</div>;
@@ -548,8 +594,7 @@ function CollabRow({ message: m, member, members, groupId, onChanged, canWrite, 
           className="flex w-full flex-wrap items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            if (!note.text.trim()) return;
-            act("note", () => annotateCollabMessage(groupId, m.id, { kind: note.kind, text: note.text.trim(), target_revision: m.revision }), () => setNote(null));
+            submitNote();
           }}
         >
           <select
@@ -560,12 +605,29 @@ function CollabRow({ message: m, member, members, groupId, onChanged, canWrite, 
           >
             {NOTE_KINDS.map((k) => <option key={k} value={k}>{NOTE[k]()}</option>)}
           </select>
-          <input
+          <textarea
+            rows={Math.min(6, Math.max(1, note.text.split("\n").length))}
+            disabled={working === "note"}
             value={note.text}
+            enterKeyHint={enterSend ? "send" : "enter"}
+            {...noteIme.handlers}
+            onBlur={noteIme.onBlur}
             onChange={(e) => setNote({ ...note, text: e.target.value })}
+            onKeyDown={(e) => {
+              if (noteIme.busy(e.nativeEvent)) return;
+              if (enterInsertsNewline(e)) {
+                e.preventDefault();
+                insertTextareaNewline(e.currentTarget, (next) => setNote((cur) => (cur ? { ...cur, text: next } : cur)));
+                return;
+              }
+              if (enterSends(e) && !e.altKey) {
+                e.preventDefault();
+                submitNote();
+              }
+            }}
             placeholder={t("messages.collab_annotate_placeholder")}
             aria-label={t("messages.collab_annotate_placeholder")}
-            className="min-w-0 flex-1 rounded-control bg-field px-3 py-1.5 text-tree-row text-ink outline-none placeholder:text-ink-3"
+            className="max-h-32 min-h-8 min-w-0 flex-1 resize-none overflow-y-auto rounded-control bg-field px-3 py-1.5 text-tree-row leading-5 text-ink outline-none placeholder:text-ink-3"
           />
           <Button tone="secondary" onClick={() => setNote(null)}>{t("messages.collab_cancel")}</Button>
           <Button tone="primary" type="submit" busy={working === "note"} disabled={!note.text.trim()}>{t("messages.collab_annotate_save")}</Button>
@@ -588,23 +650,33 @@ function CollabRow({ message: m, member, members, groupId, onChanged, canWrite, 
             className="flex w-full min-w-0 flex-col gap-2"
             onSubmit={(e) => {
               e.preventDefault();
-              if (relaying || !relay.trim()) return;
-              setRelaying(true);
-              relayCollabDraft(groupId, m.id, relay.trim())
-                .then(() => { setRelayedTo(target); setRelay(null); return onChanged(); })
-                .catch((err) => toast(errorText(err)))
-                .finally(() => setRelaying(false));
+              submitRelay();
             }}
           >
             <p className="break-all text-submeta text-ink-2">{t("messages.collab_relay_target", { target: relayName })}</p>
             <textarea
               disabled={relaying}
               value={relay}
+              enterKeyHint={enterSend ? "send" : "enter"}
+              {...relayIme.handlers}
+              onBlur={relayIme.onBlur}
               onChange={(e) => setRelay(e.target.value)}
-              rows={2}
+              onKeyDown={(e) => {
+                if (relayIme.busy(e.nativeEvent)) return;
+                if (enterInsertsNewline(e)) {
+                  e.preventDefault();
+                  insertTextareaNewline(e.currentTarget, (next) => setRelay((cur) => (cur !== null ? next : cur)));
+                  return;
+                }
+                if (enterSends(e) && !e.altKey) {
+                  e.preventDefault();
+                  submitRelay();
+                }
+              }}
+              rows={Math.min(6, Math.max(2, relay.split("\n").length))}
               placeholder={t("messages.collab_forward_placeholder", { name: relayName })}
               aria-label={t("messages.collab_forward_placeholder", { name: relayName })}
-              className="min-w-0 resize-none rounded-control bg-field px-3 py-2 text-tree-row text-ink outline-none placeholder:text-ink-3"
+              className="max-h-32 min-w-0 resize-none overflow-y-auto rounded-control bg-field px-3 py-2 text-tree-row leading-5 text-ink outline-none placeholder:text-ink-3"
             />
             <div className="flex justify-end gap-2">
               <Button tone="secondary" disabled={relaying} onClick={cancel}>{t("messages.collab_cancel")}</Button>

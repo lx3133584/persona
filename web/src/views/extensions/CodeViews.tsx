@@ -9,9 +9,11 @@ import type { Avatar as WireAvatar } from "../../lib/extension-wire";
 import { When } from "../../ui/When";
 import { ancestors, buildTree, filterEntries, highlightLines, languageOf, statusMark, useHighlighter, type Comment, type Token, type TreeNode } from "../../lib/code-view";
 import { findIn, isGenerated, lineLink, lineTyped, overlay, type Span } from "../../lib/code-review";
+import { useComposition } from "../../lib/ime";
 import { composing } from "../../lib/send-history";
 import { columnAfter, navClick, navigateValues, navKey, type NavIntent } from "../../lib/code-navigate";
 import { currentPlatform, modName } from "../../lib/platform";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { useReview } from "./review-context";
 import { rowIcon, toneOf, type UIAction, type UIItem, type UITone } from "../../lib/extension-ui";
 import { initials } from "../../lib/extension-ui-presentation";
@@ -615,9 +617,28 @@ export function CommentLine({ c }: { c: Comment }) {
   );
 }
 
-/** A text box that grows with what is typed; ⌘/Ctrl+Enter presses the first button. */
-export function Box({ value, onChange, placeholder, autoFocus, onSubmit, disabled }: { value: string; onChange: (v: string) => void; placeholder?: string; autoFocus?: boolean; onSubmit?: () => void; disabled?: boolean }) {
+/** A text box that grows with what is typed; when `enterToSend` is enabled, plain Enter sends and Ctrl+Enter inserts a
+ *  new line (matching chat composers); otherwise ⌘/Ctrl+Enter presses the first button when `onSubmit` is given. */
+export function Box({
+  value,
+  onChange,
+  placeholder,
+  autoFocus,
+  onSubmit,
+  disabled,
+  enterToSend = false,
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  placeholder?: string;
+  autoFocus?: boolean;
+  onSubmit?: () => void;
+  disabled?: boolean;
+  enterToSend?: boolean;
+}) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -630,11 +651,27 @@ export function Box({ value, onChange, placeholder, autoFocus, onSubmit, disable
       value={value}
       autoFocus={autoFocus}
       disabled={disabled}
+      enterKeyHint={enterToSend ? (enterSend ? "send" : "enter") : undefined}
+      {...ime.handlers}
+      onBlur={ime.onBlur}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => {
-        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && onSubmit && !composing(e.nativeEvent)) {
+        if (ime.busy(e.nativeEvent)) return;
+        if (enterToSend) {
+          if (enterInsertsNewline(e)) {
+            e.preventDefault();
+            insertTextareaNewline(e.currentTarget, onChange);
+            return;
+          }
+          if (enterSends(e) && !e.altKey && onSubmit) {
+            e.preventDefault();
+            if (!e.repeat) onSubmit();
+          }
+          return;
+        }
+        if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && onSubmit) {
           e.preventDefault();
-          onSubmit();
+          if (!e.repeat) onSubmit();
         }
       }}
       placeholder={placeholder}
@@ -647,14 +684,30 @@ export function Box({ value, onChange, placeholder, autoFocus, onSubmit, disable
 /** A small comment box: text and one button (a reply, an inline comment), with cancel when it can close. */
 function MiniComposer({ placeholder, send, busy, disabled, onCancel, autoFocus, local }: { placeholder: string; send: (body: string) => void | Promise<boolean>; busy: boolean; disabled: boolean; onCancel?: () => void; autoFocus?: boolean; local?: NativeLocal }) {
   const [body, setBody] = useNativeState(local, "body", "");
+  const sendingRef = useRef(false);
   const go = () => {
-    if (!body.trim() || disabled) return;
+    if (sendingRef.current || !body.trim() || disabled) return;
+    sendingRef.current = true;
     // kept until it has gone: a send that failed leaves the text to send again
-    whenDone(send(body.trim()), () => { if (!local) setBody(""); });
+    const sent = send(body.trim());
+    if (sent instanceof Promise) {
+      void sent.then(
+        (ok) => {
+          sendingRef.current = false;
+          if (ok && !local) setBody("");
+        },
+        () => {
+          sendingRef.current = false;
+        },
+      );
+    } else {
+      sendingRef.current = false;
+      if (!local) setBody("");
+    }
   };
   return (
     <div className="flex flex-col gap-2">
-      <Box value={body} onChange={setBody} placeholder={placeholder} autoFocus={autoFocus} onSubmit={go} disabled={disabled && !busy} />
+      <Box value={body} onChange={setBody} placeholder={placeholder} autoFocus={autoFocus} onSubmit={go} disabled={disabled && !busy} enterToSend />
       <div className="flex items-center justify-end gap-2">
         {onCancel && (
           <Button tone="quiet" onClick={onCancel}>
@@ -720,16 +773,36 @@ const BUTTON_TONE: Record<UITone, "primary" | "secondary" | "danger" | "accent">
 export function Composer({ item, act, busy, draft }: { item: UIItem; draft?: { value: string; setValue: (value: string) => void } } & CodeHandlers) {
   const [localBody, setLocalBody] = useState(item.value ?? "");
   useEffect(() => setLocalBody(item.value ?? ""), [item.value]);
+  const enterSend = usePrefersEnterSend();
+  const sendingRef = useRef(false);
   // HTTP/assistant behavior stays unchanged; a stream owns drafts outside React run/section lifetimes.
   const body = draft?.value ?? localBody;
   const setBody = draft?.setValue ?? setLocalBody;
   const buttons = item.buttons ?? [];
-  const press = (a: UIAction) => act(a, { [item.name ?? "body"]: body });
+  const press = (a: UIAction) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
+    const sent = act(a, { [item.name ?? "body"]: body });
+    if (sent instanceof Promise) {
+      void sent.finally(() => { sendingRef.current = false; });
+    } else {
+      sendingRef.current = false;
+    }
+  };
   return (
     <div className="flex flex-col gap-2.5 px-4 py-3">
-      <Box value={body} onChange={setBody} placeholder={item.placeholder || t("extensions-codeviews.leave_comment")} onSubmit={() => buttons[0] && press(buttons[0].action)} disabled={!!busy} />
+      <Box
+        value={body}
+        onChange={setBody}
+        placeholder={item.placeholder || t("extensions-codeviews.leave_comment")}
+        onSubmit={() => { if (buttons[0] && body.trim() && !busy) press(buttons[0].action); }}
+        disabled={!!busy}
+        enterToSend
+      />
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <span className="mr-auto hidden text-submeta text-ink-3 sm:inline">{t("extensions-codeviews.markdown_hint")}</span>
+        <span className="mr-auto hidden text-submeta text-ink-3 sm:inline">
+          {t(enterSend ? "extensions-codeviews.markdown_hint" : "extensions-codeviews.markdown_hint_touch")}
+        </span>
         {buttons.map((b, i) => (
           <Button key={i} tone={i === 0 && toneOf(b.tone) === "neutral" ? "primary" : BUTTON_TONE[toneOf(b.tone)]} busy={busy === b.action.id} disabled={!!busy && busy !== b.action.id} onClick={() => press(b.action)} title={b.title}>
             {b.title}

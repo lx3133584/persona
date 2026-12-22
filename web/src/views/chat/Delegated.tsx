@@ -5,9 +5,10 @@ import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { changedAnswers, formAnswers, initialPicks, latestAnswers, loadDelegated, reanswer, reanswerChanged, sameAnswer, type DelegatedAnswer, type Reanswer, type ReanswerResult } from "../../lib/delegate";
 import { sessionCan } from "../../lib/format";
-import { composing } from "../../lib/send-history";
+import { useComposition } from "../../lib/ime";
 import { dropDelegated, getSession, noteReanswer, useStore } from "../../lib/store";
 import type { Question, Session } from "../../lib/types";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { Button, EASE, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { When } from "../../ui/When";
@@ -206,6 +207,9 @@ function ReanswerForm({ id, questions, before, manager, onClose, onReanswer, onS
   const [custom, setCustom] = useState(start.custom);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const sendingRef = useRef(false);
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const after = formAnswers(questions, picked, custom);
   const ready = reanswerChanged(before, after, questions) && !busy;
 
@@ -218,7 +222,8 @@ function ReanswerForm({ id, questions, before, manager, onClose, onReanswer, onS
   };
 
   const send = async () => {
-    if (busy) return;
+    if (sendingRef.current || busy) return;
+    sendingRef.current = true;
     const changed = changedAnswers(before, after, questions);
     setBusy(true);
     setError("");
@@ -228,6 +233,7 @@ function ReanswerForm({ id, questions, before, manager, onClose, onReanswer, onS
     } catch (e) {
       r = { ok: false, error: errorText(e) };
     } finally {
+      sendingRef.current = false;
       setBusy(false);
     }
     if (!r.ok) {
@@ -250,19 +256,37 @@ function ReanswerForm({ id, questions, before, manager, onClose, onReanswer, onS
           {(q.options ?? []).map((o) => (
             <Choice key={o.label} on={(picked[i] ?? []).includes(o.label)} multi={q.multi_select} label={o.label} desc={o.description} onClick={() => toggle(i, q, o.label)} />
           ))}
-          <label className="-mx-1.5 flex items-center gap-2 rounded-control px-1.5 py-1.5 transition-colors focus-within:bg-hover hover:bg-hover">
+          <label className="-mx-1.5 flex items-start gap-2 rounded-control px-1.5 py-1.5 transition-colors focus-within:bg-hover hover:bg-hover">
             <span aria-hidden className="size-4 shrink-0" />
-            <input
+            <textarea
+              rows={Math.min(6, Math.max(1, (custom[i] ?? "").split("\n").length))}
               value={custom[i] ?? ""}
+              enterKeyHint={enterSend ? "send" : "enter"}
+              {...ime.handlers}
+              onBlur={ime.onBlur}
               onChange={(e) => {
                 const v = e.target.value;
                 setCustom((c) => ({ ...c, [i]: v }));
                 if (v) setPicked((p) => ({ ...p, [i]: [] }));
               }}
-              onKeyDown={(e) => e.key === "Enter" && !composing(e.nativeEvent) && ready && void send()}
+              onKeyDown={(e) => {
+                if (ime.busy(e.nativeEvent)) return;
+                if (enterInsertsNewline(e)) {
+                  e.preventDefault();
+                  insertTextareaNewline(e.currentTarget, (next) => {
+                    setCustom((c) => ({ ...c, [i]: next }));
+                    if (next) setPicked((p) => ({ ...p, [i]: [] }));
+                  });
+                  return;
+                }
+                if (enterSends(e) && !e.metaKey && !e.altKey) {
+                  e.preventDefault();
+                  if (ready) void send();
+                }
+              }}
               placeholder={t("chat-interactions.custom_placeholder")}
               aria-label={t("chat-interactions.custom_answer")}
-              className="min-w-0 flex-1 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+              className="max-h-32 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-meta leading-5 text-ink outline-none placeholder:text-ink-3"
             />
           </label>
         </div>

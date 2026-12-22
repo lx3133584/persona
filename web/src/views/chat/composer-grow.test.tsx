@@ -27,6 +27,8 @@ const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "scrollHei
 let phone = true;
 // the narrow layout, where Back closes overlays first (off unless a test turns it on)
 let narrow = false;
+let fine = false;
+let coarse = false;
 let host: HTMLDivElement;
 let root: Root;
 
@@ -37,6 +39,9 @@ beforeAll(async () => {
 beforeEach(() => {
   phone = true;
   narrow = false;
+  fine = false;
+  coarse = false;
+  document.documentElement.removeAttribute("data-kb");
   localStorage.clear();
   Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", {
     configurable: true,
@@ -44,7 +49,11 @@ beforeEach(() => {
   });
   vi.stubGlobal("matchMedia", (q: string) => ({
     media: q,
-    get matches() { return q.includes("max-width: 639px") ? phone : q === "(max-width: 1023px)" && narrow; },
+    get matches() {
+      if (q.includes("fine")) return fine;
+      if (q.includes("coarse")) return coarse;
+      return q.includes("max-width: 639px") ? phone : q === "(max-width: 1023px)" && narrow;
+    },
     addEventListener() {},
     removeEventListener() {},
   }));
@@ -56,6 +65,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  document.documentElement.removeAttribute("data-kb");
   if (scroll) Object.defineProperty(HTMLTextAreaElement.prototype, "scrollHeight", scroll);
   else delete (HTMLTextAreaElement.prototype as { scrollHeight?: number }).scrollHeight;
   vi.unstubAllGlobals();
@@ -187,10 +197,7 @@ describe("the expanded composer keyboard", () => {
     return event;
   };
 
-  it.each([
-    { name: "Ctrl", mods: { ctrlKey: true } },
-    { name: "Cmd", mods: { metaKey: true } },
-  ])("sends on $name+Enter, keeps plain Enter as a newline, and leaves Mod+Alt/Shift+Enter alone", async ({ mods }) => {
+  it("sends on Cmd+Enter, keeps plain Enter and Ctrl+Enter as newlines, and leaves Mod+Alt/Shift+Enter alone", async () => {
     const sent: string[] = [];
     const field = open(async (m) => (sent.push(m.text), true));
     const at = field.value.indexOf("step 5");
@@ -199,13 +206,23 @@ describe("the expanded composer keyboard", () => {
     expect((await press(field, {}, true)).defaultPrevented).toBe(false);
     expect(field.value).toBe(withNewline);
     expect(sent).toEqual([]);
-    for (const extra of [{ altKey: true }, { shiftKey: true }]) {
-      expect((await press(field, { ...mods, ...extra })).defaultPrevented).toBe(false);
-      expect(sent).toEqual([]);
-      expect(editor()).not.toBeNull();
+
+    // Ctrl+Enter inserts a newline without sending or closing.
+    expect((await press(field, { ctrlKey: true })).defaultPrevented).toBe(true);
+    const withTwoNewlines = lines(9).replace("\nstep 5", "\n\n\nstep 5");
+    expect(field.value).toBe(withTwoNewlines);
+    expect(sent).toEqual([]);
+    expect(editor()).not.toBeNull();
+
+    for (const mods of [{ ctrlKey: true }, { metaKey: true }]) {
+      for (const extra of [{ altKey: true }, { shiftKey: true }]) {
+        expect((await press(field, { ...mods, ...extra })).defaultPrevented).toBe(false);
+        expect(sent).toEqual([]);
+        expect(editor()).not.toBeNull();
+      }
     }
-    expect((await press(field, mods)).defaultPrevented).toBe(true);
-    expect(sent).toEqual([withNewline]);
+    expect((await press(field, { metaKey: true })).defaultPrevented).toBe(true);
+    expect(sent).toEqual([withTwoNewlines]);
     expect(editor()).toBeNull();
   });
 
@@ -220,10 +237,10 @@ describe("the expanded composer keyboard", () => {
     expect(editor()).not.toBeNull();
   });
 
-  it("returns a blocked Mod+Enter to the existing nudge without losing the draft", async () => {
+  it("returns a blocked Cmd+Enter to the existing nudge without losing the draft", async () => {
     const onNudge = vi.fn(), onSend = vi.fn(async () => true);
     const field = open(onSend, { label: "Finish setup", onNudge });
-    expect((await press(field, { ctrlKey: true })).defaultPrevented).toBe(true);
+    expect((await press(field, { metaKey: true })).defaultPrevented).toBe(true);
     expect(editor()).toBeNull();
     expect(box().value).toBe(lines(9));
     expect(host.querySelector('[data-testid="composer-nudge"]')).not.toBeNull();
@@ -231,7 +248,7 @@ describe("the expanded composer keyboard", () => {
     expect(onSend).not.toHaveBeenCalled();
   });
 
-  it("keeps an empty, unblocked draft open with its caret on Mod+Enter", async () => {
+  it("keeps an empty, unblocked draft open with its caret on Cmd+Enter", async () => {
     const onSend = vi.fn(async () => true);
     const field = open(onSend);
     await act(async () => {
@@ -239,11 +256,74 @@ describe("the expanded composer keyboard", () => {
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     field.setSelectionRange(0, 0);
-    expect((await press(field, { ctrlKey: true })).defaultPrevented).toBe(true);
+    expect((await press(field, { metaKey: true })).defaultPrevented).toBe(true);
     expect(editor()).not.toBeNull();
     expect(onSend).not.toHaveBeenCalled();
     expect(field.value).toBe("");
     expect([field.selectionStart, field.selectionEnd]).toEqual([0, 0]);
+  });
+
+  it("sends on plain Enter in a narrow desktop window (including after a hybrid touch tap), inserts newlines on Ctrl/Shift+Enter, and preserves non-send edit and coarse-only / soft-keyboard rules", async () => {
+    // 1. Narrow desktop window (<=639px) with fine pointer: Ctrl+Enter and Shift+Enter insert newlines; plain Enter sends.
+    fine = true;
+    coarse = false;
+    const sent: string[] = [];
+    const field = open(async (m) => (sent.push(m.text), true));
+    const at = field.value.indexOf("step 5");
+    field.setSelectionRange(at, at);
+
+    expect((await press(field, { ctrlKey: true })).defaultPrevented).toBe(true);
+    expect(field.value).toBe(lines(9).replace("\nstep 5", "\n\nstep 5"));
+    expect((await press(field, { shiftKey: true }, true)).defaultPrevented).toBe(false);
+    const expected = lines(9).replace("\nstep 5", "\n\n\nstep 5");
+    expect(field.value).toBe(expected);
+    expect(sent).toEqual([]);
+    expect(editor()).not.toBeNull();
+
+    // Finger tap on a hybrid touchscreen laptop in a narrow window keeps physical Enter sending.
+    act(() => {
+      field.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
+    });
+    expect((await press(field)).defaultPrevented).toBe(true);
+    expect(sent).toEqual([expected]);
+    expect(editor()).toBeNull();
+
+    // 2. Non-send edit state (editor prop -> editLabel) keeps plain Enter as newline and never sends.
+    const onSendEdit = vi.fn(async () => true);
+    let editText = lines(9);
+    const renderEdit = () => act(() => root.render(
+      <Composer
+        draftKey="expanded-edit-mode"
+        placeholder=""
+        onSend={onSendEdit}
+        editor={{ label: "Editing prompt", text: editText, refs: [], onChange: (next) => { editText = next; renderEdit(); } }}
+      />,
+    ));
+    renderEdit();
+    act(() => expandButton()!.click());
+    const editField = editor()!.querySelector<HTMLTextAreaElement>("textarea")!;
+    editField.setSelectionRange(editField.value.length, editField.value.length);
+    expect((await press(editField, {}, true)).defaultPrevented).toBe(false);
+    expect(onSendEdit).not.toHaveBeenCalled();
+    expect(editor()).not.toBeNull();
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="composer-collapse"]')!.click());
+
+    // 3. Coarse-primary tablet with soft keyboard (data-kb) open keeps plain Enter as newline.
+    coarse = true;
+    document.documentElement.setAttribute("data-kb", "");
+    const onSendTablet = vi.fn(async () => true);
+    const tabletField = open(onSendTablet);
+    expect((await press(tabletField, {}, true)).defaultPrevented).toBe(false);
+    expect(onSendTablet).not.toHaveBeenCalled();
+    expect(editor()).not.toBeNull();
+    document.documentElement.removeAttribute("data-kb");
+
+    // 4. Pure coarse-only touch device (no fine pointer) keeps plain Enter as newline.
+    fine = false;
+    coarse = true;
+    expect((await press(tabletField, {}, true)).defaultPrevented).toBe(false);
+    expect(onSendTablet).not.toHaveBeenCalled();
+    expect(editor()).not.toBeNull();
   });
 });
 
@@ -266,7 +346,7 @@ describe("the expanded composer chunk", () => {
       type(lines(9));
       box().setSelectionRange(5, 9);
       const control = expandButton()!;
-      act(() => control.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "mouse", bubbles: true })));
+      act(() => control.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true })));
       await vi.waitFor(() => expect(chunk.calls).toBe(1));
       expect(editor()).toBeNull();
 

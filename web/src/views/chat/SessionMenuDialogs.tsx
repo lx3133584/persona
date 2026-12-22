@@ -1,19 +1,21 @@
 // The Rename, Rename space and Delete dialogs a session's menus open (the chat's ⋯ menu, an Agent row's, a space's): a
 // chunk of their own (SessionDialogs.tsx loads them with lazyDialog), so the first screen does not carry them (#10382).
 // The menu that offers one starts the chunk when it opens (preloadSessionDialogs), so the click draws the dialog at once.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { isUntouchedStart } from "../../lib/agent-archives";
 import { agentId, sessionAgent } from "../../lib/agent-kind";
 import { api, enc, errorText, sessionPath } from "../../lib/api";
 import { sessionEngineName } from "../../lib/engine-names";
 import { herdrTabName, sessionCan, sessionCanRename, sessionHasRenameTab, sessionHasRenameTitle, sessionTitle } from "../../lib/format";
 import { useHerdrTabName } from "../../lib/agents-display";
+import { useComposition } from "../../lib/ime";
 import { renameUnifiedBody } from "../../lib/session-actions";
 import { href, navigate } from "../../lib/router";
 import { askOnTheSide, SIDE_TEXT_MAX, sideParentOf } from "../../lib/side-chat";
 import { showSide } from "../../lib/side-panel";
 import { dropSession, getSession, refresh, refreshAssistant, upsertSession } from "../../lib/store";
 import type { Session } from "../../lib/types";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { Button, Dialog, toast } from "../../ui/atoms";
 import { homeSession } from "../../lib/space-name";
 import { currentLanguage, t } from "../../i18n";
@@ -190,12 +192,20 @@ function Field({ label, value, onChange, autoFocus }: { label: string; value: st
 export function SideChatDialog({ session, open, onClose }: { session: Session; open: boolean; onClose: () => void }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
+  const askingRef = useRef(false);
+  const ime = useComposition();
+  const { reset: resetIme } = ime;
+  const enterSend = usePrefersEnterSend();
   useEffect(() => {
-    if (open) setText("");
-  }, [open]);
+    if (open) {
+      setText("");
+      resetIme();
+    }
+  }, [open, resetIme]);
   const question = text.trim();
   const ask = async () => {
-    if (busy || !question) return;
+    if (askingRef.current || busy || !question) return;
+    askingRef.current = true;
     setBusy(true);
     try {
       const res = await askOnTheSide(session, question, currentLanguage());
@@ -206,6 +216,7 @@ export function SideChatDialog({ session, open, onClose }: { session: Session; o
     } catch (e) {
       toast(t("chat-sessiondialogs.side_failed", { error: errorText(e) }), "error");
     } finally {
+      askingRef.current = false;
       setBusy(false);
     }
   };
@@ -238,11 +249,20 @@ export function SideChatDialog({ session, open, onClose }: { session: Session; o
           autoFocus
           rows={4}
           maxLength={SIDE_TEXT_MAX}
+          enterKeyHint={enterSend ? "send" : "enter"}
           aria-label={t("chat-sessiondialogs.side_title")}
           placeholder={t("chat-sessiondialogs.side_placeholder")}
+          {...ime.handlers}
+          onBlur={ime.onBlur}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+            if (ime.busy(e.nativeEvent)) return;
+            if (enterInsertsNewline(e)) {
+              e.preventDefault();
+              insertTextareaNewline(e.currentTarget, setText);
+              return;
+            }
+            if (enterSends(e) && !e.altKey) {
               e.preventDefault();
               void ask();
             }

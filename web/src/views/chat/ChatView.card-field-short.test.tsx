@@ -49,7 +49,7 @@ let fetcher: ReturnType<typeof vi.fn>;
 const flush = async () => {
   for (let i = 0; i < 6; i++) await act(async () => { await new Promise((r) => setTimeout(r, 0)); });
 };
-const field = () => host.querySelector<HTMLInputElement>(`[data-pending-card] input[aria-label="${t("chat-interactions.custom_answer")}"]`);
+const field = () => host.querySelector<HTMLTextAreaElement>(`[data-pending-card] textarea[aria-label="${t("chat-interactions.custom_answer")}"]`);
 /** The cards in one line: the line shows, their box is hidden (the field with it, and the focus it had). */
 const folded = () => {
   const line = Boolean(host.querySelector("[data-chat-cards-fold]"));
@@ -57,8 +57,8 @@ const folded = () => {
   expect(line).toBe(hidden);
   return line;
 };
-const type = (el: HTMLInputElement, text: string) => act(() => {
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, text);
+const type = (el: HTMLTextAreaElement, text: string) => act(() => {
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(el, text);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 });
 const sendArrow = () => host.querySelector<HTMLButtonElement>(`[data-pending-card] button[aria-label="${t("chat-interactions.send_answer")}"]`);

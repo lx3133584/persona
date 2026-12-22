@@ -25,7 +25,7 @@ import { LOOP_TEXT, loopHint } from "../../../lib/loop-command";
 import { credentialOwner } from "../../../lib/api";
 import { baseName } from "../../../lib/format";
 import { lazyPage } from "../../../lib/lazy-page";
-import { enterSends, hasFinePointer, PHONE, useMedia } from "../../../lib/viewport";
+import { enterInsertsNewline, enterSends, hasFinePointer, PHONE, useMedia, usePrefersEnterSend } from "../../../lib/viewport";
 import { focusTaken } from "../../../lib/dock-focus";
 import { useComposition } from "../../../lib/ime";
 import { COMPACT_COMPOSER, COMPOSER_LINES, lineCount, offersExpand } from "../../chat/composer-grow";
@@ -202,7 +202,7 @@ function ComposerBody({
   needsYou?: boolean;
   /** The chat's expected delivery for a normal send, independent of whether its Stop button is visible. */
   deliveryMode?: FollowUpDeliveryMode;
-  /** Whether Cmd/Ctrl+Enter can override this busy turn's follow-up mode via the single `steer` wire field. */
+  /** Whether Cmd+Enter can override this busy turn's follow-up mode via the single `steer` wire field. */
   canSteer?: boolean;
   /** Subtle busy-turn toggle between Queue and Steer (synced with PUT /api/v1/assistant). Omitted when idle or guarded. */
   followUpMode?: FollowUpModeToggleProps;
@@ -212,8 +212,8 @@ function ComposerBody({
    *  back into the box. */
   onSend?: (m: Outgoing) => Promise<boolean>;
   onStop?: () => void;
-  /** Ctrl/⌘+Enter in queue mode: after the message is queued, hands the queue over now (the queue panel's
-   *  Send now). Absent where the agent cannot take messages now; Ctrl/⌘+Enter then queues as Enter does. */
+  /** ⌘+Enter in queue mode: after the message is queued, hands the queue over now (the queue panel's
+   *  Send now). Absent where the agent cannot take messages now; ⌘+Enter then queues as Enter does. */
   onSendNow?: () => void | Promise<void>;
   /** Starts editing the last editable message in place (↑ in an empty box, Esc twice; #4503, #2945, #18238). */
   onEditLastMessage?: () => void;
@@ -334,6 +334,7 @@ function ComposerBody({
   const input = useRef<InlineMentionInputHandle>(null);
   // an input method's composition (CJK): its Enter picks a candidate, and "/" or "@" typed in it opens no menu yet
   const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const lastEscape = useRef<number | null>(null);
   useEffect(() => { lastEscape.current = null; }, [draftKey, working, disabled, onEditLastMessage]);
   const box = useRef<HTMLDivElement>(null);
@@ -1573,10 +1574,18 @@ function ComposerBody({
               e.stopPropagation();
               return;
             }
-            // also the Enter macOS Safari sends right after compositionend, which committed the candidate (lib/ime.ts)
+            // Yield to an active IME composition (isComposing / keyCode 229 / Process / compositionstart..end; lib/ime.ts)
             if (ime.busy(e.nativeEvent)) {
               // the IME's own Escape (cancelling a candidate) must not reach ChatView's interrupt on the window
               if (e.key === "Escape") e.stopPropagation();
+              return;
+            }
+            if (enterInsertsNewline(e)) {
+              e.preventDefault();
+              if (!disabled && !dictating) {
+                const sel = input.current?.selection();
+                if (sel) input.current?.replaceRange(sel, ["\n"]);
+              }
               return;
             }
             // Backspace in an empty box takes its last comment off (the owner, 2026-12-02), as a tag field drops its
@@ -1600,11 +1609,12 @@ function ComposerBody({
                 return;
               }
             }
-            const send = !editor && enterSends(e, hasFinePointer());
-            // Mod+Enter sends rather than choosing a slash/@ row; Mod+Alt/Shift falls through to the window unchanged.
-            const modEnter = e.ctrlKey || e.metaKey;
-            // a plain Enter picks the highlighted row; Shift+Enter or Alt+Enter is always a new line
-            const pickEnter = e.key === "Enter" && !modEnter && !e.shiftKey && !e.altKey;
+            const send = !editor && enterSends(e);
+            // Cmd+Enter sends rather than choosing a slash/@ row; Mod+Alt/Shift falls through to the window unchanged.
+            const cmdEnter = e.metaKey && !e.ctrlKey;
+            const anyMod = e.ctrlKey || e.metaKey;
+            // a plain Enter picks the highlighted row; Shift+Enter, Ctrl+Enter or Alt+Enter never pick
+            const pickEnter = e.key === "Enter" && !anyMod && !e.shiftKey && !e.altKey;
             // `/model` or `/permissions` alone opens its picker, ahead of the slash palette's Enter, which would pick its row
             if (send && pickerCommand(draft)) {
               e.preventDefault();
@@ -1619,7 +1629,7 @@ function ComposerBody({
             if (history.onKeyDown(e)) return;
             if (mOpen) {
               // ↑ ↓ move in the panel, unmodified Enter / Tab pick its row (none while it is empty or still loading)
-              const browseFolder = e.key === "ArrowRight" && !e.shiftKey && !e.altKey && !modEnter && caret === draft.length;
+              const browseFolder = e.key === "ArrowRight" && !e.shiftKey && !e.altKey && !anyMod && caret === draft.length;
               if ((e.key === "ArrowDown" || e.key === "ArrowUp" || browseFolder || pickEnter || e.key === "Tab") && panel.current?.key(e.key)) {
                 e.preventDefault();
                 return;
@@ -1675,18 +1685,19 @@ function ComposerBody({
               return;
             }
             // Alt+Enter, which sends on a desktop, never sends the half-typed "/com" or "@file" an open menu is completing:
-            // the menu's rows take only a plain Enter, and Mod+Enter stays the explicit send
-            if (send && (slashOpen || mOpen) && e.altKey && !modEnter) return;
-            // a touch keyboard's return is a new line there; the send button sends (a hardware keyboard with a
-            // trackpad, an iPad's, sends on Enter)
+            // the menu's rows take only a plain Enter, and Cmd+Enter stays the explicit send
+            if (send && (slashOpen || mOpen) && e.altKey && !cmdEnter) return;
+            // A coarse-only touch keyboard's return stays a new line (the send button sends); desktop and hybrid
+            // touchscreen laptops keep plain Enter sending even after tapping the input with a finger.
             if (send) {
               e.preventDefault();
               // any Enter while blocked says why (also an empty box or attachments only): submit() would do nothing
               if (blocked) nudgeBlocked(e.repeat);
-              else void submit(doc, modEnter && (Boolean(canSteer) || Boolean(onSendNow)));
+              else void submit(doc, cmdEnter && (Boolean(canSteer) || Boolean(onSendNow)));
             }
           }}
           placeholder={pill && hasFinePointer() ? t("chat-composer.suggestion", { suggestion: pill }) : placeholder}
+          enterKeyHint={editor ? "enter" : enterSend ? "send" : "enter"}
           label={editor?.label ?? t("chat-composer.message")}
           style={{
             minHeight: imageExpanded ? (compact ? 44 : 64) : undefined,
@@ -1934,7 +1945,9 @@ function ComposerBody({
               type="button"
               data-testid="composer-send"
               aria-label={queues ? t("chat-composer.queue") : deliveryMode === "immediate" ? t("chat-composer.send_immediately") : t("chat-composer.send")}
-              title={queues ? t("chat-composer.queue_hint") : deliveryMode === "immediate" ? t("chat-composer.send_immediately_hint") : t("chat-composer.send_hint")}
+              title={enterSend
+                ? (queues ? t("chat-composer.queue_hint") : deliveryMode === "immediate" ? t("chat-composer.send_immediately_hint") : t("chat-composer.send_hint"))
+                : (queues ? t("chat-composer.queue") : deliveryMode === "immediate" ? t("chat-composer.send_immediately") : t("chat-composer.send"))}
               disabled={!canSend}
               onClick={() => void submit()}
               className={ROUND}

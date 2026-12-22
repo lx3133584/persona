@@ -80,7 +80,7 @@ export function isFollowUpSafetyGuarded(row: Session | undefined, {
 
 /**
  * Whether a busy follow-up in this session may steer/interrupt the active turn (either from
- * the unified Steer preference or a single-message Cmd/Ctrl+Enter override).
+ * the unified Steer preference or a single-message Cmd+Enter override).
  */
 export function canSteerFollowUp(row: Session | undefined, {
   assistant, backgroundEnded, heldBackground, cardWaits, next,

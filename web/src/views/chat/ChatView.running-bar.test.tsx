@@ -64,6 +64,7 @@ const inStreamIndicator = () => liveWorkLine() ?? sendFeedback() ?? host.querySe
 
 beforeEach(async () => {
   media.clear();
+  media.add("(any-pointer: fine)");
   captured.conn = "online";
   toast.mockClear();
   localStorage.clear();
@@ -107,6 +108,7 @@ describe("queued messages around a collapsible composer", () => {
   };
   const viewport = (narrow: boolean, short = false) => {
     media.clear();
+    media.add("(any-pointer: fine)");
     if (narrow) media.add(NARROW);
     if (short) media.add(SHORT);
   };

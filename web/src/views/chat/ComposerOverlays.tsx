@@ -9,7 +9,7 @@ import { setCommentImages, type CommentImagePicker, type DraftImage } from "../.
 import { composerEntryDrop, parseEntry } from "../../lib/entry-drag";
 import { uuid } from "../../lib/format";
 import { MAX_PICTURE_SOURCE, type ImageLimits } from "../../lib/image-limits";
-import { enterSends, hasFinePointer, NARROW, useMedia } from "../../lib/viewport";
+import { enterInsertsNewline, enterSends, hasFinePointer, NARROW, useMedia, usePrefersEnterSend } from "../../lib/viewport";
 import { useComposition } from "../../lib/ime";
 import { editorText, type InlineDocument, type InlineSelection } from "../../lib/inline-mentions";
 import { Button, cx, Dialog, EASE, toast } from "../../ui/atoms";
@@ -463,6 +463,7 @@ function ExpandedComposer({ editLabel, value, placeholder, selection, onChange, 
   const field = useRef<InlineMentionInputHandle>(null);
   const start = useRef(selection);
   const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   useModalFocus(panel);
   useLayoutEffect(() => {
     const el = field.current;
@@ -514,12 +515,19 @@ function ExpandedComposer({ editLabel, value, placeholder, selection, onChange, 
         onBlur={ime.onBlur}
         onKeyDown={(e) => {
           if (ime.busy(e.nativeEvent)) return;
-          // The full editor always keeps plain Enter as a newline; an explicit Mod+Enter sends on any pointer.
-          if (editLabel || !enterSends(e, false)) return;
+          if (enterInsertsNewline(e)) {
+            e.preventDefault();
+            field.current?.replaceRange(sel(), ["\n"]);
+            return;
+          }
+          // Share the main composer's input-device Enter rule: desktop/hybrid sends on Enter, coarse-only / open soft
+          // keyboard keeps Return as a newline (Cmd+Enter still sends), and non-send edit states (`editLabel`) never send.
+          if (editLabel || !enterSends(e)) return;
           e.preventDefault();
           if (canSend || blocked) onSend(sel(), e.repeat);
         }}
         placeholder={placeholder}
+        enterKeyHint={editLabel ? "enter" : enterSend ? "send" : "enter"}
         label={editLabel ?? t("chat-composer.message")}
         className="relative min-h-0 w-full flex-1 resize-none overflow-y-auto bg-transparent px-5 py-1 text-[16px] leading-[24px] text-ink outline-none [overflow-wrap:anywhere] placeholder:text-ink-3"
       />

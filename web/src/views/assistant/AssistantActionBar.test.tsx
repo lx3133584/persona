@@ -1636,11 +1636,11 @@ describe("Assistant Needs you / In progress trays", () => {
     });
     act(() => entry("needs").click());
     await openRows();
-    const input = host.querySelector<HTMLInputElement>('[data-card="ix-draft"] input')!;
+    const input = host.querySelector<HTMLTextAreaElement>('[data-card="ix-draft"] textarea')!;
     expect(input.matches(":disabled")).toBe(false);
     act(() => {
       input.focus();
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Draft only; do not send");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(input, "Draft only; do not send");
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(input.value).toBe("Draft only; do not send");
@@ -1764,13 +1764,13 @@ describe("Assistant Needs you / In progress trays", () => {
     const windowEsc = vi.fn();
     window.addEventListener("keydown", windowEsc);
     const esc = (el: Element) => act(() => void el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })));
-    const field = () => host.querySelector<HTMLInputElement>(`section input[aria-label="${t("chat-interactions.custom_answer")}"]`);
+    const field = () => host.querySelector<HTMLTextAreaElement>(`section textarea[aria-label="${t("chat-interactions.custom_answer")}"]`);
     try {
       act(() => entry("needs").click());
       await openRows();
       const typed = field()!;
       act(() => {
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(typed, "8081");
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(typed, "8081");
         typed.dispatchEvent(new Event("input", { bubbles: true }));
       });
       act(() => typed.focus());

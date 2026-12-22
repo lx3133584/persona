@@ -4,6 +4,8 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api } from "../../lib/api";
+import { useComposition } from "../../lib/ime";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { Icon } from "../../ui/icons";
 import type { IncomingCallView } from "./IncomingCall";
 
@@ -14,6 +16,9 @@ export function UrgentCallFallback({ call, onDone }: { call: IncomingCallView; o
     return opener ? [{ who: "persona", text: opener }] : [];
   });
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const startedAt = useRef(Date.now());
 
   useEffect(() => {
@@ -37,7 +42,8 @@ export function UrgentCallFallback({ call, onDone }: { call: IncomingCallView; o
 
   const sendMessage = async () => {
     const text = reply.trim();
-    if (!text || sending) return;
+    if (!text || sending || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
     try {
       if (call.machine_id && call.conversation_id) {
@@ -51,6 +57,7 @@ export function UrgentCallFallback({ call, onDone }: { call: IncomingCallView; o
     } catch {
       // Keep draft so the owner can retry.
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   };
@@ -95,18 +102,31 @@ export function UrgentCallFallback({ call, onDone }: { call: IncomingCallView; o
         ))}
       </div>
 
-      <div className="flex gap-2">
-        <input
-          type="text"
+      <div className="flex items-end gap-2">
+        <textarea
+          rows={Math.min(4, Math.max(1, reply.split("\n").length))}
           value={reply}
+          disabled={sending}
+          enterKeyHint={enterSend ? "send" : "enter"}
+          {...ime.handlers}
+          onBlur={ime.onBlur}
           onChange={(e) => setReply(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") void sendMessage();
+            if (ime.busy(e.nativeEvent)) return;
+            if (enterInsertsNewline(e)) {
+              e.preventDefault();
+              insertTextareaNewline(e.currentTarget, setReply);
+              return;
+            }
+            if (enterSends(e) && !e.altKey) {
+              e.preventDefault();
+              void sendMessage();
+            }
           }}
           placeholder={t("assistant-urgentcall.fallback_reply_placeholder")}
           aria-label={t("assistant-urgentcall.fallback_reply_placeholder")}
           data-testid="walkie-talkie-input"
-          className="min-w-0 flex-1 rounded-control bg-field px-2.5 py-1.5 text-meta text-ink outline-none"
+          className="max-h-28 min-h-8 min-w-0 flex-1 resize-none overflow-y-auto rounded-control bg-field px-2.5 py-1.5 text-meta leading-5 text-ink outline-none placeholder:text-ink-3"
         />
         <button
           type="button"

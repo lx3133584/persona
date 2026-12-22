@@ -4,9 +4,11 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { t } from "../../../i18n";
 import { api, sessionPath } from "../../../lib/api";
+import { useComposition } from "../../../lib/ime";
 import { navigate, routePath } from "../../../lib/router";
 import { listenSession, useStore } from "../../../lib/store";
 import type { ItemsPage } from "../../../lib/types";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../../lib/viewport";
 import { Spinner } from "../../../ui/atoms";
 import { Icon } from "../../../ui/icons";
 import { MEETING_CONVERSATION_FEATURE } from "../meeting-thread";
@@ -26,7 +28,15 @@ export function useJustMeOn(): boolean {
 export function LiveAsk({ rec }: { rec: Recording }) {
   const asks = useSyncExternalStore(subscribeJustMe, justMeAsks, justMeAsks);
   const [text, setText] = useState("");
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const mine = justMeRecording() === rec.id ? asks.slice(-SHOWN) : [];
+  const submit = () => {
+    const q = text.trim();
+    if (!q || rec.phase === "starting") return;
+    setText("");
+    void askJustMe(rec.id, q);
+  };
   return (
     <div className="flex flex-col gap-2">
       {mine.map((a) => (
@@ -35,22 +45,36 @@ export function LiveAsk({ rec }: { rec: Recording }) {
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          const q = text;
-          setText("");
-          void askJustMe(rec.id, q);
+          submit();
         }}
-        className="flex items-center gap-2 rounded-control bg-field pl-3 pr-1"
+        className="flex items-end gap-2 rounded-control bg-field py-1 pr-1 pl-3"
       >
-        <Icon name="lock" size={13} className="shrink-0 text-ink-3" />
-        <input
+        <Icon name="lock" size={13} className="mb-2 shrink-0 text-ink-3" />
+        <textarea
+          rows={Math.min(4, Math.max(1, text.split("\n").length))}
           value={text}
+          enterKeyHint={enterSend ? "send" : "enter"}
+          {...ime.handlers}
+          onBlur={ime.onBlur}
           onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (ime.busy(e.nativeEvent)) return;
+            if (enterInsertsNewline(e)) {
+              e.preventDefault();
+              insertTextareaNewline(e.currentTarget, setText);
+              return;
+            }
+            if (enterSends(e) && !e.altKey) {
+              e.preventDefault();
+              submit();
+            }
+          }}
           placeholder={t("recording.meet_ask_placeholder")}
           aria-label={t("recording.meet_ask_placeholder")}
           data-testid="meeting-ask-input"
           maxLength={1000}
           disabled={rec.phase === "starting"}
-          className="h-9 min-w-0 flex-1 bg-transparent text-meta text-ink outline-none placeholder:text-ink-3"
+          className="max-h-28 min-h-7 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent py-1 text-meta leading-5 text-ink outline-none placeholder:text-ink-3"
         />
         <button type="submit" disabled={!text.trim()} aria-label={t("recording.meet_ask_send")} title={t("recording.meet_ask_send")} className="flex size-7 shrink-0 items-center justify-center rounded-full text-ink-2 enabled:hover:bg-hover disabled:opacity-40">
           <Icon name="send" size={14} stroke={2.1} />

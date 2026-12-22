@@ -9,7 +9,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadPages } from "../lib/lazy-page";
 vi.hoisted(() => {
-  window.matchMedia ??= ((query: string) => ({ matches: false, media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
+  window.matchMedia ??= ((query: string) => ({ matches: query.includes("fine"), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 });
 const apiOp = vi.hoisted(() => vi.fn(async (_path: string, _init?: unknown) => ({})));
 // the rest of lib/ops stays real: pages that loadPages() loads read its constants as they load
@@ -158,8 +158,8 @@ describe("Safari's candidate Enter (isComposing false, keyCode 229)", () => {
 
   it("does not send a question card's own answer", async () => {
     pending({ id: "ix_q", machine_id: "m", session_id: "s", kind: "question", questions: [{ question: "叫什么？", options: [{ label: "A" }] }] });
-    const input = host.querySelector<HTMLInputElement>('input[aria-label="自定义回答"]')!;
-    type(input, "会議");
+    const input = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="自定义回答"]')!;
+    typeArea(input, "会議");
     await pressSafariIme(input);
     expect(resolves()).toHaveLength(0);
     await press(input, "Enter");
@@ -170,8 +170,8 @@ describe("Safari's candidate Enter (isComposing false, keyCode 229)", () => {
     pending({ id: "ix_p", machine_id: "m", session_id: "s", kind: "plan", plan: "改一下" });
     const open = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "退回修改")!;
     act(() => open.click());
-    const input = host.querySelector<HTMLInputElement>('input[placeholder="填写需要修改的内容…"]')!;
-    type(input, "会議");
+    const input = host.querySelector<HTMLTextAreaElement>('textarea[placeholder="填写需要修改的内容…"]')!;
+    typeArea(input, "会議");
     await pressSafariIme(input);
     expect(resolves()).toHaveLength(0);
     await press(input, "Enter");
@@ -218,14 +218,17 @@ describe("Safari's candidate keys in the code views and the provider wizard (#49
     expect(count()).toBe("2");
   });
 
-  it("does not send the code composer with ⌘/Ctrl+Enter", async () => {
+  it("does not send the code composer during Safari IME or Ctrl+Enter, and sends on plain Enter", async () => {
     const sent: string[] = [];
     act(() => root.render(<ViewSections view={SHOWCASE["code-overview"]} {...INERT} onAct={(a) => void sent.push(a.id)} />));
     const area = host.querySelector("textarea")!;
     typeArea(area, "LGTM");
-    await safari(area, "Enter", { ctrlKey: true });
+    await safari(area, "Enter");
     expect(sent).toEqual([]);
     await plain(area, "Enter", { ctrlKey: true });
+    expect(sent).toEqual([]);
+    expect(area.value).toBe("LGTM\n");
+    await plain(area, "Enter");
     expect(sent).toHaveLength(1);
   });
 

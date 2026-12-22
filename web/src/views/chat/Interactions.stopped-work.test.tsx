@@ -72,7 +72,7 @@ describe("a stopped Agent's manager work card", () => {
     expect(locked(button("Leave it"))).toBe(false);
     expect(locked(button(t("chat-interactions.hand_back")))).toBe(false);
     // what is typed would go to the stopped Agent, so the field is not drawn (#24222, as on iOS)
-    expect(host.querySelector(`input[aria-label="${t("chat-interactions.custom_answer")}"]`)).toBeNull();
+    expect(host.querySelector(`[aria-label="${t("chat-interactions.custom_answer")}"]`)).toBeNull();
     expect(locked(button(t("chat-interactions.send_answer")))).toBe(true);
 
     act(() => button("Handled, continue").click());

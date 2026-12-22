@@ -61,6 +61,7 @@ import { StatusMark } from "../../ui/StatusMark";
 import { useChatSlotSurface } from "../../core/chat-slot-surface";
 import { ModuleCard, useCardRenderer } from "../../core/ModuleCard";
 import { useComposition } from "../../lib/ime";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { ContextView } from "../../ui/ContextView";
 import { ErrorNotice } from "../../ui/ErrorNotice";
 import { reportBoundary } from "../../lib/error-hook";
@@ -680,6 +681,7 @@ function QuestionBodyPreview({ text, markdown, option = false }: { text: string;
 
 export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; canApprove: boolean; onAnswer?: (answers: Record<string, string>) => Promise<boolean> }) {
   const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const qs = ix.questions ?? [];
   const localOnly = ix.tool_name === "persona_triage" && !canApprove;
   const decision = useContext(DecisionCardContext);
@@ -916,10 +918,12 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
         })}
         {/* the answer that is none of the options, lined up with them: what is typed takes the place of a pick */}
         {writeOther && (
-          <label className="flex min-h-11 items-center gap-2.5 rounded-control px-3 py-1.5 transition-colors focus-within:bg-hover hover:bg-hover">
-            <Icon name="pencil" size={14} className="shrink-0 text-ink-3" />
-            <input
+          <label className="flex min-h-11 items-start gap-2.5 rounded-control px-3 py-2.5 transition-colors focus-within:bg-hover hover:bg-hover">
+            <Icon name="pencil" size={14} className="mt-0.5 shrink-0 text-ink-3" />
+            <textarea
+              rows={Math.min(6, Math.max(1, (custom[qi] ?? "").split("\n").length))}
               value={custom[qi] ?? ""}
+              enterKeyHint={enterSend ? "send" : "enter"}
               onFocus={clearSlide}
               onChange={(e) => {
                 clearSlide();
@@ -927,12 +931,32 @@ export function QuestionCard({ ix, canApprove, onAnswer }: { ix: Interaction; ca
                 if (e.target.value) setPicked((p) => ({ ...p, [qi]: [] }));
               }}
               {...ime.handlers}
-              onKeyDown={(e) => e.key === "Enter" && !ime.busy(e.nativeEvent) && (last ? all && void send() : answered(qi) && allowed(qi) && advance())}
+              onBlur={ime.onBlur}
+              onKeyDown={(e) => {
+                if (ime.busy(e.nativeEvent)) return;
+                if (enterInsertsNewline(e)) {
+                  e.preventDefault();
+                  clearSlide();
+                  insertTextareaNewline(e.currentTarget, (next) => {
+                    setCustom((c) => ({ ...c, [qi]: next }));
+                    if (next) setPicked((p) => ({ ...p, [qi]: [] }));
+                  });
+                  return;
+                }
+                if (enterSends(e) && !e.metaKey && !e.altKey) {
+                  e.preventDefault();
+                  if (last) {
+                    if (all) void send();
+                  } else if (answered(qi) && allowed(qi)) {
+                    advance();
+                  }
+                }
+              }}
               placeholder={t("chat-interactions.custom_placeholder")}
               aria-label={t("chat-interactions.custom_answer")}
               // focused in a box that scrolls, it lands clear of the card's sticky answer row below and of a sticky title
               // above (the assistant's Pending tray), rather than under either
-              className="min-w-0 flex-1 scroll-my-14 bg-transparent text-[13px] text-ink outline-none placeholder:text-ink-3"
+              className="max-h-32 min-w-0 flex-1 resize-none overflow-y-auto scroll-my-14 bg-transparent text-meta leading-5 text-ink outline-none placeholder:text-ink-3"
             />
           </label>
         )}
@@ -970,6 +994,7 @@ function usePreviousPlan({ id, machine_id, session_id, manager, created_at }: In
 
 function PlanCard({ ix, canReview }: { ix: Interaction; canReview: boolean }) {
   const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const text = ix.plan ?? "";
   const version = editorVersion(ix) ?? "";
   const { value: draft, change } = useDecisionEditor(version);
@@ -1050,16 +1075,30 @@ function PlanCard({ ix, canReview }: { ix: Interaction; canReview: boolean }) {
       footer={
         rejecting ? (
           <>
-            <input
+            <textarea
               autoFocus
+              rows={Math.min(6, Math.max(1, feedback.split("\n").length))}
               value={feedback}
+              enterKeyHint={enterSend ? "send" : "enter"}
               onChange={(e) => setFeedback(e.target.value)}
               disabled={busy}
               {...ime.handlers}
-              onKeyDown={(e) => e.key === "Enter" && !ime.busy(e.nativeEvent) && revise()}
+              onBlur={ime.onBlur}
+              onKeyDown={(e) => {
+                if (ime.busy(e.nativeEvent)) return;
+                if (enterInsertsNewline(e)) {
+                  e.preventDefault();
+                  insertTextareaNewline(e.currentTarget, setFeedback);
+                  return;
+                }
+                if (enterSends(e) && !e.metaKey && !e.altKey) {
+                  e.preventDefault();
+                  void revise();
+                }
+              }}
               aria-label={t(hasNotes ? "chat-interactions.plan_more_feedback" : "chat-interactions.feedback_placeholder")}
               placeholder={t(hasNotes ? "chat-interactions.plan_general_optional" : "chat-interactions.feedback_placeholder")}
-              className="h-8 min-w-0 flex-1 rounded-control bg-surface px-2.5 text-[13px] text-ink shadow-btn outline-none placeholder:text-ink-3"
+              className="max-h-32 min-h-8 min-w-0 flex-1 resize-none overflow-y-auto rounded-control bg-surface px-2.5 py-1.5 text-meta leading-5 text-ink shadow-btn outline-none placeholder:text-ink-3"
             />
             <Button tone="quiet" disabled={busy} onClick={() => setRejecting(false)}>
               {t("common.cancel")}
@@ -1432,10 +1471,17 @@ function PlainScreenCard({ ix, closeBelow }: { ix: Interaction; closeBelow: bool
   const [text, setText] = useState("");
   const [typing, setTyping] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const sendingRef = useRef(false);
   const go = async (body: Record<string, unknown>, key: string) => {
+    if (sendingRef.current) return;
+    sendingRef.current = true;
     setBusy(key);
-    await resolve(ix, body);
-    setBusy(null);
+    try {
+      await resolve(ix, body);
+    } finally {
+      sendingRef.current = false;
+      setBusy(null);
+    }
   };
   // digits pick the options by place (their key badges say what the computer itself reads); with no options Enter sends
   // the text. A "type something" option's digit only opens its field, as a click does
@@ -1503,9 +1549,15 @@ function PlainScreenCard({ ix, closeBelow }: { ix: Interaction; closeBelow: bool
                   value={text}
                   onChange={(e) => setText(e.target.value)}
                   {...ime.handlers}
-                  onKeyDown={(e) => e.key === "Enter" && !ime.busy(e.nativeEvent) && text.trim() && go({ option: o.key, text }, o.key)}
+                  onBlur={ime.onBlur}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" || e.repeat || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || ime.busy(e.nativeEvent)) return;
+                    if (!text.trim() || busy !== null) return;
+                    e.preventDefault();
+                    void go({ option: o.key, text }, o.key);
+                  }}
                   placeholder={o.label}
-                  className="h-8 min-w-0 flex-1 rounded-control bg-surface px-2.5 text-[13px] text-ink shadow-btn outline-none placeholder:text-ink-3"
+                  className="h-8 min-w-0 flex-1 rounded-control bg-surface px-2.5 text-meta text-ink shadow-btn outline-none placeholder:text-ink-3"
                 />
                 <Button tone="primary" busy={busy === o.key} disabled={!text.trim() || busy !== null} onClick={() => go({ option: o.key, text }, o.key)}>
                   {t("chat-interactions.send")}

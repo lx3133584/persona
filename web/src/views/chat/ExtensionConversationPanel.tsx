@@ -7,7 +7,9 @@ import {
   type ExtensionConversation,
 } from "../../lib/extension-conversation";
 import { sessionTitle } from "../../lib/format";
+import { useComposition } from "../../lib/ime";
 import { getSession, useStore } from "../../lib/store";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { Button, Collapse, Loading } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { PanelHeader } from "../../ui/PanelHeader";
@@ -119,7 +121,10 @@ export default function ExtensionConversationPanel({
   const session = useStore(() => (bound ? getSession(bound.mid, bound.sid) : undefined));
   const rootRef = useRef<HTMLDivElement>(null);
   const mountedRef = useRef(true);
+  const busyActionRef = useRef<ActionKind | null>(null);
   const draftId = useId();
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
 
   const [busyAction, setBusyAction] = useState<ActionKind | null>(null);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
@@ -134,6 +139,7 @@ export default function ExtensionConversationPanel({
   // Reset transient feedback when switching to a different object or binding status.
   useEffect(() => {
     setFeedback(null);
+    busyActionRef.current = null;
     setBusyAction(null);
   }, [conversation.key, binding.status]);
 
@@ -158,12 +164,13 @@ export default function ExtensionConversationPanel({
     handler: (() => Promise<ConversationBinding | void>) | undefined,
     unavailableMessage: string,
   ) => {
-    if (busyAction !== null) return;
+    if (busyActionRef.current !== null || busyAction !== null) return;
     if (!handler) {
       setFeedback({ tone: "info", message: unavailableMessage });
       return;
     }
     const sentDraft = draft;
+    busyActionRef.current = kind;
     setBusyAction(kind);
     setFeedback(null);
     try {
@@ -180,6 +187,7 @@ export default function ExtensionConversationPanel({
       if (!mountedRef.current) return;
       setFeedback({ tone: "error", message: t("sidepanel.ext_action_failed") });
     } finally {
+      busyActionRef.current = null;
       if (mountedRef.current) setBusyAction(null);
     }
   };
@@ -224,8 +232,13 @@ export default function ExtensionConversationPanel({
   };
 
   const handleDraftKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
-    if (binding.status === "unbound" && (event.metaKey || event.ctrlKey) && event.key === "Enter") {
+    if (ime.busy(event.nativeEvent)) return;
+    if (enterInsertsNewline(event)) {
+      event.preventDefault();
+      insertTextareaNewline(event.currentTarget, (next) => conversation.setDraft(next));
+      return;
+    }
+    if (binding.status === "unbound" && enterSends(event) && !event.altKey) {
       event.preventDefault();
       handleSendDraft();
     }
@@ -414,8 +427,11 @@ export default function ExtensionConversationPanel({
                 id={draftId}
                 className="ext-collab-textarea"
                 rows={3}
+                enterKeyHint={binding.status === "unbound" && enterSend ? "send" : "enter"}
                 placeholder={t("sidepanel.ext_draft_placeholder")}
                 value={draft}
+                {...ime.handlers}
+                onBlur={ime.onBlur}
                 onChange={(event) => conversation.setDraft(event.target.value)}
                 onKeyDown={handleDraftKeyDown}
               />

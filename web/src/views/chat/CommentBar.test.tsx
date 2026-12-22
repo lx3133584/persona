@@ -1350,12 +1350,14 @@ describe("inline comment floating bar and compact composer chip (#11585)", () =>
 
     const field = document.querySelector<HTMLTextAreaElement>("[data-comment-bar] textarea")!;
 
-    // Safari post-composition tail: compositionend followed immediately by Enter or Escape must be ignored
+    // Active IME composition and Safari's keyCode 229 Enter/Escape must be ignored
     act(() => {
       field.dispatchEvent(new Event("compositionstart", { bubbles: true }));
-      field.dispatchEvent(new Event("compositionend", { bubbles: true }));
       field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
       field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      field.dispatchEvent(new Event("compositionend", { bubbles: true }));
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true, cancelable: true }));
+      field.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 229, bubbles: true, cancelable: true }));
     });
     expect(onSave).not.toHaveBeenCalled();
     expect(onCancel).not.toHaveBeenCalled();

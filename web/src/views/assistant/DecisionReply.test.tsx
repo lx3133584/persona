@@ -4,7 +4,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { ApiError, errorText } from "../../lib/api";
-import { COMPOSITION_TAIL_MS } from "../../lib/ime";
 import { getState, reset } from "../../lib/store";
 import type { TodoAsk } from "../../lib/todos";
 import { DecisionReply, decisionReplyTarget, sameAskRound, type ReplyTodo } from "./DecisionReply";
@@ -37,6 +36,12 @@ let root: Root;
 
 beforeEach(() => {
   reset();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    media: query,
+    matches: query.includes("fine"),
+    addEventListener() {},
+    removeEventListener() {},
+  }));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -170,7 +175,7 @@ describe("decisionReplyTarget", () => {
 });
 
 describe("DecisionReply keyboard, IME safety, and error handling", () => {
-  it("submits on plain Enter and Cmd/Ctrl+Enter, preserves newlines on Shift+Enter, and blurs on Escape", async () => {
+  it("submits on plain Enter and Cmd+Enter, inserts newlines on Ctrl+Enter and preserves Shift+Enter, and blurs on Escape", async () => {
     const requests: { url: string; body: unknown; manager: string | null }[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") {
@@ -228,7 +233,7 @@ describe("DecisionReply keyboard, IME safety, and error handling", () => {
     }
   });
 
-  it("blocks Enter submission during IME composition and throughout the post-compositionend tail", async () => {
+  it("blocks Enter submission during IME composition and Safari 229, then sends immediately after compositionend", async () => {
     const posts: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
       if (init?.method === "POST") {
@@ -259,20 +264,24 @@ describe("DecisionReply keyboard, IME safety, and error handling", () => {
     keyDown(textarea, { key: "Enter", keyCode: 229 });
     expect(posts).toHaveLength(0);
 
-    // Active compositionstart -> Enter -> compositionend.
+    // Active compositionstart -> Enter -> compositionend -> Safari keyCode 229.
     act(() => { textarea.dispatchEvent(new Event("compositionstart", { bubbles: true })); });
     keyDown(textarea, { key: "Enter" });
     expect(posts).toHaveLength(0);
 
     act(() => { textarea.dispatchEvent(new Event("compositionend", { bubbles: true })); });
-    // Immediately after compositionend (Safari/WKWebView tail): still blocked.
-    now += COMPOSITION_TAIL_MS - 1;
-    keyDown(textarea, { key: "Enter" });
+    keyDown(textarea, { key: "Enter", keyCode: 229 });
     expect(posts).toHaveLength(0);
 
-    // Once past the tail window, Cmd/Ctrl+Enter submits cleanly.
-    now += 2;
-    keyDown(textarea, { key: "Enter", metaKey: true });
+    // Ctrl+Enter inserts a newline without submitting.
+    keyDown(textarea, { key: "Enter", ctrlKey: true });
+    await flush();
+    expect(textarea.value).toBe("Wait until Friday\n");
+    expect(posts).toHaveLength(0);
+
+    // Immediately after compositionend, plain Enter submits cleanly.
+    now += 10;
+    keyDown(textarea, { key: "Enter" });
     await flush();
     expect(posts).toEqual(["/api/v1/assistant/conversations/conv-main/route"]);
   });

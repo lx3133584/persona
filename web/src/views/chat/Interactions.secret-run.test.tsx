@@ -24,7 +24,6 @@ import { InteractionCard, preloadInteractionCards } from "./Interactions";
 beforeAll(() => preloadInteractionCards());
 import { setToken } from "../../lib/api";
 import { answerCard } from "../../lib/card-answer";
-import { COMPOSITION_TAIL_MS } from "../../lib/ime";
 import { NOTE_MESSAGE, planClick } from "../../lib/notification-answer";
 import { quickAnswers } from "../../lib/quick-answers";
 import { applyCompleteSessions, getState } from "../../lib/store";
@@ -238,8 +237,7 @@ describe("密码卡片（secret_run）", () => {
     expect(field().value).toBe("");
   });
 
-  it("修饰键、长按、输入法选词与 Safari 组字结束后的回车都不移焦或发送", () => {
-    const clock = vi.spyOn(performance, "now").mockReturnValue(1000);
+  it("修饰键、长按、输入法选词与 Safari keyCode 229 回车都不移焦或发送，组字结束后正常回车可移焦", () => {
     render(card());
     type(PW);
     const input = field();
@@ -252,10 +250,8 @@ describe("密码卡片（secret_run）", () => {
     enter(input);
     expect(document.activeElement).toBe(input);
     act(() => { input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
-    clock.mockReturnValue(1000 + COMPOSITION_TAIL_MS - 1);
-    enter(input);
+    enter(input, { keyCode: 229 });
     expect(document.activeElement).toBe(input);
-    clock.mockReturnValue(1000 + COMPOSITION_TAIL_MS + 1);
     enter(input);
     expect(document.activeElement).toBe(button("运行"));
     expect(calls).toEqual([]);

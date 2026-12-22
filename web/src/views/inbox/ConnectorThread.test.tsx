@@ -30,6 +30,7 @@ import { toast } from "../../ui/atoms";
 import { ConnectorBody, openSystem } from "./ConnectorThread";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia ??= ((query: string) => ({ matches: query.includes("fine"), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}

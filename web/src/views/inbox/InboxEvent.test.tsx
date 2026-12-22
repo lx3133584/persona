@@ -767,8 +767,8 @@ describe("收件箱事件：详情", () => {
     act(() => root.render(<EventBody item={item} onSource={() => {}} />));
     expect(buttons()).not.toContain("再试一次");
     await press("补充说明");
-    const input = host.querySelector<HTMLInputElement>("[data-event-say-input]")!;
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    const input = host.querySelector<HTMLTextAreaElement>("[data-event-say-input]")!;
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
     await act(async () => {
       setValue.call(input, "接着看一下");
       input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -832,11 +832,11 @@ describe("收件箱事件：详情", () => {
     expect(area.classList).toContain("resize-y");
     expect(area.classList).toContain("max-h-[45vh]");
     expect(area.rows).toBe(2);
-    const say = host.querySelector<HTMLInputElement>("[data-suggestion-say]")!;
+    const say = host.querySelector<HTMLTextAreaElement>("[data-suggestion-say]")!;
     const sayButton = () => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === "补充说明")!;
     expect(sayButton().disabled).toBe(true);
-    // a React-controlled input: set the value through the native setter, then fire input
-    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+    // a React-controlled textarea: set the value through the native setter, then fire input
+    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
     await act(async () => {
       setValue.call(say, "别这么回，先问时间");
       say.dispatchEvent(new Event("input", { bubbles: true }));

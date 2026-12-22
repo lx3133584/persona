@@ -622,14 +622,28 @@ function ThreadCard({ thread, act, busy, original, local }: { thread: Thread; or
   const [open, setOpen] = useNativeState(local, "open", !thread.resolved);
   const [replying, setReplying] = useNativeState(local, "replying", false);
   const [body, setBody] = useNativeState(local, "body", "");
+  const sendingRef = useRef(false);
   const first = thread.comments[0];
   const range = thread.start_line && thread.start_line < thread.line ? `${thread.start_line}–${thread.line}` : "";
   const send = () => {
-    if (!body.trim() || !thread.reply) return;
+    if (sendingRef.current || !body.trim() || !thread.reply || busy) return;
+    sendingRef.current = true;
     // kept until it has gone: a reply that failed stays to send again
-    whenDone(act(thread.reply as UIAction, { ...(thread.id ? { thread: thread.id } : {}), body: body.trim() }), () => {
+    const sent = act(thread.reply as UIAction, { ...(thread.id ? { thread: thread.id } : {}), body: body.trim() });
+    if (sent instanceof Promise) {
+      void sent.then(
+        (ok) => {
+          sendingRef.current = false;
+          if (ok && !local) { setBody(""); setReplying(false); }
+        },
+        () => {
+          sendingRef.current = false;
+        },
+      );
+    } else {
+      sendingRef.current = false;
       if (!local) { setBody(""); setReplying(false); }
-    });
+    }
   };
   return (
     <div
@@ -682,7 +696,7 @@ function ThreadCard({ thread, act, busy, original, local }: { thread: Thread; or
             <div className="border-t border-line px-3 py-2.5">
               {replying ? (
                 <div className="flex flex-col gap-2">
-                  <Box value={body} onChange={setBody} placeholder={t("extensions-codeviews.reply")} autoFocus onSubmit={send} disabled={!!busy && busy !== thread.reply.id} />
+                  <Box value={body} onChange={setBody} placeholder={t("extensions-codeviews.reply")} autoFocus onSubmit={send} disabled={!!busy && busy !== thread.reply.id} enterToSend />
                   <div className="flex items-center justify-end gap-2">
                     <Button tone="quiet" onClick={() => setReplying(false)}>
                       {t("extensions-codeviews.cancel")}

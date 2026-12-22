@@ -58,8 +58,8 @@ async function settle(fn: () => void = () => {}) {
   });
 }
 
-function key(name: string, shiftKey = false) {
-  const e = { key: name, shiftKey, keyCode: 0, nativeEvent: { isComposing: false }, preventDefault: vi.fn(), stopPropagation: vi.fn() };
+function key(name: string, shiftKey = false, mods: { ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean } = {}) {
+  const e = { key: name, shiftKey, ctrlKey: false, metaKey: false, altKey: false, ...mods, keyCode: 0, nativeEvent: { isComposing: false }, preventDefault: vi.fn(), stopPropagation: vi.fn() };
   let took = false;
   act(() => {
     took = picker.onKeyDown(e as unknown as KeyboardEvent);
@@ -190,9 +190,10 @@ describe("useLarkPeoplePicker Enter / Tab", () => {
     expect(onPicked).not.toHaveBeenCalled();
   });
 
-  it("leaves Shift+Enter to the box", async () => {
+  it("leaves Shift+Enter and Ctrl+Enter to the box", async () => {
     await aliceShownWhileBobLoads();
     expect(key("Enter", true)).toEqual({ took: false, prevented: false });
+    expect(key("Enter", false, { ctrlKey: true })).toEqual({ took: false, prevented: false });
     expect(onPicked).not.toHaveBeenCalled();
   });
 });

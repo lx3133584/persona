@@ -40,8 +40,8 @@ const click = async (el: Element | undefined | null) => {
   await act(async () => (el as HTMLElement).click());
   await flush();
 };
-function type(input: HTMLInputElement, value: string) {
-  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+function type(input: HTMLInputElement | HTMLTextAreaElement, value: string) {
+  const set = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), "value")!.set!;
   act(() => {
     set.call(input, value);
     input.dispatchEvent(new Event("input", { bubbles: true }));
@@ -144,7 +144,7 @@ describe("助手代答的问题", () => {
     render();
     await click(button("修改回答"));
     request.mockResolvedValue({ ok: true });
-    type(host.querySelector<HTMLInputElement>(`input[aria-label="${t("chat-interactions.custom_answer")}"]`)!, "等压测完再定");
+    type(host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat-interactions.custom_answer")}"]`)!, "等压测完再定");
     expect(choice("pgx")!.getAttribute("aria-pressed")).toBe("false");
     await click(button("发送新回答"));
     expect(request).toHaveBeenCalledWith("/interactions/ix1/reanswer", { method: "POST", json: { answers: { [Q]: "等压测完再定" } } });

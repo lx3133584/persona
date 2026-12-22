@@ -8,7 +8,6 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vite
 import { COMPOSER_INPUT } from "../../lib/dock-focus";
 import { setComposerImages } from "../../lib/composer-images";
 import { sendDraft, setQuotes } from "../../lib/drafts";
-import { COMPOSITION_TAIL_MS } from "../../lib/ime";
 import { loadPages } from "../../lib/lazy-page";
 import { Composer, type Outgoing } from "../shell/chat/Composer";
 import { t } from "../../i18n";
@@ -274,44 +273,37 @@ describe("Composer expanded image stage", () => {
     expect(host.querySelector('[data-composer-panel="at"]')).toBeNull();
     expect(stage()).not.toBeNull();
 
-    // 3. IME composition (and Safari's post-compositionend tail): Esc does not close the stage
-    let now = 1_000;
-    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
-    try {
-      act(() => {
-        inputEl().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "测" }));
-        inputEl().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
-      });
-      expect(stage()).not.toBeNull();
-      act(() => {
-        inputEl().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "测" }));
-      });
-      now += 10;
-      act(() => {
-        inputEl().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-      });
-      expect(stage()).not.toBeNull();
-      now += COMPOSITION_TAIL_MS + 10;
+    // 3. IME composition (and Safari's keyCode 229 after compositionend): Esc does not close the stage
+    act(() => {
+      inputEl().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "测" }));
+      inputEl().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", isComposing: true, bubbles: true, cancelable: true }));
+    });
+    expect(stage()).not.toBeNull();
+    act(() => {
+      inputEl().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true, data: "测" }));
+      inputEl().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 229, bubbles: true, cancelable: true }));
+    });
+    expect(stage()).not.toBeNull();
 
-      // 4. External dialog/menu: Esc yields to the outer dialog/menu and keeps stage open
-      const extDialog = document.createElement("div");
-      extDialog.setAttribute("role", "dialog");
-      document.body.append(extDialog);
-      act(() => {
-        inputEl().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-      });
-      expect(stage()).not.toBeNull();
-      extDialog.remove();
+    // 4. External dialog/menu: Esc yields to the outer dialog/menu and keeps stage open
+    const extDialog = document.createElement("div");
+    extDialog.setAttribute("role", "dialog");
+    document.body.append(extDialog);
+    act(() => {
+      inputEl().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    expect(stage()).not.toBeNull();
+    extDialog.remove();
 
-      // 5. + panel open: backdrop click closes only + panel, second backdrop click collapses stage
-      act(() => host.querySelector<HTMLButtonElement>("[data-composer-plus]")!.click());
-      await waitUntil(() => expect(host.querySelector('[data-composer-panel="plus"]')).not.toBeNull());
-      const backdrop = host.querySelector<HTMLElement>('[data-testid="composer-image-backdrop"]')!;
-      act(() => {
-        backdrop.dispatchEvent(new Event("pointerdown", { bubbles: true }));
-        backdrop.click();
-      });
-      expect(host.querySelector('[data-composer-panel="plus"]')).toBeNull();
+    // 5. + panel open: backdrop click closes only + panel, second backdrop click collapses stage
+    act(() => host.querySelector<HTMLButtonElement>("[data-composer-plus]")!.click());
+    await waitUntil(() => expect(host.querySelector('[data-composer-panel="plus"]')).not.toBeNull());
+    const backdrop = host.querySelector<HTMLElement>('[data-testid="composer-image-backdrop"]')!;
+    act(() => {
+      backdrop.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      backdrop.click();
+    });
+    expect(host.querySelector('[data-composer-panel="plus"]')).toBeNull();
       expect(stage()).not.toBeNull();
       act(() => {
         backdrop.dispatchEvent(new Event("pointerdown", { bubbles: true }));
@@ -397,9 +389,6 @@ describe("Composer expanded image stage", () => {
       } finally {
         window.removeEventListener("keydown", onWinKey);
       }
-    } finally {
-      clock.mockRestore();
-    }
   });
 
   it("submits text and attached images from expanded mode and collapses smoothly", async () => {

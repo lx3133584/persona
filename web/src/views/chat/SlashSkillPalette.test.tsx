@@ -54,19 +54,21 @@ describe("SlashSkillPalette's keys", () => {
       return e;
     };
     expect(key({ shiftKey: true }).defaultPrevented).toBe(false);
+    expect(key({ ctrlKey: true }).defaultPrevented).toBe(false);
     expect(key({ altKey: true }).defaultPrevented).toBe(false);
     field.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-    field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
-    now += 10;
     expect(key({}).defaultPrevented).toBe(false);
     expect(onPick).not.toHaveBeenCalled();
-    now += 500;
+    field.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+    expect(key({ keyCode: 229 }).defaultPrevented).toBe(false);
+    expect(onPick).not.toHaveBeenCalled();
+    now += 10;
     expect(key({}).defaultPrevented).toBe(true);
     expect(onPick).toHaveBeenCalledWith(expect.objectContaining({ kind: "skill", id: "skill:review" }));
     composer.remove();
   });
 
-  it("with the composer's own state, an Enter right after a compositionend it saw before mounting is not a pick", () => {
+  it("with the composer's own state, ignores active composition and Safari keyCode 229, then picks immediately on normal Enter", () => {
     const within = createRef<HTMLDivElement>();
     const composer = document.createElement("div");
     const field = document.createElement("textarea");
@@ -74,18 +76,19 @@ describe("SlashSkillPalette's keys", () => {
     document.body.append(composer);
     (within as { current: HTMLDivElement | null }).current = composer;
     const onPick = vi.fn();
-    // the composition ended just before the palette mounted
-    const ime = { current: { active: false, endedAt: now } };
+    const ime = { current: { active: true } };
     act(() => root.render(<SlashSkillPalette rows={[]} active={0} onHover={vi.fn()} onPick={onPick} onClose={vi.fn()} query="rev" within={within} ime={ime} />));
-    now += 10;
-    const enter = () => {
-      const e = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true });
+    const enter = (extra: KeyboardEventInit = {}) => {
+      const e = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true, ...extra });
       field.dispatchEvent(e);
       return e;
     };
     expect(enter().defaultPrevented).toBe(false);
     expect(onPick).not.toHaveBeenCalled();
-    now += 500;
+    ime.current.active = false;
+    expect(enter({ keyCode: 229 }).defaultPrevented).toBe(false);
+    expect(onPick).not.toHaveBeenCalled();
+    now += 10;
     expect(enter().defaultPrevented).toBe(true);
     expect(onPick).toHaveBeenCalledTimes(1);
     composer.remove();

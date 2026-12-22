@@ -20,6 +20,7 @@ import { toast } from "../../ui/atoms";
 import { ConnectorBody } from "./ConnectorThread";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+window.matchMedia ??= ((query: string) => ({ matches: query.includes("fine"), media: query, onchange: null, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, dispatchEvent: () => false })) as typeof window.matchMedia;
 globalThis.ResizeObserver ??= class {
   observe() {}
   unobserve() {}
@@ -153,7 +154,7 @@ describe("chat connector sending", () => {
     expect(cancelQuote()).toBeNull();
   });
 
-  it("ignores empty, Shift+Enter and IME submissions", async () => {
+  it("ignores empty, Shift+Enter, Ctrl+Enter newline and IME submissions, and sends immediately after compositionend", async () => {
     await render();
     type("   ");
     act(() => enter());
@@ -162,9 +163,25 @@ describe("chat connector sending", () => {
       enter({ shiftKey: true });
       enter({ isComposing: true });
       enter({ keyCode: 229 });
+      box().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      enter();
     });
     expect(transport.reply).not.toHaveBeenCalled();
     expect(box().value).toBe("Still composing");
+
+    act(() => {
+      box().dispatchEvent(new CompositionEvent("compositionend", { bubbles: true }));
+      box().setSelectionRange(5, 5);
+      enter({ ctrlKey: true });
+    });
+    await flush();
+    expect(transport.reply).not.toHaveBeenCalled();
+    expect(box().value).toBe("Still\n composing");
+
+    act(() => enter());
+    await flush();
+    expect(transport.reply).toHaveBeenCalledTimes(1);
+    expect(transport.reply.mock.calls[0][1].text).toBe("Still\n composing");
   });
 
   it("keeps later edits and quotes when a send fails", async () => {

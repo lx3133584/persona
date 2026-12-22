@@ -4,7 +4,6 @@ import { act, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { COMPOSER_INPUT } from "../../lib/dock-focus";
-import { COMPOSITION_TAIL_MS } from "../../lib/ime";
 import { loadPages } from "../../lib/lazy-page";
 import { Composer, type Outgoing } from "../shell/chat/Composer";
 
@@ -72,18 +71,17 @@ const press = async (extra: KeyboardEventInit = {}) => {
 const settle = () => act(async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); });
 
 describe("an input method's Enter", () => {
-  it("is not a send when Safari fires it right after compositionend", async () => {
+  it("ignores Safari's keyCode 229 Enter after compositionend, and sends immediately on a normal Enter after compositionend", async () => {
     const onSend = vi.fn(async (_m: Outgoing) => true);
     mount({ onSend });
     compose("compositionstart");
     await type("你好");
     compose("compositionend");
-    now += 10;
-    expect((await press()).defaultPrevented).toBe(false);
+    expect((await press({ keyCode: 229 })).defaultPrevented).toBe(false);
     expect(onSend).not.toHaveBeenCalled();
     expect(box().value).toBe("你好");
 
-    now += COMPOSITION_TAIL_MS;
+    now += 10;
     expect((await press()).defaultPrevented).toBe(true);
     expect(onSend.mock.calls.map(([m]) => m.text)).toEqual(["你好"]);
   });
@@ -179,7 +177,7 @@ describe("the skill palette and Safari's committing Enter", () => {
     }, { timeout: 8_000, interval: 20 });
     await type("");
   };
-  it("opened by compositionend, does not take the Enter right after it as a pick", async () => {
+  it("opened by compositionend, ignores Safari's keyCode 229 Enter and picks immediately on a normal Enter", async () => {
     const onSend = vi.fn(async (_m: Outgoing) => true);
     mount({ mention: skills, commands: [], onSend });
     act(() => box().focus());
@@ -191,12 +189,11 @@ describe("the skill palette and Safari's committing Enter", () => {
     compose("compositionend");
     await settle();
     expect(option()).not.toBeNull();
-    now += 10;
-    expect((await press()).defaultPrevented).toBe(false);
+    expect((await press({ keyCode: 229 })).defaultPrevented).toBe(false);
     expect(box().value).toBe("/rev");
     expect(onSend).not.toHaveBeenCalled();
-    // the person's own Enter, a moment later, picks the skill
-    now += COMPOSITION_TAIL_MS;
+    // the person's own Enter right after compositionend picks the skill immediately
+    now += 10;
     expect((await press()).defaultPrevented).toBe(true);
     expect(box().value).not.toBe("/rev");
     expect(onSend).not.toHaveBeenCalled();

@@ -341,15 +341,15 @@ describe("a waiting card cut off below the dock's box", () => {
     draw([permission, question]);
     openAll();
     const next = card("q_1");
-    const field = next.querySelector<HTMLInputElement>(`input[aria-label="${t("chat-interactions.custom_answer")}"]`)!;
+    const field = next.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat-interactions.custom_answer")}"]`)!;
     act(() => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, "Quick");
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(field, "Quick");
       field.dispatchEvent(new Event("input", { bubbles: true }));
     });
     act(() => field.focus());
     draw([question]);
     expect(card("q_1")).toBe(next);
-    expect(next.querySelector<HTMLInputElement>(`input[aria-label="${t("chat-interactions.custom_answer")}"]`)?.value).toBe("Quick");
+    expect(next.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat-interactions.custom_answer")}"]`)?.value).toBe("Quick");
     expect(document.activeElement).toBe(field);
   });
 

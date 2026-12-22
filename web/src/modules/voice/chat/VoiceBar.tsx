@@ -5,6 +5,8 @@
 import { useEffect, useRef, useState } from "react";
 import { t } from "../../../i18n";
 import { BUSY_MOTION, spinStyle } from "../../../lib/busy-motion";
+import { useComposition } from "../../../lib/ime";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../../lib/viewport";
 import { announced, barLine, barStatus, sinceText, type BarAction, type BarLine, type OrbPhase } from "../bar-line";
 import { voiceCalls, useVoiceSnapshot } from "../calls";
 import { openCallPip, pipSupported } from "../outside";
@@ -380,6 +382,8 @@ export function VoiceOrb({ call, phase, onInterrupt, decorative = false, variant
 /** ⋯ › Type a line: the same as saying it. */
 function TypeLine({ open, onClose, onSend }: { open: boolean; onClose: () => void; onSend: (text: string) => void }) {
   const [text, setText] = useState("");
+  const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const send = () => {
     if (!text.trim()) return;
     onSend(text);
@@ -399,20 +403,30 @@ function TypeLine({ open, onClose, onSend }: { open: boolean; onClose: () => voi
       }
     >
       <p className="mb-2 text-[12.5px] text-ink-2">{t("voice.type_line_hint")}</p>
-      <input
+      <textarea
         autoFocus
+        rows={Math.min(4, Math.max(1, text.split("\n").length))}
         data-testid="voice-type-input"
         value={text}
+        enterKeyHint={enterSend ? "send" : "enter"}
+        {...ime.handlers}
+        onBlur={ime.onBlur}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={(e) => {
-          if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+          if (ime.busy(e.nativeEvent)) return;
+          if (enterInsertsNewline(e)) {
+            e.preventDefault();
+            insertTextareaNewline(e.currentTarget, setText);
+            return;
+          }
+          if (enterSends(e) && !e.altKey) {
             e.preventDefault();
             send();
           }
         }}
         placeholder={t("voice.type_line_placeholder")}
         aria-label={t("voice.type_line_placeholder")}
-        className="h-9 w-full rounded-control border border-line bg-field px-3 text-[13.5px] text-ink outline-none placeholder:text-ink-3 focus:border-line-strong"
+        className="max-h-28 min-h-9 w-full resize-none overflow-y-auto rounded-control border border-line bg-field px-3 py-2 text-[13.5px] leading-5 text-ink outline-none placeholder:text-ink-3 focus:border-line-strong"
       />
     </Dialog>
   );

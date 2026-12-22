@@ -1,18 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { COMPOSITION_TAIL_MS, imeKey } from "./ime";
+import { imeKey } from "./ime";
 
-// #11237: macOS Safari / WKWebView fire compositionend just before the keydown of the Enter that committed the candidate.
 describe("imeKey", () => {
-  const idle = { active: false, endedAt: -Infinity };
-  it("is the input method's while composing, on Safari's 229, on Process key, and just after compositionend", () => {
-    expect(imeKey({ isComposing: true }, idle, 0)).toBe(true);
-    expect(imeKey({ keyCode: 229 }, idle, 0)).toBe(true);
-    expect(imeKey({ key: "Process", keyCode: 0 }, idle, 0)).toBe(true);
-    expect(imeKey({ keyCode: 13 }, { active: true, endedAt: -Infinity }, 0)).toBe(true);
-    expect(imeKey({ keyCode: 13 }, { active: false, endedAt: 100 }, 100 + COMPOSITION_TAIL_MS - 1)).toBe(true);
+  const idle = { active: false };
+  it("is the input method's while composing, on Safari's 229, on Process key, and during compositionstart..end", () => {
+    expect(imeKey({ isComposing: true }, idle)).toBe(true);
+    expect(imeKey({ keyCode: 229 }, idle)).toBe(true);
+    expect(imeKey({ key: "Process", keyCode: 0 }, idle)).toBe(true);
+    expect(imeKey({ keyCode: 13 }, { active: true })).toBe(true);
   });
-  it("is the person's own key otherwise", () => {
-    expect(imeKey({ keyCode: 13 }, idle, 0)).toBe(false);
-    expect(imeKey({ keyCode: 13 }, { active: false, endedAt: 100 }, 100 + COMPOSITION_TAIL_MS)).toBe(false);
+  it("is the person's own key immediately once composition ends", () => {
+    expect(imeKey({ keyCode: 13 }, idle)).toBe(false);
+    expect(imeKey({ key: "Enter", keyCode: 13, isComposing: false }, { active: false })).toBe(false);
   });
 });

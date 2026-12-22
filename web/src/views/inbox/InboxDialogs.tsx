@@ -12,7 +12,8 @@ import { agentDraft, connectorReference, draftWithAgent, isLark, itemKey, itemPa
 import { generatedReplies } from "./draft-cache";
 import { sessionTargetPath, storedHandOffTarget, type HandOffTarget } from "../../lib/inbox-handoff";
 import { docChangeKey, docChangeLine, HANDOFF_PRESETS, handOffContext, handOffMessage, keptChanges, openInboxConversation, recordHandOff } from "../../lib/inbox-page";
-import { hasFinePointer, PHONE, useMedia } from "../../lib/viewport";
+import { useComposition } from "../../lib/ime";
+import { enterInsertsNewline, enterSends, hasFinePointer, insertTextareaNewline, PHONE, useMedia, usePrefersEnterSend } from "../../lib/viewport";
 import { navigate } from "../../lib/router";
 import { openNewAgent } from "../../lib/new-agent";
 import { followedBinding, machineLaunchers, pickerLauncher, type PickerTier, type UnavailableLauncher } from "../../lib/launcher-models";
@@ -113,6 +114,8 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
   const box = useRef<HTMLTextAreaElement>(null);
   const focused = useRef(false);
   const mounted = useRef(true);
+  const instructionIme = useComposition();
+  const enterSend = usePrefersEnterSend();
 
   useEffect(() => {
     mounted.current = true;
@@ -546,18 +549,34 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
           </div>
           {error && <p className={ERROR}>{error}</p>}
           <form
-            className="mt-3 flex items-center gap-2"
+            className="mt-3 flex items-end gap-2"
             onSubmit={(e) => {
               e.preventDefault();
               if (!loading) void load(instruction);
             }}
           >
-            <input
+            <textarea
+              rows={Math.min(4, Math.max(1, instruction.split("\n").length))}
               value={instruction}
+              enterKeyHint={enterSend ? "send" : "enter"}
+              {...instructionIme.handlers}
+              onBlur={instructionIme.onBlur}
               onChange={(e) => setInstruction(e.target.value)}
+              onKeyDown={(e) => {
+                if (instructionIme.busy(e.nativeEvent)) return;
+                if (enterInsertsNewline(e)) {
+                  e.preventDefault();
+                  insertTextareaNewline(e.currentTarget, setInstruction);
+                  return;
+                }
+                if (enterSends(e) && !e.altKey) {
+                  e.preventDefault();
+                  if (!loading) void load(instruction);
+                }
+              }}
               placeholder={t("inbox-inboxdialogs.instruction_placeholder")}
               aria-label={t("inbox-inboxdialogs.instruction_label")}
-              className="h-8 min-w-0 flex-1 rounded-control bg-field px-3 text-tree-row text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]"
+              className="max-h-28 min-h-8 min-w-0 flex-1 resize-none overflow-y-auto rounded-control bg-field px-3 py-1.5 text-tree-row leading-5 text-ink shadow-inset-field outline-none placeholder:text-ink-3 focus:shadow-[inset_0_0_0_1px_var(--accent)]"
             />
             <Button type="submit" tone="secondary" icon="retry" busy={loading}>{t("inbox-inboxdialogs.rewrite")}</Button>
           </form>

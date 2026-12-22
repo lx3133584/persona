@@ -23,6 +23,7 @@ import { href, type Route } from "../../lib/router";
 import { openFromInbox } from "../../lib/inbox-nav";
 import { canAddInboxTodo, inboxWorkReference, inboxWorkRoute, useInboxWorkScope, type InboxWorkScope } from "../../lib/inbox-work";
 import { useComposition } from "../../lib/ime";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { useStore } from "../../lib/store";
 import type { AssistantInfo } from "../../lib/types";
 import { t } from "../../i18n";
@@ -437,6 +438,7 @@ function HandlingLine({ item, now, scope, resolveHref, onRouteClick }: { item: I
   const [say, setSay] = useState("");
   const [acting, setActing] = useState(false);
   const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const { onBlur: resetIme } = ime;
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
@@ -602,22 +604,30 @@ function HandlingLine({ item, now, scope, resolveHref, onRouteClick }: { item: I
       )}
       {showSay && (
         <div className="flex flex-col gap-2" data-event-say>
-          <label className="flex h-8 items-center gap-2 rounded-control bg-field px-2.5 focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
-            <Icon name="chat" size={13} className="shrink-0 text-ink-3" />
-            <input
+          <label className="flex min-h-8 items-start gap-2 rounded-control bg-field px-2.5 py-1.5 focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
+            <Icon name="chat" size={13} className="mt-1 shrink-0 text-ink-3" />
+            <textarea
+              rows={Math.min(6, Math.max(1, say.split("\n").length))}
               value={say}
+              enterKeyHint={enterSend ? "send" : "enter"}
               onChange={(e) => setSay(e.target.value)}
               disabled={acting}
               placeholder={t("inbox-inboxevent.say_placeholder")}
               aria-label={t("inbox-inboxdetail.say_something")}
-              className="min-w-0 flex-1 bg-transparent text-tree-row text-ink outline-none placeholder:text-ink-3"
+              className="max-h-32 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-tree-row leading-5 text-ink outline-none placeholder:text-ink-3"
               data-event-say-input
               {...ime.handlers}
               onBlur={ime.onBlur}
               onKeyDown={(e) => {
-                if (e.key === "Enter" && !ime.busy(e.nativeEvent) && say.trim() && !acting && !inFlightRef.current) {
+                if (ime.busy(e.nativeEvent)) return;
+                if (enterInsertsNewline(e)) {
                   e.preventDefault();
-                  void instruct(say);
+                  insertTextareaNewline(e.currentTarget, setSay);
+                  return;
+                }
+                if (enterSends(e) && !e.altKey) {
+                  e.preventDefault();
+                  if (say.trim() && !acting && !inFlightRef.current) void instruct(say);
                 }
               }}
             />
@@ -852,6 +862,7 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
     disabled: busy || acting !== "",
   });
   const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const { onBlur: resetIme } = ime;
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
@@ -989,22 +1000,30 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
           <BoundMentions text={text} mentions={s.mentions} />
           {showSenderPicker && <OutboundSenderPicker selection={sender} tone={tone} className="mt-0" />}
           {!replyReadOnly && !targetStale && (
-            <label className="flex h-8 items-center gap-2 rounded-control bg-field px-2.5 focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
-              <Icon name="chat" size={13} className="shrink-0 text-ink-3" />
-              <input
+            <label className="flex min-h-8 items-start gap-2 rounded-control bg-field px-2.5 py-1.5 focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
+              <Icon name="chat" size={13} className="mt-1 shrink-0 text-ink-3" />
+              <textarea
+                rows={Math.min(6, Math.max(1, say.split("\n").length))}
                 value={say}
+                enterKeyHint={enterSend ? "send" : "enter"}
                 onChange={(e) => setSay(e.target.value)}
                 disabled={busy}
                 placeholder={t("inbox-inboxevent.say_placeholder")}
                 aria-label={t("inbox-inboxevent.say")}
-                className="min-w-0 flex-1 bg-transparent text-tree-row text-ink outline-none placeholder:text-ink-3"
+                className="max-h-32 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-tree-row leading-5 text-ink outline-none placeholder:text-ink-3"
                 data-suggestion-say
                 {...ime.handlers}
                 onBlur={ime.onBlur}
                 onKeyDown={(e) => {
-                  if (e.key === "Enter" && !ime.busy(e.nativeEvent) && say.trim() && !replyReadOnly && !busy && !inFlightRef.current) {
+                  if (ime.busy(e.nativeEvent)) return;
+                  if (enterInsertsNewline(e)) {
                     e.preventDefault();
-                    void act("instruct", say.trim());
+                    insertTextareaNewline(e.currentTarget, setSay);
+                    return;
+                  }
+                  if (enterSends(e) && !e.altKey) {
+                    e.preventDefault();
+                    if (say.trim() && !replyReadOnly && !busy && !inFlightRef.current) void act("instruct", say.trim());
                   }
                 }}
               />

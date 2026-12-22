@@ -5,7 +5,7 @@ import {
   type InlineDocument, type InlineSelection,
 } from "../../lib/inline-mentions";
 import { composing } from "../../lib/send-history";
-import { COMPOSITION_TAIL_MS } from "../../lib/ime";
+import { enterInsertsNewline } from "../../lib/viewport";
 import { contextTextLabel, type ContextRef } from "../../lib/links";
 import { Icon } from "../../ui/icons";
 import { referenceIcon } from "./reference-icon";
@@ -22,7 +22,7 @@ export interface InlineMentionInputHandle {
 }
 
 export interface InlineMentionInputProps extends Pick<HTMLAttributes<HTMLElement>,
-  "className" | "style" | "onFocus" | "onBlur" | "onKeyDown" | "onPaste" | "onCompositionStart" | "onCompositionEnd"
+  "className" | "style" | "enterKeyHint" | "onFocus" | "onBlur" | "onKeyDown" | "onPaste" | "onCompositionStart" | "onCompositionEnd"
   | "aria-controls" | "aria-haspopup" | "aria-autocomplete" | "aria-activedescendant"> {
   inputRef: Ref<InlineMentionInputHandle>;
   value: InlineDocument;
@@ -122,7 +122,6 @@ export function InlineMentionInput({ inputRef, label, placeholder, value, resetK
   const current = useRef<InlineDocument>([]);
   const lastResetKey = useRef(resetKey);
   const composingNow = useRef(false);
-  const composedAt = useRef(-Infinity);
   const deferred = useRef<InlineDocument | null>(null);
   const selected = useRef<InlineSelection>([0, 0]);
   const tokens = useRef<ContextRef[]>([]);
@@ -197,7 +196,6 @@ export function InlineMentionInput({ inputRef, label, placeholder, value, resetK
     if (switched) {
       composingNow.current = false;
       setInComposition(false);
-      composedAt.current = -Infinity;
       deferred.current = null;
       paint(value);
       const end = editorText(value).length;
@@ -275,7 +273,7 @@ export function InlineMentionInput({ inputRef, label, placeholder, value, resetK
         case "insertParagraph":
         case "insertLineBreak":
           event.preventDefault();
-          if (performance.now() - composedAt.current >= COMPOSITION_TAIL_MS) replace(start, end, "\n");
+          replace(start, end, "\n");
           break;
         case "deleteContentBackward":
         case "deleteContentForward":
@@ -327,7 +325,6 @@ export function InlineMentionInput({ inputRef, label, placeholder, value, resetK
       onCompositionEnd={(event) => {
         composingNow.current = false;
         setInComposition(false);
-        composedAt.current = performance.now();
         onCompositionEnd?.(event);
         queueMicrotask(finishComposition);
       }}
@@ -336,13 +333,13 @@ export function InlineMentionInput({ inputRef, label, placeholder, value, resetK
       }}
       onKeyDown={(event) => {
         onKeyDown?.(event);
-        if (event.defaultPrevented || !editable || composingNow.current || composing(event.nativeEvent)) return;
+        if (event.defaultPrevented || !editable || composingNow.current || composing(event.nativeEvent) || event.key === "Process") return;
         const [start, end] = selection();
         const text = editorText(current.current);
         const { key, shiftKey, metaKey, ctrlKey, altKey } = event;
-        if (key === "Enter" && !metaKey && !ctrlKey) {
+        if ((key === "Enter" && !metaKey && !ctrlKey) || enterInsertsNewline(event)) {
           event.preventDefault();
-          if (performance.now() - composedAt.current >= COMPOSITION_TAIL_MS) replace(start, end, "\n");
+          replace(start, end, "\n");
           return;
         }
         if (key === "Backspace" || key === "Delete") {

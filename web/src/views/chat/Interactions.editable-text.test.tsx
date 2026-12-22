@@ -4,7 +4,6 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { setConfirmationEnabled } from "../../lib/approval-confirmation";
-import { COMPOSITION_TAIL_MS } from "../../lib/ime";
 import { loadPages } from "../../lib/lazy-page";
 import { getState } from "../../lib/store";
 import type { Interaction, Session } from "../../lib/types";
@@ -222,20 +221,19 @@ it("submits deny on Enter in the deny note field only outside IME composition an
     // IME composing flags and Safari keyCode 229 must not submit.
     keydown(input, "Enter", { isComposing: true });
     keydown(input, "Enter", { keyCode: 229 });
-    // Active compositionstart..compositionend and the Safari post-composition tail window must not submit.
+    // Active compositionstart..compositionend and Safari's post-compositionend keyCode 229 must not submit.
     act(() => { input.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
     keydown(input, "Enter");
     act(() => { input.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })); });
-    now += COMPOSITION_TAIL_MS - 1;
-    keydown(input, "Enter");
+    keydown(input, "Enter", { keyCode: 229 });
     // Shift+Enter and key repeat must not submit.
-    now += 100;
     keydown(input, "Enter", { shiftKey: true });
     keydown(input, "Enter", { repeat: true });
     await flush();
     expect(calls).toEqual([]);
 
-    // Plain Enter after composition tail submits the trimmed note once.
+    // Plain Enter immediately after compositionend submits the trimmed note once.
+    now += 10;
     keydown(input, "Enter");
     keydown(input, "Enter");
     expect(calls).toEqual([{ path: "/interactions/p_edit/resolve", body: { allow: false, message: "fix the tone" } }]);

@@ -2,7 +2,7 @@
 import { act, createElement, useRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { enterSends, keyboardFrame, keyboardVars, useKeyboardFrame } from "./viewport";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, keyboardFrame, keyboardVars, useKeyboardFrame } from "./viewport";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -165,12 +165,18 @@ describe("enterSends", () => {
   });
 
   it.each([
-    [{ key: "Enter", shiftKey: false, ctrlKey: true }, false],
     [{ key: "Enter", shiftKey: false, metaKey: true }, false],
-    [{ key: "Enter", shiftKey: false, ctrlKey: true }, true],
     [{ key: "Enter", shiftKey: false, metaKey: true }, true],
-  ])("sends Mod+Enter whatever the pointer query says: %j, fine=%s", (event, fine) => {
+  ])("sends Cmd+Enter whatever the pointer query says: %j, fine=%s", (event, fine) => {
     expect(enterSends(event, fine)).toBe(true);
+  });
+
+  it.each([
+    [{ key: "Enter", shiftKey: false, ctrlKey: true }, false],
+    [{ key: "Enter", shiftKey: false, ctrlKey: true }, true],
+  ])("never sends Ctrl+Enter (reserved for newline): %j, fine=%s", (event, fine) => {
+    expect(enterSends(event, fine)).toBe(false);
+    expect(enterInsertsNewline(event)).toBe(true);
   });
 
   it.each([
@@ -182,33 +188,76 @@ describe("enterSends", () => {
     [{ key: "Enter", shiftKey: false, altKey: true, metaKey: true }, false],
     [{ key: "Enter", shiftKey: false, altKey: true, ctrlKey: true }, true],
     [{ key: "Enter", shiftKey: false, altKey: true, metaKey: true }, true],
-  ])("leaves Mod+Shift+Enter and Mod+Alt+Enter alone: %j, fine=%s", (event, fine) => {
+    [{ key: "Enter", shiftKey: false, ctrlKey: true, metaKey: true }, true],
+  ])("leaves Mod+Shift+Enter, Mod+Alt+Enter and Ctrl+Cmd+Enter alone: %j, fine=%s", (event, fine) => {
     expect(enterSends(event, fine)).toBe(false);
+    expect(enterInsertsNewline(event)).toBe(false);
+  });
+
+  it("inserts a newline at selection and restores the caret via insertTextareaNewline", async () => {
+    const el = document.createElement("textarea");
+    document.body.append(el);
+    try {
+      el.value = "hello world";
+      el.setSelectionRange(5, 6);
+      const applied: [string, number][] = [];
+      insertTextareaNewline(el, (next, caret) => {
+        applied.push([next, caret]);
+        el.value = next;
+      });
+      await Promise.resolve();
+      expect(applied).toEqual([["hello\nworld", 6]]);
+      expect(el.value).toBe("hello\nworld");
+      expect([el.selectionStart, el.selectionEnd]).toEqual([6, 6]);
+
+      el.maxLength = 11;
+      el.setSelectionRange(11, 11);
+      insertTextareaNewline(el, (next, caret) => { applied.push([next, caret]); });
+      expect(applied).toHaveLength(1);
+    } finally {
+      el.remove();
+    }
   });
 });
 
 describe("fine pointer detection", () => {
   let hasFinePointer: typeof import("./viewport").hasFinePointer;
   let useFinePointer: typeof import("./viewport").useFinePointer;
+  let prefersEnterSend: typeof import("./viewport").prefersEnterSend;
+  let usePrefersEnterSend: typeof import("./viewport").usePrefersEnterSend;
+  let freshEnterSends: typeof import("./viewport").enterSends;
+  let freshUseKeyboardFrame: typeof import("./viewport").useKeyboardFrame;
   beforeEach(async () => {
     vi.resetModules();
-    ({ hasFinePointer, useFinePointer } = await import("./viewport"));
+    ({ hasFinePointer, useFinePointer, prefersEnterSend, usePrefersEnterSend, enterSends: freshEnterSends, useKeyboardFrame: freshUseKeyboardFrame } = await import("./viewport"));
+    document.documentElement.removeAttribute("data-kb");
     fine = false;
+    primaryFine = false;
     coarse = false;
+    anyCoarse = false;
     mediaListeners.clear();
     const add = vi.spyOn(window, "addEventListener");
     cleanUpPointers = () => {
+      document.documentElement.removeAttribute("data-kb");
       for (const [type, listener, options] of add.mock.calls) {
         if (type === "pointerdown" || type === "pointermove") window.removeEventListener(type, listener, options);
       }
     };
   });
   let fine = false;
+  let primaryFine = false;
   let coarse = false;
+  let anyCoarse = false;
   const mediaListeners = new Map<string, Set<() => void>>();
   const setupMedia = () => vi.stubGlobal("matchMedia", (query: string) => ({
     media: query,
-    get matches() { return query === "(any-pointer: fine)" ? fine : query === "(pointer: coarse)" && coarse; },
+    get matches() {
+      if (query === "(any-pointer: fine)") return fine;
+      if (query === "(pointer: fine)") return primaryFine;
+      if (query === "(pointer: coarse)") return coarse;
+      if (query === "(any-pointer: coarse)") return anyCoarse;
+      return false;
+    },
     addEventListener(type: string, listener: () => void) {
       if (type !== "change") return;
       if (!mediaListeners.has(query)) mediaListeners.set(query, new Set());
@@ -220,7 +269,9 @@ describe("fine pointer detection", () => {
   }));
   const changeMedia = (query: string, value: boolean) => act(() => {
     if (query === "(any-pointer: fine)") fine = value;
-    else coarse = value;
+    else if (query === "(pointer: fine)") primaryFine = value;
+    else if (query === "(pointer: coarse)") coarse = value;
+    else if (query === "(any-pointer: coarse)") anyCoarse = value;
     mediaListeners.get(query)?.forEach((listener) => listener());
   });
   const mount = () => {
@@ -324,5 +375,274 @@ describe("fine pointer detection", () => {
     pointer("pointermove", "mouse");
     expect(hasFinePointer()).toBe(true);
     expect(rendered).toEqual([false, true, false, true]);
+  });
+
+  it("keeps plain Enter sending after touch/pen taps on hybrid fine-pointer devices while preserving mobile and soft-keyboard newline rules", () => {
+    // Touchscreen laptop: (any-pointer: fine) = true, (pointer: coarse) = false.
+    fine = true;
+    coarse = false;
+    setupMedia();
+    expect(prefersEnterSend()).toBe(true);
+    expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(true);
+
+    // Finger or pen tap disables auto-focus (hasFinePointer -> false) without turning physical Enter into newline.
+    for (const pointerType of ["touch", "pen"] as const) {
+      act(() => {
+        window.dispatchEvent(new PointerEvent("pointerdown", { pointerType, bubbles: true }));
+      });
+      expect(hasFinePointer()).toBe(false);
+      expect(prefersEnterSend()).toBe(true);
+      expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(true);
+      expect(freshEnterSends({ key: "Enter", shiftKey: true })).toBe(false);
+      expect(freshEnterSends({ key: "Enter", shiftKey: false, ctrlKey: true })).toBe(false);
+    }
+
+    // Hybrid 2-in-1 / stylus tablet reporting both fine and coarse: physical Enter sends when no soft keyboard is open,
+    // and yields back to newline while a soft keyboard (data-kb) is visible — even if a mouse or trackpad moves.
+    changeMedia("(pointer: coarse)", true);
+    expect(prefersEnterSend()).toBe(true);
+    document.documentElement.setAttribute("data-kb", "");
+    expect(prefersEnterSend()).toBe(false);
+    expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(false);
+    expect(freshEnterSends({ key: "Enter", shiftKey: false, metaKey: true })).toBe(true);
+    // Moving or clicking a mouse while the soft keyboard is still open must NOT turn Return into send.
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }));
+    });
+    expect(prefersEnterSend()).toBe(false);
+    expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(false);
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "mouse", bubbles: true }));
+    });
+    expect(prefersEnterSend()).toBe(false);
+    expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(false);
+    // Once the soft keyboard closes (data-kb removed), physical Enter sends immediately again.
+    document.documentElement.removeAttribute("data-kb");
+    expect(prefersEnterSend()).toBe(true);
+    expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(true);
+  });
+
+  it("keeps plain Enter as newline on coarse-only mobile devices until a mouse is actually observed", () => {
+    fine = false;
+    coarse = true;
+    setupMedia();
+    expect(hasFinePointer()).toBe(false);
+    expect(prefersEnterSend()).toBe(false);
+    expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(false);
+
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
+    });
+    expect(prefersEnterSend()).toBe(false);
+    expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(false);
+    // Explicit Cmd+Enter still sends on any pointer.
+    expect(freshEnterSends({ key: "Enter", shiftKey: false, metaKey: true })).toBe(true);
+
+    // Windows misreporting media queries: once a real mouse is observed, a subsequent touch tap without a soft keyboard
+    // does not drop physical Enter back to newline; opening a soft keyboard (data-kb) yields back to newline even if
+    // the mouse moves again before the soft keyboard closes.
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }));
+    });
+    expect(prefersEnterSend()).toBe(true);
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
+    });
+    expect(hasFinePointer()).toBe(false);
+    expect(prefersEnterSend()).toBe(true);
+    document.documentElement.setAttribute("data-kb", "");
+    expect(prefersEnterSend()).toBe(false);
+    act(() => {
+      window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }));
+    });
+    expect(prefersEnterSend()).toBe(false);
+    expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(false);
+    document.documentElement.removeAttribute("data-kb");
+    expect(prefersEnterSend()).toBe(true);
+    expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(true);
+  });
+
+  it("never sets data-kb or locks physical Enter when a desktop hybrid touchscreen window shrinks vertically >=120px while focused, while still guarding coarse-primary tablet soft keyboards via real resize events", () => {
+    const startW = window.innerWidth;
+    const startH = window.innerHeight;
+    const setInner = (w: number, h: number) => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: w });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: h });
+    };
+    const vv = Object.assign(new EventTarget(), { height: 900, offsetTop: 0, scale: 1 });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+    const textarea = document.createElement("textarea");
+    document.body.append(textarea);
+
+    try {
+      // 1. Desktop hybrid touchscreen laptop: (pointer: fine) + (any-pointer: fine) + (any-pointer: coarse), NOT (pointer: coarse).
+      primaryFine = true;
+      fine = true;
+      coarse = false;
+      anyCoarse = true;
+      setupMedia();
+      setInner(1280, 900);
+      vv.height = 900;
+
+      function Shell() {
+        const ref = useRef<HTMLDivElement>(null);
+        freshUseKeyboardFrame(ref);
+        return createElement("div", { ref });
+      }
+      mount();
+      act(() => root!.render(createElement(Shell)));
+      textarea.focus();
+
+      // Even after a touch tap on the field, shrinking browser height by 220px (>=120px) at same width
+      // (both window.innerHeight and visualViewport.height shrink together) is a desktop window resize, NOT a soft keyboard.
+      act(() => {
+        window.dispatchEvent(new PointerEvent("pointerdown", { pointerType: "touch", bubbles: true }));
+      });
+      act(() => {
+        setInner(1280, 680);
+        vv.height = 680;
+        window.dispatchEvent(new Event("resize"));
+        vv.dispatchEvent(new Event("resize"));
+      });
+      expect(document.documentElement.hasAttribute("data-kb")).toBe(false);
+      expect(prefersEnterSend()).toBe(true);
+      expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(true);
+
+      // Moving the mouse keeps physical Enter sending as well.
+      act(() => {
+        window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }));
+      });
+      expect(document.documentElement.hasAttribute("data-kb")).toBe(false);
+      expect(prefersEnterSend()).toBe(true);
+      expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(true);
+
+      // Even if data-kb were toggled externally on a desktop primary-fine hybrid device, any-pointer: coarse alone must not lock physical Enter.
+      document.documentElement.setAttribute("data-kb", "");
+      expect(prefersEnterSend()).toBe(true);
+      expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(true);
+      document.documentElement.removeAttribute("data-kb");
+
+      // 2. Coarse-primary tablet (Android Chrome interactive-widget): (pointer: fine) = false, (pointer: coarse) = true,
+      // (any-pointer: fine) = true, (any-pointer: coarse) = true.
+      changeMedia("(pointer: fine)", false);
+      changeMedia("(pointer: coarse)", true);
+      act(() => {
+        setInner(1024, 900);
+        vv.height = 900;
+        window.dispatchEvent(new Event("resize"));
+        vv.dispatchEvent(new Event("resize"));
+      });
+      expect(document.documentElement.hasAttribute("data-kb")).toBe(false);
+      expect(prefersEnterSend()).toBe(true);
+
+      // Soft keyboard shrinks the page by 340px while the textarea is focused -> data-kb MUST set and block Return even if mouse moves.
+      act(() => {
+        setInner(1024, 560);
+        vv.height = 560;
+        window.dispatchEvent(new Event("resize"));
+        vv.dispatchEvent(new Event("resize"));
+      });
+      expect(document.documentElement.hasAttribute("data-kb")).toBe(true);
+      expect(prefersEnterSend()).toBe(false);
+      expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(false);
+      act(() => {
+        window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }));
+      });
+      expect(prefersEnterSend()).toBe(false);
+      expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(false);
+
+      // Dismissing the soft keyboard restores full height -> data-kb clears and physical Enter sends immediately again.
+      act(() => {
+        setInner(1024, 900);
+        vv.height = 900;
+        window.dispatchEvent(new Event("resize"));
+        vv.dispatchEvent(new Event("resize"));
+      });
+      expect(document.documentElement.hasAttribute("data-kb")).toBe(false);
+      expect(prefersEnterSend()).toBe(true);
+      expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(true);
+    } finally {
+      textarea.remove();
+      delete (window as { visualViewport?: unknown }).visualViewport;
+      setInner(startW, startH);
+      document.documentElement.removeAttribute("data-kb");
+    }
+  });
+
+  it("on a primary-fine hybrid device, keeps Enter sending on equal window resize, suppresses sending when visualViewport alone shrinks for a soft keyboard, and restores sending when visualViewport recovers", () => {
+    const startW = window.innerWidth;
+    const startH = window.innerHeight;
+    const setInner = (w: number, h: number) => {
+      Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: w });
+      Object.defineProperty(window, "innerHeight", { configurable: true, writable: true, value: h });
+    };
+    const vv = Object.assign(new EventTarget(), { height: 900, offsetTop: 0, scale: 1 });
+    Object.defineProperty(window, "visualViewport", { configurable: true, value: vv });
+    const textarea = document.createElement("textarea");
+    document.body.append(textarea);
+
+    try {
+      primaryFine = true;
+      fine = true;
+      coarse = false;
+      anyCoarse = true;
+      setupMedia();
+      setInner(1280, 900);
+      vv.height = 900;
+
+      const enterSendStates: boolean[] = [];
+      function Shell() {
+        const ref = useRef<HTMLDivElement>(null);
+        freshUseKeyboardFrame(ref);
+        enterSendStates.push(usePrefersEnterSend());
+        return createElement("div", { ref });
+      }
+      mount();
+      act(() => root!.render(createElement(Shell)));
+      textarea.focus();
+      expect(enterSendStates.at(-1)).toBe(true);
+
+      // State 1: Equal vertical window resize (innerHeight & visualViewport.height both shrink by 220px) -> NOT a soft keyboard, Enter keeps sending.
+      act(() => {
+        setInner(1280, 680);
+        vv.height = 680;
+        window.dispatchEvent(new Event("resize"));
+        vv.dispatchEvent(new Event("resize"));
+      });
+      expect(document.documentElement.hasAttribute("data-kb")).toBe(false);
+      expect(prefersEnterSend()).toBe(true);
+      expect(enterSendStates.at(-1)).toBe(true);
+      expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(true);
+
+      // State 2: visualViewport alone shrinks >=120px below innerHeight (680 -> 360, scale=1) -> confirmed soft keyboard suppresses Enter send even if mouse moves.
+      act(() => {
+        vv.height = 360;
+        vv.dispatchEvent(new Event("resize"));
+      });
+      expect(document.documentElement.hasAttribute("data-kb")).toBe(true);
+      expect(prefersEnterSend()).toBe(false);
+      expect(enterSendStates.at(-1)).toBe(false);
+      expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(false);
+      act(() => {
+        window.dispatchEvent(new PointerEvent("pointermove", { pointerType: "mouse", bubbles: true }));
+      });
+      expect(prefersEnterSend()).toBe(false);
+      expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(false);
+
+      // State 3: visualViewport recovers to match innerHeight -> data-kb clears and Enter sending restores immediately.
+      act(() => {
+        vv.height = 680;
+        vv.dispatchEvent(new Event("resize"));
+      });
+      expect(document.documentElement.hasAttribute("data-kb")).toBe(false);
+      expect(prefersEnterSend()).toBe(true);
+      expect(enterSendStates.at(-1)).toBe(true);
+      expect(freshEnterSends({ key: "Enter", shiftKey: false })).toBe(true);
+    } finally {
+      textarea.remove();
+      delete (window as { visualViewport?: unknown }).visualViewport;
+      setInner(startW, startH);
+      document.documentElement.removeAttribute("data-kb");
+    }
   });
 });

@@ -41,8 +41,8 @@ const mountHist = (props: Partial<DelegatedHistoryProps> = {}) => act(async () =
 const btn = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === label);
 const pick = (label: string) => [...host.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) => b.textContent?.startsWith(label))!;
 const collapse = () => host.querySelector<HTMLButtonElement>(`button[aria-label="${t("chat-interactions.collapse")}"]`)!;
-const typeIn = (el: HTMLInputElement, v: string) => act(async () => {
-  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, v);
+const typeIn = (el: HTMLInputElement | HTMLTextAreaElement, v: string) => act(async () => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value")!.set!.call(el, v);
   el.dispatchEvent(new Event("input", { bubbles: true }));
 });
 const expectNoDefaults = () => {
@@ -101,7 +101,7 @@ describe("DelegatedCard controlled mode", () => {
     const onSuccess = vi.fn();
     await mountCard({ reanswered: null, canChange: true, onDismiss: vi.fn(), onReanswer, onSuccess });
     await act(async () => btn(t("chat-delegate.change"))!.click());
-    const input = host.querySelector<HTMLInputElement>(`input[aria-label="${t("chat-interactions.custom_answer")}"]`)!;
+    const input = host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("chat-interactions.custom_answer")}"]`)!;
     await typeIn(input, "wait for benchmark");
 
     act(() => btn(t("chat-delegate.send"))!.click());

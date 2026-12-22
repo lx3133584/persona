@@ -5,6 +5,7 @@ import { reconcileTodoAnswerRow } from "../../lib/accept-brief";
 import { answerTaken, recordedRefusal } from "../../lib/answer-taken";
 import { preloadRoutedAnswer, sendRoutedAnswer } from "../../lib/feed";
 import { useComposition } from "../../lib/ime";
+import { enterInsertsNewline, enterSends, insertTextareaNewline, usePrefersEnterSend } from "../../lib/viewport";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { apiOp } from "../../lib/ops";
 import { getState, hubHas, refreshTodos } from "../../lib/store";
@@ -117,6 +118,7 @@ export function DecisionReply({
   onClose?: () => void;
 }) {
   const ime = useComposition();
+  const enterSend = usePrefersEnterSend();
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const roundKey = `${todo.id}\u0000${ask.asked_at}`;
   const [scope, setScope] = useState<{ key: string; epoch: number }>(() => ({ key: roundKey, epoch: 1 }));
@@ -320,7 +322,7 @@ export function DecisionReply({
           aria-label={ariaLabel}
           placeholder={t("assistant-decisionrow.reply_placeholder")}
           rows={1}
-          enterKeyHint="send"
+          enterKeyHint={enterSend ? "send" : "enter"}
           value={draft}
           disabled={disabled}
           readOnly={busy || uncertain}
@@ -336,6 +338,11 @@ export function DecisionReply({
           {...ime.handlers}
           onKeyDown={(e) => {
             if (ime.busy(e.nativeEvent)) return;
+            if (enterInsertsNewline(e)) {
+              e.preventDefault();
+              insertTextareaNewline(e.currentTarget, setDraft);
+              return;
+            }
             if (e.key === "Escape") {
               e.preventDefault();
               e.stopPropagation();
@@ -345,7 +352,7 @@ export function DecisionReply({
               if (!draft && onClose) onClose();
               return;
             }
-            if (e.key === "Enter" && ((!e.shiftKey && !e.altKey) || e.metaKey || e.ctrlKey)) {
+            if (enterSends(e) && !e.altKey) {
               e.preventDefault();
               void send();
             }

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
   window.matchMedia ??= ((media: string) => ({
-    matches: false,
+    matches: media.includes("fine"),
     media,
     onchange: null,
     addEventListener() {},
@@ -215,9 +215,10 @@ const setTextarea = async (el: HTMLTextAreaElement, value: string) => {
   });
 };
 
-const setInput = async (el: HTMLInputElement, value: string) => {
+const setInput = async (el: HTMLInputElement | HTMLTextAreaElement, value: string) => {
+  const proto = el instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(el, value);
+    Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(el, value);
     el.dispatchEvent(new Event("input", { bubbles: true }));
   });
 };

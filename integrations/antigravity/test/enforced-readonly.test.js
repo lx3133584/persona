@@ -267,6 +267,32 @@ test('enforced readonly session forces default mode, isolates ACP worker pool, b
   assert.equal(persisted.enforce_readonly, true)
 })
 
+test("a computer's outer wrapper runs in front of the write sandbox and leaves TMPDIR where the launch reads it", { skip: process.platform === 'win32' }, async (t) => {
+  const { dir, work, roTmp, n, record } = await setupRoRuntime(t)
+  const trace = join(dir, 'layers.txt')
+  const layer = (name, body) => {
+    const path = join(dir, name)
+    writeFileSync(path, `#!/bin/sh\necho "${name} $TMPDIR" >>${JSON.stringify(trace)}\n${body}\n`)
+    chmodSync(path, 0o755)
+    return path
+  }
+  const writeSandbox = [layer('write-sandbox', 'shift 3; exec "$@"'), 'assistant-write-sandbox', '[]', '--']
+  const start = (wrapper) => n.peer.call('session.start', {
+    cwd: work, enforce_readonly: true, readonly_sandbox: ['/usr/bin/env', `TMPDIR=${roTmp}`,
+      layer('outside', `shift 4; exec ${JSON.stringify(wrapper)} "$@"`), 'assistant-write-sandbox', '--outside', '{}', '--', ...writeSandbox],
+  })
+
+  await assert.rejects(start(layer('broken-wrapper', 'exit 1')))
+  assert.equal(received(record).filter((m) => m.started).length, 0, 'agy must not run behind a wrapper that failed')
+  assert.equal(readFileSync(trace, 'utf8'), `outside ${roTmp}\nbroken-wrapper ${roTmp}\n`)
+
+  writeFileSync(trace, '')
+  await start(layer('wrapper', 'exec "$@"'))
+  assert.equal(readFileSync(trace, 'utf8'), `outside ${roTmp}\nwrapper ${roTmp}\nwrite-sandbox ${roTmp}\n`)
+  const [spawned] = received(record).filter((m) => m.started)
+  assert.ok(spawned.argv[spawned.argv.indexOf('--log-file') + 1].startsWith(roTmp), 'the launch directory is inside the writable TMPDIR')
+})
+
 test('darwin sandbox-exec enforces read-only on workspace while permitting agy state and TMPDIR writes', { skip: process.platform !== 'darwin' }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'agy-ro-sb-'))
   try {

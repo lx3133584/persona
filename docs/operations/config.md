@@ -865,6 +865,40 @@ changing the policy. This source cannot become a global default, profile/tier, b
 launcher. Existing connections and their defaults are unchanged. If a saved pick names a disabled adapter, restore
 that local configuration or reset the main chat's pick; Persona does not choose another connection silently.
 
+## An outer wrapper for read-only Antigravity
+
+An Agent started read-only on the Antigravity companion runs behind the node's own write sandbox. On Linux that is
+Landlock, and a process under Landlock can no longer mount anything. If `agy` on a computer is itself a script that adds
+isolation by mounting, such as bubblewrap hiding credential files, that script cannot start inside the write sandbox.
+Name the script's isolation command on that computer instead, and the node puts it outside: the wrapper, then
+Persona's write sandbox, then `agy`.
+
+Set `PERSONA_AGY_READONLY_WRAPPER` only in that node service's startup environment, as a JSON array of arguments:
+
+```sh
+PERSONA_AGY_READONLY_WRAPPER='["/absolute/path/to/limit-resources", "agy", "/absolute/path/to/hide-credentials", "agy"]'
+```
+
+- The first entry is an absolute path to an executable file. It is run directly, not through a shell, with the write
+  sandbox and `agy` appended as further arguments. It must run them, pass stdin and the exit code through, keep the
+  environment, and print nothing to stdout.
+- It runs with the node's own `HOME` and `PATH`, for every launcher. An account profile (`agy@<id>`) has a `HOME` of its
+  own, which `agy` gets back only once the wrapper is in place, so a wrapper that finds what to hide from `HOME` hides
+  the same files whichever account runs. Every other variable of the launcher reaches the wrapper as it is.
+- If `agy` is a script that asks for the same wrapper again, the wrapper has to notice that it is already in place and
+  run its arguments directly.
+- This is local configuration. The hub, a launcher, a session or a model cannot set or change it. Persona still applies
+  its own write sandbox and does not take the wrapper's word for it.
+- A read-only start or message is refused, and nothing is started with one layer less, when the value is malformed, the
+  command is missing or not executable, or a short trial run in the launcher's environment shows that either layer
+  cannot start. The refusal says which of the three it was: the setting, the wrapper or Persona's write sandbox. What
+  the layer printed and the paths involved are only in that computer's node log (`read-only agy refused`).
+- Restart the node after changing the setting or repairing a missing command. Remove the setting to go back to the
+  write sandbox alone.
+
+Without the setting nothing changes. It has no effect on macOS, on Agents that may write, or on the main conversation's
+`assistant.write_boundary`.
+
 The inventory is sanitized metadata. Connection credentials stay on the executing computer; a bootstrap may use a
 0600 temporary settings file in a 0700 directory, removed at process exit or forced stop. Full protocol, cache and
 lifecycle rules: `docs/integrations/launchers.md` ("External model adapters").

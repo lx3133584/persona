@@ -8,10 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/nwverse/persona/server/internal/osproc"
 )
 
 const Command = "assistant-write-sandbox"
@@ -48,7 +52,65 @@ func Prefix(bin string, roots []string) ([]string, error) {
 	}
 }
 
+// outsideFlag makes Command run a computer's own wrapper in front of the write sandbox instead of the sandbox itself.
+const outsideFlag = "--outside"
+
+type outsideStep struct {
+	Home    string   `json:"home"`
+	Path    string   `json:"path"`
+	Wrapper []string `json:"wrapper"`
+}
+
+// OutsidePrefix returns the argv that runs wrapper under home and path, whatever HOME and PATH the process it is put
+// in front of was given, and gives that process its own two back once the wrapper is in place. A wrapper finds what
+// to hide from HOME and its tools from PATH, while an account profile's agy runs under a HOME of its own.
+func OutsidePrefix(bin, home, path string, wrapper []string) ([]string, error) {
+	if !filepath.IsAbs(bin) || !filepath.IsAbs(home) || len(wrapper) == 0 {
+		return nil, errors.New("an outer wrapper requires an absolute node binary, a home directory and a command")
+	}
+	raw, err := json.Marshal(outsideStep{Home: home, Path: path, Wrapper: wrapper})
+	if err != nil {
+		return nil, err
+	}
+	return []string{bin, Command, outsideFlag, string(raw), "--"}, nil
+}
+
+// outsideCommand is what OutsidePrefix's process becomes: the wrapper's argv around rest, and the environment both
+// start with. Only HOME and PATH, which are paths, are named in the argv; every other value stays in the environment.
+func outsideCommand(raw string, rest, environ []string) (argv, env []string, err error) {
+	var step outsideStep
+	if err := json.Unmarshal([]byte(raw), &step); err != nil || len(step.Wrapper) == 0 || !filepath.IsAbs(step.Home) {
+		return nil, nil, errors.New("invalid outer wrapper step")
+	}
+	argv = append(slices.Clone(step.Wrapper), "/usr/bin/env")
+	var assign []string
+	for _, name := range []string{"HOME", "PATH"} {
+		value, set := "", false
+		for _, kv := range environ {
+			if v, ok := strings.CutPrefix(kv, name+"="); ok {
+				value, set = v, true
+			}
+		}
+		if set {
+			assign = append(assign, name+"="+value)
+		} else {
+			argv = append(argv, "-u", name)
+		}
+	}
+	env = slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
+		return strings.HasPrefix(kv, "HOME=") || strings.HasPrefix(kv, "PATH=")
+	})
+	return slices.Concat(argv, assign, rest), append(env, "HOME="+step.Home, "PATH="+step.Path), nil
+}
+
 func Run(args []string) error {
+	if len(args) >= 4 && args[0] == outsideFlag && args[2] == "--" {
+		argv, env, err := outsideCommand(args[1], args[3:], os.Environ())
+		if err != nil {
+			return err
+		}
+		return osproc.Exec(argv[0], argv, env)
+	}
 	if len(args) < 3 || args[1] != "--" {
 		return errors.New("assistant write sandbox requires roots and an executable")
 	}

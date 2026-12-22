@@ -587,9 +587,9 @@ func (n *Node) applyAgySessionParams(ctx context.Context, h *runtimeConn, sid, l
 		}
 	}
 	if enforceRO {
-		sb, err := n.agyReadonlySandbox(ch)
+		sb, err := n.startableAgyReadonlySandbox(ctx, ch)
 		if err != nil {
-			return readonlyStartUnsupported()
+			return err
 		}
 		params["enforce_readonly"] = true
 		params["readonly_sandbox"] = sb

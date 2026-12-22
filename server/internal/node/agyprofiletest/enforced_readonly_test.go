@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
@@ -17,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/runtimepkg"
 )
 
 func startResidentAgyPeer(t *testing.T, onHubReq func(ctx context.Context, method string, params json.RawMessage) (any, error)) (*rpc.Peer, string, func()) {
@@ -88,7 +90,6 @@ func startResidentAgyPeer(t *testing.T, onHubReq func(ctx context.Context, metho
 }
 
 type fakeAgyRuntime struct {
-	conn   net.Conn
 	peer   *rpc.Peer
 	helloR map[string]any
 	mu     sync.Mutex
@@ -119,7 +120,12 @@ func dialFakeAgy(t *testing.T, sock string, caps map[string]any) *fakeAgyRuntime
 	if err != nil {
 		t.Fatalf("dial %s: %v", sock, err)
 	}
-	f := &fakeAgyRuntime{conn: c, params: map[string][]json.RawMessage{}}
+	return connectFakeAgy(t, c, caps)
+}
+
+func connectFakeAgy(t *testing.T, c io.ReadWriteCloser, caps map[string]any) *fakeAgyRuntime {
+	t.Helper()
+	f := &fakeAgyRuntime{params: map[string][]json.RawMessage{}}
 	f.peer = rpc.New("agy-fake", c)
 	f.peer.OnRequest = func(ctx context.Context, method string, params json.RawMessage) (any, error) {
 		f.mu.Lock()
@@ -150,6 +156,11 @@ func dialFakeAgy(t *testing.T, sock string, caps map[string]any) *fakeAgyRuntime
 			"models": []map[string]any{{"id": "gemini-pro"}},
 		}},
 		"caps": mergedCaps,
+	}
+	if pkg, err := runtimepkg.Load("persona-antigravity-runtime"); err != nil {
+		t.Fatal(err)
+	} else if pkg != nil { // this node's own companion, on this node's agy directory
+		hello["companion_hash"], hello["data_dir"] = pkg.Hash, os.Getenv("ANTIGRAVITY_CLI_CONFIG_DIR")
 	}
 	var out map[string]any
 	if err := f.peer.Call(t.Context(), "runtime.hello", hello, &out); err != nil {

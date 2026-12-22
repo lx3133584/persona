@@ -952,6 +952,11 @@ var reasonKeys = map[string]map[string]string{
 	"pane_foreground_unknown":  {"unreadable": "rpc-errors.pane_foreground_unreadable"},
 	"unsupported":              {"engine_unsupported": "rpc-errors.engine_unsupported"},
 	proto.CodeModesUnsupported: {"session_modes_unavailable": "rpc-errors.session_modes_unavailable"},
+	"readonly_unsupported": { // writeboundary.AgyReadonlyFailedLayer
+		"wrapper_setting": "rpc-errors.readonly_unsupported_wrapper_setting",
+		"wrapper":         "rpc-errors.readonly_unsupported_wrapper",
+		"write_sandbox":   "rpc-errors.readonly_unsupported_write_sandbox",
+	},
 	proto.CodeLauncherIncompatible: {
 		"agy_companion_launcher_unsupported":  "rpc-errors.agy_companion_launcher_unsupported",
 		"inbox_launcher_unsupported":          "rpc-errors.inbox_launcher_unsupported",
@@ -1421,7 +1426,7 @@ func Sentence(l i18n.Lang, code string, data map[string]any) string {
 	case "readonly_unsupported", proto.CodeDirectoryUntypable, "omp_options", proto.CodeAgyCompanionOffline,
 		proto.CodeAgyPoolFull, proto.CodeAgyUpgrading, proto.CodeAgyColdStartTimeout, proto.CodeAgyIncompatible,
 		proto.CodeWorkspaceStartInFlight, proto.CodeWorkspaceSessionActive: // refusal needs no request parameters
-		return i18n.T(l, rpcFailureKeys[code])
+		return i18n.T(l, cmp.Or(reasonKey(code, data), rpcFailureKeys[code]))
 	}
 	if code == proto.CodeAgyStartTimeout {
 		// A post-dispatch timeout (#24107): the sentence states that a tab was opened and the command typed, so it must

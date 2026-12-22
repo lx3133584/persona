@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/execpolicy"
 	"github.com/nwverse/persona/server/internal/hooks"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -251,6 +252,32 @@ func (n *Node) agyReadonlySandbox(ch *agyChannelSpec) ([]string, error) {
 		env = ch.Env
 	}
 	return writeboundary.AgyReadonlySandboxPrefix(n.bin, n.dir, n.home, n.knownAgyDirs(), writeboundary.AgyChannelExtraDirs(env))
+}
+
+// startableAgyReadonlySandbox is agyReadonlySandbox once its layers have started here in ch's environment. On a computer
+// with an outer wrapper the refusal says which layer is not ready; what that layer printed, and the paths it named, stay
+// in this node's log.
+func (n *Node) startableAgyReadonlySandbox(ctx context.Context, ch *agyChannelSpec) ([]string, error) {
+	var env map[string]string
+	if ch != nil {
+		env = ch.Env
+	}
+	prefix, err := n.agyReadonlySandbox(ch)
+	if err == nil {
+		err = writeboundary.CheckAgyReadonlyLayers(ctx, prefix, env)
+	}
+	layer := writeboundary.AgyReadonlyFailedLayer(err)
+	switch {
+	case err == nil:
+		return prefix, nil
+	case layer == "":
+		return nil, readonlyStartUnsupported()
+	case ctx.Err() != nil:
+		return nil, ctx.Err()
+	}
+	n.logf("read-only agy refused, %s is not ready: %v", layer, err)
+	reason := map[string]any{"reason": layer}
+	return nil, refusal("readonly_unsupported", apierr.Sentence(i18n.Default, "readonly_unsupported", reason), reason)
 }
 
 func (n *Node) assistantWriteLaunchPolicy(ctx context.Context, execution modelExecution) proto.AssistantWriteBoundary {

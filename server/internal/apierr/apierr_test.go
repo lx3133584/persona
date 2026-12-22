@@ -144,6 +144,30 @@ func TestPlainStartRefusalLocalization(t *testing.T) {
 	}
 }
 
+// A read-only agy refused for a layer that is not ready says which one and where to look, in words that hold for a start
+// and for a message, and never repeats what the node adds.
+func TestReadonlyLayerRefusalLocalization(t *testing.T) {
+	sentences := map[string]string{}
+	for _, reason := range []string{"wrapper_setting", "wrapper", "write_sandbox"} {
+		data := `{"delivered":"none","reason":"` + reason + `","detail":"/node/path: words"}`
+		refusal := &rpc.Error{Code: "readonly_unsupported", Message: "node diagnostic", Data: json.RawMessage(data)}
+		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
+			want := i18n.T(lang, "rpc-errors.readonly_unsupported_"+reason)
+			if other := sentences[want]; other != "" || strings.Contains(want, "{") || strings.Contains(want, "readonly_unsupported") {
+				t.Fatalf("%s sentence for %s = %q, also %q", lang, reason, want, other)
+			}
+			sentences[want] = string(lang) + " " + reason
+			if lang == i18n.En && (!strings.Contains(want, "nothing was started or sent") || !strings.Contains(want, "node") || !strings.Contains(want, "log")) {
+				t.Fatalf("sentence for %s = %q, want what did not happen and where to look", reason, want)
+			}
+			rec := httptest.NewRecorder()
+			if body := call(t, langWriter{rec, lang}, rec, refusal); rec.Code != http.StatusConflict || body["error"] != want || body["code"] != refusal.Code {
+				t.Fatalf("%s HTTP refusal = %d %v, want %q", lang, rec.Code, body, want)
+			}
+		}
+	}
+}
+
 func TestAgyCompanionLauncherRefusalLocalization(t *testing.T) {
 	const reason = "agy_companion_launcher_unsupported"
 	refusal := &rpc.Error{Code: proto.CodeLauncherIncompatible, Message: "node diagnostic",

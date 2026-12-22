@@ -1,13 +1,20 @@
 package writeboundary
 
 import (
+	"bytes"
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"time"
 
+	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/writeboundary/ossandbox"
 )
@@ -34,10 +41,126 @@ func AgyChannelExtraDirs(env map[string]string) []string {
 	return nil
 }
 
+// AgyReadonlyWrapperEnv names this computer's own outer wrapper for enforced read-only Antigravity: the command that
+// adds its resource limits or its credential isolation, as a JSON array of arguments. It is read only from the node's
+// startup environment, so no session, model, launcher or hub request can choose it. Linux only.
+const AgyReadonlyWrapperEnv = "PERSONA_AGY_READONLY_WRAPPER"
+
+var (
+	errAgyWrapperSetting = errors.New("the outer wrapper's setting is not usable")
+	errAgyWrapper        = errors.New("the outer wrapper cannot start")
+)
+
+func agyReadonlyWrapperSet() bool {
+	return runtime.GOOS == "linux" && strings.TrimSpace(os.Getenv(AgyReadonlyWrapperEnv)) != ""
+}
+
+// AgyReadonlyFailedLayer names what err says is not ready for an enforced read-only agy: "wrapper_setting", "wrapper"
+// or "write_sandbox". It is "" on a computer without an outer wrapper, where a refusal has no layer to tell apart.
+func AgyReadonlyFailedLayer(err error) string {
+	switch {
+	case err == nil || !agyReadonlyWrapperSet():
+		return ""
+	case errors.Is(err, errAgyWrapperSetting):
+		return "wrapper_setting"
+	case errors.Is(err, errAgyWrapper):
+		return "wrapper"
+	default:
+		return "write_sandbox"
+	}
+}
+
+// agyReadonlyWrapper parses AgyReadonlyWrapperEnv's value. None configured is none; one that cannot run is an error,
+// never a start with one layer less.
+func agyReadonlyWrapper(goos, value string) ([]string, error) {
+	if goos != "linux" || strings.TrimSpace(value) == "" {
+		return nil, nil
+	}
+	var argv []string
+	if err := json.Unmarshal([]byte(value), &argv); err != nil || len(argv) == 0 {
+		return nil, fmt.Errorf("%w: %s must be a JSON array of command arguments", errAgyWrapperSetting, AgyReadonlyWrapperEnv)
+	}
+	for _, arg := range argv {
+		if strings.ContainsAny(arg, "\x00\r\n") {
+			return nil, fmt.Errorf("%w: %s has an argument with a control character", errAgyWrapperSetting, AgyReadonlyWrapperEnv)
+		}
+	}
+	if !filepath.IsAbs(argv[0]) {
+		return nil, fmt.Errorf("%w: %s must start with an absolute path, not %q", errAgyWrapperSetting, AgyReadonlyWrapperEnv, argv[0])
+	}
+	if _, err := exec.LookPath(argv[0]); err != nil {
+		return nil, fmt.Errorf("%w: the command in %s cannot run: %w", errAgyWrapperSetting, AgyReadonlyWrapperEnv, err)
+	}
+	return argv, nil
+}
+
+const agyReadonlyProbe = "persona-readonly-ready"
+
+// CheckAgyReadonlyLayers runs prefix once around a harmless command when this computer has an outer wrapper, in the
+// environment agy itself would get (this process's, with the channel's env over it), so a layer that cannot start here
+// refuses the session before anything reaches agy. A failure is then narrowed down to the layer that is not ready.
+func CheckAgyReadonlyLayers(ctx context.Context, prefix []string, env map[string]string) error {
+	if len(prefix) == 0 || !agyReadonlyWrapperSet() {
+		return nil
+	}
+	err := probeAgyLayers(ctx, 15*time.Second, prefix, env)
+	if err == nil {
+		return nil
+	}
+	// OutsidePrefix ends at the first "--"; what follows is the write sandbox.
+	outside := probeAgyLayers(ctx, 5*time.Second, prefix[:slices.Index(prefix, "--")+1], env)
+	switch {
+	case ctx.Err() != nil:
+		return ctx.Err() // a request that was given up says nothing about the layers
+	case outside != nil:
+		return fmt.Errorf("%w: %w", errAgyWrapper, err)
+	default:
+		return fmt.Errorf("the write sandbox cannot start behind the outer wrapper: %w", err)
+	}
+}
+
+// probeAgyLayers runs a harmless command behind prefix. The answer must be the command's alone: whatever a layer prints
+// to stdout would corrupt agy's protocol stream. A layer may leave its own children behind (a wrapper that starts what
+// it wraps instead of becoming it), so the whole group ends with a probe that did not succeed.
+func probeAgyLayers(ctx context.Context, within time.Duration, prefix []string, env map[string]string) error {
+	ctx, cancel := context.WithTimeout(ctx, within)
+	defer cancel()
+	var stdout, stderr bytes.Buffer
+	cmd := exec.CommandContext(ctx, prefix[0], append(slices.Clone(prefix[1:]), "/bin/echo", agyReadonlyProbe)...)
+	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = "/", os.Environ(), &stdout, &stderr, time.Second
+	for name, value := range env {
+		cmd.Env = append(cmd.Env, name+"="+value)
+	}
+	cmd.SysProcAttr = osproc.GroupAttr()
+	cmd.Cancel = func() error { return osproc.StopGroup(cmd.Process.Pid, true) }
+	err := cmd.Run()
+	if err == nil && strings.TrimSpace(stdout.String()) == agyReadonlyProbe {
+		return nil
+	}
+	if cmd.Process != nil {
+		_ = osproc.StopGroup(cmd.Process.Pid, true)
+	}
+	if err == nil {
+		err = errors.New("the command behind it did not run cleanly")
+	}
+	if ctx.Err() != nil {
+		err = fmt.Errorf("%w (%w)", ctx.Err(), err)
+	}
+	said := bytes.TrimSpace(stderr.Bytes())
+	return fmt.Errorf("%w; stderr: %q", err, said[max(0, len(said)-2000):]) // the layer that gave up speaks last
+}
+
 // AgyReadonlySandboxPrefix builds an OS write-denial sandbox prefix for an Antigravity companion
 // running an enforced read-only dispatch: only Persona's private agy state dirs and an out-of-workspace
-// temp dir are writable.
+// temp dir are writable. This computer's outer wrapper goes in front of the write sandbox, which stays next to agy:
+// a process under Landlock can no longer mount, so a wrapper that isolates by mounting (bubblewrap) cannot start
+// inside it. The wrapper runs under this node's HOME and PATH, not an account profile's (ossandbox.OutsidePrefix).
+// TMPDIR keeps its place in front of both, where the companion reads it (acp.js).
 func AgyReadonlySandboxPrefix(bin, dir, home string, agyDirs, extra []string) ([]string, error) {
+	wrapper, err := agyReadonlyWrapper(runtime.GOOS, os.Getenv(AgyReadonlyWrapperEnv))
+	if err != nil {
+		return nil, err
+	}
 	tmp := ""
 	switch {
 	case dir != "":
@@ -45,7 +168,6 @@ func AgyReadonlySandboxPrefix(bin, dir, home string, agyDirs, extra []string) ([
 	case home != "":
 		tmp = filepath.Join(home, ".persona", "agy-readonly-tmp")
 	default:
-		var err error
 		tmp, err = os.MkdirTemp("", "persona-agy-readonly-tmp-*")
 		if err != nil {
 			return nil, fmt.Errorf("prepare Antigravity read-only temp dir: %w", err)
@@ -74,5 +196,11 @@ func AgyReadonlySandboxPrefix(bin, dir, home string, agyDirs, extra []string) ([
 	if err != nil {
 		return nil, err
 	}
-	return append([]string{"/usr/bin/env", "TMPDIR=" + canonicalTmp}, prefix...), nil
+	var outside []string
+	if len(wrapper) > 0 {
+		if outside, err = ossandbox.OutsidePrefix(bin, home, os.Getenv("PATH"), wrapper); err != nil {
+			return nil, fmt.Errorf("%w: %w", errAgyWrapper, err)
+		}
+	}
+	return slices.Concat([]string{"/usr/bin/env", "TMPDIR=" + canonicalTmp}, outside, prefix), nil
 }

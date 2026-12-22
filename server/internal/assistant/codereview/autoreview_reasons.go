@@ -26,6 +26,13 @@ const (
 	WhyAutoDegradedStalled = "隐藏评审员会话在 auto 权限降级后持续阻塞或无输出，已提前中止；可检查 manager.json 中 agents.review.permission: \"bypassPermissions\""                           // i18n-ignore: supervisor prompt
 )
 
+// Why the owner's main switch (assistant.auto_review_enabled) keeps an automatic review from starting, or its findings
+// from going back to the Agent (SwitchOff).
+const (
+	WhySwitchedOff  = "全局自动代码审查总开关已关闭（assistant.auto_review_enabled=false）"          // i18n-ignore: supervisor prompt
+	WhySwitchUnread = "读不到全局自动代码审查总开关（assistant.auto_review_enabled），无法确认是否开启，按关闭处理" // i18n-ignore: supervisor prompt
+)
+
 // IsAutoReviewPermissionBlockError reports whether an AutoReview.Error came from the hidden reviewer fast-fail path.
 func IsAutoReviewPermissionBlockError(err string) bool {
 	return err == WhyBlocked || err == WhyAutoDegradedStalled

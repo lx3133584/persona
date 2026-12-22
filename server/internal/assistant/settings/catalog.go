@@ -411,6 +411,12 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			About: "load common Assistant tools first in the main chat and direction chats. Owner approval is required. An explicit manager.json value takes precedence",
 			Value: `"legacy" (default) or "compact". Get reports the configured and effective modes`,
 		},
+		"assistant.auto_review_enabled": {
+			Title: "Automatic code review (main switch)",
+			About: "main switch for automatic code review, on by default. Off, no finished task is reviewed automatically; " +
+				"reviews started by hand keep working with the saved reviewer model",
+			Value: "true or false",
+		},
 		"assistant.max_rework_rounds": {
 			Title: "Maximum rework rounds",
 			About: "how many consecutive stalled or low-ROI rework rounds a task may take before escalating to needs_user, " +
@@ -1293,6 +1299,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.orchestration_policy":                "title_orchestration_policy",
 	"assistant.leader_acceptance_prompt":            "title_leader_acceptance_prompt",
 	"assistant.auto_review_focus_prompt":            "title_auto_review_focus_prompt",
+	"assistant.auto_review_enabled":                 "title_auto_review_enabled",
 	"assistant.max_rework_rounds":                   "title_max_rework_rounds",
 	"assistant.autopull_idle_directions":            "title_autopull_idle_directions",
 	"assistant.autopull_replenish_idle_directions":  "title_autopull_replenish_idle_directions",
@@ -1416,38 +1423,23 @@ func localizeLauncherMachineRoutes(entry assistantwire.Setting, lang i18n.Lang) 
 
 func LocalizeAgentKnowledgeSetting(entry assistantwire.Setting, lang i18n.Lang) assistantwire.Setting {
 	const prefix = "assistant-settings_tool."
+	suffix := strings.ReplaceAll(strings.TrimPrefix(entry.Key, "assistant."), ".", "_")
 	switch entry.Key {
 	case "launchers.machine_routes":
 		return localizeLauncherMachineRoutes(entry, lang)
-	case AgentNotesDispatchKey:
-		entry.Title = i18n.T(lang, prefix+"title_agent_notes_dispatch")
-		entry.About = i18n.T(lang, prefix+"about_agent_notes_dispatch")
-	case AgentNotesDispatchBytesKey:
-		entry.Title = i18n.T(lang, prefix+"title_agent_notes_dispatch_bytes")
-		entry.About = i18n.T(lang, prefix+"about_agent_notes_dispatch_bytes")
-		entry.Value = i18n.T(lang, prefix+"value_agent_notes_dispatch_bytes")
-		return entry
-	case ToolStartupBudgetBytesKey, ToolDiscoveryBudgetBytesKey, PinnedSkillSummaryBytesKey, PinnedSkillSummaryItemBytesKey:
-		suffix := strings.TrimPrefix(entry.Key, "assistant.")
-		entry.Title = i18n.T(lang, prefix+"title_"+suffix)
-		entry.About = i18n.T(lang, prefix+"about_"+suffix)
-		entry.Value = i18n.T(lang, prefix+"value_"+suffix)
-		return entry
-	case AgentBackgroundSearchKey:
-		entry.Title = i18n.T(lang, prefix+"title_agent_background_search")
-		entry.About = i18n.T(lang, prefix+"about_agent_background_search")
-	case UrgentCallOncallEnabledKey, UrgentCallOncallP0BreakQuietKey, UrgentCallOncallPushWindowKey,
+	case AgentNotesDispatchKey, AgentBackgroundSearchKey:
+		entry.Value = i18n.T(lang, prefix+"agent_knowledge_boolean")
+	case AgentNotesDispatchBytesKey, assistantwire.AutoReviewEnabledKey,
+		ToolStartupBudgetBytesKey, ToolDiscoveryBudgetBytesKey, PinnedSkillSummaryBytesKey, PinnedSkillSummaryItemBytesKey,
+		UrgentCallOncallEnabledKey, UrgentCallOncallP0BreakQuietKey, UrgentCallOncallPushWindowKey,
 		UrgentCallOncallMinSeverityKey, UrgentCallOncallTrustedSendersKey, UrgentCallOncallTrustedChatsKey,
 		UrgentCallAutoTighteningsKey:
-		suffix := strings.ReplaceAll(strings.TrimPrefix(entry.Key, "assistant."), ".", "_")
-		entry.Title = i18n.T(lang, prefix+"title_"+suffix)
-		entry.About = i18n.T(lang, prefix+"about_"+suffix)
 		entry.Value = i18n.T(lang, prefix+"value_"+suffix)
-		return entry
 	default:
 		return entry
 	}
-	entry.Value = i18n.T(lang, prefix+"agent_knowledge_boolean")
+	entry.Title = i18n.T(lang, prefix+"title_"+suffix)
+	entry.About = i18n.T(lang, prefix+"about_"+suffix)
 	return entry
 }
 

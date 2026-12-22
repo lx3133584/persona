@@ -345,7 +345,8 @@ func (st setupState) suggests(id string, c setupNumber) bool {
 func (s *Service) setupStateNow(ctx context.Context) setupState {
 	// Not s.hello: a hello that failed reads as everything off, and a mechanism that is on must not be named.
 	h, err := s.hub.Hello(ctx)
-	st := setupState{helloKnown: err == nil, delegate: h.Agents.Delegate.On(), review: h.Agents.Review.On()}
+	// An owner who switched automatic review off has decided on it: it is not suggested back to them.
+	st := setupState{helloKnown: err == nil, delegate: h.Agents.Delegate.On(), review: h.Agents.Review.On() || s.autoReviewOff(ctx) != ""}
 	if sw, err := s.readTriageSwitches(ctx); err == nil {
 		st.triage, st.triageKnown = sw, true
 	}

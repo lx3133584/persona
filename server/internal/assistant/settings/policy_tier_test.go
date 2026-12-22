@@ -8,7 +8,7 @@ func TestGuidedTier1SettingRisk(t *testing.T) {
 			t.Fatal(key)
 		}
 	}
-	for _, key := range []string{DeliveryGateKey, DoneNeedsDeliveryKey, ParkWatchAutoApproveKey, OrchestrationPolicyKey, "mail.accounts", "assistant.password", "assistant.recording_days",
+	for _, key := range []string{DeliveryGateKey, DoneNeedsDeliveryKey, ParkWatchAutoApproveKey, OrchestrationPolicyKey, "assistant.auto_review_enabled", "mail.accounts", "assistant.password", "assistant.recording_days",
 		CrossSpaceBorrowKey, DiscoveredOptInKey, AutoApproveReversibleSettingsKey,
 		"assistant.outbound_privacy", "assistant.outbound_identity", "assistant.agent_communication",
 		"assistant.standing_authorizations", "assistant.modules", "assistant.recording_audio_days",

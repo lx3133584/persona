@@ -26,7 +26,8 @@ func SettingRiskTier(key, action string, hasFields, payloadGuardOK bool) RiskTie
 	switch BatchConflictGroup(strings.ToLower(key)) {
 	// Retention setters can reduce the window. A key alone cannot prove the
 	// previous data will be retained, so require the owner for every write.
-	case DeliveryGateKey, ParkWatchAutoApproveKey, OrchestrationPolicyKey,
+	// Turning automatic code review off removes a check on the Agents' own work, so only the owner decides it.
+	case DeliveryGateKey, ParkWatchAutoApproveKey, OrchestrationPolicyKey, assistantwire.AutoReviewEnabledKey,
 		CrossSpaceBorrowKey, DiscoveredOptInKey, AutoApproveReversibleSettingsKey,
 		"assistant.outbound_privacy", "assistant.outbound_identity", "assistant.outbound_compose_mode", "assistant.outbound_doc_brief_mode", "assistant.agent_communication",
 		"assistant.standing_authorizations", "assistant.modules", "assistant.recording_audio_days",

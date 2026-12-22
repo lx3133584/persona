@@ -391,6 +391,7 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 			"what automatic code reviewers should pay extra attention to when reviewing the task's changes",
 			"assistant-settings_tool.effect_auto_review_focus_prompt", getSet,
 			func(v *Settings) *string { return &v.AutoReviewFocusPrompt }),
+		s.autoReviewSwitchSetting(),
 		{Setting: settings.ManagerEntry(maxReworkRoundsKey, getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.maxReworkRounds(ctx)), nil },
 			set: s.setMaxReworkRounds},

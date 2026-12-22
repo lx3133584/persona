@@ -35,7 +35,8 @@ func sensitive(key string) bool {
 func protected(key string) bool {
 	switch strings.ToLower(key) {
 	case "internal_fleet_autonomy", "orchestration_policy", "confirm_autonomous", "auto_approve_reversible_settings",
-		"standing_authorizations", "permission_defaults", "default_permission_mode", "readonly_mode", "leader_acceptance_prompt", "auto_review_focus_prompt":
+		"standing_authorizations", "permission_defaults", "default_permission_mode", "readonly_mode", "leader_acceptance_prompt", "auto_review_focus_prompt",
+		"auto_review_enabled":
 		return true
 	}
 	return sensitive(key)

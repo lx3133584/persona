@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -588,6 +589,93 @@ func ProbeRepoCandidate(
 		return "", nil, "", false, false, true, nil
 	}
 	return repoRoot, rev, scope, true, false, false, nil
+}
+
+// probeConcurrency bounds how many candidate directories ProbeRepos looks at once.
+const probeConcurrency = 4
+
+// ProbeRepos looks at every candidate (ProbeRepoCandidate), a few at a time, and keeps each repository once.
+func ProbeRepos(ctx context.Context, host RunnerHost, machine, parentDir, parentReal string, candidates []assistantwire.ReviewRepoCandidate,
+	key func(string) string, whyUnknown, whyMain string, listTimeout, probeTimeout time.Duration) assistantwire.ReviewProbeBatch {
+	type probeResult struct {
+		isGit, mainCheckout, unverified bool
+		repo                            assistantwire.ProbedReviewRepo
+		err                             error
+	}
+	results := make([]probeResult, len(candidates))
+	jobs := make(chan int, len(candidates))
+	for i := range candidates {
+		jobs <- i
+	}
+	close(jobs)
+
+	parentKey := key(parentDir)
+	parentRealKey := ""
+	if parentReal != "" {
+		parentRealKey = key(parentReal)
+	}
+	var wg sync.WaitGroup
+	for range min(probeConcurrency, len(candidates)) {
+		wg.Go(func() {
+			for idx := range jobs {
+				if err := ctx.Err(); err != nil {
+					results[idx] = probeResult{err: err}
+					continue
+				}
+				cand := candidates[idx]
+				root, rev, scope, isGit, mainCheckout, unverified, err := ProbeRepoCandidate(ctx, host, machine, cand.Path, cand.RealPath,
+					cand.Bound, cand.UnderParent, parentKey, parentRealKey, key, whyUnknown, whyMain, listTimeout, probeTimeout)
+				results[idx] = probeResult{isGit: isGit, mainCheckout: mainCheckout, unverified: unverified, err: err,
+					repo: assistantwire.ProbedReviewRepo{Root: root, Rev: rev, Scope: scope, Bound: cand.Bound, AliasMatch: cand.AliasMatch}}
+			}
+		})
+	}
+	wg.Wait()
+
+	seenRoots := map[string]bool{}
+	var out assistantwire.ReviewProbeBatch
+	for _, r := range results {
+		if r.err != nil {
+			if out.FirstErr == nil {
+				out.FirstErr = r.err
+			}
+			continue
+		}
+		if r.mainCheckout {
+			out.MainCheckout = true
+			continue
+		}
+		if r.unverified {
+			out.Unverified = true
+			continue
+		}
+		if !r.isGit {
+			continue
+		}
+		rk := key(r.repo.Root)
+		if seenRoots[rk] {
+			continue
+		}
+		seenRoots[rk] = true
+		out.GitCount++
+		if len(r.repo.Rev.Files) > 0 || r.repo.Rev.Truncated {
+			out.Changed = append(out.Changed, r.repo)
+		}
+	}
+	return out
+}
+
+// DiscoveryExpired is the discovery deadline's error once its time has passed, whether or not the context's own timer
+// has cancelled it yet: a child probe can come back with its own deadline error first, and a partial set of repositories
+// must not be reviewed then (#26699).
+func DiscoveryExpired(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
+		return context.DeadlineExceeded
+	}
+	return nil
 }
 
 // IsUnsafeChildDiscoveryDir reports whether dir is a filesystem root, macOS temp root, or an ancestor containing home.

@@ -15,7 +15,7 @@ const ToolName = "persona_settings"
 
 // CheckSettingLocation enforces which conversation may mutate location-restricted settings.
 func CheckSettingLocation(action, key, machineID, sessionID, mainSession, mainMachine string, sameMachine func(a, b string) bool, isOwnActiveLead func(targetID string) bool) error {
-	if action != "set" {
+	if action != "set" && action != "reset" {
 		return nil
 	}
 	same := func(a, b string) bool {
@@ -44,6 +44,9 @@ func CheckSettingLocation(action, key, machineID, sessionID, mainSession, mainMa
 		if !isMain {
 			return errors.New("only the main conversation may change direction auto-review policies")
 		}
+	}
+	if key == assistantwire.AutoReviewEnabledKey && !isMain {
+		return errors.New("only the main conversation may change the main switch of automatic code review")
 	}
 	return nil
 }

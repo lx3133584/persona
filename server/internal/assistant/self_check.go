@@ -528,9 +528,10 @@ func (s *Service) collectSelfCheckBotCandidates(ctx context.Context, since, unti
 // blocking or auto-mode degradation within [since, until) while agents.review is still enabled on a non-bypass mode.
 // Strictly fail-open and low-noise: returns (0, "") when agents.review is off, already on bypassPermissions, todos
 // cannot be loaded, no recent permission-blocked fast-fail occurred, or a newer successful review (autoClean or
-// autoBlocking) completed after the latest blocked failure in the same window.
+// autoBlocking) completed after the latest blocked failure in the same window. Silent too while the owner has
+// automatic review switched off.
 func (s *Service) collectSelfCheckAutoReviewBlocked(ctx context.Context, since, until time.Time) (int, string) {
-	if s.hub == nil {
+	if s.hub == nil || s.autoReviewOff(ctx) != "" {
 		return 0, ""
 	}
 	target := s.autoReviewConfigTarget(ctx)

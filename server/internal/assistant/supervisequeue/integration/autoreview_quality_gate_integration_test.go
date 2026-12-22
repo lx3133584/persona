@@ -248,6 +248,8 @@ type autoReviewHub struct {
 	releaseSnapshot chan struct{}
 	nextStartSeq    int
 	closedSessions  map[string]bool
+	methods         []string            // every node call's method, in order
+	onCall          func(method string) // sees each node call first, and may keep it waiting
 }
 
 func (h *autoReviewHub) logf(format string, args ...any) {
@@ -271,6 +273,12 @@ func (h *autoReviewHub) Hello(context.Context) (assistant.Hello, error) {
 func (h *autoReviewHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.methods = append(h.methods, call.Method)
+	if onCall := h.onCall; onCall != nil {
+		h.mu.Unlock()
+		onCall(call.Method)
+		h.mu.Lock()
+	}
 	switch call.Method {
 	case assistant.DeviceDevicesList:
 		return json.Marshal(map[string]any{

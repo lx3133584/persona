@@ -1146,6 +1146,28 @@ func TestAutoReviewBlockedTrackerCleanupAndConcurrency(t *testing.T) {
 	})
 }
 
+// What speaks of automatic review as a feature to turn on, or to repair, is silent once the owner turned it off.
+func TestAutoReviewSwitchedOffIsNotSuggested(t *testing.T) {
+	s, f, todo, _ := supervisedReview(t)
+	s.endAutoReview(t.Context(), todo.ID, autoReviewOf(s, todo.ID).ID, reviewEnd{failed: whyBlocked, outcome: assistantwire.AutoReviewOutcomePermissionBlocked})
+	says := func(review assistantwire.ReviewConfig) (blocked int, suggested bool) {
+		f.mu.Lock()
+		f.hello.Agents.Review = review
+		f.mu.Unlock()
+		blocked, _ = s.collectSelfCheckAutoReviewBlocked(t.Context(), time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+		return blocked, s.setupStateNow(t.Context()).suggests(setupReview, setupNumber{n: setupMin})
+	}
+	for _, on := range []bool{true, false} {
+		setSettings(t, s, func(v *Settings) { _ = json.Unmarshal(fmt.Appendf(nil, `{"auto_review_enabled":%v}`, on), v) })
+		if n, _ := says(assistantwire.ReviewConfig{Launcher: "claude-review", Permission: "auto"}); (n == 1) != on {
+			t.Fatalf("switch %v: the self-check reports %d blocked reviews", on, n)
+		}
+		if _, suggested := says(assistantwire.ReviewConfig{}); suggested != on {
+			t.Fatalf("switch %v: independent review suggested %v", on, suggested)
+		}
+	}
+}
+
 func TestAutoReviewGovernancePR2(t *testing.T) {
 	ctx := context.Background()
 	t.Run("serialization leader guard anti-skip and observability", func(t *testing.T) {

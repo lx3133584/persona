@@ -196,6 +196,9 @@ type Settings struct {
 	// These prompt overrides are saved through the owner-approved settings tool.
 	LeaderAcceptancePrompt string `json:"leader_acceptance_prompt,omitempty"`
 	AutoReviewFocusPrompt  string `json:"auto_review_focus_prompt,omitempty"`
+	// AutoReviewEnabled is the main switch of automatic code review, on when nil (assistant.auto_review_enabled). It is
+	// apart from the reviewer's model, which a review started by hand uses too.
+	AutoReviewEnabled *bool `json:"auto_review_enabled,omitempty"`
 	// MaxReworkRounds configures the stalled/low-ROI rework cap per task before
 	// escalating to needs_user (and the autonomous rework ROI reminder threshold).
 	// Nil / <= 0 defaults to maxReworkRounds (2). Always bounded by [1, maxTotalReworkRounds].
@@ -1382,6 +1385,7 @@ type assistantView struct {
 	ExtensionInstructionsMode       string `json:"extension_instructions_mode"`
 	OrchestrationPolicy             string `json:"orchestration_policy"`
 	OrchestrationPolicyNotice       string `json:"orchestration_policy_notice,omitempty"` // model_led_retired: model_led was moved to guided
+	AutoReviewEnabled               bool   `json:"auto_review_enabled"`                   // in effect: true when never saved
 	MaxReworkRounds                 int    `json:"max_rework_rounds"`
 	AutopullIdleDirections          bool   `json:"autopull_idle_directions"`
 	AutopullReplenishIdleDirections bool   `json:"autopull_replenish_idle_directions"`
@@ -1618,6 +1622,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ExtensionInstructionsMode:       settings.NormalizeExtensionInstructionsMode(v.ExtensionInstructionsMode),
 		OrchestrationPolicy:             orchestrationPolicyOf(v),
 		OrchestrationPolicyNotice:       s.modelLedRetiredNotice(),
+		AutoReviewEnabled:               quietOn(v.AutoReviewEnabled),
 		MaxReworkRounds:                 maxReworkRoundsOf(v),
 		AutopullIdleDirections:          autopullIdleDirectionsOf(v),
 		AutopullReplenishIdleDirections: autopullReplenishIdleDirectionsOf(v),

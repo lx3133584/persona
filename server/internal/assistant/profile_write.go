@@ -215,6 +215,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		{in.AutopullReplenishIdleDirections, "autopull_replenish_idle_directions", "assistant-profile.bad_autopull_replenish_idle_directions"},
 		{in.PrioritizeOwnerRequests, "prioritize_owner_requests", "assistant-profile.bad_prioritize_owner_requests"},
 		{in.CoveredByTask, "covered_by_task", "assistant-profile.bad_covered_by_task"},
+		{in.AutoReviewEnabled, "auto_review_enabled", "assistant-settings_tool.bad_auto_review_enabled"},
 	} {
 		if b.val == nil && !fields.Has(b.field) {
 			continue
@@ -721,6 +722,7 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 			settings.CopyBool(&v.AutopullReplenishIdleDirections, in.AutopullReplenishIdleDirections),
 			settings.CopyBool(&v.PrioritizeOwnerRequests, in.PrioritizeOwnerRequests),
 			settings.CopyBool(&v.CoveredByTask, in.CoveredByTask),
+			settings.CopyBool(&v.AutoReviewEnabled, in.AutoReviewEnabled),
 		)
 		if in.SentinelRecoveryMaxNudges != nil {
 			n := *in.SentinelRecoveryMaxNudges

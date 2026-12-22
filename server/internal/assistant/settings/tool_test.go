@@ -157,6 +157,11 @@ func TestCheckSettingLocation(t *testing.T) {
 		{name: "lead refused on own auto review policy", action: "set", key: "direction.lead-a.auto_review_policy", machine: "server", session: "lead-a", leadCheck: activeLead, wantErr: "only the main conversation"},
 		{name: "main wrong machine refused on auto review policy", action: "set", key: "direction.lead-a.auto_review_policy", machine: "box", session: "main", leadCheck: activeLead, wantErr: "only the main conversation"},
 		{name: "main alias allowed on auto review policy", action: "set", key: "direction.lead-a.auto_review_policy", machine: "server-alias", session: "main", same: aliasSame, leadCheck: activeLead},
+		{name: "read of the auto review switch allowed anywhere", action: "get", key: "assistant.auto_review_enabled", machine: "box", session: "side", leadCheck: activeLead},
+		{name: "lead refused on the auto review switch", action: "set", key: "assistant.auto_review_enabled", machine: "server", session: "lead-a", leadCheck: activeLead, wantErr: "only the main conversation"},
+		{name: "lead refused on resetting the auto review switch", action: "reset", key: "assistant.auto_review_enabled", machine: "server", session: "lead-a", leadCheck: activeLead, wantErr: "only the main conversation"},
+		{name: "main allowed on the auto review switch", action: "set", key: "assistant.auto_review_enabled", machine: "server", session: "main", leadCheck: activeLead},
+		{name: "main allowed on resetting the auto review switch", action: "reset", key: "assistant.auto_review_enabled", machine: "server", session: "main", leadCheck: activeLead},
 		{name: "main allowed on auto review policy", action: "set", key: "direction.lead-a.auto_review_policy", machine: "server", session: "main", leadCheck: activeLead},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

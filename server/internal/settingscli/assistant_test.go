@@ -59,7 +59,7 @@ func TestConversationPinProjectionsAreReadOnly(t *testing.T) {
 func TestProtectedSettings(t *testing.T) {
 	run := fixture(t, func(http.ResponseWriter, *http.Request) { t.Error("protected write contacted hub") })
 	for _, key := range strings.Fields(`internal_fleet_autonomy orchestration_policy confirm_autonomous auto_approve_reversible_settings
- standing_authorizations permission_defaults default_permission_mode readonly_mode leader_acceptance_prompt auto_review_focus_prompt
+ standing_authorizations permission_defaults default_permission_mode readonly_mode leader_acceptance_prompt auto_review_focus_prompt auto_review_enabled
  refresh_token my_SECRET db_password service_api_key credential_file device_pairing`) {
 		for _, args := range [][]string{{"set", key, "true"}, {"enable", "labs." + key}, {"disable", "assistant." + key}, {"unset", key}} {
 			for _, apply := range []bool{false, true} {

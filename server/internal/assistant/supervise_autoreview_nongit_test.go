@@ -71,6 +71,18 @@ func reviewDiffIn(root string, paths ...string) proto.GitReview {
 	}
 }
 
+// changedOnlyIn answers git.review with a change of paths in root, and says any other directory is no Git repository.
+func changedOnlyIn(root string, paths ...string) nodeAnswer {
+	return func(_ string, raw json.RawMessage) (any, error) {
+		var req proto.GitReviewRequest
+		_ = json.Unmarshal(raw, &req)
+		if proto.NodeKey(req.Cwd) == proto.NodeKey(root) {
+			return reviewDiffIn(root, paths...), nil
+		}
+		return nil, nonGitErr()
+	}
+}
+
 func nonGitReviewWorker(dir, status string) proto.Session {
 	return proto.Session{
 		SessionID: "s1", MachineID: "box", Cwd: dir, WorkspaceCwd: dir, Agent: "claude",
@@ -383,14 +395,7 @@ func TestAutoReviewNonGitLinkedWorktreeAndDotGitSecurity(t *testing.T) {
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceExisting, nil)
 		f.mu.Lock()
 		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true})
-		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
-			var req proto.GitReviewRequest
-			_ = json.Unmarshal(raw, &req)
-			if proto.NodeKey(req.Cwd) == proto.NodeKey(serviceA) {
-				return reviewDiffIn(serviceA, "main.go"), nil
-			}
-			return nil, nonGitErr()
-		}
+		f.nodes["git.review"] = changedOnlyIn(serviceA, "main.go")
 		f.nodes["worktree.status"] = func(_ string, raw json.RawMessage) (any, error) {
 			var in struct{ Cwd string }
 			_ = json.Unmarshal(raw, &in)
@@ -417,14 +422,7 @@ func TestAutoReviewNonGitLinkedWorktreeAndDotGitSecurity(t *testing.T) {
 		}
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceContainer, repos)
 		f.mu.Lock()
-		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
-			var req proto.GitReviewRequest
-			_ = json.Unmarshal(raw, &req)
-			if proto.NodeKey(req.Cwd) == proto.NodeKey(serviceA) {
-				return reviewDiffIn(serviceA, "main.go"), nil
-			}
-			return nil, nonGitErr()
-		}
+		f.nodes["git.review"] = changedOnlyIn(serviceA, "main.go")
 		f.nodes["worktree.status"] = func(_ string, raw json.RawMessage) (any, error) {
 			var in struct{ Cwd string }
 			_ = json.Unmarshal(raw, &in)
@@ -489,14 +487,7 @@ func TestAutoReviewNonGitLinkedWorktreeAndDotGitSecurity(t *testing.T) {
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceScratch, nil)
 		f.mu.Lock()
 		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true})
-		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
-			var req proto.GitReviewRequest
-			_ = json.Unmarshal(raw, &req)
-			if proto.NodeKey(req.Cwd) == proto.NodeKey(serviceA) {
-				return reviewDiffIn(serviceA, "forged.go"), nil
-			}
-			return nil, nonGitErr()
-		}
+		f.nodes["git.review"] = changedOnlyIn(serviceA, "forged.go")
 		f.nodes["worktree.status"] = func(_ string, raw json.RawMessage) (any, error) {
 			var in struct{ Cwd string }
 			_ = json.Unmarshal(raw, &in)
@@ -522,14 +513,7 @@ func TestAutoReviewNonGitLinkedWorktreeAndDotGitSecurity(t *testing.T) {
 		s, f, todo, _ := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceExisting, nil)
 		f.mu.Lock()
 		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true})
-		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
-			var req proto.GitReviewRequest
-			_ = json.Unmarshal(raw, &req)
-			if proto.NodeKey(req.Cwd) == proto.NodeKey(serviceA) {
-				return reviewDiffIn(serviceA, "a.go"), nil
-			}
-			return nil, nonGitErr()
-		}
+		f.nodes["git.review"] = changedOnlyIn(serviceA, "a.go")
 		f.nodes["worktree.status"] = func(_ string, raw json.RawMessage) (any, error) {
 			var in struct{ Cwd string }
 			_ = json.Unmarshal(raw, &in)
@@ -551,14 +535,7 @@ func TestAutoReviewNonGitLinkedWorktreeAndDotGitSecurity(t *testing.T) {
 		s, f, todo, n := nonGitAutoReviewTask(t, nil, nonGitWorkspace, workspaceExisting, nil)
 		f.mu.Lock()
 		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, reviewDirEntry{Name: "service-a", Dir: true})
-		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
-			var req proto.GitReviewRequest
-			_ = json.Unmarshal(raw, &req)
-			if proto.NodeKey(req.Cwd) == proto.NodeKey(serviceA) {
-				return reviewDiffIn(serviceA, "a.go"), nil
-			}
-			return nil, nonGitErr()
-		}
+		f.nodes["git.review"] = changedOnlyIn(serviceA, "a.go")
 		f.mu.Unlock()
 
 		s.superviseJudged(t.Context(), todo, time.Now(), taskDoneCheck{Verdict: verdictDone, Reason: "Done"}, nil)
@@ -816,14 +793,7 @@ func TestAutoReviewNonGitParentMultiRepoDeterministic(t *testing.T) {
 
 		f.mu.Lock()
 		f.nodes[methodReviewFsTaskList] = reviewDirListHandler(nonGitWorkspace, entries...)
-		f.nodes["git.review"] = func(_ string, raw json.RawMessage) (any, error) {
-			var req proto.GitReviewRequest
-			_ = json.Unmarshal(raw, &req)
-			if proto.NodeKey(req.Cwd) == proto.NodeKey(targetPath) {
-				return reviewDiffIn(targetPath, "target.go"), nil
-			}
-			return nil, nonGitErr()
-		}
+		f.nodes["git.review"] = changedOnlyIn(targetPath, "target.go")
 		f.mu.Unlock()
 
 		s.superviseJudged(t.Context(), todo, time.Now(), taskDoneCheck{Verdict: verdictDone, Reason: "Updated target"}, nil)

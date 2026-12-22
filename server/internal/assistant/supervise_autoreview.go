@@ -169,6 +169,13 @@ func (s *Service) autoReviewConfigTarget(ctx context.Context) assistantwire.Auto
 	return codereview.AutoReviewConfigTarget(ctx, s.models(), s.reviewConfig(ctx))
 }
 
+// autoReviewOff is why the owner's main switch keeps automatic code review from starting, or its findings from going
+// back to the Agent, "" while it does not. A review asks at those two decisions only: what was decided before goes on.
+func (s *Service) autoReviewOff(ctx context.Context) string {
+	v, ok := s.settingsLastGood(ctx)
+	return codereview.SwitchOff(v.AutoReviewEnabled, ok)
+}
+
 // ---- starting ----
 
 // autoReviewBegin: supervised task t's agents stopped after work (work: when it began) and the judge said done, for
@@ -198,6 +205,9 @@ func (s *Service) autoReviewBegin(ctx context.Context, t Todo, work time.Time, r
 	}
 	target := s.autoReviewConfigTarget(ctx)
 	limits := codereview.BudgetLimits(s.reviewConfig(ctx))
+	if off := s.autoReviewOff(ctx); off != "" { // after all that asks the node, right before the run is on the ledger
+		return false, off
+	}
 	now := time.Now().UTC()
 	run := AutoReview{
 		ID: "rv_" + randomHex(6), State: autoRunning, Work: key, Judged: clip(oneLine(reason), 300),
@@ -680,6 +690,9 @@ func (s *Service) endAutoReview(ctx context.Context, todoID, id string, e review
 	usage := assistantwire.CodeReviewBudgetUsage{Turns: e.turns, ToolCalls: e.toolCalls}
 	if usage.Turns == 0 && usage.ToolCalls == 0 && cur.Supervision.AutoReview != nil && cur.Supervision.AutoReview.SessionID != "" {
 		usage = coord.Budgets().Usage(cur.Supervision.AutoReview.MachineID, cur.Supervision.AutoReview.SessionID)
+	}
+	if worker.SessionID != "" && reworkSkip == "" {
+		reworkSkip = s.autoReviewOff(ctx)
 	}
 	v, changed, err := s.updateSupervisionGuarded(ctx, todoID, func(current Todo) bool {
 		cur = current

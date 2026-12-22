@@ -358,6 +358,8 @@ func evaluatePersonaSettingsCard(ix proto.Interaction) GateDecision {
 				return "", "delivery_gate_owner_approval_required"
 			case settings.ParkWatchAutoApproveKey:
 				return "", "park_watch_auto_approve_owner_approval_required"
+			case assistantwire.AutoReviewEnabledKey:
+				return "", "auto_review_enabled_owner_approval_required"
 			}
 		}
 		if strings.EqualFold(key, settings.OrchestrationPolicyKey) {

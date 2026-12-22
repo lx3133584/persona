@@ -85,6 +85,44 @@ func EvaluatePolicy(policy assistantwire.AutoReviewPolicy, configured bool) (sho
 	}
 }
 
+// SwitchOff is why the main switch holds automatic review back, "" while it does not. saved is the stored value, on when
+// nil. read is false when the settings could not be read: whether the owner turned it off is unknown then, and an
+// unknown switch is not taken for on.
+func SwitchOff(saved *bool, read bool) string {
+	switch {
+	case !read:
+		return WhySwitchUnread
+	case saved != nil && !*saved:
+		return WhySwitchedOff
+	}
+	return ""
+}
+
+// SwitchStatus is what persona_settings answers for assistantwire.AutoReviewEnabledKey: the switch, whether it was ever
+// saved, what is in effect and the reviewer that is configured. The reviewer is told while the switch is off too: it
+// stays saved, for reviews started by hand and for when the switch is on again.
+func SwitchStatus(saved *bool, target assistantwire.AutoReviewTarget) string {
+	out := assistantwire.AutoReviewSwitchStatus{
+		Enabled: saved == nil || *saved, Saved: saved != nil, Effective: assistantwire.AutoReviewEffectiveOn,
+		Note: "Main switch: off stops automatic code review in every direction, whatever its auto_review_policy; on, a " +
+			"direction's off or on_demand still holds. It never changes the reviewer model or a review started by hand.",
+	}
+	if target.Configured {
+		out.Reviewer = &assistantwire.AutoReviewSwitchReviewer{Launcher: target.Launcher, Model: target.Model, Effort: target.Effort, Source: "agents.review"}
+		if target.FromReviewCode {
+			out.Reviewer.Source = "model_config.review.code"
+		}
+	}
+	switch {
+	case !out.Enabled:
+		out.Effective = assistantwire.AutoReviewEffectiveOff
+	case !target.Configured:
+		out.Effective = assistantwire.AutoReviewEffectiveNoReviewer
+	}
+	raw, _ := json.Marshal(out)
+	return string(raw)
+}
+
 // DisplayDirectionPolicy renders a direction auto-review policy for settings readouts and approval cards.
 func DisplayDirectionPolicy(p assistantwire.AutoReviewPolicy) string {
 	if p == assistantwire.AutoReviewPolicyInherit {

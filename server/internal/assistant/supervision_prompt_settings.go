@@ -10,6 +10,9 @@ import (
 	"unicode/utf8"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistant/codereview"
+	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -84,4 +87,57 @@ func (s *Service) supervisionPromptSetting(key, title, about, effect string, act
 			}, nil
 		},
 	}
+}
+
+// autoReviewSwitchSetting is assistant.auto_review_enabled: get tells the switch and what is in effect, set and reset
+// each wait for the owner's one card. Neither touches the reviewer's model.
+func (s *Service) autoReviewSwitchSetting() ownSetting {
+	return ownSetting{Setting: settings.ManagerEntry(assistantwire.AutoReviewEnabledKey, []string{"get", "set", "reset"}),
+		get: func(ctx context.Context) (string, error) {
+			v, ok := s.savedSettings(ctx)
+			if !ok {
+				return "", errAssistantSettingsUnread
+			}
+			return codereview.SwitchStatus(v.AutoReviewEnabled, s.autoReviewConfigTarget(ctx)), nil
+		},
+		set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+			var on *bool
+			if json.Unmarshal(raw, &on) != nil || on == nil {
+				return nil, i18n.Err("assistant-settings_tool.bad_auto_review_enabled")
+			}
+			return s.changeAutoReviewSwitch(ctx, on)
+		},
+		change: func(ctx context.Context, _ string, _ json.RawMessage) (*ownChange, error) {
+			return s.changeAutoReviewSwitch(ctx, nil) // reset, its only other action
+		},
+	}
+}
+
+// changeAutoReviewSwitch prepares the card that saves next; nil clears the saved value, which is on.
+func (s *Service) changeAutoReviewSwitch(ctx context.Context, next *bool) (*ownChange, error) {
+	v, ok := s.savedSettings(ctx)
+	if !ok {
+		return nil, errAssistantSettingsUnread
+	}
+	before, after := quietOn(v.AutoReviewEnabled), quietOn(next)
+	if before == after {
+		return &ownChange{summary: assistantwire.AutoReviewEnabledKey + " is unchanged"}, nil
+	}
+	if s.store() == nil {
+		return nil, errors.New("no database on this hub")
+	}
+	word := map[bool]string{true: "assistant-settings_tool.on", false: "assistant-settings_tool.off"}
+	return &ownChange{
+		cardText: func(l i18n.Lang) string {
+			return i18n.T(l, "assistant-settings_tool.change_auto_review_enabled", i18n.Args{"before": i18n.T(l, word[before]), "after": i18n.T(l, word[after])})
+		},
+		apply: func(ctx context.Context) (string, error) {
+			saved, err := s.updateSettings(ctx, func(v *Settings) error { v.AutoReviewEnabled = next; return nil })
+			if err != nil {
+				return "", err
+			}
+			s.settingsChanged(ctx)
+			return codereview.SwitchStatus(saved.AutoReviewEnabled, s.autoReviewConfigTarget(ctx)), nil
+		},
+	}, nil
 }

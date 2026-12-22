@@ -3,6 +3,7 @@ package assistantwire
 import (
 	"time"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
@@ -29,6 +30,36 @@ func (p AutoReviewPolicy) Valid() bool {
 	default:
 		return false
 	}
+}
+
+// AutoReviewEnabledKey is the owner's one main switch of automatic code review. It is above every direction's
+// auto_review_policy and apart from the reviewer's model (model_config.review.code, agents.review).
+const AutoReviewEnabledKey = "assistant.auto_review_enabled"
+
+// AutoReviewEffective is what the main switch of automatic code review comes to for a direction that inherits it.
+type AutoReviewEffective string
+
+const (
+	AutoReviewEffectiveOn         AutoReviewEffective = "on"
+	AutoReviewEffectiveOff        AutoReviewEffective = "off"         // the main switch is off
+	AutoReviewEffectiveNoReviewer AutoReviewEffective = "no_reviewer" // the switch is on, no reviewer is configured
+)
+
+// AutoReviewSwitchStatus is what persona_settings answers for assistant.auto_review_enabled.
+type AutoReviewSwitchStatus struct {
+	Enabled   bool                      `json:"enabled"`
+	Saved     bool                      `json:"saved"` // false: never set, so the default (on)
+	Effective AutoReviewEffective       `json:"effective"`
+	Reviewer  *AutoReviewSwitchReviewer `json:"reviewer,omitempty"` // the configured reviewer, kept while the switch is off
+	Note      string                    `json:"note"`
+}
+
+// AutoReviewSwitchReviewer names the configured reviewer and the setting it comes from.
+type AutoReviewSwitchReviewer struct {
+	Launcher string `json:"launcher"`
+	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
+	Source   string `json:"source"` // model_config.review.code or agents.review
 }
 
 // AutoReviewOutcome records the explicit final disposition of an automatic review run (including fail-open paths).
@@ -100,6 +131,30 @@ type CodeReviewKey struct {
 	Effort     string
 	Permission string
 	InPlace    bool
+}
+
+// ReviewRepoCandidate is a directory that may hold a repository a task changed: one bound to the task, or a child directory of
+// its non-Git working directory.
+type ReviewRepoCandidate struct {
+	Path, RealPath                 string
+	Bound, AliasMatch, UnderParent bool
+}
+
+// ProbedReviewRepo is a candidate that is a Git repository of the task's, with its change.
+type ProbedReviewRepo struct {
+	Root              string
+	Rev               *proto.GitReview
+	Scope             string
+	Bound, AliasMatch bool
+}
+
+// ReviewProbeBatch is what probing the candidates found: the repositories with a change, how many repositories there were at all, and
+// whether a candidate was left out as a main checkout, as one that could not be verified, or for an error (the first).
+type ReviewProbeBatch struct {
+	Changed                  []ProbedReviewRepo
+	GitCount                 int
+	MainCheckout, Unverified bool
+	FirstErr                 error
 }
 
 // CodeReviewStartInfo holds the physical resources created by a Singleflight leader (or its start failure).

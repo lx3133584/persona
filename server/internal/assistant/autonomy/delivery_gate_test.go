@@ -11,7 +11,8 @@ import (
 
 func TestDeliveryGateNeedsOwnerEvenWithoutDecisionClass(t *testing.T) {
 	caller := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main").WithRoles(true, false, false, false))
-	for _, key := range []string{"assistant.delivery_gate", "assistant.done_needs_delivery", " ASSISTANT.DELIVERY_GATE "} {
+	for _, key := range []string{"assistant.delivery_gate", "assistant.done_needs_delivery", " ASSISTANT.DELIVERY_GATE ",
+		"assistant.auto_review_enabled", " ASSISTANT.AUTO_REVIEW_ENABLED "} {
 		for _, action := range []string{"get", "list", "set", "restore", "reset", ""} {
 			item := fmt.Sprintf(`{"key":%q,"action":%q}`, key, action)
 			for _, payload := range []string{item, `{"changes":[{"key":"assistant.task_lessons","action":"set","value":true},` + item + `]}`} {

@@ -5,12 +5,12 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/dispatchmatch"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 )
@@ -18,37 +18,12 @@ import (
 const (
 	// Bounds for discovering Git repositories under a non-git task directory.
 	maxReviewDiscoverDirs      = 24
-	reviewDiscoverConcurrency  = 4
 	reviewDiscoverListTimeout  = 10 * time.Second
 	reviewDiscoverProbeTimeout = 15 * time.Second
 )
 
 // reviewDiscoverTimeout bounds the full non-git repository discovery phase (var for tests).
 var reviewDiscoverTimeout = 45 * time.Second
-
-type reviewRepoCandidate struct {
-	path        string
-	realPath    string
-	bound       bool
-	aliasMatch  bool
-	underParent bool
-}
-
-type probedReviewRepo struct {
-	root       string
-	rev        *proto.GitReview
-	scope      string
-	bound      bool
-	aliasMatch bool
-}
-
-type probeBatchOutcome struct {
-	changed      []probedReviewRepo
-	gitCount     int
-	mainCheckout bool
-	unverified   bool
-	firstErr     error
-}
 
 type resolvedReviewRepo struct {
 	root         string
@@ -90,7 +65,7 @@ func (s *Service) verifyReviewRepoWorktree(ctx context.Context, machine, repoRoo
 // collectBoundReviewRepos returns Priority 1 bound repository / workspace paths on
 // run.MachineID, plus lowercased alias names from todo_repositories to prioritize
 // matching depth-1 subdirectories under run.Cwd during Priority 2 discovery.
-func (s *Service) collectBoundReviewRepos(ctx context.Context, t Todo, run AutoReview, parentReal string, key func(string) string) ([]reviewRepoCandidate, map[string]bool) {
+func (s *Service) collectBoundReviewRepos(ctx context.Context, t Todo, run AutoReview, parentReal string, key func(string) string) ([]assistantwire.ReviewRepoCandidate, map[string]bool) {
 	targetMachine := s.effectiveBoardMachine(run.MachineID)
 	parentKey := key(run.Cwd)
 	seen := map[string]bool{parentKey: true}
@@ -110,7 +85,7 @@ func (s *Service) collectBoundReviewRepos(ctx context.Context, t Todo, run AutoR
 			skipPaths[key(realMapped)] = true
 		}
 	}
-	var out []reviewRepoCandidate
+	var out []assistantwire.ReviewRepoCandidate
 	add := func(raw string) {
 		raw = strings.TrimSpace(raw)
 		if !proto.NodeAbs(raw) {
@@ -129,7 +104,7 @@ func (s *Service) collectBoundReviewRepos(ctx context.Context, t Todo, run AutoR
 		if realMapped != "" {
 			seen[key(realMapped)] = true
 		}
-		out = append(out, reviewRepoCandidate{path: clean, realPath: realMapped, bound: true})
+		out = append(out, assistantwire.ReviewRepoCandidate{Path: clean, RealPath: realMapped, Bound: true})
 	}
 
 	var resolvedWS *TaskWorkspaceResolved
@@ -246,14 +221,14 @@ func (s *Service) isBoundReviewRepo(ctx context.Context, t Todo, run AutoReview,
 	}
 	bound, _ := s.collectBoundReviewRepos(ctx, t, run, parentReal, key)
 	for _, c := range bound {
-		if key(c.path) == rk || (c.realPath != "" && key(c.realPath) == rk) {
+		if key(c.Path) == rk || (c.RealPath != "" && key(c.RealPath) == rk) {
 			return true
 		}
 	}
 	return false
 }
 
-func (s *Service) listChildReviewRepos(ctx context.Context, machine, parentDir, parentReal string, key func(string) string, seen map[string]bool, aliases map[string]bool, limit int) ([]reviewRepoCandidate, error) {
+func (s *Service) listChildReviewRepos(ctx context.Context, machine, parentDir, parentReal string, key func(string) string, seen map[string]bool, aliases map[string]bool, limit int) ([]assistantwire.ReviewRepoCandidate, error) {
 	if limit <= 0 || s.skipReviewChildDiscovery(ctx, machine, parentDir, key) || (parentReal != "" && s.skipReviewChildDiscovery(ctx, machine, parentReal, key)) {
 		return nil, nil
 	}
@@ -261,106 +236,11 @@ func (s *Service) listChildReviewRepos(ctx context.Context, machine, parentDir, 
 	if err != nil {
 		return nil, err
 	}
-	all := make([]reviewRepoCandidate, len(paths))
+	all := make([]assistantwire.ReviewRepoCandidate, len(paths))
 	for i := range paths {
-		all[i] = reviewRepoCandidate{path: paths[i], realPath: realPaths[i], aliasMatch: aliasMatches[i], underParent: true}
+		all[i] = assistantwire.ReviewRepoCandidate{Path: paths[i], RealPath: realPaths[i], AliasMatch: aliasMatches[i], UnderParent: true}
 	}
 	return all, nil
-}
-
-func (s *Service) probeReviewRepos(ctx context.Context, machine, parentDir, parentReal string, candidates []reviewRepoCandidate, key func(string) string) probeBatchOutcome {
-	if len(candidates) == 0 {
-		return probeBatchOutcome{}
-	}
-	type probeResult struct {
-		isGit        bool
-		mainCheckout bool
-		unverified   bool
-		repo         probedReviewRepo
-		err          error
-	}
-	results := make([]probeResult, len(candidates))
-	jobs := make(chan int, len(candidates))
-	for i := range candidates {
-		jobs <- i
-	}
-	close(jobs)
-
-	parentKey := key(parentDir)
-	parentRealKey := ""
-	if parentReal != "" {
-		parentRealKey = key(parentReal)
-	}
-	host := s.codeReviewHost()
-	workers := min(reviewDiscoverConcurrency, len(candidates))
-	var wg sync.WaitGroup
-	wg.Add(workers)
-	for range workers {
-		go func() {
-			defer wg.Done()
-			for idx := range jobs {
-				if err := ctx.Err(); err != nil {
-					results[idx] = probeResult{err: err}
-					continue
-				}
-				cand := candidates[idx]
-				repoRoot, rev, scope, isGit, mainCheckout, unverified, err := codereview.ProbeRepoCandidate(
-					ctx, host, machine, cand.path, cand.realPath, cand.bound, cand.underParent,
-					parentKey, parentRealKey, key, whyReviewUnknown, whyReviewMain, reviewDiscoverListTimeout, reviewDiscoverProbeTimeout,
-				)
-				results[idx] = probeResult{
-					isGit: isGit, mainCheckout: mainCheckout, unverified: unverified, err: err,
-					repo: probedReviewRepo{root: repoRoot, rev: rev, scope: scope, bound: cand.bound, aliasMatch: cand.aliasMatch},
-				}
-			}
-		}()
-	}
-	wg.Wait()
-
-	seenRoots := map[string]bool{}
-	var out probeBatchOutcome
-	for _, r := range results {
-		if r.err != nil {
-			if out.firstErr == nil {
-				out.firstErr = r.err
-			}
-			continue
-		}
-		if r.mainCheckout {
-			out.mainCheckout = true
-			continue
-		}
-		if r.unverified {
-			out.unverified = true
-			continue
-		}
-		if !r.isGit {
-			continue
-		}
-		rk := key(r.repo.root)
-		if seenRoots[rk] {
-			continue
-		}
-		seenRoots[rk] = true
-		out.gitCount++
-		if len(r.repo.rev.Files) > 0 || r.repo.rev.Truncated {
-			out.changed = append(out.changed, r.repo)
-		}
-	}
-	return out
-}
-
-// discoveryExpired is the discovery deadline's error once its time has passed, whether or not the context's own timer
-// has cancelled it yet: a child probe can come back with its own deadline error first, and a partial set of repositories
-// must not be reviewed then (#26699).
-func discoveryExpired(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if deadline, ok := ctx.Deadline(); ok && !time.Now().Before(deadline) {
-		return context.DeadlineExceeded
-	}
-	return nil
 }
 
 // resolveAutoReviewRepo resolves the real Git repository root(s) when run.Cwd is not a Git
@@ -386,23 +266,26 @@ func (s *Service) resolveAutoReviewRepo(ctx context.Context, t Todo, run AutoRev
 		boundCandidates = boundCandidates[:maxReviewDiscoverDirs]
 	}
 	for _, c := range boundCandidates {
-		seen[key(c.path)] = true
-		if c.realPath != "" {
-			seen[key(c.realPath)] = true
+		seen[key(c.Path)] = true
+		if c.RealPath != "" {
+			seen[key(c.RealPath)] = true
 		}
 	}
 
-	var allChanged []probedReviewRepo
+	var allChanged []assistantwire.ProbedReviewRepo
 	totalGit := 0
 	var firstErr error
 	occupiedChanged := false
 	mainCheckoutFound := false
 	unverifiedFound := false
 
-	filterEligible := func(repos []probedReviewRepo) []probedReviewRepo {
-		var eligible []probedReviewRepo
+	probe := func(candidates []assistantwire.ReviewRepoCandidate) assistantwire.ReviewProbeBatch {
+		return codereview.ProbeRepos(dctx, s.codeReviewHost(), run.MachineID, run.Cwd, parentReal, candidates, key, whyReviewUnknown, whyReviewMain, reviewDiscoverListTimeout, reviewDiscoverProbeTimeout)
+	}
+	filterEligible := func(repos []assistantwire.ProbedReviewRepo) []assistantwire.ProbedReviewRepo {
+		var eligible []assistantwire.ProbedReviewRepo
 		for _, r := range repos {
-			if s.reviewDirOccupied(ctx, t.ID, worker, r.root, "", list) {
+			if s.reviewDirOccupied(ctx, t.ID, worker, r.Root, "", list) {
 				occupiedChanged = true
 				continue
 			}
@@ -412,17 +295,17 @@ func (s *Service) resolveAutoReviewRepo(ctx context.Context, t Todo, run AutoRev
 	}
 
 	if len(boundCandidates) > 0 {
-		batch := s.probeReviewRepos(dctx, run.MachineID, run.Cwd, parentReal, boundCandidates, key)
-		if err := discoveryExpired(dctx); err != nil {
+		batch := probe(boundCandidates)
+		if err := codereview.DiscoveryExpired(dctx); err != nil {
 			return resolvedReviewRepo{}, err
 		}
-		if batch.firstErr != nil {
-			return resolvedReviewRepo{}, batch.firstErr
+		if batch.FirstErr != nil {
+			return resolvedReviewRepo{}, batch.FirstErr
 		}
-		totalGit += batch.gitCount
-		mainCheckoutFound = mainCheckoutFound || batch.mainCheckout
-		unverifiedFound = unverifiedFound || batch.unverified
-		allChanged = append(allChanged, filterEligible(batch.changed)...)
+		totalGit += batch.GitCount
+		mainCheckoutFound = mainCheckoutFound || batch.MainCheckout
+		unverifiedFound = unverifiedFound || batch.Unverified
+		allChanged = append(allChanged, filterEligible(batch.Changed)...)
 	}
 
 	// Only scan depth-1 child directories when Priority 1 found no eligible changed repository.
@@ -433,32 +316,32 @@ func (s *Service) resolveAutoReviewRepo(ctx context.Context, t Todo, run AutoRev
 			return resolvedReviewRepo{}, listErr
 		}
 		if len(childCandidates) > 0 {
-			batch := s.probeReviewRepos(dctx, run.MachineID, run.Cwd, parentReal, childCandidates, key)
-			totalGit += batch.gitCount
-			mainCheckoutFound = mainCheckoutFound || batch.mainCheckout
-			unverifiedFound = unverifiedFound || batch.unverified
-			if firstErr == nil && batch.firstErr != nil {
-				firstErr = batch.firstErr
+			batch := probe(childCandidates)
+			totalGit += batch.GitCount
+			mainCheckoutFound = mainCheckoutFound || batch.MainCheckout
+			unverifiedFound = unverifiedFound || batch.Unverified
+			if firstErr == nil && batch.FirstErr != nil {
+				firstErr = batch.FirstErr
 			}
-			allChanged = append(allChanged, filterEligible(batch.changed)...)
+			allChanged = append(allChanged, filterEligible(batch.Changed)...)
 		}
 	}
 
-	if err := discoveryExpired(dctx); err != nil {
+	if err := codereview.DiscoveryExpired(dctx); err != nil {
 		return resolvedReviewRepo{}, err
 	}
 	if len(allChanged) > 0 {
 		chosenIdx, outScope, otherRepos := codereview.SelectPrimaryRepo(
 			len(allChanged),
-			func(i int) string { return allChanged[i].root },
-			func(i int) bool { return allChanged[i].bound },
-			func(i int) bool { return allChanged[i].aliasMatch },
-			func(i int) *proto.GitReview { return allChanged[i].rev },
-			func(i int) string { return allChanged[i].scope },
+			func(i int) string { return allChanged[i].Root },
+			func(i int) bool { return allChanged[i].Bound },
+			func(i int) bool { return allChanged[i].AliasMatch },
+			func(i int) *proto.GitReview { return allChanged[i].Rev },
+			func(i int) string { return allChanged[i].Scope },
 			key,
 		)
 		chosen := allChanged[chosenIdx]
-		return resolvedReviewRepo{root: chosen.root, rev: chosen.rev, scope: outScope, otherRepos: otherRepos}, nil
+		return resolvedReviewRepo{root: chosen.Root, rev: chosen.Rev, scope: outScope, otherRepos: otherRepos}, nil
 	}
 
 	if firstErr != nil {

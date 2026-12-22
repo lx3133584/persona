@@ -6,7 +6,7 @@ import { compatibleEnvelope, setCompatibilityFeatures } from "./compatibility";
 // App-wide state: what the hub pushes over the WebSocket (machines, sessions, interactions), plus the assistant.
 // Views read it with useStore(selector); per-session item streams go to listeners (ChatView subscribes).
 
-import { chosenManager, defaultKnown, defaultManager, fromShownManager, MANAGER_HEADER, managerHeaderFor, messageManager, noteConversation, noteItemManager, onDefaultManager, onManagerChoice, otherManager, ownerHeaders, sameManager, shownManager } from "./manager-choice";
+import { chosenManager, defaultKnown, defaultManager, fromShownManager, MANAGER_HEADER, managerHeaderFor, messageManager, noteConversation, noteItemManager, onDefaultManager, onManagerChoice, sameManager, shownManager } from "./manager-choice";
 import { BASE } from "./base";
 import { todoReadsChanged } from "./todo-read-changes";
 import { mainConversationMachine, clearMemoryPages, discardFeedCache, feedCacheScope, readFeedCache } from "./feed-cache";
@@ -1403,7 +1403,7 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
   cursor = msg.type === "hello" ? afterHello(cursor, msg) : afterEvent(cursor, msg);
   switch (msg.type) {
     case "hello": {
-      otherAssistantAttempted.clear();
+      resetOtherAssistants("hello");
       receiptOwner = msg.message_send_state === 1 ? credentialOwner() : undefined;
       setPublishedImageLimits(msg.image_limits);
       // Manual mark as read (#7356): read the hub's switch again (another hub, or one that came back, may say otherwise)
@@ -1505,9 +1505,7 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
       } else {
         keptAssistants.delete(msg.manager);
         assistantByManager.delete(msg.manager);
-        for (const k of [...otherAssistantAttempted]) {
-          if (k.endsWith(`\u0000${msg.manager}`)) otherAssistantAttempted.delete(k);
-        }
+        resetOtherAssistants("manager", msg.manager);
         notifyOtherAssistants();
       }
       void refreshTodos({ invalidate: true });
@@ -2313,8 +2311,7 @@ function clearAssistantReads() {
   keptAssistants.clear();
   sidebarUpdates.clear();
   shownAssistantRead = undefined;
-  otherAssistantLoads.clear();
-  otherAssistantAttempted.clear();
+  resetOtherAssistants("clear");
   notifyOtherAssistants();
 }
 onCredentialChange(clearAssistantReads);
@@ -2349,24 +2346,25 @@ export function refresh() {
   return refreshState();
 }
 
-/** Refreshes the runtime session list (paged summaries or legacy full list) so missing standalone Agent rows can recover on Retry. */
-export async function refreshSessions(opts?: { coalesce?: boolean }): Promise<void> {
-  if (state.features.includes(SESSIONS_LIST_FEATURE)) {
-    await runtimeSessions.load();
-    return;
-  }
-  const owner = credentialOwner();
-  const sessionsAt = sessionsRev;
-  const res = await api<{ sessions: Session[] }>("/sessions", { dedupe: opts?.coalesce === true });
-  if (owner !== credentialOwner()) return;
+function mergeSessionsSnapshot(list: readonly Session[] | undefined, sessionsAt: number): Record<string, Session[]> {
   const by: Record<string, Session[]> = {};
-  for (const s of res?.sessions ?? []) (by[s.machine_id] ??= []).push(s);
+  for (const s of list ?? []) (by[s.machine_id] ??= []).push(s);
   if (deltaOn()) {
+    // What the socket pushed is newer than this answer: keep it, take only the Codex history the answer has.
     for (const [mid, old] of Object.entries(state.sessions)) by[mid] = sessionRefreshed(by[mid] ?? [], old, true);
   } else {
+    // A machine pushed since the request went out keeps what was pushed.
     for (const [mid, rev] of sessionsPushed) if (rev > sessionsAt && state.sessions[mid]) by[mid] = state.sessions[mid];
   }
-  set({ sessions: by });
+  return by;
+}
+
+/** Refreshes the runtime session list (paged summaries or legacy full list) so missing standalone Agent rows can recover on Retry. */
+export async function refreshSessions(opts?: { coalesce?: boolean }): Promise<void> {
+  if (state.features.includes(SESSIONS_LIST_FEATURE)) return void (await runtimeSessions.load());
+  const owner = credentialOwner(), sessionsAt = sessionsRev;
+  const res = await api<{ sessions: Session[] }>("/sessions", { dedupe: opts?.coalesce === true });
+  if (owner === credentialOwner()) set({ sessions: mergeSessionsSnapshot(res?.sessions, sessionsAt) });
 }
 
 async function refreshState(readAssistant: () => Promise<unknown> = refreshAssistant, readTodos: () => Promise<void> = refreshTodos) {
@@ -2397,17 +2395,7 @@ async function refreshState(readAssistant: () => Promise<unknown> = refreshAssis
   refreshes.applied = gen;
   const patch: Partial<State> = { loaded: true };
   if (sessions.status === "fulfilled" && sessions.value) {
-    const by: Record<string, Session[]> = {};
-    for (const s of sessions.value.sessions ?? []) (by[s.machine_id] ??= []).push(s);
-    if (deltaOn()) {
-      // What the socket pushed is newer than this answer (the request went out before): keep it, take only the Codex
-      // history the answer has and the page does not.
-      for (const [mid, old] of Object.entries(state.sessions)) by[mid] = sessionRefreshed(by[mid] ?? [], old, true);
-    } else {
-      // a machine pushed since the request went out keeps what was pushed
-      for (const [mid, rev] of sessionsPushed) if (rev > sessionsAt && state.sessions[mid]) by[mid] = state.sessions[mid];
-    }
-    patch.sessions = by;
+    patch.sessions = mergeSessionsSnapshot(sessions.value.sessions, sessionsAt);
   }
   if (interactions.status === "fulfilled") patch.interactions = mergeInteractions(interactions.value.interactions ?? [], before);
   if (machines.status === "fulfilled" && machinesAt === machinesRev) patch.machines = receivedMachines(machines.value.machines ?? null);
@@ -2430,24 +2418,23 @@ const inFlightTodoListSeq = new Map<number, {
   applied: boolean;
 }>();
 
+const isDefaultMgr = (manager?: string) => !manager || sameManager(manager, defaultManager());
+
 export function todoGoneScopeKey(id: string, manager?: string): string {
   return `${manager || defaultManager()}\u0000${id}`;
 }
 
+function readScopedMap<T>(map: Record<string, T>, id: string, manager?: string): T | undefined {
+  return map[todoGoneScopeKey(id, manager)] ?? (isDefaultMgr(manager) ? map[id] : undefined);
+}
+
+function stampScopedMap(map: Record<string, number>, id: string, manager?: string): Record<string, number> {
+  const now = Date.now();
+  return { ...map, [todoGoneScopeKey(id, manager)]: now, ...(isDefaultMgr(manager) ? { [id]: now } : {}) };
+}
+
 export function isTodoGone(stateArg: Pick<State, "todoGone" | "todoGoneByScope">, id: string, manager?: string): boolean {
-  return Boolean(stateArg.todoGoneByScope[todoGoneScopeKey(id, manager)] || ((!manager || sameManager(manager, defaultManager())) && stateArg.todoGone[id]));
-}
-
-export function todoFirstSeenAt(stateArg: Pick<State, "todoFirstSeen">, id: string, manager?: string): number | undefined {
-  const scoped = stateArg.todoFirstSeen[todoGoneScopeKey(id, manager)];
-  if (scoped !== undefined) return scoped;
-  return !manager || sameManager(manager, defaultManager()) ? stateArg.todoFirstSeen[id] : undefined;
-}
-
-export function todoRefetchDoneAt(stateArg: Pick<State, "todoRefetchDone">, id: string, manager?: string): number | undefined {
-  const scoped = stateArg.todoRefetchDone[todoGoneScopeKey(id, manager)];
-  if (scoped !== undefined) return scoped;
-  return !manager || sameManager(manager, defaultManager()) ? stateArg.todoRefetchDone[id] : undefined;
+  return Boolean(stateArg.todoGoneByScope[todoGoneScopeKey(id, manager)] || (isDefaultMgr(manager) && stateArg.todoGone[id]));
 }
 
 export function todoListReadVersion(): { begun: number; applied: number } {
@@ -2482,37 +2469,14 @@ function clearGonePatch(entries: readonly [string, string, boolean][]): Partial<
   return { ...(nextScoped ? { todoGoneByScope: nextScoped } : {}), ...(nextGlobal ? { todoGone: nextGlobal } : {}) };
 }
 
-/** Records a definitive 404 todo_not_found in its manager scope (and legacy `todoGone` when scoped to default/unscoped). */
-export function markTodoGone(id: string, resolvedManager: string, includeUnscoped: boolean): void {
-  const scopeKey = todoGoneScopeKey(id, resolvedManager);
-  const needScope = !state.todoGoneByScope[scopeKey];
-  const needGlobal = includeUnscoped && !state.todoGone[id];
-  if (needScope || needGlobal) {
-    publishTodoCache({
-      ...(needScope ? { todoGoneByScope: { ...state.todoGoneByScope, [scopeKey]: true } } : {}),
-      ...(needGlobal ? { todoGone: { ...state.todoGone, [id]: true } } : {}),
-    });
-  }
-}
-
-/** Clears manager-scoped gone state (and legacy `todoGone` for default/unscoped targets). */
-export function clearTodoGone(ids: readonly string[], resolvedManagerForId: (id: string) => string, includeUnscoped: (resolved: string) => boolean): void {
-  const patch = clearGonePatch(ids.map((id) => { const r = resolvedManagerForId(id); return [id, r, includeUnscoped(r)]; }));
-  if (patch.todoGone || patch.todoGoneByScope) publishTodoCache(patch);
-}
-
 /** Merges a single-row detail 200 into the cache without discarding any in-flight merged list read (so initial
  *  `todosLoaded` and unrelated rows from an overlapping list still apply while preserving this recovered row). */
 export function upsertDetailRecoveredTodo(stamped: Todo, listReadAtStart: number): void {
   const key = todoGoneScopeKey(stamped.id, stamped.manager);
-  const isDefaultScope = !stamped.manager || sameManager(stamped.manager, defaultManager());
   keptTodos = null;
   const cache = confirmedTodoCache();
-  const alreadyPresent = cache.todos.some(
-    (x) => x.id === stamped.id && sameManager(x.manager, stamped.manager),
-  );
-  const gonePatch = clearGonePatch([[stamped.id, stamped.manager || defaultManager(), isDefaultScope]]);
-  if (!alreadyPresent) {
+  const gonePatch = clearGonePatch([[stamped.id, stamped.manager || defaultManager(), isDefaultMgr(stamped.manager)]]);
+  if (!cache.todos.some((x) => x.id === stamped.id && sameManager(x.manager, stamped.manager))) {
     detailRecoveredTodos.set(key, { todo: stamped, listReadAtStart });
     publishTodoCache({
       todos: [...cache.todos, stamped],
@@ -2532,12 +2496,8 @@ function applyTodos(
 ) {
   lastAppliedTodoListRead = Math.max(lastAppliedTodoListRead, listReadSeq);
   if (notModified) {
-    const hasNewerDetail = [...detailRecoveredTodos.values()].some((rec) => rec.listReadAtStart >= listReadSeq);
-    if (hasNewerDetail) {
-      keptTodos = null;
-    } else if (revision && keptTodos?.etag === etag) {
-      keptTodos.revision = revision;
-    }
+    if ([...detailRecoveredTodos.values()].some((rec) => rec.listReadAtStart >= listReadSeq)) keptTodos = null;
+    else if (revision && keptTodos?.etag === etag) keptTodos.revision = revision;
     set({ todosLoaded: true, todosSupported: true, todosError: null, ...(writeSeq ? { todoWriteSeq: writeSeq } : {}) });
     return;
   }
@@ -2553,24 +2513,19 @@ function applyTodos(
   const { olderClosedTodos, scopedTodoBoard } = state;
   const { settings_revision, settings_revisions_by_manager, todo_contract, count_revision, count_revisions_by_manager } = answer;
   const listedKeys = new Set<string>();
-  const managersById = new Map<string, Set<string>>();
+  const ownerById = new Map<string, string>();
   for (const t of list) {
-    let setForId = managersById.get(t.id);
-    if (!setForId) {
-      setForId = new Set<string>();
-      managersById.set(t.id, setForId);
-    }
-    setForId.add(t.manager || defaultManager());
+    const mgr = t.manager || defaultManager(), prev = ownerById.get(t.id);
+    if (prev === undefined) ownerById.set(t.id, mgr);
+    else if (prev !== mgr) ownerById.set(t.id, "");
   }
   const goneClear: [string, string, boolean][] = [];
-  const firstSeen = { ...state.todoFirstSeen };
-  const refetchDone = { ...state.todoRefetchDone };
+  const firstSeen = { ...state.todoFirstSeen }, refetchDone = { ...state.todoRefetchDone };
   for (const t of list) {
-    const scopeKey = todoGoneScopeKey(t.id, t.manager);
-    const isDefault = !t.manager || sameManager(t.manager, defaultManager());
+    const scopeKey = todoGoneScopeKey(t.id, t.manager), isDefault = isDefaultMgr(t.manager);
     listedKeys.add(scopeKey);
-    const distinctManagers = managersById.get(t.id)?.size ?? 0;
-    if (distinctManagers > 1) noteItemManager(`/todos/${encodeURIComponent(t.id)}`, undefined);
+    const uniqueOwner = ownerById.get(t.id);
+    if (uniqueOwner === "") noteItemManager(`/todos/${encodeURIComponent(t.id)}`, undefined);
     else if (t.manager) noteItemManager(`/todos/${encodeURIComponent(t.id)}`, t.manager);
     goneClear.push([t.id, t.manager || defaultManager(), isDefault]);
     delete firstSeen[scopeKey];
@@ -2587,14 +2542,9 @@ function applyTodos(
   // Preserve open rows recovered via a detail GET that started at or after this list read began; drop any older
   // detail-recovered row that a strictly newer list read confirmed absent.
   const preserved: Todo[] = [];
-  for (const [key, rec] of [...detailRecoveredTodos.entries()]) {
-    if (listedKeys.has(key)) {
-      detailRecoveredTodos.delete(key);
-    } else if (listReadSeq <= rec.listReadAtStart) {
-      if (!olderKeys.has(key)) preserved.push(rec.todo);
-    } else {
-      detailRecoveredTodos.delete(key);
-    }
+  for (const [key, rec] of detailRecoveredTodos) {
+    if (listedKeys.has(key) || listReadSeq > rec.listReadAtStart) detailRecoveredTodos.delete(key);
+    else if (!olderKeys.has(key)) preserved.push(rec.todo);
   }
   if (preserved.length) keptTodos = null;
   publishTodoCache({
@@ -2778,33 +2728,17 @@ async function refreshTodosApplied(opts?: { coalesce?: boolean; invalidate?: boo
   }
   todoRefreshCalls++;
   if (todoRefreshCalls === 1) set({ todoRefreshing: true });
-  let applied = false;
-  let sharedReqId = 0;
-  let sharedEntry: { listReadSeq: number; token: ReturnType<typeof todosAsked.reserve>; refs: number; applied: boolean } | undefined;
+  let applied = false, sharedReqId = 0;
+  const makeEntry = () => ({ listReadSeq: ++todoListReadsBegun, token: todosAsked.reserve(), refs: 1, applied: false });
+  let sharedEntry: ReturnType<typeof makeEntry> | undefined;
   const answerPromise = readTodos(opts?.coalesce === true, (reqId, isNew) => {
     sharedReqId = reqId;
     const existing = !isNew ? inFlightTodoListSeq.get(reqId) : undefined;
-    if (existing) {
-      existing.refs++;
-      sharedEntry = existing;
-    } else {
-      const created = {
-        listReadSeq: ++todoListReadsBegun,
-        token: todosAsked.reserve(),
-        refs: 1,
-        applied: false,
-      };
-      inFlightTodoListSeq.set(reqId, created);
-      sharedEntry = created;
-    }
+    if (existing) { existing.refs++; sharedEntry = existing; }
+    else inFlightTodoListSeq.set(reqId, (sharedEntry = makeEntry()));
   });
   // Fallback if api() rejected synchronously before invoking onRequestId (e.g., pre-aborted signal).
-  const entry = sharedEntry ?? {
-    listReadSeq: ++todoListReadsBegun,
-    token: todosAsked.reserve(),
-    refs: 1,
-    applied: false,
-  };
+  const entry = sharedEntry ?? makeEntry();
   const normalizePromise = import("./todo-normalize");
   try {
     const [read, { normalizeTodo }] = await Promise.all([answerPromise, normalizePromise]);
@@ -2854,19 +2788,8 @@ let ensureLoop: Promise<void> | undefined;
 export function ensureTodo(id: string, writeSeq?: number, manager?: string): Promise<void> {
   if (!id) return Promise.resolve();
   const scopeKey = todoGoneScopeKey(id, manager);
-  const isDefault = !manager || sameManager(manager, defaultManager());
-  if (!todoFirstSeenAt(state, id, manager)) {
-    const nowMs = Date.now();
-    set({
-      todoFirstSeen: {
-        ...state.todoFirstSeen,
-        [scopeKey]: nowMs,
-        ...(isDefault ? { [id]: nowMs } : {}),
-      },
-    });
-  }
-  const prev = pendingEnsure.get(scopeKey);
-  pendingEnsure.set(scopeKey, { id, manager, writeSeq: writeSeq ?? prev?.writeSeq });
+  if (!readScopedMap(state.todoFirstSeen, id, manager)) set({ todoFirstSeen: stampScopedMap(state.todoFirstSeen, id, manager) });
+  pendingEnsure.set(scopeKey, { id, manager, writeSeq: writeSeq ?? pendingEnsure.get(scopeKey)?.writeSeq });
   if (!ensureLoop) {
     ensureLoop = Promise.resolve().then(async () => {
       for (;;) {
@@ -2876,15 +2799,7 @@ export function ensureTodo(id: string, writeSeq?: number, manager?: string): Pro
         const read = await refreshTodosApplied({ invalidate: true });
         for (const [scopeKeyItem, { id: missing, manager: mgr, writeSeq: seq }] of entries) {
           if (!read || state.todos.some((todo) => todo.id === missing && sameManager(todo.manager, mgr))) continue;
-          const nowMs = Date.now();
-          const defaultScope = !mgr || sameManager(mgr, defaultManager());
-          set({
-            todoRefetchDone: {
-              ...state.todoRefetchDone,
-              [scopeKeyItem]: nowMs,
-              ...(defaultScope ? { [missing]: nowMs } : {}),
-            },
-          });
+          set({ todoRefetchDone: stampScopedMap(state.todoRefetchDone, missing, mgr) });
           if ((!seq || state.todoWriteSeq === 0) && !todoEnsureTimers.has(scopeKeyItem) && !legacySecondRead.has(scopeKeyItem)) {
             legacySecondRead.add(scopeKeyItem);
             scheduleLegacyEnsure(missing, seq, mgr);
@@ -2899,7 +2814,7 @@ export function ensureTodo(id: string, writeSeq?: number, manager?: string): Pro
 
 function scheduleLegacyEnsure(id: string, writeSeq?: number, manager?: string) {
   const scopeKey = todoGoneScopeKey(id, manager);
-  const firstSeen = todoFirstSeenAt(state, id, manager) ?? Date.now();
+  const firstSeen = readScopedMap(state.todoFirstSeen, id, manager) ?? Date.now();
   const wait = Math.max(0, HANDOFF_TODO_LEGACY_GRACE_MS - (Date.now() - firstSeen));
   const timer = setTimeout(() => {
     todoEnsureTimers.delete(scopeKey);
@@ -3108,11 +3023,29 @@ async function readAssistant(from: string, coalesce: boolean, reconcile?: Assist
 const assistantByManager = new Map<string, AssistantInfo>();
 const rosterMainByManager = new Map<string, string>();
 const otherAssistantListeners = new Set<() => void>();
-const otherAssistantLoads = new Map<string, Promise<AssistantInfo | null>>();
-const otherAssistantAttempted = new Set<string>();
+const otherAssistantResets = new Set<(kind: "hello" | "clear" | "manager", manager?: string) => void>();
 
 function notifyOtherAssistants() {
   otherAssistantListeners.forEach((listener) => listener());
+}
+
+function resetOtherAssistants(kind: "hello" | "clear" | "manager", manager?: string) {
+  otherAssistantResets.forEach((fn) => fn(kind, manager));
+}
+
+export function onManagerAssistantReset(fn: (kind: "hello" | "clear" | "manager", manager?: string) => void): () => void {
+  otherAssistantResets.add(fn);
+  return () => otherAssistantResets.delete(fn);
+}
+
+export function putManagerAssistant(manager: string, stamped: AssistantInfo): void {
+  assistantByManager.set(manager, stamped);
+  if (sameManager(manager, defaultManager())) assistantByManager.set(defaultManager(), stamped);
+  notifyOtherAssistants();
+}
+
+export function notifyManagerAssistants(): void {
+  notifyOtherAssistants();
 }
 
 /** Subscribes to both store updates and per-manager assistant cache/roster updates. */
@@ -3129,9 +3062,7 @@ export function subscribeManagerAssistant(listener: () => void): () => void {
  *  per-manager entry), without clobbering the sidebar's `state.assistant`. */
 export function cachedAssistantForManager(manager: string | undefined): AssistantInfo | undefined {
   if (!manager) return state.assistant ?? undefined;
-  if (state.assistant && sameManager(manager, state.assistant.manager ?? shownManager())) {
-    return state.assistant;
-  }
+  if (state.assistant && sameManager(manager, state.assistant.manager ?? shownManager())) return state.assistant;
   const direct = assistantByManager.get(manager);
   if (direct) return direct;
   if (sameManager(manager, defaultManager())) {
@@ -3146,64 +3077,15 @@ export function rosterMainForManager(manager: string | undefined): string | unde
   if (!manager) return undefined;
   const direct = rosterMainByManager.get(manager);
   if (direct) return direct;
-  for (const [id, main] of rosterMainByManager) {
-    if (sameManager(id, manager)) return main;
-  }
+  for (const [id, main] of rosterMainByManager) if (sameManager(id, manager)) return main;
   return undefined;
 }
 
 /** The manager ID whose roster `main` matches `conversation`, if any. */
 export function rosterManagerForMain(conversation: string): string | undefined {
   if (!conversation) return undefined;
-  for (const [id, main] of rosterMainByManager) {
-    if (main === conversation) return id;
-  }
+  for (const [id, main] of rosterMainByManager) if (main === conversation) return id;
   return undefined;
-}
-
-/** Whether another manager's `GET /api/v1/assistant` read is still in flight or has not yet settled on initial mount. */
-export function isManagerAssistantLoading(manager: string | undefined): boolean {
-  if (!manager || cachedAssistantForManager(manager)) return false;
-  const key = `${credentialOwner()}\u0000${manager}`;
-  return otherAssistantLoads.has(key) || !otherAssistantAttempted.has(key);
-}
-
-/** Loads `GET /api/v1/assistant` for another manager (`manager`) into `assistantByManager` without touching
- *  `state.assistant` (so the sidebar's selected assistant stays completely unpolluted). Coalesced per `(owner, manager)`. */
-export function ensureManagerAssistant(manager: string | undefined, opts?: { force?: boolean }): Promise<AssistantInfo | null> {
-  if (!manager) return Promise.resolve(null);
-  const existing = cachedAssistantForManager(manager);
-  if (existing && !opts?.force) return Promise.resolve(existing);
-  const owner = credentialOwner();
-  const key = `${owner}\u0000${manager}`;
-  const inFlight = otherAssistantLoads.get(key);
-  if (inFlight) return inFlight;
-  if (!opts?.force && otherAssistantAttempted.has(key)) return Promise.resolve(null);
-  if (opts?.force) otherAssistantAttempted.delete(key);
-  const promise = api<AssistantInfo>("/assistant", {
-    headers: ownerHeaders(manager),
-    skipManagerSelection: true,
-    isAuthContextCurrent: () => owner === credentialOwner(),
-  }).then((info) => {
-    if (owner !== credentialOwner()) return null;
-    if (!info || typeof info !== "object") return null;
-    const hasProfile = Boolean(info.main || info.background_supervisor || info.machine_id || Array.isArray(info.conversations));
-    if (!hasProfile) return null;
-    const stamped: AssistantInfo = info.manager ? info : { ...info, manager };
-    assistantByManager.set(manager, stamped);
-    if (sameManager(manager, defaultManager())) assistantByManager.set(defaultManager(), stamped);
-    const route = otherManager(manager);
-    for (const c of stamped.conversations ?? []) noteConversation(c.session_id, route);
-    if (stamped.main) noteConversation(stamped.main, route);
-    return stamped;
-  }, () => null).finally(() => {
-    if (otherAssistantLoads.get(key) === promise) otherAssistantLoads.delete(key);
-    otherAssistantAttempted.add(key);
-    notifyOtherAssistants();
-  });
-  otherAssistantLoads.set(key, promise);
-  notifyOtherAssistants();
-  return promise;
 }
 
 /** The assistant page asked for: "" the default's (no header goes, whichever manager the default turns out to be),

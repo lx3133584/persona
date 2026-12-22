@@ -48,7 +48,6 @@ import { pinnedInk } from "../extensions/pinned-look";
 import type { AssistantView } from "../../lib/extension-wire";
 import {
   cachedAssistantForManager,
-  ensureManagerAssistant,
   getState,
   rosterMainForManager,
   rosterManagerForMain,
@@ -713,16 +712,17 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     () => (shownMatchesConversation ? shownAssistant ?? undefined : cachedAssistantForManager(manager)),
     () => undefined,
   );
-  const rosterMainId = useSyncExternalStore(
+  const main = useSyncExternalStore(
     subscribeManagerAssistant,
-    () => (shownMatchesConversation ? undefined : rosterMainForManager(manager)),
+    () => managerAssistant?.main ?? (shownMatchesConversation ? undefined : rosterMainForManager(manager)),
     () => undefined,
   );
   const hasManagerAssistant = Boolean(managerAssistant);
   useEffect(() => {
-    if (!shownMatchesConversation && manager && !hasManagerAssistant) void ensureManagerAssistant(manager);
+    if (!shownMatchesConversation && manager && !hasManagerAssistant) {
+      void import("../../lib/todo-lookup").then(({ ensureManagerAssistant }) => ensureManagerAssistant(manager), () => {});
+    }
   }, [shownMatchesConversation, manager, conn, hasManagerAssistant]);
-  const main = managerAssistant?.main ?? rosterMainId;
   const backgroundSupervisor = managerAssistant?.background_supervisor;
   const lookup = useTaskLookup();
   const [restored] = useRestoredTodos();
@@ -765,11 +765,8 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   // with dedupe, bounded concurrency and failure cooldown, loaded off the first screen.
   // Depend on hubTray, conn, and tick so same-ID tray pushes, reconnects, and periodic ticks retry automatically
   // once failure cooldown expires while remaining throttled inside cooldown.
-  const missingRunning = useMemo(() => {
-    if (!unknownRunning.length) return [];
-    const known = new Set(todos.filter((todo) => !manager || sameManager(todo.manager, manager)).map((todo) => todo.id));
-    return unknownRunning.filter((id) => !known.has(id));
-  }, [unknownRunning, todos, manager]);
+  const knownTodoIds = useMemo(() => new Set(scopedTodos.map((todo) => todo.id)), [scopedTodos]);
+  const missingRunning = useMemo(() => unknownRunning.filter((id) => !knownTodoIds.has(id)), [unknownRunning, knownTodoIds]);
   const missingRunningKey = missingRunning.join(" ");
   useEffect(() => {
     if (!missingRunningKey) return;
@@ -778,10 +775,10 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   }, [missingRunningKey, manager, hubTray, conn, tick]);
   // a Finished row the hub lists whose to-do the bounded list lacks (closed today, made long ago) reads its own row
   // once (lib/todo-lookup.ts, #32793), loaded off the first screen as the hand-off cards' reads are
-  const missingFinished = useMemo(() => {
-    const known = new Set(todos.filter((todo) => !manager || sameManager(todo.manager, manager)).map((todo) => todo.id));
-    return unknownFinished.filter((id) => !known.has(id)).join(" ");
-  }, [unknownFinished, todos, manager]);
+  const missingFinished = useMemo(
+    () => unknownFinished.filter((id) => !knownTodoIds.has(id)).join(" "),
+    [unknownFinished, knownTodoIds],
+  );
   useEffect(() => {
     if (!missingFinished) return;
     void import("../../lib/todo-lookup").then(({ lookUpTodo }) => { for (const id of missingFinished.split(" ")) lookUpTodo(id, manager); }, () => {});

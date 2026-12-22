@@ -50,48 +50,42 @@ export function withTrayRunning(
       items.set(item.key, { kind: "agent", key: item.key, session: item.session });
     }
   }
-  const localFinished = new Set<string>(entries.finished.map((item) => item.key));
+  const localFinished = new Set(entries.finished.map((item) => item.key));
   const wireRows = hub.rows ?? [];
-  const excludedRoots = new Set<string>();
-  const excludedCountedGroups = new Set<string>();
+  const excludedRoots = new Set<string>(), excludedCountedGroups = new Set<string>();
   const survivorsByExcludedRoot = new Map<string, ConversationTrayRow[]>();
-  const unknownTop: string[] = [];
-  const unknownNested: string[] = [];
-  const seenUnknown = new Set<string>();
+  const unknownTop: string[] = [], unknownNested: string[] = [], seenUnknown = new Set<string>();
   for (const row of wireRows) {
+    const rootOwned = Boolean(row.root && owners.has(row.root));
     if (owners.has(row.key)) {
       if (!row.root) {
         excludedRoots.add(row.key);
         if (!row.uncounted) excludedCountedGroups.add(row.key);
-      } else if (owners.has(row.root) && !row.uncounted) {
-        excludedCountedGroups.add(row.root);
+      } else if (rootOwned && !row.uncounted) {
+        excludedCountedGroups.add(row.root!);
       }
       continue;
     }
-    const isTask = row.key.startsWith("task:");
-    const hasItem = items.has(row.key);
-    const doneLocally = localFinished.has(row.key);
-    if (row.root && owners.has(row.root)) {
-      if (!row.uncounted) excludedCountedGroups.add(row.root);
+    const isTask = row.key.startsWith("task:"), hasItem = items.has(row.key), doneLocally = localFinished.has(row.key);
+    if (rootOwned) {
+      if (!row.uncounted) excludedCountedGroups.add(row.root!);
       if (!doneLocally && (hasItem || isTask)) {
-        const list = survivorsByExcludedRoot.get(row.root);
-        if (list) list.push(row);
-        else survivorsByExcludedRoot.set(row.root, [row]);
+        const list = survivorsByExcludedRoot.get(row.root!);
+        if (list) list.push(row); else survivorsByExcludedRoot.set(row.root!, [row]);
       }
     }
     if (!hasItem && !doneLocally && isTask) {
       const id = row.key.slice(5);
       if (id && !seenUnknown.has(id)) {
         seenUnknown.add(id);
-        (!row.root || owners.has(row.root) ? unknownTop : unknownNested).push(id);
+        (!row.root || rootOwned ? unknownTop : unknownNested).push(id);
       }
     }
   }
   const reparentedRoots = new Map<string, string>();
   let countDelta = 0;
   for (const [rootKey, survivors] of survivorsByExcludedRoot) {
-    const drawable = survivors.map((row) => items.get(row.key)).filter((item): item is RunningItem => Boolean(item));
-    const localRoots = trayTaskRoots(drawable, allTodos);
+    const localRoots = trayTaskRoots(survivors.flatMap((row) => { const item = items.get(row.key); return item ? [item] : []; }), allTodos);
     for (const [id, root] of localRoots) reparentedRoots.set(id, root);
     if (excludedRoots.has(rootKey) && excludedCountedGroups.has(rootKey)) {
       // Only promoted groups that contain at least one counted row count toward n (conversation-tray-wire.ts).
@@ -100,13 +94,10 @@ export function withTrayRunning(
       for (const row of survivors) {
         if (row.uncounted) continue;
         const item = items.get(row.key);
-        if (item) {
-          countedPromoted.add(item.kind === "agent" ? item.key : `task:${localRoots.get(item.todo.id) ?? item.todo.id}`);
-        } else {
-          hasUnknownCountedSurvivor = true;
-        }
+        if (item) countedPromoted.add(item.kind === "agent" ? item.key : `task:${localRoots.get(item.todo.id) ?? item.todo.id}`);
+        else hasUnknownCountedSurvivor = true;
       }
-      if (countedPromoted.size === 0 && !hasUnknownCountedSurvivor) countDelta -= 1;
+      if (!countedPromoted.size && !hasUnknownCountedSurvivor) countDelta -= 1;
       else if (countedPromoted.size > 1) countDelta += countedPromoted.size - 1;
     }
   }
@@ -125,17 +116,15 @@ export function withTrayRunning(
     ...(tray.entries.verify?.rows ?? []).filter((row) => owners.has(row.key)),
     ...(tray.entries.finished?.rows ?? []).filter((row) => localFinished.has(row.key)),
   ].map((row) => row.key));
-  const roots = new Map<string, string>();
-  const backlogRoots = new Map<string, string>();
+  const roots = new Map<string, string>(), backlogRoots = new Map<string, string>();
   const pick = (rows: readonly ConversationTrayRow[] = [], targetRoots: Map<string, string>, allowReparent = false) => rows.flatMap((row) => {
     const item = owners.has(row.key) ? undefined : items.get(row.key);
     if (!item) return [];
     if (item.kind === "task") {
-      if (row.root && owners.has(row.root)) {
-        targetRoots.set(item.todo.id, allowReparent ? (reparentedRoots.get(item.todo.id) ?? item.todo.id) : item.todo.id);
-      } else {
-        targetRoots.set(item.todo.id, row.root?.startsWith("task:") ? row.root.slice("task:".length) : item.todo.id);
-      }
+      const id = item.todo.id;
+      targetRoots.set(id, row.root && owners.has(row.root)
+        ? (allowReparent ? (reparentedRoots.get(id) ?? id) : id)
+        : (row.root?.startsWith("task:") ? row.root.slice(5) : id));
     }
     return [item];
   });

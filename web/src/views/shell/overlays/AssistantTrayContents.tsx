@@ -20,14 +20,14 @@ import { EDITABLE } from "../../../lib/shortcuts";
 import { stateName } from "../../../lib/state-labels";
 import {
   cachedAssistantForManager,
-  ensureManagerAssistant,
-  isManagerAssistantLoading,
   rosterManagerForMain,
   subscribeManagerAssistant,
   useStore,
 } from "../../../lib/store";
 import {
+  ensureManagerAssistant,
   getTodoLookupStatus,
+  isManagerAssistantLoading,
   isRunningListReloading,
   lookUpRunningTodos,
   retryRunningTodosList,

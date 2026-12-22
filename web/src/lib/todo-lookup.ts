@@ -5,21 +5,73 @@
 // recovery so repeated tray pushes never storm the hub, while an explicit Retry bypasses cooldown. Loaded off the first
 // screen.
 import { api, ApiError, credentialOwner, enc } from "./api";
-import { confirmedDefaultManager, defaultManager, managerHeaderFor, noteItemManager, otherManager, ownerHeaders, sameManager } from "./manager-choice";
+import { confirmedDefaultManager, defaultManager, managerHeaderFor, noteConversation, noteItemManager, otherManager, ownerHeaders, sameManager } from "./manager-choice";
 import {
-  clearTodoGone,
-  ensureManagerAssistant,
+  cachedAssistantForManager,
   getState,
   isTodoGone,
-  markTodoGone,
+  notifyManagerAssistants,
+  onManagerAssistantReset,
+  putManagerAssistant,
   refreshSessions,
   refreshTodos,
+  todoGoneScopeKey,
   todoItemMutationVersion,
   todoListReadVersion,
+  updateTodoCache,
   upsertDetailRecoveredTodo,
+  type State,
 } from "./store";
 import { normalizeTodo } from "./todo-normalize";
 import { onTodoReadsChanged } from "./todo-read-changes";
+import type { AssistantInfo } from "./types";
+
+const isDefaultScopedManager = (manager?: string) => !manager || sameManager(manager, defaultManager());
+
+export function todoFirstSeenAt(stateArg: Pick<State, "todoFirstSeen">, id: string, manager?: string): number | undefined {
+  return stateArg.todoFirstSeen[todoGoneScopeKey(id, manager)] ?? (isDefaultScopedManager(manager) ? stateArg.todoFirstSeen[id] : undefined);
+}
+
+export function todoRefetchDoneAt(stateArg: Pick<State, "todoRefetchDone">, id: string, manager?: string): number | undefined {
+  return stateArg.todoRefetchDone[todoGoneScopeKey(id, manager)] ?? (isDefaultScopedManager(manager) ? stateArg.todoRefetchDone[id] : undefined);
+}
+
+function markTodoGone(id: string, resolvedManager: string, includeUnscoped: boolean): void {
+  const s = getState();
+  const scopeKey = todoGoneScopeKey(id, resolvedManager);
+  const needScope = !s.todoGoneByScope[scopeKey];
+  const needGlobal = includeUnscoped && !s.todoGone[id];
+  if (needScope || needGlobal) {
+    updateTodoCache(() => ({
+      ...(needScope ? { todoGoneByScope: { ...getState().todoGoneByScope, [scopeKey]: true } } : {}),
+      ...(needGlobal ? { todoGone: { ...getState().todoGone, [id]: true } } : {}),
+    }));
+  }
+}
+
+function clearTodoGone(ids: readonly string[], resolvedManagerForId: (id: string) => string, includeUnscoped: (resolved: string) => boolean): void {
+  const s = getState();
+  let nextScoped: Record<string, true> | undefined;
+  let nextGlobal: Record<string, true> | undefined;
+  for (const id of ids) {
+    const resolved = resolvedManagerForId(id);
+    const scopeKey = todoGoneScopeKey(id, resolved);
+    if (s.todoGoneByScope[scopeKey]) {
+      nextScoped ??= { ...s.todoGoneByScope };
+      delete nextScoped[scopeKey];
+    }
+    if (includeUnscoped(resolved) && s.todoGone[id]) {
+      nextGlobal ??= { ...s.todoGone };
+      delete nextGlobal[id];
+    }
+  }
+  if (nextScoped || nextGlobal) {
+    updateTodoCache(() => ({
+      ...(nextScoped ? { todoGoneByScope: nextScoped } : {}),
+      ...(nextGlobal ? { todoGone: nextGlobal } : {}),
+    }));
+  }
+}
 
 export type TodoLookupStatus = "idle" | "loading" | "failed" | "gone";
 
@@ -535,4 +587,62 @@ export function lookUpRunningTodos(ids: readonly string[], options?: { force?: b
     notify();
     drainQueue();
   }
+}
+
+// Per-manager /assistant profile loader (off the first screen) for cross-assistant trays and collaboration_roles toggles.
+const otherAssistantLoads = new Map<string, Promise<AssistantInfo | null>>();
+const otherAssistantAttempted = new Set<string>();
+const otherAssistantKey = (owner: string, manager: string) => `${owner}\u0000${manager}`;
+
+onManagerAssistantReset((kind, manager) => {
+  if (kind === "hello") {
+    otherAssistantAttempted.clear();
+  } else if (kind === "clear") {
+    otherAssistantLoads.clear();
+    otherAssistantAttempted.clear();
+  } else if (kind === "manager" && manager) {
+    for (const k of [...otherAssistantAttempted]) {
+      if (k.endsWith(`\u0000${manager}`)) otherAssistantAttempted.delete(k);
+    }
+  }
+});
+
+/** Whether another manager's `GET /api/v1/assistant` read is still in flight or has not yet settled on initial mount. */
+export function isManagerAssistantLoading(manager: string | undefined): boolean {
+  if (!manager || cachedAssistantForManager(manager)) return false;
+  const key = otherAssistantKey(credentialOwner(), manager);
+  return otherAssistantLoads.has(key) || !otherAssistantAttempted.has(key);
+}
+
+/** Loads `GET /api/v1/assistant` for another manager (`manager`) into `assistantByManager` without touching
+ *  `state.assistant` (so the sidebar's selected assistant stays completely unpolluted). Coalesced per `(owner, manager)`. */
+export function ensureManagerAssistant(manager: string | undefined, opts?: { force?: boolean }): Promise<AssistantInfo | null> {
+  if (!manager) return Promise.resolve(null);
+  const existing = cachedAssistantForManager(manager);
+  if (existing && !opts?.force) return Promise.resolve(existing);
+  const owner = credentialOwner(), key = otherAssistantKey(owner, manager);
+  const inFlight = otherAssistantLoads.get(key);
+  if (inFlight) return inFlight;
+  if (!opts?.force && otherAssistantAttempted.has(key)) return Promise.resolve(null);
+  if (opts?.force) otherAssistantAttempted.delete(key);
+  const promise = api<AssistantInfo>("/assistant", {
+    headers: ownerHeaders(manager),
+    skipManagerSelection: true,
+    isAuthContextCurrent: () => owner === credentialOwner(),
+  }).then((info) => {
+    if (owner !== credentialOwner() || !info || typeof info !== "object" || !(info.main || info.background_supervisor || info.machine_id || Array.isArray(info.conversations))) return null;
+    const stamped: AssistantInfo = info.manager ? info : { ...info, manager };
+    putManagerAssistant(manager, stamped);
+    const route = otherManager(manager);
+    for (const c of stamped.conversations ?? []) noteConversation(c.session_id, route);
+    if (stamped.main) noteConversation(stamped.main, route);
+    return stamped;
+  }, () => null).finally(() => {
+    if (otherAssistantLoads.get(key) === promise) otherAssistantLoads.delete(key);
+    otherAssistantAttempted.add(key);
+    notifyManagerAssistants();
+  });
+  otherAssistantLoads.set(key, promise);
+  notifyManagerAssistants();
+  return promise;
 }

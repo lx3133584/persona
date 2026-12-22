@@ -331,6 +331,7 @@ func (n *Node) claudeSessionsIn(procs []claudeProc, seen map[string]bool, livePa
 			}
 		}
 		s.ModelFallback = m.modelFallback
+		m.setRefusalStop(&s)
 		m.putActivity(&s)
 		var level string
 		var observedAt time.Time

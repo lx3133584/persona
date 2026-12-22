@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/sessionspatch"
 	"github.com/nwverse/persona/server/internal/assistant/sidebar"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
@@ -431,16 +432,14 @@ func (s *Service) fleetStart(ctx context.Context) {
 // The state projections live in fleetstate; the root reads them under their old
 // names (the same alias pattern as the limitwait block below).
 var (
-	agentState                 = fleetstate.AgentState
-	seenFinishedTurn           = fleetstate.SeenFinishedTurn
-	stateWithBackground        = fleetstate.StateWithBackground
-	stalledAfterTurn           = fleetstate.StalledAfterTurn
-	backgroundWaiting          = fleetstate.BackgroundWaiting
-	backgroundStalledShellOnly = fleetstate.BackgroundStalledShellOnly
-	backgroundIsWork           = fleetstate.BackgroundIsWork
-	awaitsReply                = fleetstate.AwaitsReply
-	workState                  = fleetstate.WorkState
-	managerWaits               = fleetstate.ManagerWaits
+	agentState          = fleetstate.AgentState
+	seenFinishedTurn    = fleetstate.SeenFinishedTurn
+	stateWithBackground = fleetstate.StateWithBackground
+	stalledAfterTurn    = fleetstate.StalledAfterTurn
+	backgroundWaiting   = fleetstate.BackgroundWaiting
+	backgroundIsWork    = fleetstate.BackgroundIsWork
+	workState           = fleetstate.WorkState
+	managerWaits        = fleetstate.ManagerWaits
 )
 
 // supersededCutoffs maps the to-do book to fleetstate's cutoff rule (read-only,
@@ -494,6 +493,7 @@ var (
 	latestTurnError         = models.LatestTurnError
 	turnErrorCode           = models.TurnErrorCode
 	sessionTurnErrorCode    = models.SessionTurnErrorCode
+	safetyRefused           = safetyrefusal.Stands
 	signedOut               = models.SignedOut
 	userTurnError           = models.UserTurnError
 	runtimeStepDesync       = models.RuntimeStepDesync
@@ -506,19 +506,14 @@ var (
 var (
 	decorateLimit, decorateFetched = limitwait.DecorateLimit, limitwait.DecorateFetched
 	usageLimitReset                = limitwait.UsageLimitReset
-	usageLimitWaiting              = limitwait.UsageLimitWaiting
 	limitTakenUp                   = limitwait.LimitTakenUp
 	limitLookAgain                 = limitwait.LimitLookAgain
 	limitContinueAt                = limitwait.LimitContinueAt
-	providerRecoveryEligible       = limitwait.ProviderRecoveryEligible
-	providerRecoveryAt             = limitwait.ProviderRecoveryAt
 )
 
 const (
-	limitContinueAfter  = limitwait.LimitContinueAfter
-	limitContinueSpread = limitwait.LimitContinueSpread
-	limitResumeGrace    = limitwait.LimitResumeGrace
-	maxLimitContinues   = limitwait.MaxLimitContinues
+	limitResumeGrace  = limitwait.LimitResumeGrace
+	maxLimitContinues = limitwait.MaxLimitContinues
 )
 
 // fillStateMarks keeps the mark update and hook cleanup under the fleet lock.

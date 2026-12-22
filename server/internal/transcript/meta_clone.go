@@ -43,6 +43,11 @@ func (m Meta) clone() Meta {
 		cp.RecoveryReset = cloneTimePtr(cp.RecoveryReset)
 		m.ModelFallback = &cp
 	}
+	if m.refusalStop != nil {
+		cp := *m.refusalStop
+		m.refusalStop = &cp
+	}
+	m.RefusalTurn = m.RefusalTurn.Clone()
 	m.upstreamErrorLines = slices.Clone(m.upstreamErrorLines)
 	m.turnParts = slices.Clone(m.turnParts)
 	m.codexSeen = maps.Clone(m.codexSeen)

@@ -25,5 +25,7 @@
   "label_now": "Answering now",
   "label_effect": "What happens",
   "dismiss": "Dismiss",
-  "plain_refused": "This request was refused"
+  "plain_refused": "This request was refused",
+  "stopped": "Stopped by a safety check ({category}) · not resent automatically",
+  "stopped_unknown": "Stopped by a safety check · not resent automatically"
 }

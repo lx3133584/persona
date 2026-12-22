@@ -140,6 +140,9 @@ func missingFinalReply(items []proto.Item) bool {
 	}
 	for i := len(items) - 1; i >= 0; i-- {
 		it := items[i]
+		if it.ModelRefusal.Terminal() {
+			return false // refused for safety, not left without an answer
+		}
 		if it.Role != "assistant" || it.Narration {
 			continue
 		}

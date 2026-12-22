@@ -236,7 +236,7 @@ func TestEmptyAnswerCapStopsAConsumedOneOffRetry(t *testing.T) {
 			t.Fatalf("one-off streak %d, want %d", got.EmptyAnswerFails, schedulebackoff.EmptyAnswerCap)
 		}
 		// Any later automatic retry of it (a recovered durable wait included) is refused too.
-		if _, ok := c.RetryStillDue(context.Background(), task.ID, ScheduleRun{RefID: task.ID, At: now.Add(-time.Hour), Status: RunFailed}); ok {
+		if _, ok, _ := c.RetryStillDue(context.Background(), task.ID, ScheduleRun{RefID: task.ID, At: now.Add(-time.Hour), Status: RunFailed}); ok {
 			t.Fatal("a capped, consumed one-off's retry is still due")
 		}
 		cancel()

@@ -25,5 +25,7 @@
   "label_now": "现在回复的",
   "label_effect": "会怎样",
   "dismiss": "关闭提示",
-  "plain_refused": "这条请求被拒绝了"
+  "plain_refused": "这条请求被拒绝了",
+  "stopped": "被安全检查拦下（{category}）· 不会自动重发",
+  "stopped_unknown": "被安全检查拦下 · 不会自动重发"
 }

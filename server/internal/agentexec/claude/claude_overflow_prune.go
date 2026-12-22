@@ -13,7 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
-// A context-overflow turn poisons the Claude Code transcript the same way a refused turn does: the last effective
+// A context-overflow turn poisons the Claude Code transcript for every later request: the last effective
 // prompt turn ends on a synthetic <synthetic> assistant entry carrying the gateway's overflow text (for example
 // "prompt length <N> exceeds max length <M>", #24951). Because the user already clicked a failed /compact, Claude
 // Code then appends a short local-command tail: a queue-operation for "/compact …", an isMeta user row with the
@@ -30,13 +30,11 @@ import (
 // prefix, so the scan clears its trailing-overflow candidate and a later compaction never truncates across the
 // barrier and removes the successful summary.
 //
-// The scan is a line-oriented full pass with a bounded 64 KiB reader (the same shape and cost as the refusal
-// prune's turn scan): unlike a fixed tail peek it stays correct when a large tool_result in the poisoned turn pushes
+// The scan is a line-oriented full pass with a bounded 64 KiB reader: unlike a fixed tail peek it stays correct when a large tool_result in the poisoned turn pushes
 // the synthetic overflow entry beyond the last 512 KiB.
 
 // OverflowBackupSuffix is the overflow backup's suffix. It must not end in .jsonl: the projects scan
-// (globProjects("*.jsonl")) and claude --resume take any file named <id>.jsonl as a session. The convention mirrors
-// the refusal prune's ".refusal.bak": the complete pre-mutation original is written to a same-directory 0600 temp
+// (globProjects("*.jsonl")) and claude --resume take any file named <id>.jsonl as a session. The complete pre-mutation original is written to a same-directory 0600 temp
 // file and atomically renamed over the prior backup, so the newest heal always leaves one recoverable copy and a
 // failed copy never destroys the previous backup.
 const OverflowBackupSuffix = ".overflow.bak"
@@ -69,8 +67,8 @@ type overflowLine struct {
 	} `json:"message"`
 }
 
-// prompt says the line starts a real prompt turn. It follows the refusal prune's roundLine rule (a string content
-// or non-tool_result content blocks) and additionally rejects Claude Code's local-command records: a non-meta
+// prompt says the line starts a real prompt turn. It takes a string content
+// or non-tool_result content blocks, and rejects Claude Code's local-command records: a non-meta
 // user record whose string content begins with one of the <command-name>/<local-command-*> wrapper tags is the
 // record of a slash command, its caveat or its stdout/stderr (for example the failed /compact stderr written as a
 // type:"user" row), never a prompt the model should answer.
@@ -206,7 +204,7 @@ func PruneClaudeContextOverflowFile(path string) (pruned bool, hasCleanTurns boo
 		return true, true, nil
 	}
 	// The very first prompt turn overflowed: no clean turn remains to compact or resume. The backup is the
-	// session's only copy of the file; remove the poisoned transcript as the refusal prune does.
+	// session's only copy of the file; remove the poisoned transcript.
 	if err := f.Close(); err != nil {
 		return false, false, err
 	}

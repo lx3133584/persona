@@ -25,5 +25,7 @@
   "label_now": "いま返信中",
   "label_effect": "どうなるか",
   "dismiss": "閉じる",
-  "plain_refused": "このリクエストは拒否されました"
+  "plain_refused": "このリクエストは拒否されました",
+  "stopped": "安全チェックで停止（{category}）· 自動では再送しません",
+  "stopped_unknown": "安全チェックで停止 · 自動では再送しません"
 }

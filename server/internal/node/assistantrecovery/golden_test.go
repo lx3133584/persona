@@ -7,8 +7,8 @@ import (
 )
 
 // This file carries the exact table cases the root node package used to keep for the pure recovery decisions. Moving
-// them here is the golden-equivalence evidence for the W5-2 extraction: the inputs and expected outputs are unchanged;
-// only the function under test became the package core.
+// them here is the golden-equivalence evidence for the W5-2 extraction: the function under test became the package core.
+// Since then only a safety refusal's outcome changed: it is never recoverable.
 
 // Golden: assistantRecoverableErrorClasses (assistant_recovery_test.go).
 func TestGoldenRecoverableErrorClasses(t *testing.T) {
@@ -16,7 +16,8 @@ func TestGoldenRecoverableErrorClasses(t *testing.T) {
 		name, result string
 		failed, want bool
 	}{
-		{"safeguards", "API Error: 400 safeguards flagged this message", true, true},
+		{"safeguards", "API Error: 400 safeguards flagged this message", true, false},
+		{"safeguards in a server error", "API Error: 500 safeguards flagged this message", true, false},
 		{"429", "API Error: 429 Too Many Requests", true, true},
 		{"subscription 429", "API Error: 429 account_quota_exhausted: Account usage limit reached", true, false},
 		{"usage limit text", "API Error: 429 usage_limit_reached", true, false},
@@ -57,7 +58,8 @@ func TestGoldenRecoverableKinds(t *testing.T) {
 		{"API Error: Rate limit reached", []string{proto.TurnErrorUsageLimit}, false},
 		{"unexpected status 403 Forbidden: upstream 502", []string{proto.TurnErrorUser}, false},
 		{"stream failed", []string{proto.TurnErrorUser, ModelServiceFailure}, false},
-		{"API Error: safeguards flagged this message", []string{proto.TurnErrorUser}, true},
+		{"API Error: safeguards flagged this message", []string{proto.TurnErrorUser}, false},
+		{"API Error: 503 no eligible upstream", []string{proto.TurnErrorTransient, RecordKind, RefusalStopKind}, false},
 		{"stream failed", []string{"", ModelServiceFailure}, true},
 	} {
 		if got := Recoverable(true, tc.text, tc.kinds); got != tc.want {

@@ -338,6 +338,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 				m.putActivity(&s)
 				n.setSessionContext(&s, m)
 				s.ModelFallback = m.modelFallback
+				m.setRefusalStop(&s)
 				s.WokeByTask = m.wake
 				s.SetGoalTurn(m.goalTurn)
 				if s.Status == proto.StatusWorking || s.Status == proto.StatusBlocked {

@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/outboundreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal/refusalstop"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -33,6 +34,7 @@ type notificationBook struct {
 	feishuCopied      map[string]time.Time
 	p0FallbackClaimed map[string]time.Time
 	deliveryWG        sync.WaitGroup
+	refusals          refusalstop.Component // the conversations that stopped on a safety refusal, told once each
 	warmMu            sync.Mutex
 	warmCh            chan struct{} // closed when the read that fills the log's view is over; nil when none is under way
 }
@@ -133,32 +135,64 @@ func (s *Service) maybeExternalReceipt(ctx context.Context, machine, session str
 
 func (s *Service) sendExternalReceipt(ctx context.Context, machine, session, space string, spaceKnown, attentionSuppressed bool, receipt outboundreceipt.Receipt) {
 	title, body := outboundreceipt.Text(s.botLang(ctx), receipt.Code, receipt.Title, receipt.Body)
-	level, id := outboundreceipt.Level(receipt.Code, attentionSuppressed), string(receipt.ID)
-	res, err := s.pushResult(withCard(ctx, cardExternalReceipt), Notification{ID: id, Subtitle: "Persona", DeviceID: machine,
-		SessionID: session, Title: title, Body: body, Level: level, RelatedKey: id, Track: space,
-		GateClass: assistantwire.PushGateSubscribed})
-	entry := notificationEntry{id: id, kind: assistantwire.NotificationKindNotifyUser, source: cardExternalReceipt,
-		title: title, body: body, pushLevel: level, machineID: machine, sessionID: session, space: space, spaceKnown: spaceKnown,
-		deliverySuppressWake: true}
+	id := string(receipt.ID)
+	s.pushRecorded(ctx, cardExternalReceipt, spaceKnown, attentionSuppressed, notificationEntry{deliverySuppressWake: true},
+		Notification{ID: id, Subtitle: "Persona", DeviceID: machine, SessionID: session, Title: title, Body: body,
+			Level: outboundreceipt.Level(receipt.Code, attentionSuppressed), RelatedKey: id, Track: space, GateClass: assistantwire.PushGateSubscribed})
+}
+
+// pushRecorded pushes n, made at source, records it with how the hub took it (entry: what the record adds) and copies it.
+func (s *Service) pushRecorded(ctx context.Context, source string, spaceKnown, attentionSuppressed bool, entry notificationEntry, n Notification) {
+	res, err := s.pushResult(withCard(ctx, source), n)
+	entry.id, entry.kind, entry.source, entry.title, entry.body = n.ID, assistantwire.NotificationKindNotifyUser, source, n.Title, n.Body
+	entry.pushLevel, entry.machineID, entry.sessionID, entry.space, entry.spaceKnown = n.Level, n.DeviceID, n.SessionID, n.Track, spaceKnown
 	if err != nil {
 		entry.deliveryFailed, entry.deliveryReason = true, err.Error()
 		s.recordNotification(ctx, entry)
-		s.logf("assistant: external receipt push failed: %v", err)
-		if level == assistantwire.LevelP0 {
-			s.dispatchDeliveryFailureFollowupAsync(ctx, receipt.ID)
+		s.logf("assistant: %s push failed: %v", source, err)
+		if n.Level == assistantwire.LevelP0 {
+			s.dispatchDeliveryFailureFollowupAsync(ctx, assistantwire.NotificationID(n.ID))
 		} else if !attentionSuppressed {
-			_ = s.channelsCopiedFor(id, machine, session, title, body)
+			_ = s.channelsCopiedFor(n.ID, n.DeviceID, n.SessionID, n.Title, n.Body)
 		}
 		return
 	}
 	if !pushgrade.SuppressesCopies(res) {
-		if err := s.promoteSupervision(session); err != nil {
-			s.logf("assistant: external receipt promote: %v", err)
+		if err := s.promoteSupervision(n.SessionID); err != nil {
+			s.logf("assistant: %s promote: %v", source, err)
 		}
-		s.channelsCopiedFor(id, machine, session, title, body)
+		s.channelsCopiedFor(n.ID, n.DeviceID, n.SessionID, n.Title, n.Body)
 	}
 	entry.held, entry.heldReason = res.Held, res.Reason
 	s.recordNotification(ctx, entry)
+}
+
+// refusalHost is refusalstop's Host.
+type refusalHost struct {
+	platform.Base
+	s *Service
+}
+
+func (h refusalHost) SettleDelay(ctx context.Context) time.Duration { return h.s.settleDelay(ctx) }
+func (h refusalHost) Told(ctx context.Context) ([]assistantwire.NotificationRecord, error) {
+	return h.s.notifyLog().Records(ctx)
+}
+
+func (h refusalHost) Audience(ctx context.Context, machine string, sess proto.Session) (skip, quiet bool) {
+	s, id := h.s, sess.SessionID
+	return s.justMeNow(machine, id) || s.meetingTurnNow(machine, id) || s.isInboxAgent(id) || s.isAside(ctx, id), s.muted(machine, id)
+}
+
+func (h refusalHost) Redacted(ctx context.Context, sess proto.Session, title, body string) (string, string) {
+	if space := spaceOf(sess); h.s.exitPolicy(ctx, title+"\n"+body, sess.SessionID, space).Redact {
+		return h.s.redactedNotice(ctx, h.s.lang(ctx), space)
+	}
+	return title, body
+}
+
+func (h refusalHost) Tell(ctx context.Context, machine string, sess proto.Session, n Notification) {
+	n.Track = spaceOf(sess)
+	h.s.pushRecorded(ctx, cardRefusalStop, true, n.Level != assistantwire.LevelP0, notificationEntry{needsOwner: true, deliverySuppressWake: true}, n)
 }
 
 // notifylogHost is the notifications log's Host: the Service it forwards to, held in a field (platform_host.go says

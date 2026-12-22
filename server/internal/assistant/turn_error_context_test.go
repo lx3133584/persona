@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -59,7 +60,7 @@ func TestContextTooLongTurnErrorCodeAndContinueSuppression(t *testing.T) {
 	// The scheduled-run provider recovery path must not defer an automatic retry for this user error.
 	for _, text := range samples {
 		sess := apiErrorTurn("s1", text)
-		if providerRecoveryEligible(sess, text) {
+		if limitwait.ProviderRecoveryEligible(sess, text) {
 			t.Errorf("providerRecoveryEligible(%q) = true, want false", text)
 		}
 	}

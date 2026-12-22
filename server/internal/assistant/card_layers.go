@@ -86,6 +86,7 @@ const (
 	cardKBOutage           = "kb_outage"                         // knowledge_wire.go: a prolonged knowledge base outage
 	cardSpendingCap        = platform.CardSourceSpendingCap      // models/spending_cap.go: global spending-cap threshold crossed (#32095)
 	cardTerminalCooldown   = platform.CardSourceTerminalCooldown // models/terminal_cooldown_notify.go: opt-in terminal model cooldown alert (#32524)
+	cardRefusalStop        = platform.CardSourceRefusalStop      // refusalstop: a conversation stopped on a safety refusal
 	cardExternalReceipt    = "external_receipt"                  // notifylog_wire.go: deterministic receipt for an owner-resolved outward-write approval
 	cardUntagged           = "untagged"                          // a push no source was named for
 	// Per-why_owner decision and ask_escalate sources.

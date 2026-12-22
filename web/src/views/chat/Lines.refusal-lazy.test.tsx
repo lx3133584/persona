@@ -28,6 +28,23 @@ describe("the lazy refusal notice", () => {
     await act(async () => root.unmount());
     host.remove();
   });
+  it.each([
+    ["model_refusal_no_fallback", "frontier_llm", "被安全检查拦下（frontier_llm）· 不会自动重发"],
+    ["refusal_stop", undefined, "被安全检查拦下 · 不会自动重发"],
+    ["model_refusal_future", "frontier_llm", "这条请求被拒绝了"],
+  ])("says what stopped the turn: %s", async (subtype, category, words) => {
+    const line = chatLines([{ ...item, model_refusal: { subtype, category } }]).find((l) => l.kind === "notice")!;
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(<ChatLineView line={line} mid="m" sid="s" expandFold={async () => {}} />);
+      await RefusalNoticePage.preload();
+    });
+    expect(host.querySelector('[data-testid="refusal-notice"]')?.textContent).toBe(words);
+    await act(async () => root.unmount());
+    host.remove();
+  });
   it("draws nothing in an Agents chat when the exchange's own divider already says the switch (#24276)", async () => {
     const line = { ...chatLines([item]).find((l) => l.kind === "notice")!, onDivider: true } as ChatLine;
     const host = document.createElement("div");

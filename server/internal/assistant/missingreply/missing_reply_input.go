@@ -124,9 +124,9 @@ func (c *Component) recheckMissingReply(ctx context.Context, machine, sid string
 	c.Recover(ctx, machine, sess)
 }
 
-// Stopped is whether sess's turn was stopped rather than left without a reply: its error is a stop, or the owner
-// stopped it or its process exited.
+// Stopped is whether sess's turn was stopped rather than left without a reply: its error is a stop, it was refused for
+// safety, or the owner stopped it or its process exited.
 func Stopped(sess proto.Session) bool {
-	return sess.TurnErrorKind == proto.TurnErrorStopped || sess.Capabilities != nil &&
+	return sess.RefusalStop() != nil || sess.TurnErrorKind == proto.TurnErrorStopped || sess.Capabilities != nil &&
 		(sess.Capabilities.StopCause == proto.StopUser || sess.Capabilities.StopCause == proto.StopExit)
 }

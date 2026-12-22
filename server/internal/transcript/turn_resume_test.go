@@ -425,3 +425,19 @@ func TestAssessTurnResumeSystemTurnsAndExclusions(t *testing.T) {
 		}
 	})
 }
+
+// A turn whose last word is a safety refusal is not resumed after a kill: resuming sends the refused request again. One a
+// model went on from is.
+func TestAssessTurnResumeStopsOnARefusal(t *testing.T) {
+	refusal := proto.Item{ID: "r1#0", Seq: 20, Role: "system", Kind: proto.KindNotice, Text: "refused",
+		ModelRefusal: &proto.ModelRefusal{Subtype: "model_refusal_no_fallback", Category: "frontier_llm"}}
+	words := proto.Item{ID: "e1#0", Seq: 21, Role: "assistant", Kind: proto.KindText, Text: "API Error: refused"}
+	refused := append(resumeToolBatch(resumeOwnerItems(), "Bash"), refusal, words)
+	if _, reason := AssessTurnResume(refused, false, "owner-1"); reason != TurnResumeStopped {
+		t.Errorf("a refused turn: reason %q, want %q", reason, TurnResumeStopped)
+	}
+	step := proto.Item{ID: "a9#0", Seq: 22, Role: "assistant", Kind: proto.KindToolUse, ToolUseID: "t9", ToolName: "Read", Model: "primary-model"}
+	if _, reason := AssessTurnResume(append(refused, step), false, "owner-1"); reason != TurnResumeEligible {
+		t.Errorf("a turn a model went on from: reason %q, want %q", reason, TurnResumeEligible)
+	}
+}

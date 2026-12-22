@@ -62,6 +62,7 @@ func gatewayFailureTurn(at time.Time, text string) func(*proto.Session) {
 type limitSends struct {
 	mu   sync.Mutex
 	sent []map[string]any
+	lost func(session any) bool // whether a send breaks off before it reaches its session; none does without it
 }
 
 func (l *limitSends) to(id string) []map[string]any {
@@ -86,8 +87,11 @@ func newLimitFallbackRig(t *testing.T) (*conversationSwitchTestRig, *limitSends)
 			return nil, err
 		}
 		sends.mu.Lock()
+		defer sends.mu.Unlock()
+		if sends.lost != nil && sends.lost(p["session_id"]) {
+			return nil, rpc.NotSent(errors.New("connection reset"))
+		}
 		sends.sent = append(sends.sent, p)
-		sends.mu.Unlock()
 		return map[string]any{"ok": true, "session_id": p["session_id"]}, nil
 	})
 	setSettings(t, r.s, func(cfg *Settings) { cfg.LimitFallbacks = []string{"sub", "backup"} })
@@ -576,6 +580,7 @@ func TestLimitFallbackLeavesWhatItShould(t *testing.T) {
 		{name: "resets soon", id: "main-chat", row: usageLimitTurn(time.Now().Add(5 * time.Minute))},
 		{name: "no reset known", id: "main-chat", row: func(row *proto.Session) { row.TurnErrorResetsAt, row.TurnError = nil, "usage limit" }},
 		{name: "another error", id: "main-chat", row: func(row *proto.Session) { row.TurnErrorKind = proto.TurnErrorTransient }},
+		{name: "refused for safety", id: "main-chat", row: func(row *proto.Session) { *row = refusedRow(*row) }},
 		{name: "coding agent", id: "coding-agent", row: func(row *proto.Session) { row.PaneID = "pane-1" }},
 		{name: "side chat a schedule started", id: "side-chat", set: func(r *conversationSwitchTestRig) {
 			now := time.Now()

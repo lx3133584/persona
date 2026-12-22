@@ -21,6 +21,9 @@
   "question_more_one": "ほかに {count} 問",
   "question_more_other": "ほかに {count} 問",
   "usage_limit": "利用上限に達しました。リセット後に続けさせてください：{error}",
+  "refusal_stop_title": "安全チェックで停止しました：{title}",
+  "refusal_stop": "モデルサービスがこのターンを拒否しました（カテゴリ：{category}）。Persona が自動で再送することはありません。会話を開いて停止した箇所を確認し、新しい会話で続けるか、モデルを切り替えて続けてください。",
+  "refusal_stop_unknown": "モデルサービスがこのターンを拒否しましたが、理由は明示されていません。Persona が自動で再送することはありません。会話を開いて停止した箇所を確認し、新しい会話で続けるか、モデルを切り替えて続けてください。",
   "private_card": "Persona があなたの返事を待っています。Persona を開いて確認してください。",
   "registration_required": "このデバイスの通知の登録が無効になりました。Persona の「設定 › 通知」で理由を確認してください。",
   "sealed_fallback": "新しいメッセージがあります"

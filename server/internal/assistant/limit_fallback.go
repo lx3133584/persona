@@ -16,6 +16,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/leaderdown"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/modelretry"
@@ -146,7 +147,7 @@ func (s *Service) limitFallbackEligible(ctx context.Context, machine, sid string
 }
 
 func (s *Service) limitFallbackInScope(ctx context.Context, machine, sid string, sess proto.Session) bool {
-	if !sess.Assistant || sess.PaneID != "" || sess.IsDeleted() || sess.HiddenByDirectory() || spaceOf(sess) != "" || s.isReviewer(machine, sid) {
+	if safetyRefused(sess) || !sess.Assistant || sess.PaneID != "" || sess.IsDeleted() || sess.HiddenByDirectory() || spaceOf(sess) != "" || s.isReviewer(machine, sid) {
 		return false
 	}
 	if _, guest, err := s.guestOf(ctx, machine, sid); err != nil || guest {
@@ -398,20 +399,46 @@ func (s *Service) limitFallbackContinue(ctx context.Context, b *convswitch.Conve
 	if fb.FailedTurnAt.IsZero() {
 		text = s.limitFallbackContinueText(ctx)
 	}
+	err := s.limitContinueMayGo(ctx, item.Machine, item.ConversationID, fb.FailedTurnAt)
+	if errors.Is(err, safetyrefusal.ErrRefused) {
+		fb.Continued = true
+		s.logf("limit fallback %s/%s: not continued: %v", item.Machine, short(item.ConversationID), err)
+		return
+	}
 	params := map[string]any{"session_id": item.ConversationID, "text": text,
 		"client_msg_id": fb.ContinueID, "message_source": autoContinueSource()}
-	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	err := s.call(cctx, item.Machine, DeviceSessionSend, params, nil)
-	cancel()
-	// A lost reply may already have started the turn. Only proven non-delivery
-	// permits another attempt, always with the same message ID.
-	if !logicalNotTaken(err) {
-		fb.Continued = true
-		return
+	if err == nil {
+		cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		err = s.call(cctx, item.Machine, DeviceSessionSend, params, nil)
+		cancel()
+		// A lost reply may already have started the turn. Only proven non-delivery
+		// permits another attempt, always with the same message ID.
+		if !logicalNotTaken(err) {
+			fb.Continued = true
+			return
+		}
 	}
 	fb.ContinueTries++
 	fb.Continued = fb.ContinueTries >= limitFallbackContinueTries
 	s.logf("limit fallback %s/%s: continuation (try %d): %v", item.Machine, short(item.ConversationID), fb.ContinueTries, err)
+}
+
+// limitContinueMayGo is turnMayGoOn for a continuation about to be handed over. While the switch is under way that only
+// queues it: what takes it out of the queue asks (drainLogicalInput), and takes the switch back when it may not go.
+func (s *Service) limitContinueMayGo(ctx context.Context, machine, sid string, failedAt time.Time) error {
+	if st, ok := s.store().(logicalConversationStore); ok {
+		c, err := st.LogicalConversation(ctx, machine, sid)
+		if err != nil {
+			return err
+		}
+		if c != nil && c.Switch != nil {
+			return nil
+		}
+		if c != nil {
+			return s.switchedTurnMayGoOn(ctx, c, failedAt)
+		}
+	}
+	return s.turnMayGoOn(ctx, machine, sid, failedAt)
 }
 
 // A still-unhealthy source postpones the return. A newer choice ends it.

@@ -283,7 +283,9 @@ func (f *File) refresh(strict bool) ([]proto.Item, Span, error) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
 		}
+		f.seedRefusal(line, at, &f.meta)
 		items := ParseLine(f.lines, line, &f.meta)
+		uuid := f.meta.tree.uuid
 		if f.tree == nil {
 			f.tree = &branchTree{}
 		}
@@ -296,6 +298,7 @@ func (f *File) refresh(strict bool) ([]proto.Item, Span, error) {
 		}
 		// New items go out with their images (subscribers that did not ask for lazy images get them whole); the
 		// stored copy leaves them out.
+		f.items, fresh = withoutShownRefusals(f.items, items), withoutShownRefusals(fresh, items)
 		for _, it := range items {
 			sent, _ := light(it, true)
 			kept, cut := light(it, false)
@@ -304,7 +307,7 @@ func (f *File) refresh(strict bool) ([]proto.Item, Span, error) {
 			if cut || it.SourceFingerprint != "" {
 				f.rememberLine(f.lines, lineRef{at, i})
 			}
-			f.rememberLineIndex(f.lines, lineRef{at, i}, it, cut)
+			f.rememberLineIndex(f.lines, uuid, lineRef{at, i}, it, cut)
 		}
 	}
 	f.partial = append([]byte(nil), data...)

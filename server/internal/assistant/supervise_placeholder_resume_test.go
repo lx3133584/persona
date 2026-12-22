@@ -400,24 +400,9 @@ func TestPlaceholderTurnRecognition(t *testing.T) {
 		want  bool
 	}{
 		{"open task", open(nil), baseRow, placeholder, "No response requested.", true},
-		{"bracket placeholder", open(nil), baseRow, turnPage("p", "[no content]", true), "[no content]", true},
-		{"paren placeholder", open(nil), baseRow, turnPage("p", "(no content)", true), "(no content)", true},
 		{"in rework", open(func(td *Todo) { td.Supervision.State = reviewRework }), baseRow, placeholder, "No response requested.", true},
 		{"agent progress", open(func(td *Todo) { td.Supervision.Progress = &TaskProgress{Kind: upReportProgress, At: now} }), baseRow, placeholder, "No response requested.", true},
 		{"real answer", open(nil), baseRow, turnPage("p", "Tests pass now.", true), "Tests pass now.", false},
-		{"prose mentioning placeholder", open(nil), baseRow, turnPage("p", "Fixed the bug; earlier the runtime emitted No response requested.", true), "Fixed the bug; earlier the runtime emitted No response requested.", false},
-		{"clipped long reply", open(nil), baseRow, func() []proto.Item {
-			items := turnPage("p", "No response requested.", true)
-			items[1].FullSize = 4096
-			return items
-		}(), "No response requested.", false},
-		{"full text is prose", open(nil), baseRow, placeholder, "Full reply contains actual work.", false},
-		{"model turn error on row", open(nil), func() proto.Session {
-			r := baseRow
-			r.TurnError = "API Error: 529"
-			return r
-		}(), placeholder, "No response requested.", false},
-		{"cutoff text", open(nil), baseRow, placeholder, "API Error: 529 overloaded", false},
 		{"unsupervised", open(func(td *Todo) { td.Supervision = nil }), baseRow, placeholder, "No response requested.", false},
 		{"closed", open(func(td *Todo) { td.DoneAt = &now }), baseRow, placeholder, "No response requested.", false},
 		{"cancelled", open(func(td *Todo) { td.DoneAt = &now; td.DoneBy = db.DoneByCancelled }), baseRow, placeholder, "No response requested.", false},

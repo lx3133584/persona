@@ -67,6 +67,28 @@ struct ModelFallbackTests {
         #expect(ModelFallbackText.words(r) == nil)
     }
 
+    /// A refusal that stopped the turn names its category and says that nothing sends it again; one line for either record.
+    @Test func aStoppedTurnSaysItsCategoryAndThatNothingIsResent() {
+        for subtype in ["model_refusal_no_fallback", "refusal_stop"] {
+            #expect(ModelFallbackText.line(ModelRefusal(subtype: subtype, category: "frontier_llm")) == "被安全检查拦下（frontier_llm）· 不会自动重发")
+            #expect(ModelFallbackText.line(ModelRefusal(subtype: subtype)) == "被安全检查拦下 · 不会自动重发")
+        }
+        #expect(ModelFallbackText.line(ModelRefusal(subtype: "model_refusal_future", category: "frontier_llm")) == "这条请求被拒绝了")
+    }
+
+    /// A background or supervision round that ends on such a refusal is never folded away; a reply from a model after it
+    /// puts the round back under the ordinary rules, the runtime's own words about the failure do not.
+    @Test func aRefusedRoundStaysVisible() {
+        var notice = item(2, .notice, role: "system", text: "refused")
+        notice.modelRefusal = ModelRefusal(subtype: "model_refusal_no_fallback", category: "frontier_llm")
+        let words = item(3, .text, role: "assistant", text: "API Error: refused")
+        var answered = item(4, .text, role: "assistant", text: "done")
+        answered.model = "primary-model"
+        #expect(Supervision.visible([notice, words], results: [:], live: false, replyFallback: false))
+        #expect(!Supervision.visible([notice, words], results: [:], live: true, replyFallback: false))
+        #expect(!Supervision.visible([notice, words, answered], results: [:], live: false, replyFallback: false))
+    }
+
     /// #24333: a terminal session's card is the Persona conversation's quiet card with the /model step in words, no
     /// button, and nothing of the record (no model id, category or English) before Details › Original.
     @Test func aTerminalSessionsCardSaysTheStepAndKeepsTheRecordUnderOriginal() throws {

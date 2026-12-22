@@ -25,6 +25,9 @@ nonisolated struct ModelRefusal: Codable, Hashable, Sendable {
     var recoveryTried: String?
 
     static let fallbackSubtype = "model_refusal_fallback"
+    /// Claude Code did not get past the refusal: its own record of that, or the node's notice for a refused reply that
+    /// has none. The turn stopped there and nothing sends it again.
+    var isTerminal: Bool { subtype == "model_refusal_no_fallback" || subtype == "refusal_stop" }
 
     enum CodingKeys: String, CodingKey {
         case subtype, category, scope, explanation, text

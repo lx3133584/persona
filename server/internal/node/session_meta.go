@@ -124,6 +124,11 @@ type quickMeta struct {
 	turnErr turnFailure
 	// modelFallback comes from the incremental scan as well: the fallback may outlast the quick tail.
 	modelFallback *proto.ModelRefusal
+	// refusalStop: the safety refusal the latest turn ended on, as transcript.Meta.RefusalStop has it, read back to the
+	// turn's start where the tail does not say (readQuickMetaSince). A session says it through setRefusalStop.
+	// refusalTurn is that turn, kept while it is stopped: the next read judges what comes after by it.
+	refusalStop *proto.RefusalStop
+	refusalTurn transcript.RefusalTurn
 	// rewound: the lines session.rewind, or a rewind seen in the terminal, went back over (File.RewoundLines), which
 	// Claude writes nothing for; kept from read to read, the tail leaves them out (applyRewound).
 	rewound []string
@@ -230,7 +235,8 @@ func (n *Node) metaWithBG(path string, st os.FileInfo, withBG bool) quickMeta {
 			// Written since that read: a turn error it saw may be over (a "Continue" ran and ended well within the interval),
 			// and a stale one would have it continued again. None for a few seconds is the safe side (#2185). The CLI's word
 			// that it resumes by itself stays: it keeps anything from typing into the session, the safe side too, and the
-			// writes that make the read stale are its own continuation at the reset or the wakes of the wait (#1710).
+			// writes that make the read stale are its own continuation at the reset or the wakes of the wait (#1710). A
+			// refusal stays for the same reason: without it something would be sent into the session.
 			m.turnErr = turnFailure{resumes: m.turnErr.resumes, line: m.turnErr.line, streak: m.turnErr.streak}
 		}
 		return m
@@ -278,14 +284,38 @@ func readQuickMeta(path string, st os.FileInfo) quickMeta {
 // can fill a tail (#5896). What the tail's lines do not say is as it stood before them: the last read's when nothing
 // written since is out of the tail, else what the lines further back say (lookBack).
 func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
-	m := quickMeta{size: st.Size(), mtime: st.ModTime()}
-	f, err := os.Open(path)
-	if err != nil {
-		return m
+	m, _ := readQuickMetaWhole(path, st, prev)
+	return m
+}
+
+// transcriptReads is a transcript of size bytes. err is the first read of it that came to less than it holds: what was
+// made of the lines that did come is no answer to a question about all of them.
+type transcriptReads struct {
+	io.ReaderAt
+	size int64
+	err  error
+}
+
+func (r *transcriptReads) ReadAt(p []byte, off int64) (int, error) {
+	n, err := r.ReaderAt.ReadAt(p, off)
+	if err != nil && off+int64(n) < r.size && r.err == nil {
+		if r.err = err; err == io.EOF {
+			r.err = io.ErrUnexpectedEOF
+		}
 	}
-	defer f.Close()
+	return n, err
+}
+
+// readQuickMetaWhole is readQuickMetaSince for one that has to know: an error says the transcript could not be read whole.
+func readQuickMetaWhole(path string, st os.FileInfo, prev quickMeta) (quickMeta, error) {
+	m := quickMeta{size: st.Size(), mtime: st.ModTime()}
+	file, err := os.Open(path)
+	if err != nil {
+		return m, err
+	}
+	defer file.Close()
 	if strings.HasSuffix(path, ".zst") {
-		head, start, agentIntro := transcriptHeadZst(f)
+		head, start, agentIntro := transcriptHeadZst(file)
 		m.agentIntroduced = agentIntro
 		m.codex = head.Codex
 		m.cwd, m.start = head.Cwd, start
@@ -302,8 +332,9 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 		m.lastPromptAt = head.LastPromptAt
 		m.mode, m.modeAt, m.sandbox = head.PermissionMode, head.ModeAt, head.CodexSandbox
 		m.modeFromHead = m.mode != ""
-		return m
+		return m, nil
 	}
+	f := &transcriptReads{ReaderAt: file, size: st.Size()}
 	var head transcript.Meta
 	var start string
 	if prev.size > 0 && prev.size <= st.Size() && prev.first != "" {
@@ -326,7 +357,7 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 	covered := off > 0 && prev.size >= off && prev.size <= st.Size()
 	if covered {
 		// All newly appended rows are in the tail, so it can invalidate the previous fallback itself.
-		tm.ModelFallback = prev.modelFallback
+		tm.ModelFallback, tm.RefusalTurn = prev.modelFallback, prev.refusalTurn.Clone()
 		tm.Speed = prev.speed
 		tm.ClaudeModelSet, tm.ClaudeModelSetAt = prev.claudeModelSet, prev.claudeModelSetAt
 		if tm.Codex && prev.modelAt.After(tm.ModelAt) {
@@ -340,6 +371,7 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 	// beside it) is not where the agent's last words come from (transcript/branch.go).
 	var tail transcript.Tail
 	tail.PriorModelFallback(tm.ModelFallback)
+	tail.PriorRefusal(tm.RefusalTurn)
 	tail.Rewound(prev.rewound)
 	m.rewound = prev.rewound
 	whole := off // where the tail's whole lines begin: after the line off cuts
@@ -383,6 +415,20 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 	}
 	base := tm
 	readTail()
+	if off > 0 && !tm.Codex && !tm.RefusalTurnRead() && (tm.RefusalStop() != nil || !covered && !tm.RefusalStopObserved) {
+		// The turn began before the tail, which holds a record of its refusal or no word of how the turn stands: one long
+		// line can push all of it out. It is read from its start, once: the next read goes on from this one.
+		base.RefusalTurn = transcript.RefusalTurnAt(f, whole, prev.rewound)
+		if tm.RefusalStop() != nil || base.RefusalStop() != nil {
+			tm, tail = base, transcript.Tail{}
+			tm.RefusalTurn = base.RefusalTurn.Clone()
+			tail.PriorModelFallback(tm.ModelFallback)
+			tail.PriorRefusal(tm.RefusalTurn)
+			tail.Rewound(prev.rewound)
+			m.turnActivityAt = time.Time{}
+			readTail()
+		}
+	}
 	if rest, ok := tail.Revoked(); ok { // Claude went on from a turn the node took for rewound (transcript.File.RewoundAt)
 		m.rewound = rest
 	}
@@ -507,6 +553,9 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 		m.claudeTurn, m.turnClosed = before.claudeTurn, before.turnClosed
 	}
 	m.modelFallback = tm.ModelFallback
+	if m.refusalStop = tm.RefusalStop(); m.refusalStop != nil {
+		m.refusalTurn = tm.RefusalTurn
+	}
 	streak := tm.UpstreamErrorStreak
 	if prev.size > 0 && prev.size <= st.Size() && !rewound {
 		streak = tm.ResolveUpstreamStreak(off, prev.turnErr.streak, prev.turnErr.line)
@@ -562,7 +611,7 @@ func readQuickMetaSince(path string, st os.FileInfo, prev quickMeta) quickMeta {
 	if m.contextTokens > 0 && m.contextStats.Empty() && !tm.ContextCompacted && prev.size > 0 && prev.size <= st.Size() {
 		m.contextStats, m.contextFullWindow = prev.contextStats, prev.contextFullWindow
 	}
-	return m
+	return m, f.err
 }
 
 // mergeNamingMetadata reuses the existing incremental scan, including when a cold scan finishes without another
@@ -616,7 +665,7 @@ func (n *Node) mergeNamingMetadata(path string, m *quickMeta) {
 
 // transcriptHead reads a transcript's head up to its first prompt, for what belongs to the session's start: the first
 // prompt, and start, the first directory its lines name (head.Cwd moves with every `cd` they record).
-func transcriptHead(f *os.File) (head transcript.Meta, start string, agentIntroduced bool) {
+func transcriptHead(f io.ReaderAt) (head transcript.Meta, start string, agentIntroduced bool) {
 	// The first prompt is usually in the first 32 KB. A Codex rollout puts its instructions first (the assistant's
 	// AGENTS.md and snapshot: 74 KB in), so up to 256 KB is read while it has not turned up.
 	buf := make([]byte, 32*1024)
@@ -741,7 +790,10 @@ func quickLine(line []byte, tm *transcript.Meta, tail *transcript.Tail) {
 			}
 		}
 		if !tm.Codex && tail != nil {
-			tail.Skipped(line) // its place in the tree: a rewound turn with it in is still found, and hidden whole
+			uuid, parent := tail.Skipped(line) // its place in the tree: a rewound turn with it in is still found, and hidden whole
+			if uuid != "" {
+				tm.PlaceInTurn(uuid, parent, !bytes.Contains(line, []byte(`"tool_result"`)))
+			}
 		}
 		return
 	}
@@ -762,7 +814,7 @@ const lookBackReach = transcripttail.Reach
 // end: one window's turn, words or prompt is not kept beside another's, and a line read on its own does not stand for
 // what the lines before it say (a local command ends the turn it starts only where the state before it is known).
 // Only those fields and the last prompt's time are set; what is not found stays zero.
-func lookBack(f *os.File, end int64, codex, words, exchange, turn, mode bool) quickMeta {
+func lookBack(f io.ReaderAt, end int64, codex, words, exchange, turn, mode bool) quickMeta {
 	var b quickMeta
 	for chunk := int64(quickTail); end > 0; chunk = min(chunk*2, lookBackReach) {
 		start := max(end-chunk, 0)

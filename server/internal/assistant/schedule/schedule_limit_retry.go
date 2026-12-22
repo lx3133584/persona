@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/limitwait"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -83,13 +84,64 @@ func (s *Component) RunScheduledLimitRetry(ctx context.Context, w DelayedWait, p
 	s.DispatchScheduledLimitRetry(ctx, cur, claimed)
 }
 
-// RetryStillDue reads the task as the schedule holds it now for the automatic retry of its failed run; false (and
-// logged) when the retry does not go. The failure push sends the owner to the task, and what they did there wins
-// (#5320): a Run now meanwhile already ran it (the retry ran it a second time: the mail, the message went twice), and
-// a one-off moved to another time runs then (the retry ran it now, early, and it was then done).
-func (c *Component) RetryStillDue(ctx context.Context, id string, failed ScheduleRun) (Task, bool) {
+// RetryStillDue reads the task as the schedule holds it now for the automatic retry of its failed run; false (and logged)
+// when the retry does not go. What the owner did there since the failure push wins (#5320): a Run now already ran it (the
+// mail went twice), and a one-off moved to another time runs then (the retry ran it early, and it was then done).
+// An error: it cannot be told now whether the run's turn was refused, and the retry does not go yet.
+func (c *Component) RetryStillDue(ctx context.Context, id string, failed ScheduleRun) (Task, bool, error) {
 	cur, ok, _ := c.retryStillDueChecked(ctx, id, failed)
-	return cur, ok
+	if !ok {
+		return Task{}, false, nil
+	}
+	return c.afterRefusal(ctx, cur, failed, failed.failedTurn)
+}
+
+// waitRetryDue waits delay, then returns the task as RetryStillDue does; false when the retry does not go. While that
+// cannot be told it waits as long again.
+func (c *Component) waitRetryDue(ctx context.Context, id, machine string, delay time.Duration, failed ScheduleRun) (Task, bool) {
+	for {
+		if c.sched.waitRetry(ctx, id, delay, nil) != nil || c.host.IsStopping() || c.hasPendingTransientWake(machine, failed.SessionID) {
+			return Task{}, false
+		}
+		rctx, cancel := context.WithTimeout(context.Background(), turnCheckWait)
+		cur, ok, err := c.RetryStillDue(rctx, id, failed)
+		cancel()
+		if err == nil {
+			return cur, ok && !c.host.IsStopping()
+		}
+		c.host.Logf("task %s: not retried yet: %v", id, err)
+	}
+}
+
+// turnCheckWait bounds what is read right before a retry goes.
+const turnCheckWait = 20 * time.Second
+
+// TurnRecordHost is the root's one question before anything goes by itself (Service.turnMayGoOn): nil when the turn the
+// conversation stood in at at may be gone on with, safetyrefusal.ErrRefused when it or one after it was refused for
+// safety, any other error while that cannot be told. A host without it leaves the row to decide.
+type TurnRecordHost interface {
+	TurnMayGoOn(ctx context.Context, machine, sid string, at time.Time) error
+}
+
+// afterRefusal is the last thing an automatic retry of failed asks: cur when it may go, false when its turn was refused
+// for safety. What the run recorded says so, or the record of the turn that failed at turn, whatever its conversation did
+// since; zero is a run that never reached one, whose retry is its first send.
+func (c *Component) afterRefusal(ctx context.Context, cur Task, failed ScheduleRun, turn time.Time) (Task, bool, error) {
+	var err error
+	if safetyrefusal.Text(failed.Error) {
+		err = safetyrefusal.ErrRefused
+	} else if !turn.IsZero() && failed.SessionID != "" {
+		if h, ok := c.host.(TurnRecordHost); ok {
+			err = h.TurnMayGoOn(ctx, failed.MachineID, failed.SessionID, turn)
+		} else if row, _ := c.host.Session(ctx, failed.MachineID, failed.SessionID); safetyrefusal.Stands(row) {
+			err = safetyrefusal.ErrRefused
+		}
+	}
+	if errors.Is(err, safetyrefusal.ErrRefused) {
+		c.host.Logf("task %s run %s: %v: not retried", failed.RefID, failed.ID, err)
+		return Task{}, false, nil
+	}
+	return cur, err == nil, err
 }
 
 // retryStillDueChecked distinguishes cancellation from an unreadable schedule. A recovered wait may retry the latter;
@@ -124,7 +176,7 @@ func (c *Component) retryStillDueChecked(ctx context.Context, id string, failed 
 }
 
 func (s *Component) scheduledLimitRetryDue(ctx context.Context, w DelayedWait) (Task, bool, error) {
-	rctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	rctx, cancel := context.WithTimeout(ctx, turnCheckWait)
 	defer cancel()
 	retry := w.scheduledRetry()
 	failed := retry.Run
@@ -133,7 +185,7 @@ func (s *Component) scheduledLimitRetryDue(ctx context.Context, w DelayedWait) (
 		return Task{}, false, err
 	}
 	if w.Kind == DelayedOneOffRetry {
-		return cur, true, nil
+		return s.afterRefusal(rctx, cur, failed, time.Time{})
 	}
 	var res struct {
 		Session proto.Session `json:"session"`
@@ -142,16 +194,15 @@ func (s *Component) scheduledLimitRetryDue(ctx context.Context, w DelayedWait) (
 	if err := s.host.Call(rctx, failed.MachineID, assistantwire.DeviceSessionGet, map[string]any{"session_id": failed.SessionID}, &res); err != nil {
 		return Task{}, false, err
 	}
-	// The conversation may have gone on during the long wait. Replaying the task then could repeat work it already did.
-	// A later row that only refused another immediate usage-limit turn without doing work is not progress: it often
-	// comes from a queued message hitting the same exhausted limit while the retry waited, and cancelling here would
-	// leave both the failed run and its conversation stopped after the reset.
+	// The conversation may have gone on during the long wait: replaying the task could repeat work it did. A later row that
+	// only refused another immediate usage-limit turn without doing work is not progress: a queued message often hits the
+	// same limit while the retry waits, and cancelling here would leave the run and its conversation stopped after the reset.
 	if res.OK {
 		limitwait.DecorateLimit(&res.Session)
-		movedOn := res.Session.Status == proto.StatusWorking ||
+		movedOn := res.Session.Status == proto.StatusWorking || safetyrefusal.Stands(res.Session) ||
 			(!s.host.SameTurn(res.Session, retry.LimitTurn) && !usagelimit.RefusedWithoutWork(res.Session))
 		if movedOn {
-			s.host.Logf("task %s run %s: its conversation went on before retry: not retried", failed.RefID, failed.ID)
+			s.host.Logf("task %s run %s: its conversation went on, or was refused for safety, before retry: not retried", failed.RefID, failed.ID)
 			return Task{}, false, nil
 		}
 	}
@@ -163,7 +214,11 @@ func (s *Component) scheduledLimitRetryDue(ctx context.Context, w DelayedWait) (
 		s.host.Logf("task %s run %s: transient recovery is pending on its conversation: not retried", failed.RefID, failed.ID)
 		return Task{}, false, nil
 	}
-	return cur, true, nil
+	turn := retry.LimitTurn
+	if turn.IsZero() {
+		turn = failed.At
+	}
+	return s.afterRefusal(rctx, cur, failed, turn)
 }
 
 func (s *Component) DispatchScheduledLimitRetry(ctx context.Context, cur Task, w DelayedWait) {

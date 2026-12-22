@@ -29,6 +29,10 @@ const (
 // It keeps the input for the same owner retry and delete actions as an expired attempt.
 const ConversationDeliveryStartupRefused = "startup_refused"
 
+// ConversationDeliveryCancelled dismisses a claimed input that was not sent and is not to be. An operation given with it
+// is taken back, and the input does not go to the source that comes back either, as one the target refused does.
+const ConversationDeliveryCancelled = "cancelled"
+
 // Actors recorded in conversation_input_resolutions for deadline transitions.
 const (
 	conversationInputDeadlineActor = "delivery_deadline"

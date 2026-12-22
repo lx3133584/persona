@@ -80,6 +80,16 @@ func (c *Component) View() (items []assistantwire.NotificationRecord, ok bool) {
 	return nil, false
 }
 
+// Records is a copy of the log, read first if it has not been.
+func (c *Component) Records(ctx context.Context) ([]assistantwire.NotificationRecord, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.LoadLocked(ctx); err != nil {
+		return nil, err
+	}
+	return slices.Clone(*c.items), nil
+}
+
 // ClaimOnce atomically reserves a deterministic external-receipt ID. Existing durable records and claims suppress
 // repeated completion observations; a failed log read fails closed rather than risking a duplicate interruption.
 func (c *Component) ClaimOnce(ctx context.Context, id string) bool {

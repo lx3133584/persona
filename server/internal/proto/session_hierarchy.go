@@ -205,6 +205,11 @@ type SessionHierarchy struct {
 	CurrentWorktree string `json:"current_worktree,omitempty"`
 	// CurrentBranch is the branch checked out at CurrentCwd ("" when detached or unknown).
 	CurrentBranch string `json:"current_branch,omitempty"`
+	// RefusalStop: the session's latest turn ended on a safety refusal and nothing has gone on from it. Nil while the
+	// session works, once a newer turn or reply came, and from older nodes. Stored here so ordinary Session rows stay
+	// inside their 1,536-byte allocation size class; encoded as the top-level "refusal_stop" key. Use
+	// Session.RefusalStop / SetRefusalStop.
+	RefusalStop *RefusalStop `json:"refusal_stop,omitempty"`
 }
 
 // ConversationTopicSummary is the lightweight Conversation Topics rollup attached to an assistant conversation row
@@ -264,6 +269,26 @@ func (s *Session) ContextBreakdown() *ContextBreakdown {
 		return nil
 	}
 	return s.Hierarchy.ContextBreakdown
+}
+
+// RefusalStop is the safety refusal the session is stopped on, nil when it is not. Shared with the row's other copies:
+// not to be modified in place.
+func (s *Session) RefusalStop() *RefusalStop {
+	if s.Hierarchy == nil {
+		return nil
+	}
+	return s.Hierarchy.RefusalStop
+}
+
+// SetRefusalStop replaces the session's refusal stop without changing other copies of the row; nil takes it away. The
+// value is shared from then on: the caller does not change it after.
+func (s *Session) SetRefusalStop(r *RefusalStop) {
+	if r == nil && s.RefusalStop() == nil {
+		return
+	}
+	h := s.hierarchy()
+	h.RefusalStop = r
+	s.setHierarchy(h)
 }
 
 // SetContextBreakdown replaces the session's context breakdown without changing other copies of the row.
@@ -352,7 +377,7 @@ func (h *SessionHierarchy) empty() bool {
 		len(h.BackgroundEnded) == 0 && h.ContextBreakdown == nil && h.OutputTokens == 0 && len(h.QueuedUnconfirmed) == 0 && len(h.WithdrawnQueuedIDs) == 0 && !h.Deleted && h.View == nil && !h.BotmuxExternalTrigger &&
 		h.BotmuxExternalTriggerReason == "" && h.PromptCache == nil && h.ContextSampleAt.IsZero() && len(h.Routes) == 0 && h.RouteLease == nil && !h.ExternalTurn && !h.GoalTurn && h.ArchiveSource == nil && !h.AgentIntroduced && !h.ScheduledRun && !h.RuntimeFollowup && h.BackgroundUnread == BoolUnset && h.ListBucket == ListBucketUnset && h.TopicSummary == nil && h.ExecutionMachineID == "" &&
 		h.ActivitySummary == "" && h.ActivityOriginal == "" &&
-		h.CurrentCwd == "" && h.CurrentWorktree == "" && h.CurrentBranch == ""
+		h.CurrentCwd == "" && h.CurrentWorktree == "" && h.CurrentBranch == "" && h.RefusalStop == nil
 }
 
 // OutputTokensValue is the cumulative generated output recorded for the row.

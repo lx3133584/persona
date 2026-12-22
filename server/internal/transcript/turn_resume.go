@@ -190,7 +190,13 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, settl
 	continuationPrompts := 0
 	ownerAnswered := false
 	continuationAnswered := false
+	refused := false // the last word on the turn is a safety refusal: resuming would send the refused request again
 	for _, it := range items[ownerIndex+1:] {
+		if it.ModelRefusal.Terminal() {
+			refused = true
+		} else if it.Model != "" || it.ModelRefusal != nil {
+			refused = false // a model went on after it
+		}
 		if it.Kind == proto.KindNotice && it.Text == InterruptedNotice {
 			// Only the normalized user-Stop notice is terminal here. API/network
 			// errors may quote "interrupted" and are exactly the killed-request
@@ -287,6 +293,9 @@ func assessTurnResume(items []proto.Item, ownerID string, wantHash []byte, settl
 				continuationAnswered = true
 			}
 		}
+	}
+	if refused {
+		return out, TurnResumeStopped
 	}
 	if ownerAnswered || continuationAnswered {
 		out.hasFinalAnswer = true

@@ -32,3 +32,8 @@ export function hasPrivateRefusal(it: Item): boolean {
   const pub = publicRefusalItem(it);
   return Object.keys(r).some((k) => !(k in pub.model_refusal!)) || it.text !== pub.text;
 }
+
+/** The runtime did not get past this refusal (server ModelRefusal.Terminal): the turn stopped there. */
+export function terminalRefusal(r: ModelRefusal | undefined): boolean {
+  return r?.subtype === "model_refusal_no_fallback" || r?.subtype === "refusal_stop";
+}

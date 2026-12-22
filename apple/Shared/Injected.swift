@@ -42,6 +42,8 @@ nonisolated enum Supervision {
                         showReply: (Item) -> Bool = { _ in true },
                         needsAttention: (Item) -> Bool = { _ in false },
                         replyFallback: Bool = true) -> Bool {
+        // A round that stopped on a safety refusal needs its owner, whatever its input was: its line is never folded.
+        if !live, endsRefused(items) { return true }
         if items.contains(where: { it in
             it.supervisionUser == true || it.fold?.supervisionUser == true || MessageSource.of(it)?.ownerVisible == true ||
                 (Injected.of(it).map { $0.isSupervision && $0.level == "user" } ?? false)
@@ -92,6 +94,13 @@ nonisolated enum Supervision {
         if interaction.isDelegating { return false }
         if interaction.kind == .question || interaction.kind == .elicitation { return true }
         return interaction.kind == .permission && interaction.ownerProposal == true
+    }
+
+    /// The last word of `items` is a refusal the runtime did not get past: no reply from a model came after it. A reply
+    /// with no model is the runtime's own line about the failure.
+    static func endsRefused(_ items: [Item]) -> Bool {
+        items.lazy.filter { $0.modelRefusal != nil || $0.role == "assistant" && $0.model != nil }
+            .max { ($0.seq, $0.part) < ($1.seq, $1.part) }?.modelRefusal?.isTerminal == true
     }
 
     static func backgroundReply(_ items: [Item]) -> Item? {

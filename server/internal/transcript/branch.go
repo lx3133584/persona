@@ -562,12 +562,17 @@ type Tail struct {
 	gone          map[string]bool // Rewound's lines still left out
 	rewound       []string        // Rewound's lines as it was told them
 	modelFallback *proto.ModelRefusal
+	refusal       RefusalTurn
 	revoked       bool
 }
 
 // PriorModelFallback supplies the session's fallback from before the quick tail. Settle starts visible-record replay
 // from it, not from meta after records on an abandoned branch may have cleared or replaced it.
 func (t *Tail) PriorModelFallback(fallback *proto.ModelRefusal) { t.modelFallback = fallback }
+
+// PriorRefusal supplies the turn the session stood in before the quick tail, with the refusal it was stopped on, as
+// PriorModelFallback does.
+func (t *Tail) PriorRefusal(turn RefusalTurn) { t.refusal = turn.Clone() }
 
 // Rewound tells the tail about lines the node itself rewound over (File.RewoundLines): Claude writes nothing for that,
 // so they and what grows from them are left out too. All of them, not only where the branch starts: that may be
@@ -674,18 +679,22 @@ func skippedTurnStart(e map[string]json.RawMessage) (start, wake bool) {
 // tool result). The line still takes its place in the tree: without it a turn whose prompt is one is not found gone
 // back over, and one with a big tool result in it is hidden only up to there (the chain breaks at the line). What makes
 // it big is not read into the copy that is parsed: an image's data, a tool result's content, the tool's own record of
-// it. meta is not touched.
-func (t *Tail) Skipped(line []byte) {
+// it. meta is not touched. It returns where a line of the main
+// conversation hangs, for the caller's Meta.PlaceInTurn.
+func (t *Tail) Skipped(line []byte) (uuid, parent string) {
 	var e map[string]json.RawMessage
 	if json.Unmarshal(line, &e) != nil {
-		return
+		return "", ""
+	}
+	if string(e["isSidechain"]) != "true" {
+		uuid, parent = rawString(e["uuid"]), rawString(e["parentUuid"])
 	}
 	start, wake := skippedTurnStart(e)
 	delete(e, "toolUseResult")
 	if raw, ok := e["message"]; ok {
 		var msg map[string]json.RawMessage
 		if json.Unmarshal(raw, &msg) != nil {
-			return
+			return uuid, parent
 		}
 		var blocks []map[string]json.RawMessage
 		if json.Unmarshal(msg["content"], &blocks) == nil {
@@ -702,10 +711,11 @@ func (t *Tail) Skipped(line []byte) {
 	}
 	small, err := json.Marshal(e)
 	if err != nil {
-		return
+		return uuid, parent
 	}
 	var m Meta
 	t.line(&m, parseLine(0, small, &m), false, start, wake)
+	return uuid, parent
 }
 
 // Settle puts into meta the agent's last words on the lines still in the conversation, when words on an abandoned
@@ -716,6 +726,16 @@ func (t *Tail) Skipped(line []byte) {
 func (t *Tail) Settle(meta *Meta) bool {
 	if meta.turnErrorLine != "" && t.tree.hidden[meta.turnErrorLine] {
 		meta.clearTurnError()
+	}
+	// A refused turn gone back over is no longer where the conversation stands, whether or not its lines are in the tail.
+	left := func(stop *proto.RefusalStop) bool {
+		return stop != nil && (t.tree.hidden[string(stop.ID)] || t.gone[string(stop.ID)])
+	}
+	if left(t.refusal.refusalStop) {
+		t.refusal = RefusalTurn{}
+	}
+	if left(meta.refusalStop) {
+		meta.clearRefusalStop()
 	}
 	wordsDropped, outcomeDropped := false, false
 	for _, w := range t.words {
@@ -736,13 +756,17 @@ func (t *Tail) Settle(meta *Meta) bool {
 	// Replay the raw records that remain visible, not the parser state that an abandoned turn left behind. ParseLine
 	// supplies the real prompt/wake/local/close and error transitions, including idempotent starts and resume state.
 	// The pre-tail fallback is replay's initial state; meta may instead describe an abandoned branch's last reply.
-	replay := Meta{ModelFallback: t.modelFallback}
+	replay := Meta{ModelFallback: t.modelFallback, RefusalTurn: t.refusal.Clone()}
 	for _, rec := range t.tree.recs {
 		if t.tree.hidden[rec.uuid] || !rec.hasOutcome || len(rec.raw) == 0 || rec.errorLine != "" && t.tree.hidden[rec.errorLine] {
+			if !t.tree.hidden[rec.uuid] {
+				replay.PlaceInTurn(rec.uuid, rec.parent, false)
+			}
 			continue
 		}
 		ParseLine(0, rec.raw, &replay)
 		if rec.turnStart {
+			replay.PlaceInTurn(rec.uuid, rec.parent, true)
 			replay.ClaudeTurnStarted(rec.wake)
 			replay.TurnOpen, replay.TurnClosed = true, false
 			replay.LastTurnWake = rec.wake
@@ -752,6 +776,7 @@ func (t *Tail) Settle(meta *Meta) bool {
 	meta.turnEndedAt, meta.turnEndSeq, meta.turnEndLine = replay.turnEndedAt, replay.turnEndSeq, replay.turnEndLine
 	meta.localTurn, meta.beforeLocal = replay.localTurn, replay.beforeLocal
 	meta.LastTurnWake, meta.ModelFallback = replay.LastTurnWake, replay.ModelFallback
+	meta.RefusalTurn = replay.RefusalTurn
 	meta.turnWorked, meta.turnProgress, meta.turnSucceeded = replay.turnWorked, replay.turnProgress, replay.turnSucceeded
 	meta.turnErrorCounted, meta.upstreamStreakReset = replay.turnErrorCounted, replay.upstreamStreakReset
 	meta.UpstreamErrorStreak, meta.upstreamErrorLines = replay.UpstreamErrorStreak, replay.upstreamErrorLines

@@ -493,6 +493,45 @@ type ModelRefusal struct {
 	FallbackAnswered bool `json:"fallback_answered,omitempty"`
 }
 
+// Terminal reports whether r is a refusal the runtime did not get past: nothing took the refused request on.
+func (r *ModelRefusal) Terminal() bool {
+	return r != nil && (r.Subtype == ModelRefusalNoFallback || r.Subtype == ModelRefusalStop)
+}
+
+// ModelRefusalNoFallback is the ModelRefusal.Subtype of the runtime's own record of a terminal refusal.
+const ModelRefusalNoFallback = "model_refusal_no_fallback"
+
+// ModelRefusalStop is the ModelRefusal.Subtype of a notice the node derives itself, for a reply that ended on a safety
+// refusal with no model_refusal_* record of the runtime's own in the same turn.
+const ModelRefusalStop = "refusal_stop"
+
+// RefusalStop is one terminal safety refusal: the runtime's own record of it (model_refusal_no_fallback) and the refused
+// reply (stop_reason "refusal", or stop_details of type "refusal") are the same stop. It carries no words of either.
+type RefusalStop struct {
+	// ID names this stop however much of the transcript is read and in whatever order its records came: it is the turn's.
+	ID RefusalStopID `json:"id"`
+	// Category is the refusal's category as recorded, RefusalCategoryUnknown when the records name none, name different
+	// ones, or name something that is not a plain identifier.
+	Category string `json:"category"`
+	// At is when the turn was refused; zero when the record has no time.
+	At time.Time `json:"at,omitzero"`
+}
+
+// RefusalStopID is a RefusalStop's ID: the line its turn began with. For a transcript that has none before the refusal,
+// the record's own identifier, or the refusal's time when that is missing too.
+type RefusalStopID string
+
+// Key tells one stop, as a row says it, from another: "" for none. Its category can come with a later record.
+func (r *RefusalStop) Key() string {
+	if r == nil {
+		return ""
+	}
+	return "|" + string(r.ID) + "|" + r.Category + "|" + r.At.UTC().Format(time.RFC3339Nano)
+}
+
+// RefusalCategoryUnknown is the RefusalStop.Category of a refusal whose category cannot be told.
+const RefusalCategoryUnknown = "unknown"
+
 // ModelRestore is a pending "back to the configured model" (node session.restore_model, #2528): State
 // ModelRestoreNextStart says the session's idle headless process was closed (or none ran), so its next start asks for
 // To, the model the conversation is configured with as the node read it at At. Empty To means the launcher default.

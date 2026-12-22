@@ -100,6 +100,15 @@ enum ModelFallbackText {
     /// A refusal whose record names no switch: one quiet line.
     static var refusedLine: String { String(localized: "This request was refused [Refusal]") }
 
+    /// The quiet line of `r`; one that stopped the turn says its category and that nothing sends it again.
+    static func line(_ r: ModelRefusal) -> String {
+        guard r.isTerminal else { return refusedLine }
+        guard let category = r.category else {
+            return String(localized: "Stopped by a safety check · not resent automatically")
+        }
+        return String(localized: "Stopped by a safety check (\(category)) · not resent automatically")
+    }
+
     // MARK: The card above the composer
 
     /// One "label · value" line of the card's Details, in plain words.
@@ -266,16 +275,16 @@ struct RefusalNotice: View {
                 ModelChangeDivider.rule
                 HStack(spacing: Theme.Space.sm) {
                     ThemedIcon(Theme.Icon.error).scaledFrame(width: Theme.Size.iconXS, height: Theme.Size.iconXS)
-                    Text(ModelFallbackText.refusedLine).lineLimit(1)
+                    Text(ModelFallbackText.line(refusal)).multilineTextAlignment(.center)
                 }
                 .font(Theme.Font.label)
                 .foregroundStyle(Theme.cautionText)
-                .fixedSize()
+                .layoutPriority(1)
                 ModelChangeDivider.rule
             }
             .padding(.vertical, Theme.Space.s)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(ModelFallbackText.refusedLine)
+            .accessibilityLabel(ModelFallbackText.line(refusal))
             .accessibilityIdentifier("refusal-notice")
         }
     }

@@ -2,8 +2,10 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/closeout"
 	"github.com/nwverse/persona/server/internal/db"
@@ -86,14 +88,34 @@ func (s *Service) sendCloseoutAsk(ctx context.Context, e db.SessionWork, c proto
 		s.putWork(ctx, e)
 		return
 	}
-	e.WakeAt, e.Work.CloseoutAsk = nil, closeoutAskSent
-	s.putWork(ctx, e)
-	language := answerLanguage(s.hello(ctx).Locale)
-	if err := s.sendToSession(ctx, k[0], c.SessionID, renderCloseoutAsk(language, s.closeoutForm(k[0], language))); err != nil {
+	// While the answer or the send is under way a later turn can come and have its own work: that stays.
+	put := func(state string, at *time.Time) (still bool) {
+		s.putWorkWith(ctx, k, false, func(cur db.SessionWork, has bool) (db.SessionWork, bool) {
+			if still = has && cur.TurnAt.Equal(e.TurnAt) && !cur.Work.Deferred && cur.Work.RetiredAt.IsZero(); !still {
+				return db.SessionWork{}, false
+			}
+			cur.WakeAt, cur.Work.CloseoutAsk = at, state
+			return cur, true
+		})
+		return still
+	}
+	err := s.turnMayGoOn(ctx, k[0], k[1], e.TurnAt)
+	if errors.Is(err, safetyrefusal.ErrRefused) {
+		s.logf("work %s/%s: not asked for its status: %v", k[0], short(k[1]), err)
+		put("", nil)
+		return
+	}
+	if err == nil {
+		if !put(closeoutAskSent, nil) {
+			return
+		}
+		language := answerLanguage(s.hello(ctx).Locale)
+		err = s.sendToSession(ctx, k[0], c.SessionID, renderCloseoutAsk(language, s.closeoutForm(k[0], language)))
+	}
+	if err != nil {
 		s.logf("work %s/%s: %s: %v", k[0], short(k[1]), closeoutAskSentEvent, err)
 		at := now.Add(2 * time.Minute).UTC()
-		e.WakeAt, e.Work.CloseoutAsk = &at, closeoutAskPending
-		s.putWork(ctx, e)
+		put(closeoutAskPending, &at)
 		return
 	}
 	s.logf("work %s/%s: asked for its status (no closeout, %s)", k[0], short(k[1]), cmpOr(string(e.Work.Phase), "unsure"))

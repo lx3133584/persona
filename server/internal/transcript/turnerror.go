@@ -28,6 +28,7 @@ func (m *Meta) ClaudeTurnStarted(wake bool) {
 	}
 	resumes := m.TurnErrorResumes && wake
 	m.clearTurnError()
+	m.clearRefusalStop()
 	m.TurnErrorResumes, m.turnWorked, m.turnProgress, m.turnSucceeded, m.turnErrorCounted = resumes, false, false, false, false
 	m.turnParts = nil
 	m.resumesSaid = m.resumesSaid || !wake

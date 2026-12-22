@@ -250,9 +250,9 @@ func TestItemsOfMoreSessionsThatHaveNotWrittenYet(t *testing.T) {
 	gone("a Codex waiting row that left its pane", row)
 }
 
-// A synchronous start (a Resume always is) keeps the record's first start time and may have no transcript yet, or
-// have just lost it to healClaudeRefusalTranscript (a conversation whose only turn was refused): while it runs, a read
-// of the session is an empty page; a start that failed takes that back, the heal's removal included (#11450). The fake
+// A synchronous start (a Resume always is) keeps the record's first start time and may have no transcript yet: while it
+// runs, a read of the session is an empty page; a start that failed takes that back (#11450). A conversation whose only
+// turn was refused keeps that turn over its Resume. The fake
 // herdr holds the start at its typed line, so the read runs while it is under way whatever the machine's load.
 func TestItemsOfASessionWhileItsResumeRuns(t *testing.T) {
 	for _, refused := range []bool{false, true} {
@@ -294,17 +294,19 @@ func TestItemsOfASessionWhileItsResumeRuns(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("the Resume never typed its line")
 			}
-			if refused && n.transcriptPath(id) != "" {
-				t.Error("the refused turn's file is still there")
+			if refused && n.transcriptPath(id) == "" {
+				t.Error("the Resume removed the refused turn's file")
 			}
 			if res, err := read(); err != nil {
-				t.Errorf("while the Resume runs: want an empty page, got %v %v", res, err)
+				t.Errorf("while the Resume runs: want a page, got %v %v", res, err)
 			}
 			close(release)
 			if err := <-done; err == nil {
 				t.Fatal("the Resume should fail without claude")
 			}
-			if _, err := read(); notFoundReason(err) != proto.NotFoundNoTranscript {
+			if _, err := read(); refused && err != nil {
+				t.Errorf("after the Resume failed the refused turn cannot be read: %v", err)
+			} else if !refused && notFoundReason(err) != proto.NotFoundNoTranscript {
 				t.Errorf("after the Resume failed: want not_found no_transcript, got %v", err)
 			}
 		})

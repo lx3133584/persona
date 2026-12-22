@@ -52,6 +52,10 @@ func (v Verdict) Stop() bool { return v.stop }
 func ClassifyFailure(failed, strict, executionProtected, switched, toolSearchForceOff, protected bool,
 	agent, result, replyModel string, repliedAt, now time.Time, answeredRecently time.Duration, kinds []string) Verdict {
 	v := Verdict{}
+	if failed && Refused(result, kinds) {
+		v.stop = true // no branch below applies to a safety refusal, an earlier switch's included
+		return v
+	}
 	v.missing = failed && ModelRouteUnavailable(result)
 	v.unavailable = v.missing && switched
 	v.transient404 = v.missing && !v.unavailable && replyModel != "" && !repliedAt.IsZero() &&
@@ -59,7 +63,7 @@ func ClassifyFailure(failed, strict, executionProtected, switched, toolSearchFor
 	v.deferScheduler = failed && (!strict || modelretry.Permanent(result) || modelretry.LocalNetworkFailure(result)) &&
 		(modelretry.Temporary(result) || modelretry.Permanent(result) || slices.Contains(kinds, ModelServiceFailure) ||
 			len(kinds) > 0 && kinds[0] == proto.TurnErrorTransient) &&
-		!SafeguardsRefusal(result) && !ModelRouteUnavailable(result) && !assistantwire.ToolSearchRefused(result) &&
+		!ModelRouteUnavailable(result) && !assistantwire.ToolSearchRefused(result) &&
 		Reason(result) != proto.ModelRecoveryReasonQuota
 	v.ordinary = v.unavailable || v.transient404 || Recoverable(failed, result, kinds)
 	v.toolSearch = failed && agent == "claude" && !toolSearchForceOff && assistantwire.ToolSearchRefused(result)

@@ -123,9 +123,13 @@ func (c *Component) fallbackRerun(ctx context.Context, h LauncherFallbackHost, t
 		c.host.Logf("task %s run %s: no other launcher of its role to fall back to from %s", t.ID, run.ID, failed)
 		return false
 	}
-	rctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	cur, ok := c.RetryStillDue(rctx, t.ID, run)
+	rctx, cancel := context.WithTimeout(context.Background(), turnCheckWait)
+	cur, ok, err := c.RetryStillDue(rctx, t.ID, run)
 	cancel()
+	if err != nil {
+		c.host.Logf("task %s run %s: not run on another launcher: %v", t.ID, run.ID, err)
+		return false // left to its own retry
+	}
 	if !ok || c.host.IsStopping() {
 		return true // the owner acted on the task meanwhile: nothing more runs for this failure
 	}

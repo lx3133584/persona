@@ -8,21 +8,20 @@ import (
 
 // ---- staying on the fallback that answered (#3788) ----
 //
-// A refusal sticks to a conversation: the refused turn stays in its transcript, so a resend carries it again (on one
-// install 43 of 67 refused turns came in runs, #3204). The main conversation and a scheduled task's ask for the
-// configured model with every message (the manager's sendModel), so a fallback that answered would last one turn: the
-// next message restarts the process on the refused model, is refused, retried, and moved back again, each restart
-// writing the whole prompt cache anew. After a model switch answered, the conversation stays on it for a while, and
-// a refusal soon after skips the same-model retry.
+// The main conversation and a scheduled task's ask for the configured model with every message (the manager's
+// sendModel), so a fallback that answered would last one turn: the next message restarts the process on the model that
+// failed, fails, is retried, and moved back again, each restart writing the whole prompt cache anew. After a model
+// switch answered, the conversation stays on it for a while, and a failure soon after skips the same-model retry. A
+// safety refusal takes no part in this: nothing goes on from one by itself (assistantrecovery.Refused).
 //
 // The timing/identity decision itself is the node-free assistantrecovery.ClassifyHold core; this file keeps the
 // assistantFallback record (it carries the richer modelExecution), the map/lock and the field copy onto the run.
 
 const (
 	// assistantFallbackHold: how long messages asking for the model a recovery moved away from stay on its fallback.
-	// A compaction ends it sooner (the refused turns are summarized away), and so does any other model picked.
+	// A compaction ends it sooner (the failed turns are summarized away), and so does any other model picked.
 	assistantFallbackHold = assistantrecovery.HoldDuration
-	// assistantRefusalSticky: a conversation refused again this soon after its last fallback answered skips the
+	// assistantRefusalSticky: a conversation whose turn fails again this soon after its last fallback answered skips the
 	// same-model retry and goes on to the next model at once.
 	assistantRefusalSticky = assistantrecovery.RefusalSticky
 )
@@ -189,7 +188,7 @@ func (n *Node) markUnavailableUsed(launcher string, used map[string]bool) {
 	}
 }
 
-// forgetFallback ends conversation id's hold and its sticky window: it compacted, so the refused turns are gone.
+// forgetFallback ends conversation id's hold and its sticky window: it compacted, so the failed turns are gone.
 func (n *Node) forgetFallback(id string) {
 	n.mu.Lock()
 	delete(n.fallbacks, id)

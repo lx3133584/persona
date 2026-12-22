@@ -40,10 +40,15 @@ func (m *Meta) claudeModelRefusal(subtype string, line []byte, it proto.Item) []
 	err := unmarshalLine(line, &fields)
 	r := &proto.ModelRefusal{Subtype: subtype, OriginalModel: fields.OriginalModel, FallbackModel: fields.FallbackModel,
 		Category: fields.Category, Scope: fields.Scope, Explanation: fields.Explanation, Text: refusalWords(line), Raw: string(line)}
+	if subtype == proto.ModelRefusalNoFallback {
+		return m.refusedNotice(line, it, *r)
+	}
 	// The notice says the refusal's own words, never the line (#2528): the rest of the record is not for clients.
 	it.ModelRefusal, it.Text = r, refusalNoticeText(r)
 	if err == nil && subtype == "model_refusal_fallback" && r.FallbackModel != "" {
 		m.ModelFallback, m.ModelFallbackObserved = r, true
+		m.clearRefusalStop() // the runtime goes on, on another model
+		m.metRefusal = true
 	}
 	return []proto.Item{it}
 }

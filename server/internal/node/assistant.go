@@ -634,7 +634,7 @@ func assistantInputOrigin(st sessionState, requested modelExecution, resume bool
 
 // assistantSend delivers a user message, starting or restarting the headless claude when needed.
 // id == "" starts a new conversation and returns its id.
-func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string, images []proto.Image, mode, effort string, options ...modelExecution) (_ string, sendErr error) {
+func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string, images []proto.Image, mode, effort string, options ...modelExecution) (string, error) {
 	if webBundleSessionReserved(id, newIDFrom(ctx)) {
 		return "", errWebBundleReviewSession
 	}
@@ -1399,44 +1399,6 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	if restartForRecovery && p != recoveryProc {
 		return "", errAssistantRecoveryTasks
 	}
-	// A trailing refused turn stays in the transcript and, since Claude Code rebuilds the messages of a resume from the
-	// newest chain, would be merged into the next ordinary prompt. Stop the idle process that holds the refused turn in
-	// memory (and its sessions/<pid>.json lock file) first, then prune the refused tail so the next spawn resumes cold
-	// on clean history. Skip during immediate model-switch recovery (recovery != nil): sendAssistantRecovery sends only
-	// prompts.RenderModelRetry(), which relies on the interrupted request still being in the transcript for the
-	// fallback model to answer.
-	if agent == "claude" && id != "" && recovery == nil && (hasInput || resume) {
-		canHeal := p == nil || !p.alive()
-		if !canHeal {
-			subagentBusy := n.hasRunningSubagent(id)
-			p.mu.Lock()
-			canHeal = !p.workingLocked() && len(p.tasks) == 0 && !subagentBusy
-			p.mu.Unlock()
-		}
-		if canHeal && n.transcriptHasTrailingClaudeRefusal(id) {
-			if p != nil {
-				if held := n.takeAssistant(id); held != nil {
-					stopAndWait([]*assistantProc{held})
-				}
-				n.rememberTasks(id, nil)
-				p = nil
-				why.Add("refusal_heal")
-			}
-			if pruned, clean := n.healClaudeRefusalTranscript(id); pruned {
-				n.mu.Lock()
-				delete(n.ctxSent, id) // a fresh process takes the whole snapshot
-				n.mu.Unlock()
-				if !clean { // its file went with its only turn: started again below, an empty chat meanwhile
-					drop := n.startsBegun.begin(id, n.startWait())
-					defer func() {
-						if sendErr != nil {
-							drop()
-						}
-					}()
-				}
-			}
-		}
-	}
 	// Claude takes bypassPermissions only at start; Codex gets the policy with every turn (codexPolicy).
 	if p != nil && p.alive() && p.agent != agent {
 		return "", errors.New("换到另一种 Agent 需要新建对话")
@@ -2032,6 +1994,14 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		if controlErr == nil {
 			if err := preDeliveryErr(); err != nil {
 				return "", err
+			}
+			if recovery != nil { // starting a process took a while: the refusal's record may be there by now
+				if err := n.recoveryMayGo(id); err != nil {
+					if spawnedHere {
+						n.stopAssistantProcess(id)
+					}
+					return "", err
+				}
 			}
 		} else if proto.IsExternalLauncher(launcher) && ctx.Err() != nil {
 			return "", externalAdapterError(ctx, ctx.Err())
@@ -2858,6 +2828,7 @@ func (n *Node) assistantSessionsIn(pass *codexListPass) []proto.Session {
 				if !busy {
 					s.UpdatedAt = lastUsed(m, st)
 					record = m.turnErr
+					m.setRefusalStop(&s)
 				} else if !recovering[p.id] && !m.turnClosed && (m.turnOpen || m.claudeTurn) {
 					if nodekit.ApplyManagedProgress(&s, parentTextAt, m.activity, m.doingAt) {
 						m.putActivity(&s)

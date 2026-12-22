@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/donealert"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal/refusalstop"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -190,6 +191,10 @@ func (s *Service) notifyFinishedNow(machine, id string, gen int, t fleetTimings,
 		if donealert.CompletionChild(sess) {
 			s.logf("assistant: completion suppressed for child %s/%s (parent=%s root=%s)", machine, id, sess.ParentSessionID, sess.RootSessionID)
 		}
+		return
+	}
+	if refusalstop.Tells(sess, time.Now()) { // a stop with a notice of its own, not a finished turn
+		s.threadAgentDone(machine, sess)
 		return
 	}
 	long := t.longTurn()

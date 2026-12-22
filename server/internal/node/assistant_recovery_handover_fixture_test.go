@@ -82,8 +82,9 @@ func TestAssistantCarriedFailureWithoutFallbackEndsTurn(t *testing.T) {
 				t.Error("a carried failure without a fallback attempted a recovery send")
 				return nil
 			}
+			a.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {retried: map[string]bool{"primary-model": true}, used: map[string]bool{}}})
 			a.handOverAssistants()
-			if !a.recoverAssistantResult(p, true, "API Error: safeguards flagged") {
+			if !a.recoverAssistantResult(p, true, quotaSpent) {
 				t.Fatal("the first failure in the handover gap was not carried")
 			}
 			if adopted := k.adopt(b); len(adopted) != 1 || adopted[0] != p {
@@ -130,7 +131,7 @@ func TestAssistantRecoveryCrossGenerationRace(t *testing.T) {
 			go func() { defer wg.Done(); fn() }()
 		}
 	}
-	burst(12, func() { _ = a.recoverAssistantResult(p, true, "API Error: safeguards flagged") })
+	burst(12, func() { _ = a.recoverAssistantResult(p, true, quotaSpent) })
 	burst(1, func() { _ = k.adopt(b) })
 	burst(8, func() {
 		for range 200 {
@@ -169,7 +170,7 @@ func TestAssistantRecoveryForwardsGapFailureAfterAdoptionOwnerChange(t *testing.
 	a.handOverAssistants()
 	assistantRecoveryGapGate = func() { _ = k.adopt(b) }
 	t.Cleanup(func() { assistantRecoveryGapGate = nil })
-	_ = a.recoverAssistantResult(p, true, "API Error: safeguards flagged")
+	_ = a.recoverAssistantResult(p, true, quotaSpent)
 	select {
 	case got := <-owner:
 		if got != b {

@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/turnresume"
@@ -1279,7 +1280,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		defer cancel()
 		operation := ""
 		retry := errors.Is(retErr, errAskBoundaryRetry)
-		if c.Switch != nil && !retry {
+		if c.Switch != nil && !retry && !errors.Is(retErr, errTurnUnread) { // that input alone waits, for the next look
 			operation = c.Switch.OperationID
 		}
 		s.releaseCarriedLater(cleanup, carrier)
@@ -1437,6 +1438,22 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 			}
 			return err
 		}
+		if convswitch.ContinuesFallback(input.ClientMsgID) {
+			// The turn it goes on with can turn out refused while it waits here: the original comes back then, as when
+			// the target refuses its first turn, without it, and the owner's input goes on.
+			err := s.switchedTurnMayGoOn(lease.ctx, current, time.Time{})
+			if err != nil && !errors.Is(err, safetyrefusal.ErrRefused) {
+				err = errors.Join(errTurnUnread, err)
+				if lease.ctx.Err() != nil || s.logicalInputNow().Sub(input.CreatedAt) < turnUnreadWait {
+					return err
+				}
+				s.logf("assistant: continuation %s of %s/%s given up, queued over %s ago: %v", short(input.ClientMsgID), c.MachineID, short(c.SessionID), turnUnreadWait, err)
+			}
+			if err != nil {
+				dispatched, sendErr = true, err
+				return nil
+			}
+		}
 		if vanishedActiveTarget && current.Switch != nil && current.Switch.Phase == "active" && s.physicalSegmentMissing(nextCtx, active) {
 			return logicalRefusal(ctx, "unavailable")
 		}
@@ -1487,13 +1504,15 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	// it is a separate question, which the kept messages it carries wait for (below).
 	outcome := "accepted"
 	switch {
+	case errors.Is(sendErr, errTurnUnread) || errors.Is(sendErr, safetyrefusal.ErrRefused):
+		outcome = db.ConversationDeliveryCancelled
 	case errors.Is(sendErr, errStandalonePermissionStale) || logicalNotTaken(sendErr):
 		outcome = "rejected"
 	case sendErr != nil || sent == physicalSendUnproven:
 		outcome = "in_doubt" // a repeat nobody sent does not vouch for the original: the node's input receipt does
 	}
 	operation := ""
-	if c.Switch != nil && !errors.Is(sendErr, errStandalonePermissionStale) {
+	if c.Switch != nil && !errors.Is(sendErr, errStandalonePermissionStale) && !errors.Is(sendErr, errTurnUnread) {
 		operation = c.Switch.OperationID
 	}
 	startupRefused := outcome == "rejected" && !croppedRefused && logicalStartupRefused(sendErr)
@@ -1504,7 +1523,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		return err
 	}
 	switch {
-	case outcome == "rejected" || startupRefused:
+	case outcome == "rejected" || startupRefused || outcome == db.ConversationDeliveryCancelled:
 		s.releaseCarriedLater(ctx, carrier)
 	case outcome == "accepted" && sent == physicalSendDelivered && (queued.Wake == nil || queued.Wake.Signals == ""):
 		s.settleCarriedLaterDelivered(ctx, carrier, input.ClientMsgID)
@@ -1512,12 +1531,20 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		s.holdCarriedLater(ctx, carrier)
 	}
 	if c.Switch != nil {
+		if errors.Is(sendErr, errTurnUnread) {
+			// The switch stands: input behind this one is its first turn, and without any it is done as it is.
+			if _, err := st.AcceptIdleConversationSwitch(ctx, c.MachineID, c.SessionID, c.Switch.OperationID, c.Switch.ExpectedEpoch); err != nil {
+				s.logf("[%s] %s: accept the switch without a first turn: %v", c.MachineID, short(c.SessionID), err)
+			}
+		}
 		next, err := st.LogicalConversation(ctx, c.MachineID, c.SessionID)
 		if err != nil {
 			return err
 		}
 		s.logicalRebind(ctx, next)
-		if operation != "" && (outcome == "rejected" || startupRefused) && clearIntent(c.Switch) == nil {
+		if operation != "" && outcome == db.ConversationDeliveryCancelled {
+			s.logicalChanged() // the owner is told of the refusal itself
+		} else if operation != "" && (outcome == "rejected" || startupRefused) && clearIntent(c.Switch) == nil {
 			detail := "first turn refused"
 			if sendErr != nil {
 				if text := strings.TrimSpace(logicalSwitchErrorText(sendErr)); text != "" {
@@ -1529,7 +1556,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		}
 	}
 	s.historyWake()
-	if startupRefused || outcome == "rejected" {
+	if startupRefused || outcome == "rejected" || outcome == db.ConversationDeliveryCancelled {
 		s.logicalInputFailed(ctx, st, c.MachineID, c.SessionID, input.ClientMsgID)
 	}
 	if errors.Is(sendErr, errStandalonePermissionStale) && queued.Wake != nil && queued.Wake.Signals != "" {

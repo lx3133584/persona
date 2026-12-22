@@ -168,3 +168,29 @@ func TestText(t *testing.T) {
 		}
 	}
 }
+
+// The recorded stop blocks a retry whatever the turn's error says, and whether or not it has one.
+func TestRecordedStopBlocksAutoRetry(t *testing.T) {
+	for _, tc := range []struct {
+		session string
+		blocks  bool
+		stopped bool
+	}{
+		{`{"status":"done","refusal_stop":{"id":"r1","category":"frontier_llm"}}`, true, true},
+		{`{"status":"offline","turn_error":"API Error: 503 upstream","refusal_stop":{"id":"r1","category":"unknown"}}`, true, true},
+		{`{"status":"working","refusal_stop":{"id":"r1","category":"frontier_llm"}}`, true, false},
+		{`{"status":"done","turn_error":"API Error: 503 upstream"}`, false, false},
+		{`{"status":"done","turn_error":"API Error: 429 Too Many Requests"}`, false, false},
+	} {
+		var c proto.Session
+		if err := json.Unmarshal([]byte(tc.session), &c); err != nil {
+			t.Fatal(err)
+		}
+		if got := BlocksAutoRetry(c, ""); got != tc.blocks {
+			t.Errorf("%s: blocks %v, want %v", tc.session, got, tc.blocks)
+		}
+		if got := Stopped(c); got != tc.stopped {
+			t.Errorf("%s: stopped %v, want %v", tc.session, got, tc.stopped)
+		}
+	}
+}

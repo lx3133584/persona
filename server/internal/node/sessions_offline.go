@@ -370,6 +370,7 @@ func (n *Node) scanOffline() []proto.Session {
 		n.setSessionContext(&s, m)
 		m.turnErr.set(&s) // Preserve the full gateway error and its reset after the terminal Agent exits.
 		s.ModelFallback = m.modelFallback
+		m.setRefusalStop(&s)
 		n.setModelRestore(&s, c.path, m)
 		n.terminalModesRow(&s, m)
 		untitled(&s, m)

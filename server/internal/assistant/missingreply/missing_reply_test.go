@@ -304,3 +304,33 @@ func TestRecoverLeavesAHeldOrQueuedTurn(t *testing.T) {
 		})
 	}
 }
+
+// A turn refused for safety has no reply, and is not asked for one: that would send the refused request again. The
+// session's own evidence and the transcript's record each say so alone; without either the turn is asked again.
+func TestRecoverLeavesARefusedTurn(t *testing.T) {
+	owner := proto.Item{ID: "u1#0", Seq: 1, Role: "user", Kind: proto.KindText, Text: "Summarize today's usage.", ClientMsgID: "app-1"}
+	record := proto.Item{ID: "r2#0", Seq: 2, Role: "system", Kind: proto.KindNotice, Text: "refused",
+		ModelRefusal: &proto.ModelRefusal{Subtype: "model_refusal_no_fallback", Category: "frontier_llm"}}
+	const plain, stopped = `{"session_id":"s1","status":"done"}`,
+		`{"session_id":"s1","status":"done","refusal_stop":{"id":"r2","category":"frontier_llm"}}`
+	for _, tc := range []struct {
+		name, session string
+		page          []proto.Item
+		sends         int
+	}{
+		{"no reply at all", plain, []proto.Item{owner}, 1},
+		{"the session says it stopped", stopped, []proto.Item{owner}, 0},
+		{"the transcript has the record", plain, []proto.Item{owner, record}, 0},
+	} {
+		c, h := newFake(t)
+		h.claim, h.page = true, tc.page
+		var sess proto.Session
+		if err := json.Unmarshal([]byte(tc.session), &sess); err != nil {
+			t.Fatal(err)
+		}
+		c.Recover(t.Context(), "mac", sess)
+		if h.sends != tc.sends {
+			t.Errorf("%s: %d messages written, want %d", tc.name, h.sends, tc.sends)
+		}
+	}
+}

@@ -118,6 +118,32 @@ func TestFinishedPushDecidedOnce(t *testing.T) {
 	})
 }
 
+// A conversation that stops on a safety refusal rings its owner once, whichever kind it is: no quiet "finished" push says
+// it instead, and the same row listed again says nothing more.
+func TestRefusalStopRingsOnce(t *testing.T) {
+	chat := proto.Session{Assistant: true, Cwd: "/home/u/.persona/assistant"}
+	for name, row := range map[string]proto.Session{"main": chat, "a lead or ordinary conversation": chat, "a terminal Agent": {Cwd: "/code/app", PaneID: "p1"}} {
+		runFleetBubble(t, name, func(t *testing.T, ft *fleetTest) {
+			fastDone(ft)
+			if name == "main" {
+				setSettings(t, ft.s, func(v *Settings) { v.Main, v.MachineID = "s1", "mac" })
+			}
+			row.SessionID, row.Title, row.Agent, row.Status, row.UpdatedAt = "s1", "Sample work", "claude", proto.StatusWorking, time.Now()
+			done := row
+			done.Status, done.LastText, done.TurnError = proto.StatusDone, "API Error: refused", "API Error: refused"
+			for _, row := range []proto.Session{row, refusedRow(done), refusedRow(done)} {
+				ft.f.setSessions("mac", row)
+				ft.sessions("mac", row)
+			}
+			got := ft.pushesOf(NotifyPush, 2, 2*time.Second)
+			if len(got) != 1 || got[0].SessionID != "s1" || got[0].Level != assistantwire.LevelP0 || !strings.Contains(got[0].Body, "frontier_llm") ||
+				len(ft.pushesOf(assistantwire.NotifyDone, 1, 300*time.Millisecond)) != 0 {
+				t.Fatalf("stop pushes %+v, want one that rings and no finished turn", got)
+			}
+		})
+	}
+}
+
 func TestFinishedPushSkipsBackgroundPlaceholder(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, reply, turnError string

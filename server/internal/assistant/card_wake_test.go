@@ -290,9 +290,6 @@ func TestCardWakeOnlyUsesItsOwnTurnAndSkipsPossibleActions(t *testing.T) {
 	if !wake.Done {
 		t.Fatal("the possible action did not retire the wake")
 	}
-	if turnread.ClassifyCardAnswerTurn([]proto.Item{{Kind: proto.KindToolUse, ToolName: "Read"}}) != turnread.CardAnswerReadOnly {
-		t.Fatal("a read alone cannot settle an owner answer")
-	}
 }
 
 func TestCardWakeSupervisionDigestEscalatesToNextRung(t *testing.T) {

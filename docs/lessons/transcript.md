@@ -150,12 +150,27 @@ gateway without it answers 404 after two requests that cannot succeed. A gateway
 list lacks one of Claude Code's fallback models (`refusalFallbackModels`, `node/launcherenv.go`) now launches with
 `CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK=1`, and the refusal ends the turn instead: a `system/model_refusal_no_fallback`
 row and a synthetic `stop_reason: "refusal"` reply. Keep both endings tested: the no-fallback one must stay a
-safeguards refusal for the assistant's recovery whether the reply carries `isApiErrorMessage`, an error code or neither,
-and must not become `model_fallback_unavailable` (no fallback row); the fallback 404 must stay
+refusal, which no recovery replays, whether the reply carries `isApiErrorMessage`, an error code or neither, and must
+not become `model_fallback_unavailable` (no fallback row); the fallback 404 must stay
 `model_fallback_unavailable`, the user's, for every start that keeps the switch: Anthropic's own API, gateways whose list
 has every fallback model, unmanaged launchers, providers from before #2455, providers with no model list and providers
 that turn the switch back on. The fallback IDs are Claude Code's and change with its versions: when a transcript's
 `fallbackModel` names one the constant does not have, update the constant and its test.
+
+What a turn ended on must be asked of the turn, not of the records a read happens to hold. The safety refusal was first
+named by its first record and looked for in the list's 384 KB tail: one long line after it hid the refusal from the
+node's recovery, which sent the refused request again, or left only its second record, which made the same stop a new one
+and rang the owner twice; and an earlier turn's record written late stopped a turn that had been answered. The turn's
+first line now names the stop, a record counts by the lines it refers to, and a reader that starts inside a turn reads
+back to its beginning (`transcript.RefusalTurnAt`). Test such a rule with the record pushed out of the tail whole, with
+only one of two pushed out, and with the records out of order.
+
+A send that was held up must ask the source again, not the copy it was set up with. The checks for a refused turn first
+read the session row, which the manager answers from its own list and the node from a list up to three seconds old, so a
+refusal recorded while the send waited went unseen; a row that was gone, or that already spoke of a later turn, read as
+"not refused". Ask the node for the record of the turn that failed, by its time, right before the send, and treat
+"cannot tell" as "not now". Test the window itself: let the record land after the first check and before the send, with
+the row left as it was, and keep the same case without a refusal beside it.
 
 ## Subagent peer reports are nonterminal tool output (#3378)
 

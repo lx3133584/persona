@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -357,15 +358,14 @@ func isPermanentTurnCode(code string) bool {
 }
 
 // isTransientTurnFailure reports whether a watched scheduled turn failure is eligible for bounded exponential-backoff
-// retry. Permanent auth/sign-in/model/content errors, usage limits, stopped/unrecoverable turns, and unknown errors
-// return false.
+// retry: no permanent auth/sign-in/model/content error, safety refusal, usage limit, stopped turn or unknown error is.
 func isTransientTurnFailure(sess proto.Session, sessionCode, textCode, text string) bool {
 	switch sess.TurnErrorKind {
 	case proto.TurnErrorUnrecoverable, proto.TurnErrorStopped, proto.TurnErrorNoOutput, proto.TurnErrorUsageLimit:
 		return false
 	}
 	code := cmp.Or(sessionCode, textCode)
-	if isPermanentTurnCode(code) {
+	if isPermanentTurnCode(code) || safetyrefusal.Refused(sess, text) { // a refusal whatever status wraps it
 		return false
 	}
 	if cls := ClassifyTransientErrorText(text); cls != "" {
@@ -386,8 +386,7 @@ func isTransientTurnFailure(sess proto.Session, sessionCode, textCode, text stri
 	return false
 }
 
-// isNonRetryableTurnFailure identifies definite client/configuration/content/abort failures that must never be
-// blindly retried on non-briefing scheduled runs.
+// isNonRetryableTurnFailure: a definite client/configuration/content/abort failure, never retried blindly (briefings aside).
 func isNonRetryableTurnFailure(sess proto.Session, sessionCode, textCode, text string) bool {
 	switch sess.TurnErrorKind {
 	case proto.TurnErrorUnrecoverable, proto.TurnErrorStopped, proto.TurnErrorUser:

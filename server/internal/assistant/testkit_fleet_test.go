@@ -2749,9 +2749,14 @@ func init() { workPublishDelay = 0 }
 
 func workService(t *testing.T) (*Service, *fakeHub) {
 	t.Helper()
+	return workServiceOn(t, &memStore{})
+}
+
+func workServiceOn(t *testing.T, st Store) (*Service, *fakeHub) {
+	t.Helper()
 	f := newFakeHub()
 	f.sessions["box"] = nil
-	s := newTestService(t, f)
+	s := newServiceOn(t, f, st)
 	s.work.switches = &TriageSwitches{Enabled: true, AutoContinue: true, Wake: true, Decide: true}
 	return s, f
 }

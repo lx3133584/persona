@@ -2,6 +2,7 @@ package assistantwire
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -74,6 +75,23 @@ func ToolSearchRefused(text string) bool {
 		return false
 	}
 	return containsAny(t, toolSearchWords)
+}
+
+// safetyRefusalWords are the words of a provider's safety refusal, each a group that must all be there, in lower case.
+// Newer CLIs do not name the safeguard: they say the model "can't help with this" and to start a new session, the
+// refused prompt being stuck in the resumed context.
+var safetyRefusalWords = [][]string{{"safeguards flagged"}, {"can't help with this", "start a new session to continue"},
+	{"safety classifier refused"}, {"safety_classifier"}, {"safety refusal"}, {"content_filter"},
+	{`"stop_reason":"refusal"`}, {`"stop_reason": "refusal"`}}
+
+// SafetyRefusalText reports whether text, the words of a turn that failed, reads as a provider's safety refusal, whatever
+// status wraps it. The node's recovery and the manager's automatic sends go by the same words: a refusal only one of them
+// knew was sent again by the other. A record that says so (proto.Session.RefusalStop) needs no words.
+func SafetyRefusalText(text string) bool {
+	t := strings.ToLower(text)
+	return slices.ContainsFunc(safetyRefusalWords, func(all []string) bool {
+		return !slices.ContainsFunc(all, func(w string) bool { return !strings.Contains(t, w) })
+	})
 }
 
 // ImageLimitErrorWords name model API failures caused by accumulated pictures in a conversation exceeding the API's

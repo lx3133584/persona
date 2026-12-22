@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/schedulebackoff"
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
@@ -472,6 +473,7 @@ type ScheduleRun struct {
 	// newer one started is history only, it does not overwrite the newer one's status (recordRun).
 	Of                time.Time `json:"run_started_at,omitzero"`
 	backoffCode       string    // failure-site deterministic code carried to the record path; unexported, never serialized
+	failedTurn        time.Time // when the turn the run's failure came from ended; zero: none did, the run never started
 	emptyAnswer       bool      // the turn ended with an empty model answer (#26235); carried to the record path, never serialized
 	transientAttempt  int       // number of transient retries already performed for this occurrence; unexported
 	transientRetrying bool      // intermediate transient failure awaiting bounded retry; suppresses premature streak/alert
@@ -3745,20 +3747,21 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	}
 	c.logWatchSettlement(run, t.StateRunKey, watchSettlement{exitReason: failureExit, promptStatus: promptStatusNotRead})
 	c.EndRound(m.ID, run.SessionID, t.ID, run)
+	if run.failedTurn = failedSession.UpdatedAt; run.failedTurn.IsZero() {
+		run.failedTurn = time.Now()
+	}
 	full := text
 	run.emptyAnswer = run.emptyAnswer || emptyAnswerFailure(failedSession, hasSession, full)
 	text = textfmt.Clip(textfmt.OneLine(text), 300)
 	if hasSession && failedSession.TurnError == "" {
 		failedSession.TurnError = full
 	}
-	sessionCode := models.SessionTurnErrorCode(failedSession)
-	textCode := models.TurnErrorCode(full)
+	sessionCode, textCode := models.SessionTurnErrorCode(failedSession), models.TurnErrorCode(full)
 	backoffCode := schedulebackoff.Code(sessionCode, textCode)
-	briefing := t.PreparedBriefing
-	now := time.Now()
+	briefing, now := t.PreparedBriefing, time.Now()
 	hasPendingWake := c.hasPendingTransientWake(m.ID, run.SessionID)
-	rec := scheduledRecovery{}
-	if !run.Retried && !hasPendingWake && backoffCode == "" {
+	rec, refused := scheduledRecovery{}, safetyrefusal.Refused(failedSession, full) // no way on below sends a refused turn again
+	if !refused && !run.Retried && !hasPendingWake && backoffCode == "" {
 		rec = c.runRecovery(ctx, m.ID, run.SessionID, failedSession, hasSession, full, now)
 	}
 	retryPolicy := c.transientRetryPolicy()
@@ -3779,16 +3782,8 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		finishWatch()
 		c.host.Logf("task %s run %s transient failure (%d/%d), retrying in %s: %s",
 			t.ID, run.ID, nextAttempt, retryPolicy.watchMaxRetries, delay.Round(time.Second), text)
-		if c.sched.waitRetry(baseCtx, t.ID, delay, nil) != nil || c.host.IsStopping() {
-			return
-		}
-		if c.hasPendingTransientWake(m.ID, run.SessionID) {
-			return
-		}
-		rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
-		cur, ok := c.RetryStillDue(rctx, t.ID, run)
-		rcancel()
-		if !ok || c.host.IsStopping() {
+		cur, ok := c.waitRetryDue(baseCtx, t.ID, m.ID, delay, run)
+		if !ok {
 			return
 		}
 		c.sched.startInflight()
@@ -3849,10 +3844,9 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		return
 	}
 	if rec.ok {
-		// A subscription's usage limit or a terminal provider failure with an advertised future recovery time:
-		// a retry before recovery is likely to fail again. A conversation that goes on by itself after a usage
-		// limit needs none; otherwise the retry waits durably for the recovery window — the watcher's timeout
-		// is for the turn, not for this.
+		// A subscription's usage limit or a terminal provider failure with an advertised recovery time: a retry before then
+		// is likely to fail again. A conversation that goes on by itself after a usage limit needs none; otherwise the retry
+		// waits durably for the recovery window: the watcher's timeout is for the turn, not for this.
 		if rec.resumes {
 			c.host.Logf("task %s run %s: its conversation goes on by itself once the usage limit resets at %s: not retried", t.ID, run.ID,
 				rec.at.UTC().Format(time.RFC3339))
@@ -3886,27 +3880,19 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		c.RunScheduledLimitRetry(c.host.RunCtx(), w, persisted)
 		return
 	}
-	if !briefing && (alreadyNotified || (!transientTurn && isNonRetryableTurnFailure(failedSession, sessionCode, textCode, full))) {
-		c.host.Logf("task %s run %s: non-retryable or already-notified failure; skipping automatic retry", t.ID, run.ID)
+	if refused || !briefing && (alreadyNotified || (!transientTurn && isNonRetryableTurnFailure(failedSession, sessionCode, textCode, full))) {
+		c.host.Logf("task %s run %s: refused, non-retryable or already-notified failure; skipping automatic retry", t.ID, run.ID)
 		return
 	}
 	delay := RunRetryDelay
 	if c.host.RunRetry() > 0 {
 		delay = c.host.RunRetry()
 	}
-	if c.sched.waitRetry(baseCtx, t.ID, delay, nil) != nil {
-		return
-	}
-	if c.hasPendingTransientWake(m.ID, run.SessionID) {
-		return
-	}
 	// The failure push sends the user to the task's page; by now they may have switched it off, deleted it or changed
 	// its prompt. The retry goes by what the schedule holds now, not by the copy the run started with: that copy ran
 	// again regardless, with the old prompt, and silently (a retry that fails is not pushed).
-	rctx, rcancel := context.WithTimeout(context.Background(), 10*time.Second)
-	cur, ok := c.RetryStillDue(rctx, t.ID, run)
-	rcancel()
-	if !ok || c.host.IsStopping() {
+	cur, ok := c.waitRetryDue(baseCtx, t.ID, m.ID, delay, run)
+	if !ok {
 		return
 	}
 	c.sched.startInflight()

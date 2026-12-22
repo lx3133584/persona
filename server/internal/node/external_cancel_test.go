@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/osproc"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const externalCancelNative = `#!/bin/sh
@@ -178,9 +177,9 @@ func TestExternalCancelColdCompactionInitialization(t *testing.T) {
 	}
 }
 
-// Pruning a refused only turn leaves no transcript to resume. If the process starts but exits before it can accept
-// /compact, that failed start must not leave the conversation looking like a new one still within its start bound.
-func TestColdCompactionFailureDropsStartOfRefusedOnlyConversation(t *testing.T) {
+// A conversation whose only turn was refused is compacted like any other: a process that exits before it can accept
+// /compact leaves the transcript as it was, readable, and not a conversation still within its start bound.
+func TestColdCompactionFailureKeepsARefusedOnlyConversation(t *testing.T) {
 	f, launcher, execution, _ := externalAssistantFixture(t)
 	id := execution.External.SessionID
 	cwd := t.TempDir()
@@ -188,6 +187,7 @@ func TestColdCompactionFailureDropsStartOfRefusedOnlyConversation(t *testing.T) 
 	f.n.state.put(id, sessionState{Launcher: launcher, Cwd: cwd, IsMain: true, StartedAt: started})
 	path := writeTranscript(t, f.n.home, cwd, id, started, refusalTurnLines("one")...)
 	f.n.setPath(id, path)
+	whole := readPruneFile(t, path)
 	externalMergeModelReply(f, launcher, execution)
 
 	// initialize is acknowledged only after the native process closed its stdin, so spawn returns to a deterministic
@@ -200,9 +200,6 @@ func TestColdCompactionFailureDropsStartOfRefusedOnlyConversation(t *testing.T) 
 	writeFile(t, filepath.Join(f.dir, "example-native"), body)
 	if err := f.n.assistantCompact(t.Context(), id, false); err == nil {
 		t.Fatal("compaction accepted a process that exited before /compact")
-	}
-	if got := f.n.transcriptPath(id); got != "" {
-		t.Fatalf("the refused only transcript was not pruned: %q", got)
 	}
 	if input := f.file("external-stdin"); !strings.Contains(input, `"subtype":"initialize"`) || strings.Contains(input, "/compact") {
 		t.Fatalf("the process did not reach the intended failure: input %q", input)
@@ -218,9 +215,11 @@ func TestColdCompactionFailureDropsStartOfRefusedOnlyConversation(t *testing.T) 
 	if f.n.startsBegun.within(id, f.n.startWait()) {
 		t.Error("the failed compaction left a startsBegun note")
 	}
-	res, err := f.n.handle(context.Background(), "session.items", json.RawMessage(`{"session_id":"`+id+`","turns":2}`))
-	if rpcCode(err) != codeNotFound || notFoundReason(err) != proto.NotFoundNoTranscript {
-		t.Errorf("after the failed compaction: want not_found no_transcript, got %v %v", res, err)
+	if got := readPruneFile(t, path); f.n.transcriptPath(id) != path || got != whole {
+		t.Errorf("the refused turn did not stay: path %q\n%s", f.n.transcriptPath(id), got)
+	}
+	if _, err := f.n.handle(context.Background(), "session.items", json.RawMessage(`{"session_id":"`+id+`","turns":2}`)); err != nil {
+		t.Errorf("the refused turn cannot be read after the failed compaction: %v", err)
 	}
 }
 

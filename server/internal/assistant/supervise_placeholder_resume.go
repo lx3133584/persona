@@ -3,24 +3,18 @@ package assistant
 import (
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
-	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // ---- a supervised turn that ended with only a placeholder (#18675) ----
@@ -99,31 +93,12 @@ func placeholderEligibleTodo(t Todo) bool {
 }
 
 // placeholderTurn reports whether items, the latest closed turn of a supervised task's agent last, ended with only a
-// whole-reply runtime placeholder while the task still has work to do and is not in a cut-off / model-error branch.
+// whole-reply runtime placeholder while the task still has work to do and nothing failed. A scheduled check's quiet result
+// has its own streak (supervise_loop_noop.go); side conversations, peer messages and meetings never trigger recovery.
 func placeholderTurn(t Todo, last proto.Session, items []proto.Item, text string) bool {
-	if !placeholderEligibleTodo(t) {
-		return false
-	}
-	if strings.TrimSpace(last.TurnError) != "" || last.TurnErrorKind != "" || transientRateLimited(last) {
-		return false
-	}
-	if schedule.CutOff(text) {
-		return false
-	}
-	if nativeLoopStart(items).NativeLoopID != "" {
-		return false // a scheduled check's quiet result has its own streak (supervise_loop_noop.go)
-	}
-	if _, source := taskTurnSource(t, items); source != "" {
-		return false // side conversations, peer messages and meetings never trigger task recovery
-	}
-	reply := turnread.ReplyItem(items)
-	if reply.ID == "" || reply.FullSize != 0 || !transcript.ReplyPlaceholder(reply.Text) {
-		return false
-	}
-	if trimmed := strings.TrimSpace(text); trimmed != "" && !transcript.ReplyPlaceholder(trimmed) {
-		return false
-	}
-	return true
+	_, source := taskTurnSource(t, items)
+	return source == "" && placeholderEligibleTodo(t) && !transientRateLimited(last) && nativeLoopStart(items).NativeLoopID == "" &&
+		turnread.PlaceholderReply(last, items, text)
 }
 
 // nextPlaceholderStreak computes the prospective streak for a new placeholder turn ending at end on row, continuing
@@ -140,12 +115,6 @@ func nextPlaceholderStreak(t Todo, prev taskTurn, row proto.Session, end time.Ti
 		next.Unresumable = old.Unresumable
 	}
 	return next
-}
-
-// placeholderResumeID is the deterministic send-once id for attempt of turn key on machine/session.
-func placeholderResumeID(todo, machine, session, key string, attempt int) string {
-	sum := sha256.Sum256([]byte(todo + "\x00" + machine + "\x00" + session + "\x00" + key + "\x00" + strconv.Itoa(attempt)))
-	return "placeholder-resume:" + hex.EncodeToString(sum[:12])
 }
 
 // clearPlaceholderState drops in-memory transient send-failure counts for todo and invalidates any persisted
@@ -322,7 +291,7 @@ func (s *Service) placeholderTurnEnded(ctx context.Context, t Todo, last proto.S
 	}
 
 	attempt := streak.Resumes + 1
-	resumeID := placeholderResumeID(current.ID, target.MachineID, target.SessionID, end.Key, attempt)
+	resumeID := turnread.PlaceholderResumeID(current.ID, target.MachineID, target.SessionID, end.Key, attempt)
 	text := prompts.RenderPlaceholderReplyResume(answerLanguage(s.hello(ctx).Locale), attempt, placeholderResumeMost)
 
 	sendResult, err := s.deliverPlaceholderResume(ctx, current, target, resumeID, text)

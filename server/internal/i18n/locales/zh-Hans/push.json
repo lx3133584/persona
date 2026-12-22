@@ -21,6 +21,9 @@
   "question_more_one": "还有 {count} 个问题",
   "question_more_other": "还有 {count} 个问题",
   "usage_limit": "订阅的用量额度用完了，重置后再让它继续：{error}",
+  "refusal_stop_title": "被安全检查拦下：{title}",
+  "refusal_stop": "模型服务拒绝了这一轮（类别：{category}），Persona 不会自动重发。打开对话看它停在哪里，再新开对话接着做，或换个模型继续。",
+  "refusal_stop_unknown": "模型服务拒绝了这一轮，没有说清原因，Persona 不会自动重发。打开对话看它停在哪里，再新开对话接着做，或换个模型继续。",
   "private_card": "Persona 需要你回复，打开 Persona 查看。",
   "registration_required": "这台设备的通知登记已失效。打开 Persona 的「设置 › 通知」查看原因。",
   "sealed_fallback": "有新消息"

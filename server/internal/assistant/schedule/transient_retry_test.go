@@ -86,6 +86,10 @@ func TestClassifyTransientErrorText(t *testing.T) {
 }
 
 func TestIsTransientTurnFailureClassification(t *testing.T) {
+	refused := proto.Session{TurnErrorKind: proto.TurnErrorTransient}
+	if err := json.Unmarshal([]byte(`{"refusal_stop":{"id":"r1","category":"frontier_llm"}}`), &refused); err != nil {
+		t.Fatal(err)
+	}
 	cases := []struct {
 		name        string
 		sess        proto.Session
@@ -103,6 +107,8 @@ func TestIsTransientTurnFailureClassification(t *testing.T) {
 		{"transient 503", proto.Session{TurnErrorKind: proto.TurnErrorTransient}, proto.TurnErrorUpstreamUnavailable, "", "API Error: 503 Service Unavailable", true},
 		{"model route rejected", proto.Session{}, proto.TurnErrorModelRoute, proto.TurnErrorModelRoute, "API Error: 503 model unavailable", false},
 		{"stopped rejected", proto.Session{TurnErrorKind: proto.TurnErrorStopped}, "", "", "API Error: 503", false},
+		{"refused for safety", refused, proto.TurnErrorUpstreamUnavailable, "", "API Error: 503 Service Unavailable", false},
+		{"refusal words in a 500", proto.Session{TurnErrorKind: proto.TurnErrorTransient}, "", "", "API Error: 500 safeguards flagged this message", false},
 		{"unrecoverable rejected", proto.Session{TurnErrorKind: proto.TurnErrorUnrecoverable}, "", "", "API Error: 503", false},
 	}
 	for _, tc := range cases {
@@ -158,6 +164,7 @@ func TestTransientBackoffDelayAndPolicyClamping(t *testing.T) {
 
 type transientTestHost struct {
 	Host
+	turn   func(at time.Time) error // TurnMayGoOn's answer; nil: by the row
 	t      *testing.T
 	base   *platformtest.FakeBase
 	models *models.Component

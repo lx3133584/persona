@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// With Claude Code's automatic refusal fallback off (CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK; a gateway-shaped provider whose model list lacks a fallback, #7319), a refused turn ends on a model_refusal_no_fallback row plus Claude Code's synthetic stop_reason "refusal" reply rather than a 404 for an unserved fallback; recovery still takes that ending as a safeguards refusal whichever way the record gives the failure.
+// With Claude Code's automatic refusal fallback off (CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK; a gateway-shaped provider whose model list lacks a fallback, #7319), a refused turn ends on a model_refusal_no_fallback row plus Claude Code's synthetic stop_reason "refusal" reply rather than a 404 for an unserved fallback; the turn stops there whichever way the record gives the failure.
 const (
 	refusalStopPrompt = `{"type":"user","uuid":"u1","timestamp":"2026-01-01T12:00:00Z","isSidechain":false,"message":{"role":"user","content":"Sample request"}}`
 	refusalStopRow    = `{"type":"system","subtype":"model_refusal_no_fallback","uuid":"r1","parentUuid":"u1","timestamp":"2026-01-01T12:00:01Z","isSidechain":false,"trigger":"refusal","originalModel":"primary-model","apiRefusalCategory":"synthetic-policy","apiRefusalExplanation":"Upstream refused the request","refusedUserMessageUuid":"u1"}`
@@ -47,18 +46,17 @@ func writeRefusalTranscript(t *testing.T, n *Node, id string, lines ...string) s
 	return path
 }
 
-func TestAssistantRecoversARefusalStopWithoutFallback(t *testing.T) {
+func TestAssistantLeavesARefusalStopAlone(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	for _, tc := range []struct {
 		name, extra, text string
 		reply             func(string) string
-		recorded          bool // the transcript gives the failed turn (assistantRecordKind), else the words decide
 	}{
-		{"an API error record without a code", `"isApiErrorMessage":true,`, refusalStopText, refusalStopReply, true},
-		{"an API error record with a request error", `"isApiErrorMessage":true,"error":"invalid_request","apiErrorStatus":400,`, refusalStopText, refusalStopReply, true},
-		{"a plain synthetic reply", ``, refusalStopText, refusalStopReply, false},
-		{"the frontier banner", `"isApiErrorMessage":true,"error":"invalid_request","apiErrorStatus":400,`, refusalFrontierText, refusalFrontierReply, true},
-		{"the frontier banner, no record", ``, refusalFrontierText, refusalFrontierReply, false},
+		{"an API error record without a code", `"isApiErrorMessage":true,`, refusalStopText, refusalStopReply},
+		{"an API error record with a request error", `"isApiErrorMessage":true,"error":"invalid_request","apiErrorStatus":400,`, refusalStopText, refusalStopReply},
+		{"a plain synthetic reply", ``, refusalStopText, refusalStopReply},
+		{"the frontier banner", `"isApiErrorMessage":true,"error":"invalid_request","apiErrorStatus":400,`, refusalFrontierText, refusalFrontierReply},
+		{"the frontier banner, no record", ``, refusalFrontierText, refusalFrontierReply},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			n := assistantNode(t)
@@ -72,11 +70,14 @@ func TestAssistantRecoversARefusalStopWithoutFallback(t *testing.T) {
 				t.Fatalf("a stop without fallback read as a fallback: %+v, code %q", m.modelFallback, m.turnErr.code)
 			}
 			kinds := n.claudeResultKinds(id)
-			if slices.Contains(kinds, assistantRecordKind) != tc.recorded || len(kinds) > 0 && kinds[0] == proto.TurnErrorUsageLimit {
+			if len(kinds) > 0 && kinds[0] == proto.TurnErrorUsageLimit {
 				t.Fatalf("the refusal's record read as %v", kinds)
 			}
-			if !assistantRecoverable(true, tc.text, kinds) {
-				t.Fatalf("the refusal is not recovered (kinds %v)", kinds)
+			// The record alone says so too, when the failure's words are ones a retry would take.
+			for _, text := range []string{tc.text, "API Error: 503 no eligible upstream"} {
+				if assistantRecoverable(true, text, kinds) {
+					t.Errorf("the refusal is replayed (%q, kinds %v)", text, kinds)
+				}
 			}
 		})
 	}
@@ -105,14 +106,15 @@ func TestAssistantLeavesAnUnservedFallbackToTheUser(t *testing.T) {
 	}
 }
 
-// The whole step as the result handler takes it (assistant.go): kinds read from the transcript, then the chain moves a Claude safeguards refusal straight to the launcher's next model (#4283).
-func TestAssistantRefusalStopMovesToTheNextModel(t *testing.T) {
+// The whole step as the result handler takes it (assistant.go): kinds read from the transcript, then the chain's verdict. The turn ends there: nothing is sent, on this model or the launcher's next one.
+func TestAssistantRefusalStopSendsNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name, text string
 		reply      func(string) string
 	}{
 		{"a safeguards refusal", refusalStopText, refusalStopReply},
 		{"the frontier banner", refusalFrontierText, refusalFrontierReply},
+		{"words the node does not know", "API Error: 500 something new", refusalFrontierReply},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			const id = "11111111-2222-3333-4444-555555555555"
@@ -128,22 +130,15 @@ func TestAssistantRefusalStopMovesToTheNextModel(t *testing.T) {
 			}
 			n := assistantNode(t)
 			writeRefusalTranscript(t, n, id, refusalStopPrompt, refusalStopRow, tc.reply(`"isApiErrorMessage":true,`))
-			p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: modelExecution{Model: "primary-model"}}
+			p := &assistantProc{id: id, agent: "claude", launcher: "claude", model: modelExecution{Model: "primary-model", Strict: true}}
 			n.processes.Register(id, "", p)
-			kinds := n.claudeResultKinds(id)
-			if !slices.Contains(kinds, assistantRecordKind) {
-				t.Fatalf("the transcript's failed turn was not read: %v", kinds)
-			}
-			if !n.recoverAssistantResult(p, true, tc.text, kinds...) {
-				t.Fatal("the refusal stop was not recovered")
+			if n.recoverAssistantResult(p, true, tc.text, n.claudeResultKinds(id)...) {
+				t.Error("the refusal stop was taken for recovery")
 			}
 			select {
 			case model := <-got:
-				if model != "fallback-model" {
-					t.Fatalf("recovery sent on %q, want the launcher's next model", model)
-				}
-			case <-time.After(2 * time.Second):
-				t.Fatal("no recovery send")
+				t.Fatalf("a refused request was sent again on %q", model)
+			case <-time.After(200 * time.Millisecond):
 			}
 		})
 	}

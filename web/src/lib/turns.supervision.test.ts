@@ -16,6 +16,21 @@ const fold = (promoted = false): Item => ({ id: "fold:t2#0", seq: 2, role: "assi
 const receipt = (visibility: "silent" | "user") => JSON.stringify({ visibility, summary: "Checked the fictional release.", level: visibility === "user" ? "user" : "triage" });
 
 describe("supervision rounds", () => {
+  it("never folds a round that stopped on a safety refusal", () => {
+    const refusal = (seq: number, subtype = "model_refusal_no_fallback"): Item => ({ id: `n${seq}#0`, seq, role: "system", kind: "notice", text: "refused", model_refusal: { subtype, category: "frontier_llm" } });
+    const words = answer(4, "API Error: refused"); // the runtime's own line: no model wrote it
+    for (const opts of [{}, { main: true }, { main: true, foldRoutineRelayReplies: true }]) {
+      for (const items of [[user(1), refusal(3)], [user(1), refusal(3), words], [user(1), refusal(3, "refusal_stop"), words]]) {
+        const lines = chatLines(items, opts);
+        expect(lines.some((line) => line.kind === "supervision")).toBe(false);
+        expect(lines.some((line) => line.kind === "notice" && line.item.model_refusal)).toBe(true);
+      }
+    }
+    // Gone on by itself: the ordinary rules again.
+    const recovered = chatLines([user(1), refusal(3), { ...answer(4), model: "primary-model" }], { main: true });
+    expect(recovered.map((line) => line.kind)).toEqual(["supervision"]);
+  });
+
   it("shows a completed answer even when no visibility tool succeeds", () => {
     const notify = call(2, "mcp__persona__notify_user");
     const reply = answer(4, "The fictional release is ready for review.");

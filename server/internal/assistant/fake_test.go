@@ -1513,6 +1513,12 @@ func withSettings(t testing.TB, f *fakeHub, s *Service) *Service {
 	return s
 }
 
+// refusedRow is row with its latest turn stopped on a safety refusal.
+func refusedRow(row proto.Session) proto.Session {
+	row.SetRefusalStop(&proto.RefusalStop{ID: "r1", Category: "frontier_llm", At: time.Now()})
+	return row
+}
+
 // setSettings changes s's own settings, and the hub is told (the snapshot's profile).
 func setSettings(t testing.TB, s *Service, fn func(*Settings)) {
 	t.Helper()

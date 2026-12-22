@@ -13,6 +13,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -156,8 +157,8 @@ func TestScheduledProviderFailureRetriesAtAdvertisedRecoveryTime(t *testing.T) {
 					t.Fatalf("persisted delayed waits = %+v, err=%v; want 1", doc.Waits, err)
 				}
 				w := doc.Waits[0]
-				minAt := wantRecovery.Add(limitContinueAfter)
-				maxAt := wantRecovery.Add(limitContinueAfter + limitContinueSpread)
+				minAt := wantRecovery.Add(limitwait.LimitContinueAfter)
+				maxAt := wantRecovery.Add(limitwait.LimitContinueAfter + limitwait.LimitContinueSpread)
 				if w.At.Before(minAt) || w.At.After(maxAt) {
 					t.Fatalf("delayed wait deadline = %v, want in [%v, %v]", w.At, minAt, maxAt)
 				}
@@ -179,7 +180,7 @@ func TestScheduledProviderFailureRetriesAtAdvertisedRecoveryTime(t *testing.T) {
 				}
 
 				// Advance past recovery + safety margin + spread: exactly one retry dispatches.
-				<-time.After(limitContinueAfter + limitContinueSpread + time.Second)
+				<-time.After(limitwait.LimitContinueAfter + limitwait.LimitContinueSpread + time.Second)
 				synctest.Wait()
 				select {
 				case <-done:
@@ -680,7 +681,7 @@ func TestProviderRecoveryEligibleRejectsUnrecoverableAndUserErrors(t *testing.T)
 	now := time.Date(2026, 11, 23, 10, 0, 0, 0, time.UTC)
 	future := now.Add(30 * time.Minute)
 	textWithRetryAfter := "API Error: 503 Service Unavailable (Retry-After: 1800)"
-	if got, ok := providerRecoveryAt(proto.Session{}, proto.Session{TurnError: textWithRetryAfter, TurnErrorKind: proto.TurnErrorTransient}, textWithRetryAfter, now, now); !ok || !got.Equal(future) {
+	if got, ok := limitwait.ProviderRecoveryAt(proto.Session{}, proto.Session{TurnError: textWithRetryAfter, TurnErrorKind: proto.TurnErrorTransient}, textWithRetryAfter, now, now); !ok || !got.Equal(future) {
 		t.Fatalf("transient 503 = (%v, %v), want (%v, true)", got, ok, future)
 	}
 	for _, tc := range []struct {
@@ -703,7 +704,7 @@ func TestProviderRecoveryEligibleRejectsUnrecoverableAndUserErrors(t *testing.T)
 			raw.TurnError = tc.text
 			r := future
 			raw.TurnErrorResetsAt = &r
-			if got, ok := providerRecoveryAt(raw, raw, tc.text, now, now); ok || !strings.Contains(tc.text, "1800") {
+			if got, ok := limitwait.ProviderRecoveryAt(raw, raw, tc.text, now, now); ok || !strings.Contains(tc.text, "1800") {
 				t.Fatalf("%s unexpectedly returned (%v, %v)", tc.name, got, ok)
 			}
 		})

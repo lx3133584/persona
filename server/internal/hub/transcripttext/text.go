@@ -4,6 +4,7 @@
 package transcripttext
 
 import (
+	"cmp"
 	"strconv"
 	"strings"
 
@@ -98,9 +99,11 @@ func modelRefusalText(l i18n.Lang, r *proto.ModelRefusal) string {
 	key := "model_refusal"
 	if r.Subtype == "model_refusal_fallback" && r.FallbackModel != "" {
 		key = "model_refusal_fallback"
+	} else if r.Terminal() {
+		key = "model_refusal_stopped"
 	}
 	text := T(l, key, i18n.Args{"subtype": r.Subtype, "original": r.OriginalModel,
-		"fallback": r.FallbackModel, "category": r.Category, "scope": r.Scope})
+		"fallback": r.FallbackModel, "category": cmp.Or(r.Category, proto.RefusalCategoryUnknown), "scope": r.Scope})
 	for _, words := range []string{r.Explanation, r.Text} {
 		if words != "" {
 			text += "\n" + words

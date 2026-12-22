@@ -386,6 +386,9 @@ func ClassifyLookingTurnError(sess proto.Session) SweepAction {
 			text = last
 		}
 	}
+	if safetyrefusal.Refused(sess, text) {
+		return SweepTurnFailed()
+	}
 	if text == "" && kind == "" && code == "" {
 		return SweepNoDraft()
 	}
@@ -393,7 +396,6 @@ func ClassifyLookingTurnError(sess proto.Session) SweepAction {
 		kind == proto.TurnErrorUser || kind == proto.TurnErrorUsageLimit || assistantwire.UsageLimitText(text) ||
 		sess.TurnErrorResumes || (sess.TurnErrorResetsAt != nil && !sess.TurnErrorResetsAt.IsZero()) ||
 		code == proto.TurnErrorUpstreamInvalidArgument || isPermanentTurnErrorCode(code, text) ||
-		safetyrefusal.Text(text) ||
 		assistantwire.InlineMediaBudgetErrorText(text) || assistantwire.ImageLimitErrorText(text) || assistantwire.ContextTooLongErrorText(text) || assistantwire.ToolSearchRefused(text) {
 		return SweepTurnFailed()
 	}

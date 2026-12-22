@@ -222744,6 +222744,52 @@
       },
       "extractionState": "manual"
     },
+    "Stopped by a safety check (%@) · not resent automatically": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped by a safety check (%@) · not resent automatically"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安全チェックで停止（%@）· 自動では再送しません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被安全检查拦下（%@）· 不会自动重发"
+          }
+        }
+      }
+    },
+    "Stopped by a safety check · not resent automatically": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stopped by a safety check · not resent automatically"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "安全チェックで停止 · 自動では再送しません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "被安全检查拦下 · 不会自动重发"
+          }
+        }
+      }
+    },
     "Stopped following [Inbox Task Links]": {
       "extractionState": "manual",
       "localizations": {

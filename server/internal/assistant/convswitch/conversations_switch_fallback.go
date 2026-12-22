@@ -85,7 +85,7 @@ func (c *Component) SubmitIntent(ctx context.Context, state *ConversationSwitchS
 		b := ConversationSwitchBatch{ID: randomHex(16), CreatedAt: q.createdAt, Items: []ConversationSwitchItem{item}, FirstTurn: q.firstTurn, AutoFresh: q.rotation}
 		if q.fallback != nil {
 			fb := *q.fallback
-			fb.ContinueID = "limit-fallback:" + b.ID
+			fb.ContinueID = continuePrefix + b.ID
 			b.Fallback = &fb
 		}
 		if q.machine != nil {
@@ -198,6 +198,12 @@ func (e *NoEligibleLauncherError) Error() string {
 	}
 	return fmt.Sprintf("no eligible launcher (%s)", cmp.Or(strings.Join(skipped, "; "), "none listed but its own"))
 }
+
+const continuePrefix = "limit-fallback:"
+
+// ContinuesFallback reports whether input id is the continuation a move to a backup launcher sends by itself
+// (ConversationSwitchFallback.ContinueID).
+func ContinuesFallback(id string) bool { return strings.HasPrefix(id, continuePrefix) }
 
 // ConversationSwitchFallback marks a backup launcher batch with one stopped conversation.
 type ConversationSwitchFallback struct {

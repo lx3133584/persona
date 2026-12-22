@@ -3,7 +3,7 @@ package transcripttail
 
 import (
 	"bytes"
-	"os"
+	"io"
 
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -17,7 +17,7 @@ const (
 
 // LastWordsBefore returns the last assistant text in the transcript before end, read in expanding suffixes up to
 // Reach, and whether their latest turn's close confirms success; "" when there is no text in that reach.
-func LastWordsBefore(f *os.File, end int64) (string, bool) {
+func LastWordsBefore(f io.ReaderAt, end int64) (string, bool) {
 	var tm transcript.Meta
 	for chunk := int64(Window); end > 0; chunk = min(chunk*2, Reach) {
 		start := max(end-chunk, 0)

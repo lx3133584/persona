@@ -359,6 +359,7 @@ func (n *Node) mergeRuntimeTranscript(s *proto.Session) string {
 	}
 	n.setRuntimeSessionContext(s, m)
 	s.ModelFallback = m.modelFallback
+	m.setRefusalStop(s)
 	if words := snippet(m.lastText); words != "" {
 		s.LastText = words
 	}

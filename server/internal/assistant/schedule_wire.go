@@ -60,6 +60,7 @@ type scheduleHost struct {
 var _ schedule.Host = scheduleHost{}
 var _ schedule.ConclusionRelayHost = scheduleHost{}
 var _ schedule.LauncherFallbackHost = scheduleHost{}
+var _ schedule.TurnRecordHost = scheduleHost{}
 
 func (h scheduleHost) ActiveExternalWatchWake(machine string, session string, now time.Time) (assistantwire.ExternalWatchID, bool) {
 	mark, ok := h.s.activeExternalWatchWake(machine, session, now)
@@ -338,6 +339,10 @@ func (h scheduleHost) UserOpened(ctx context.Context, id string) bool { return h
 
 func (h scheduleHost) ValidateScheduleTodo(ctx context.Context, self string, id *string) error {
 	return h.s.validateScheduleTodo(ctx, self, id)
+}
+
+func (h scheduleHost) TurnMayGoOn(ctx context.Context, machine string, sid string, at time.Time) error {
+	return h.s.turnMayGoOn(ctx, machine, sid, at)
 }
 
 func (h scheduleHost) ValidateTaskSelections(ctx context.Context, machine string, sid string, params map[string]any, promptSelections bool) error {

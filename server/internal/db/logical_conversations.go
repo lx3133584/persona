@@ -1099,6 +1099,8 @@ type ConversationInput struct {
 	// ClaimedAt starts the attempt's delivery deadline (conversation_input_deadline.go). It is
 	// not part of the CAS tuple: the attempt version already names exactly one claim.
 	ClaimedAt time.Time `json:"claimed_at,omitzero"`
+	// CreatedAt is when it was queued, through every claim since. ClaimConversationInput alone reads it.
+	CreatedAt time.Time `json:"-"`
 }
 
 // Enqueue is idempotent by the original client message ID, not its text.
@@ -1198,7 +1200,7 @@ func (d *DB) ClaimConversationInput(ctx context.Context, machine, session string
 		if err = tx.QueryRow(ctx, `SELECT id,machine_id,session_id FROM conversation_segments WHERE logical_machine=$1 AND logical_session=$2 AND state='active'`, machine, session).Scan(&row.DispatchSegment, &row.DispatchMachine, &row.DispatchSession); err != nil {
 			return err
 		}
-		if err = tx.QueryRow(ctx, `UPDATE conversation_inputs SET state='sending',epoch=$4,dispatch_segment=$5,dispatch_machine=$6,dispatch_session=$7,dispatch_epoch=$4,delivery_version=delivery_version+1,blocked_reason='',last_reconciled_at=NULL,claimed_at=now(),expired_at=NULL WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3 RETURNING delivery_version,claimed_at`, machine, session, row.ClientMsgID, epoch, row.DispatchSegment, row.DispatchMachine, row.DispatchSession).Scan(&row.Version, &row.ClaimedAt); err != nil {
+		if err = tx.QueryRow(ctx, `UPDATE conversation_inputs SET state='sending',epoch=$4,dispatch_segment=$5,dispatch_machine=$6,dispatch_session=$7,dispatch_epoch=$4,delivery_version=delivery_version+1,blocked_reason='',last_reconciled_at=NULL,claimed_at=now(),expired_at=NULL WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3 RETURNING delivery_version,claimed_at,created_at`, machine, session, row.ClientMsgID, epoch, row.DispatchSegment, row.DispatchMachine, row.DispatchSession).Scan(&row.Version, &row.ClaimedAt, &row.CreatedAt); err != nil {
 			return err
 		}
 		row.DispatchEpoch = epoch
@@ -1287,6 +1289,15 @@ func (d *DB) ResolveClaimedConversationDelivery(ctx context.Context, machine, se
 			}
 			// Keep the failed input out of the queue while preserving its payload for the owner's retry or delete.
 			if _, err := tx.Exec(ctx, `UPDATE conversation_inputs SET state='expired',expired_at=now(),blocked_reason=$4,last_reconciled_at=now(),delivery_version=delivery_version+1 WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3`, machine, session, input.ClientMsgID, outcome); err != nil {
+				return err
+			}
+			if operation != "" {
+				return resolveConversationDeliverySwitchTx(ctx, tx, machine, session, input.ClientMsgID, epoch, operation, "rejected")
+			}
+			return nil
+		}
+		if outcome == ConversationDeliveryCancelled {
+			if _, err := tx.Exec(ctx, `UPDATE conversation_inputs SET state='dismissed',payload='{}'::bytea,delivery_version=delivery_version+1 WHERE logical_machine=$1 AND logical_session=$2 AND client_msg_id=$3`, machine, session, input.ClientMsgID); err != nil {
 				return err
 			}
 			if operation != "" {

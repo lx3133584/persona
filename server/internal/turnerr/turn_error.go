@@ -198,7 +198,7 @@ func UserTurnError(code string) bool {
 
 // RuntimeStepDesync: c's turn ended in a runtime step desync its runtime vouches for.
 func RuntimeStepDesync(c proto.Session) bool {
-	return c.TurnErrorCode == proto.TurnErrorRuntimeStepDesync && c.TurnErrorKind == proto.TurnErrorTransient &&
+	return c.RefusalStop() == nil && c.TurnErrorCode == proto.TurnErrorRuntimeStepDesync && c.TurnErrorKind == proto.TurnErrorTransient &&
 		turnrecovery.DesyncWords(c.TurnError)
 }
 
@@ -206,7 +206,7 @@ func RuntimeStepDesync(c proto.Session) bool {
 // kind transient, words that name no cause). Ahead of modelretry.Permanent, as a desync is, but never continued by the
 // manager: the turn stops on a card (docs/assistant/agent-work.md "Upstream invalid argument").
 func UpstreamInvalidArgument(c proto.Session) bool {
-	return c.TurnErrorCode == proto.TurnErrorUpstreamInvalidArgument && c.TurnErrorKind == proto.TurnErrorTransient &&
+	return c.RefusalStop() == nil && c.TurnErrorCode == proto.TurnErrorUpstreamInvalidArgument && c.TurnErrorKind == proto.TurnErrorTransient &&
 		turnrecovery.InvalidArgumentWords(c.TurnError)
 }
 

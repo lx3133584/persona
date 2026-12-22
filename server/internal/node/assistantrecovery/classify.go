@@ -13,10 +13,12 @@ import (
 // Internal second error-kind entries carried alongside the session's published TurnErrorKind. The record kind is the
 // agent's own classification (kinds[0] is the TurnErrorKind; "" for none) and is the whole answer on a usage limit
 // when the record classified the failed turn (#3788). The model-service kind is Codex's structured proof of a
-// 429/5xx even when its human-readable message contains no status.
+// 429/5xx even when its human-readable message contains no status. The refusal-stop kind is the transcript's structured
+// proof that the turn ended on a safety refusal, whatever its words say.
 const (
 	RecordKind          = "record"
 	ModelServiceFailure = "model-service"
+	RefusalStopKind     = "refusal-stop"
 )
 
 var (
@@ -28,17 +30,14 @@ var (
 	ClientErrorRe = lazyre.New(`\b4(?:0[0-9]|1[0-9]|2[0-8]|[3-9][0-9])\b`) // every 4xx but 429
 )
 
-// SafeguardsRefusal reports whether the provider's safeguards refused the turn. Newer CLIs do not name the safeguard:
-// they stop on a frontier model's refusal and tell the user to start a new session, the refused prompt being stuck in
-// the resumed context.
-func SafeguardsRefusal(result string) bool {
-	t := strings.ToLower(result)
-	return strings.Contains(t, "safeguards flagged") ||
-		strings.Contains(t, "can't help with this") && strings.Contains(t, "start a new session to continue")
+// Refused reports whether a failed turn ended on a safety refusal, by its words or the transcript's record. Nothing
+// replays one: not on the same model, not on another; the conversation stops and the user is told.
+func Refused(result string, kinds []string) bool {
+	return assistantwire.SafetyRefusalText(result) || slices.Contains(kinds, RefusalStopKind)
 }
 
 // RecoverableError is deliberately narrower than the Agents' transient-continuation rule. Only the failure classes in
-// #3204 replay a request: an upstream safeguards refusal, throttling, or a 5xx. In particular, the hub's own 400s,
+// #3204 replay a request: throttling, or a 5xx. In particular, a safety refusal (Refused), the hub's own 400s,
 // authentication, model routing, usage limits and over-context requests remain the user's to fix. limitWords: the
 // words may tell a usage limit, as they must when no record classified the failure. With a record, a gateway's
 // "upstream account quota usage limit has been reached" 429 is an ordinary throttle another model gets past (#3788).
@@ -47,8 +46,8 @@ func RecoverableError(failed bool, result string, limitWords bool) bool {
 		return false
 	}
 	t := strings.ToLower(strings.TrimSpace(result))
-	if SafeguardsRefusal(t) {
-		return true // the provider's transient refusal may itself be an HTTP 400 (#3204)
+	if assistantwire.SafetyRefusalText(t) {
+		return false // whatever status wraps it
 	}
 	if limitWords && (strings.Contains(t, "usage limit") || strings.Contains(t, "usage_limit") || strings.Contains(t, "account_quota_exhausted")) {
 		return false // no record to say otherwise: a subscription reset is not an ordinary 429 retry
@@ -88,21 +87,12 @@ func ModelRouteUnavailable(result string) bool {
 
 // Recoverable reports whether a failed turn is replayed, from its words and the kinds the agent's record gives
 // (kinds[0] is the session's TurnErrorKind). The structured kind wins over the words (#3495): a usage limit has its own
-// continuation that an immediate retry cannot spend back, and authentication, a model route or a bad request are the
-// user's. Only a safeguards refusal, which may itself come as a bad request, is replayed whatever the kind.
+// continuation that an immediate retry cannot spend back, and authentication, a model route, a bad request or a safety
+// refusal are the user's.
 func Recoverable(failed bool, result string, kinds []string) bool {
-	if !failed {
+	if !failed || Refused(result, kinds) ||
+		len(kinds) > 0 && (kinds[0] == proto.TurnErrorUsageLimit || kinds[0] == proto.TurnErrorUser) {
 		return false
-	}
-	if len(kinds) > 0 {
-		switch kinds[0] {
-		case proto.TurnErrorUsageLimit:
-			return false
-		case proto.TurnErrorUser:
-			if !SafeguardsRefusal(result) {
-				return false
-			}
-		}
 	}
 	return RecoverableError(failed, result, !slices.Contains(kinds, RecordKind)) ||
 		slices.Contains(kinds, ModelServiceFailure)
@@ -112,7 +102,7 @@ func Recoverable(failed bool, result string, kinds []string) bool {
 func Reason(result string) string {
 	t := strings.ToLower(strings.TrimSpace(result))
 	switch {
-	case SafeguardsRefusal(result):
+	case assistantwire.SafetyRefusalText(result):
 		return proto.ModelRecoveryReasonSafeguards
 	case strings.Contains(t, "model_not_found") || strings.Contains(t, "model not found") ||
 		strings.Contains(t, "model does not exist") || strings.Contains(t, "issue with the selected model"):

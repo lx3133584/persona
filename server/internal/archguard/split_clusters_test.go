@@ -120,8 +120,8 @@ var movedClusters = []struct {
 	{"node", "agentexec/t3code", []string{"t3codebridge_"}, nil},
 	// The Claude desktop-envs file moved to agentexec/claude/desktop and the claude peer dial files to claude/peer
 	// (#34322, #34247). The root keeps the same-stem slash/prune/turnask shims (ccplugin_slash.go,
-	// claude_overflow_prune.go, claude_refusal_prune.go, claudedesktop_turnask.go) which import the package, so those
-	// stems are not prefixes; the exact moved names and the claudepeer_ family are.
+	// claude_overflow_prune.go, claudedesktop_turnask.go) which import the package, so those stems are not prefixes;
+	// the exact moved names and the claudepeer_ family are.
 	{"node", "agentexec/claude", []string{"claude_desktop_envs.go", "claudepeer_other.go",
 		"claudepeer_windows.go", "claudepeer_"}, nil},
 	// The AGY transcript file and the model-run account-stat platform files moved into agentexec/agy (#34235, #34336).

@@ -120,6 +120,7 @@
   "work_agent_first_dialog": "A dialog is open in the terminal and blocked retrying the first message. Handle the dialog in the terminal and check whether the first message already started before resending.",
   "model_refusal": "Claude Code refusal notice ({subtype}).",
   "model_refusal_fallback": "Claude Code reported an upstream refusal and switched from {original} to {fallback}. Category: {category}. Scope: {scope}. If the fallback model is unavailable, start a new conversation or use /model in the Claude Code terminal to select the configured model. The request may be refused again.",
+  "model_refusal_stopped": "A safety check refused this turn. Category: {category}. It will not be sent again automatically.",
   "card_remaining": "Remaining",
   "card_total": "Total",
   "card_done": "Actual",

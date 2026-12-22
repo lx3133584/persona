@@ -47,7 +47,7 @@ func newUUID() string {
 func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, workspaceID, mode, effort, tabName, newID, agentType string, options ...modelExecution) (started *proto.Session, startErr error) {
 	if id := cmp.Or(resume, newID); id != "" {
 		// Until its process is listed, a read of it is an empty page (startingSession): a Resume keeps the record's
-		// first start time, and its transcript may be gone (healClaudeRefusalTranscript) or never written (#11450).
+		// first start time, and its transcript may never have been written (#11450).
 		drop := n.startsBegun.begin(id, n.startWait())
 		defer func() {
 			if startErr != nil {
@@ -305,13 +305,13 @@ func (n *Node) startOnce(ctx context.Context, cwd, launcher, prompt, resume, wor
 			if !n.resumeKnown(ctx, resume) {
 				return nil, resumeUnknown()
 			}
-			if execution.ConfigDir == "" {
-				n.healClaudeRefusalTranscript(resume)
-			} else if profile := claudeTranscriptProfile(n.claudeTranscript(resume, true)); profile == "" || !sameScopePath(profile, execution.ConfigDir) {
-				return nil, claudeTakeoverRefusal("changed")
+			if execution.ConfigDir != "" {
+				if profile := claudeTranscriptProfile(n.claudeTranscript(resume, true)); profile == "" || !sameScopePath(profile, execution.ConfigDir) {
+					return nil, claudeTakeoverRefusal("changed")
+				}
 			}
 		}
-		// Healing can remove the only turn. Use the same transcript decision for the launch flags and whether
+		// Use the same transcript decision for the launch flags and whether
 		// to carry task instructions into the conversation (#12216).
 		resumeWithTranscript = n.transcriptPath(resume) != ""
 		if !resumeWithTranscript {

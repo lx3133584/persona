@@ -15,6 +15,17 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// notifyChat gives f, in English, the conversation chat-1 named title on its computer, and one phone that takes pushes.
+func notifyChat(f *fakeHub, title string) *fakeHub {
+	f.ownModels, f.hello.Locale = true, "en"
+	f.notifyResult = NotifyResult{OK: true, Devices: intPtr(1)}
+	f.sessions = map[string][]proto.Session{
+		"server": {{MachineID: "server", SessionID: "chat-1", Title: title, Assistant: true, Status: proto.StatusIdle}},
+	}
+	f.known["chat-1"] = true
+	return f
+}
+
 func fetchNotificationItems(t *testing.T, s *Service) []map[string]any {
 	t.Helper()
 	rec := httptest.NewRecorder()
@@ -139,14 +150,7 @@ func TestNotifyUserReturnsDispatchedCopyNotDelivered(t *testing.T) {
 
 // Zero acceptance must append a follow-up explanation and wake the originating conversation once, never twice.
 func TestPushDeliveryFailedFollowsUpAndWakesOnce(t *testing.T) {
-	f := newFakeHub().withMachine()
-	f.ownModels = true
-	f.hello.Locale = "en"
-	f.notifyResult = NotifyResult{OK: true, Devices: intPtr(1)}
-	f.sessions = map[string][]proto.Session{
-		"server": {{MachineID: "server", SessionID: "chat-1", Title: "Deploy check", Assistant: true, Status: proto.StatusIdle}},
-	}
-	f.known["chat-1"] = true
+	f := notifyChat(newFakeHub().withMachine(), "Deploy check")
 	s := newTestService(t, f)
 
 	if _, err := runToolOn(s, "server", "chat-1", "notify_user", map[string]any{
@@ -195,14 +199,7 @@ func TestPushDeliveryFailedFollowsUpAndWakesOnce(t *testing.T) {
 
 // Notifications emitted during the turn woken by a delivery-failure follow-up must record failure without waking again.
 func TestPushDeliveryFailedInFollowupTurnRecordsWithoutWaking(t *testing.T) {
-	f := newFakeHub().withMachine()
-	f.ownModels = true
-	f.hello.Locale = "en"
-	f.notifyResult = NotifyResult{OK: true, Devices: intPtr(1)}
-	f.sessions = map[string][]proto.Session{
-		"server": {{MachineID: "server", SessionID: "chat-1", Title: "Ops", Assistant: true, Status: proto.StatusIdle}},
-	}
-	f.known["chat-1"] = true
+	f := notifyChat(newFakeHub().withMachine(), "Ops")
 	s := newTestService(t, f)
 
 	if _, err := runToolOn(s, "server", "chat-1", "notify_user", map[string]any{
@@ -293,14 +290,7 @@ func TestPushDeliveryFailedInFollowupTurnRecordsWithoutWaking(t *testing.T) {
 // P0 zero-acceptance must fall back once to the owner's already-configured Feishu bot DM and persist the result.
 func TestP0PushDeliveryFailedFallsBackToFeishuBotOnce(t *testing.T) {
 	needsLarkLayer(t)
-	f := newFakeHub().withMachine()
-	f.ownModels = true
-	f.hello.Locale = "en"
-	f.notifyResult = NotifyResult{OK: true, Devices: intPtr(1)}
-	f.sessions = map[string][]proto.Session{
-		"server": {{MachineID: "server", SessionID: "chat-1", Title: "Incident", Assistant: true, Status: proto.StatusIdle}},
-	}
-	f.known["chat-1"] = true
+	f := notifyChat(newFakeHub().withMachine(), "Incident")
 	// Paired Feishu bot configured for the owner, with routine push mirroring OFF (Pushes: false).
 	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
 		return FeishuStatus{
@@ -375,15 +365,6 @@ func TestP0PushDeliveryFailedFallsBackToFeishuBotOnce(t *testing.T) {
 // failing the failure is recorded. Either way the originating conversation is woken once, so the owner is not left
 // unnotified.
 func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T) {
-	prep := func(f *fakeHub) {
-		f.ownModels = true
-		f.hello.Locale = "en"
-		f.notifyResult = NotifyResult{OK: true, Devices: intPtr(1)}
-		f.sessions = map[string][]proto.Session{
-			"server": {{MachineID: "server", SessionID: "chat-1", Title: "Incident", Assistant: true, Status: proto.StatusIdle}},
-		}
-		f.known["chat-1"] = true
-	}
 	for _, tc := range []struct {
 		name          string
 		setup         func(t *testing.T) (*Service, *fakeHub)
@@ -393,8 +374,7 @@ func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T)
 		reason        string // in the follow-up text
 	}{
 		{"no Feishu bot", func(t *testing.T) (*Service, *fakeHub) {
-			f := newFakeHub().withMachine()
-			prep(f)
+			f := notifyChat(newFakeHub().withMachine(), "Incident")
 			f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
 				return FeishuStatus{Ready: false, Enabled: false}, nil
 			})
@@ -405,8 +385,7 @@ func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T)
 		}, map[string]any{"outcome": "refused", "reason": "APNs 410 Unregistered", "refused_count": 1}, 0, "not_configured", "", ""},
 		{"Feishu post fails", func(t *testing.T) (*Service, *fakeHub) {
 			needsLarkLayer(t)
-			f := newFakeHub().withMachine()
-			prep(f)
+			f := notifyChat(newFakeHub().withMachine(), "Incident")
 			f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
 				return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner_test", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true}}, nil
 			})
@@ -418,8 +397,7 @@ func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T)
 		{"lark module off", func(t *testing.T) (*Service, *fakeHub) {
 			s := serviceWithLarkOff(t)
 			f := s.hub.(*fakeHub)
-			f.withMachine()
-			prep(f)
+			notifyChat(f.withMachine(), "Incident")
 			return s, f
 		}, map[string]any{"outcome": "refused", "reason": "APNs 410 Unregistered"}, 0, "not_configured", "", ""},
 	} {
@@ -464,18 +442,30 @@ func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T)
 	}
 }
 
+// A refusal's notice that reaches no device is recorded as failed and wakes nothing: a message would send the refused turn on.
+func TestRefusalStopNoticeFailureWakesNothing(t *testing.T) {
+	f := notifyChat(newFakeHub().withMachine(), "Sample work")
+	f.hello.Notify.DoneDelayMS = 50 // how long a stop has to stand before it is told
+	d := newFleetDevs()
+	d.add("server", "Server")
+	s := newServiceOnOpts(t, f, &memStore{}, Options{Devices: d})
+	f.setSessions("server", refusedRow(f.sessions["server"][0]))
+	d.setSessions("server", f.sessions["server"])
+	s.NodeEvent("server", "sessions.changed", nil)
+	waitFor(t, "the notice of the refusal", func() bool { return len(fetchNotificationItems(t, s)) == 1 })
+	deliverPushFailedEvent(t, s, map[string]any{"push_id": "push_stop", "notification_id": fetchNotificationItems(t, s)[0]["id"],
+		"level": "P0", "outcome": "refused", "reason": "APNs 410 Unregistered", "refused_count": 1})
+	sent := len(assistantSendCalls(f, "chat-1")) + len(d.callsTo("server", DeviceAssistantSend))
+	if n := fetchNotificationItems(t, s)[0]; sent != 0 || n["delivery_failed"] != true || n["delivery_followup_sent"] == true {
+		t.Fatalf("sent %d, notification = %+v, want its failure recorded and no follow-up", sent, n)
+	}
+}
+
 // When notify_user already delivered a Feishu copy (Features.Pushes on), P0 zero-acceptance must not send a second
 // duplicate Feishu DM.
 func TestP0PushDeliveryFailedDoesNotDuplicateAlreadyCopiedFeishuDM(t *testing.T) {
 	needsLarkLayer(t)
-	f := newFakeHub().withMachine()
-	f.ownModels = true
-	f.hello.Locale = "en"
-	f.notifyResult = NotifyResult{OK: true, Devices: intPtr(1)}
-	f.sessions = map[string][]proto.Session{
-		"server": {{MachineID: "server", SessionID: "chat-1", Title: "Incident", Assistant: true, Status: proto.StatusIdle}},
-	}
-	f.known["chat-1"] = true
+	f := notifyChat(newFakeHub().withMachine(), "Incident")
 	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
 		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner_test", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true, Pushes: true}}, nil
 	})
@@ -524,14 +514,8 @@ func TestPushDeliveryFailedPromptInOwnersLanguage(t *testing.T) {
 		{"ja", "push_delivery_failed.ja"},
 	} {
 		t.Run(tc.golden, func(t *testing.T) {
-			f := newFakeHub().withMachine()
-			f.ownModels = true
+			f := notifyChat(newFakeHub().withMachine(), "Deploy check")
 			f.hello.Locale = tc.locale
-			f.notifyResult = NotifyResult{OK: true, Devices: intPtr(1)}
-			f.sessions = map[string][]proto.Session{
-				"server": {{MachineID: "server", SessionID: "chat-1", Title: "Deploy check", Assistant: true, Status: proto.StatusIdle}},
-			}
-			f.known["chat-1"] = true
 			s := newTestService(t, f)
 			s.recordNotification(context.Background(), notificationEntry{
 				id:        "ntf_golden_1",

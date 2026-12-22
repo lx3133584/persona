@@ -373,7 +373,11 @@ func TestRecoveryMarkerOnlyForMainAndLeaders(t *testing.T) {
 			// Legacy records remain visible even though new protected turns cannot switch.
 			n.recordRecoverySwitch(id, "claude", "primary-model", "", "fallback-model", proto.ModelRecoveryReasonSafeguards, nil, []string{"primary-model", "fallback-model"})
 		} else {
-			if !n.recoverAssistantResult(p, true, "API Error: safeguards flagged this message") {
+			n.mu.Lock()
+			n.recoveryReg().Set(id, &assistantTurnRecovery{retried: map[string]bool{"primary-model": true}, used: map[string]bool{},
+				launcher: "claude", from: p.model})
+			n.mu.Unlock()
+			if !n.recoverAssistantResult(p, true, quotaSpent) {
 				t.Fatal("worker recovery was disabled")
 			}
 			if e := waitRecoverySend(t, sent); e.Model != "fallback-model" {

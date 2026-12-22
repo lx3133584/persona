@@ -2,11 +2,13 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"net/url"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -171,6 +173,8 @@ func (s *Service) workGuard(v *workView, e db.SessionWork, ownCard bool) (proto.
 		return c, "read-only"
 	case c.Status == proto.StatusWorking || !sameTurn(c, e.TurnAt):
 		return c, "moved on"
+	case !ownCard && safetyRefused(c):
+		return c, "refused for safety" // also cancels what was queued for this turn before its record came
 	case c.Status == proto.StatusIdle:
 		_, open := s.openTodoOfAgent(e.MachineID, e.SessionID)
 		protected := !e.Work.ResetsAt.IsZero() && s.protectedQuotaWait(v.ctx, e.MachineID, c)
@@ -232,14 +236,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		return
 	default:
 		s.logf("work %s/%s: not woken: %s", k[0], short(k[1]), why)
-		before := e
-		clearWorkWake(&e)
-		if before.Work.CI != nil {
-			e.Work.CI = nil
-			s.replaceCI(before, e)
-		} else {
-			s.putWork(ctx, e)
-		}
+		s.dropWake(ctx, e)
 		return
 	}
 	sw := s.triageSwitches(ctx)
@@ -263,14 +260,7 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		}
 	}
 	if !sw.wakes(e.Work) && !(!sw.Enabled && sw.transientOn() && !e.Work.ResetsAt.IsZero() && s.protectedQuotaWait(ctx, k[0], c)) {
-		before := e
-		clearWorkWake(&e) // turned off since it was set
-		if before.Work.CI != nil {
-			e.Work.CI = nil
-			s.replaceCI(before, e)
-		} else {
-			s.putWork(ctx, e)
-		}
+		s.dropWake(ctx, e) // turned off since it was set
 		return
 	}
 	if e.Work.CloseoutAsk == closeoutAskPending {
@@ -395,6 +385,9 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		func() (db.SessionWork, bool) { return s.workEntry(k) },
 		func(apply func(db.SessionWork, bool) (db.SessionWork, bool)) { s.putActiveWake(ctx, k, apply) },
 		func(ctx context.Context, id string) error {
+			if err := s.turnMayGoOn(ctx, k[0], k[1], e.TurnAt); err != nil {
+				return err
+			}
 			if kind == "continued" {
 				return s.sendModelRetry(ctx, e, text, retryModel)
 			}
@@ -402,6 +395,9 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 		})
 	if err != nil {
 		s.logf("work %s/%s: %s: %v", k[0], short(k[1]), kind, err)
+		if latest, ok := s.workEntry(k); ok && latest.TurnAt.Equal(e.TurnAt) && errors.Is(err, safetyrefusal.ErrRefused) {
+			s.dropWake(ctx, latest)
+		}
 		return
 	}
 	if !delivered {
@@ -410,6 +406,23 @@ func (s *Service) workWake(ctx context.Context, v *workView, k [2]string, now ti
 	probeToken = 0
 	s.logf("work %s/%s: %s (%d)", k[0], short(k[1]), kind, attempt)
 	s.workEvent(k[0], k[1], kind, map[string]any{"attempt": attempt, "after": now.Sub(e.TurnAt).Seconds()})
+}
+
+// dropWake takes away what e's turn waits to send: it does not go any more. What a later turn waits for by now stays.
+func (s *Service) dropWake(ctx context.Context, e db.SessionWork) {
+	if before := e; e.Work.CI != nil {
+		clearWorkWake(&e)
+		e.Work.CI = nil
+		s.replaceCI(before, e)
+		return
+	}
+	s.putActiveWake(ctx, [2]string{e.MachineID, e.SessionID}, func(cur db.SessionWork, has bool) (db.SessionWork, bool) {
+		if !has || cur.WakeAt == nil || !cur.TurnAt.Equal(e.TurnAt) {
+			return db.SessionWork{}, false
+		}
+		clearWorkWake(&cur)
+		return cur, true
+	})
 }
 
 // continues: w's wake goes on with what the turn was doing ("Continue" after a transient error, or once a usage limit

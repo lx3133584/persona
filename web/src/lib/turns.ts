@@ -14,6 +14,7 @@ import { injectedOf } from "./injected";
 import { markModelChanges, markReplyModels, type ModelChange, type ReplyModel } from "./model-change";
 import { backgroundFoldCategory, backgroundNewsNotice, foldsLeaderChatBackground, foldsMainChatBackground, ownerVisibleBackgroundRound, receiptOf, type BackgroundFoldCategory, type LeaderTimelineMode } from "./main-chat-fold";
 import { sourceKey, sourceOf, userSourceSentinel } from "./message-source";
+import { terminalRefusal } from "./refusal-public";
 import { canonicalMcpToolName, isPersonaMcpServer, readPersonaToolCall } from "./persona-tool-call";
 import { isNoopReviewReceipt, parseInternalCardReview, REVIEW_CLOSURE_TOOL_BARE_NAMES } from "./internal-card-review";
 import { attachedAgentNotices, taskCalls } from "./task-association";
@@ -1105,6 +1106,11 @@ export function supervisionVisible(ordered: Item[], results: ReadonlyMap<string,
   return disposition === "user" || !live && hasBackgroundReply(ordered, routineMainRelay || disposition === "silent", attentionReply);
 }
 
+/** The last word of these items is a refusal the runtime did not get past: no reply from a model came after it. A reply
+ *  with no model is the runtime's own line about the failure. */
+const endsRefused = (items: Item[]) =>
+  terminalRefusal(items.filter((it) => it.model_refusal || it.role === "assistant" && it.model).sort(blockOrder).at(-1)?.model_refusal);
+
 /** An answer ends the round's work. Older runtimes also emit plain intermediate text before their next call. */
 function hasBackgroundReply(items: Item[], quiet: boolean, attentionReply?: string): boolean {
   let last: Item | undefined;
@@ -1469,6 +1475,8 @@ export function projectChatLines(items: Item[], opts: ChatLinesOptions) {
     // conversation is in Focused view, the round settled silent, or the model itself graded it background news.
     const relayReply = relay && !round.live && !opts.foldRoutineRelayReplies && !leaderFold && disposition === undefined &&
       hasBackgroundReply(round.ordered, false) && !sentBackgroundNews(round.ordered, results);
+    // A round that stopped on a safety refusal needs its owner, whatever its input was: its line is never folded.
+    round.ownerVisible ||= !round.live && endsRefused(round.ordered);
     const terminalError = leaderFold && round.lines.some((line) => lineError(line)?.rest);
     if (fullFold && !terminalError && !round.ownerVisible && !answersOwner && !waitingOnOwner && !needsAttention && !relayReply && disposition !== "user") {
       // Undefined for anything fail-visible: such a round falls through to the older rules and stays open.

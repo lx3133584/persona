@@ -21,6 +21,9 @@
   "question_more_one": "{count} more question",
   "question_more_other": "{count} more questions",
   "usage_limit": "Usage limit reached; continue it once the limit resets: {error}",
+  "refusal_stop_title": "Stopped by a safety check: {title}",
+  "refusal_stop": "The model service refused this turn (category: {category}). Persona will not send it again. Open the conversation to see where it stopped, then go on in a new conversation, or switch models and continue.",
+  "refusal_stop_unknown": "The model service refused this turn and did not say clearly why. Persona will not send it again. Open the conversation to see where it stopped, then go on in a new conversation, or switch models and continue.",
   "private_card": "Persona needs your answer. Open Persona to see it.",
   "registration_required": "This device is no longer registered for notifications. Open Settings › Notifications in Persona to see why.",
   "sealed_fallback": "New message"

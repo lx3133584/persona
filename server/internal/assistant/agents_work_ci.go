@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/githubwire"
@@ -530,6 +531,13 @@ func (s *Service) deliverCI(ctx context.Context, e db.SessionWork, now time.Time
 		return
 	}
 	if closed, _, err := s.ciClosedTodo(ctx, e.MachineID, e.SessionID, e.Work.CI.TodoProof, proto.WorkState{}, time.Time{}); err != nil || closed {
+		return
+	}
+	if err := s.turnMayGoOn(ctx, e.MachineID, e.SessionID, e.TurnAt); err != nil {
+		s.logf("work %s/%s: CI wake: %v", e.MachineID, short(e.SessionID), err)
+		if errors.Is(err, safetyrefusal.ErrRefused) {
+			s.dropWake(ctx, e)
+		}
 		return
 	}
 	sum := sha256.Sum256([]byte(e.MachineID + "\x00" + e.SessionID + "\x00" + e.TurnAt.UTC().Format(time.RFC3339Nano)))

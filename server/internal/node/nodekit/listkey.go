@@ -111,9 +111,9 @@ func ListKeyWithCompleteness(list []proto.Session, size int, incomplete bool) st
 		if s.TurnError != "" || s.TurnErrorKind != "" {
 			fmt.Fprintf(&w.b, "turn-error:%x/%q/%t/%d\n", sha256.Sum256([]byte(s.TurnError)), s.TurnErrorKind, s.TurnErrorAfterWork, unixOf(s.TurnErrorResetsAt))
 		}
-		// A completed background scan can discover a fallback without a new transcript revision or status.
-		if s.ModelFallback != nil || s.TurnErrorCode != "" {
-			writeModelFallbackKey(&w, s.ModelFallback, s.TurnErrorCode)
+		// A completed background scan can discover a fallback or a refusal stop without a new transcript revision or status.
+		if stop := s.RefusalStop().Key(); s.ModelFallback != nil || s.TurnErrorCode != "" || stop != "" {
+			writeModelFallbackKey(&w, s.ModelFallback, s.TurnErrorCode+stop)
 		}
 		if s.ModelRestore != nil { // a restore asked (model_restore.go): no new revision says so
 			w.b.WriteString("model-restore:")

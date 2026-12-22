@@ -546,6 +546,9 @@ func triageRules(c proto.Session, loc *time.Location, l i18n.Lang) (w *proto.Wor
 	if c.PendingInteractions > 0 || c.Status == proto.StatusBlocked {
 		return nil, "", true
 	}
+	if r := c.RefusalStop(); r != nil { // its own notice tells the owner (refusalstop): no card, nothing goes on by itself
+		return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser, Line: workT(l, "refusal_stopped", i18n.Args{"category": r.Category})}, "rule", false
+	}
 	if e := c.TurnError; e != "" || transientRateLimited(c) {
 		if proto.UnrecoverableTurnErrorCode(e) != "" || c.TurnErrorKind == proto.TurnErrorUnrecoverable {
 			return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitUser,
@@ -588,7 +591,7 @@ func triageRules(c proto.Session, loc *time.Location, l i18n.Lang) (w *proto.Wor
 			Questions: []proto.Question{{Question: workT(l, "model_error_ask", i18n.Args{"error": clip(oneLine(e), 300)}), Header: workT(l, "header_model"),
 				Options: []proto.QuestionOption{{Label: answerLabel(l, answerHandled)}, {Label: answerLabel(l, answerSkip)}}}}}, "rule", false
 	}
-	if n := runningInBackground(c); n > 0 {
+	if n := turnread.RunningInBackground(c); n > 0 {
 		return &proto.WorkState{Phase: proto.WorkBlocked, On: proto.WaitExternal, Line: workT(l, "background_running", i18n.Args{"n": n})},
 			"rule", false
 	}
@@ -626,17 +629,7 @@ func limitWork(c proto.Session, now time.Time, loc *time.Location, l i18n.Lang) 
 // backgroundRule: triageRules' state for c, when it gave one, is its background work's or its /loop's: no turn error
 // came before those (triageRules).
 func backgroundRule(c proto.Session) bool {
-	return c.TurnError == "" && (runningInBackground(c) > 0 || c.Loop != nil)
-}
-
-func runningInBackground(c proto.Session) int {
-	n := c.BlockingBackgroundCount()
-	for _, a := range c.Subagents {
-		if a.Running {
-			n++
-		}
-	}
-	return n
+	return c.TurnError == "" && (turnread.RunningInBackground(c) > 0 || c.Loop != nil)
 }
 
 // capacityUnavailableTurn reports whether c ended on a transient upstream model-capacity shortage

@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
@@ -63,7 +64,7 @@ func TestLimitRetryWait(t *testing.T) {
 	for _, reset := range []time.Time{now.Add(2 * time.Hour), now.Add(-time.Hour)} {
 		d := h.schedule().LimitRetryWait(reset, now)
 		from := max(reset.Sub(now), 0)
-		if d < from+limitContinueAfter || d >= from+limitContinueAfter+limitContinueSpread {
+		if d < from+limitwait.LimitContinueAfter || d >= from+limitwait.LimitContinueAfter+limitwait.LimitContinueSpread {
 			t.Errorf("reset %v from now: waits %v", reset.Sub(now), d)
 		}
 	}

@@ -113,8 +113,7 @@ func (n *Node) startingSession(id string) bool {
 	return live
 }
 
-// startsBegun is when the latest start of each session that startLog does not hold began: a synchronous start, and a
-// conversation started again once healClaudeRefusalTranscript removed its only, refused, turn with its file. Until its
+// startsBegun is when the latest start of each session that startLog does not hold began: a synchronous start. Until its
 // process is listed it has no transcript, and the record's start time can be long past (startingSession).
 type startsBegun struct {
 	mu sync.Mutex

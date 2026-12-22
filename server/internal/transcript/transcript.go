@@ -48,12 +48,13 @@ type entry struct {
 	} `json:"compactMetadata"`
 	Content json.RawMessage `json:"content"`
 	Message *struct {
-		StopReason string                `json:"stop_reason"`
-		Role       string                `json:"role"`
-		Model      string                `json:"model"`
-		ID         string                `json:"id"`
-		Content    json.RawMessage       `json:"content"`
-		Usage      *tokenuse.ClaudeUsage `json:"usage"`
+		StopReason  string                `json:"stop_reason"`
+		StopDetails json.RawMessage       `json:"stop_details"` // raw: a shape not known yet must not lose the line
+		Role        string                `json:"role"`
+		Model       string                `json:"model"`
+		ID          string                `json:"id"`
+		Content     json.RawMessage       `json:"content"`
+		Usage       *tokenuse.ClaudeUsage `json:"usage"`
 	} `json:"message"`
 	AITitle        string      `json:"aiTitle"`
 	CustomTitle    string      `json:"customTitle"`
@@ -274,6 +275,10 @@ type Meta struct {
 	// partial readers can distinguish evidence that it ended from a tail that says nothing about it.
 	ModelFallback         *proto.ModelRefusal
 	ModelFallbackObserved bool
+	// RefusalTurn is the latest turn with the safety refusal it ended on, Meta.RefusalStop (refusal_stop.go).
+	// RefusalStopObserved also records a clear, as ModelFallbackObserved.
+	RefusalTurn
+	RefusalStopObserved bool
 	// TurnErrorResetsAt: when the subscription usage limit that failed the turn resets, as the record says (Claude
 	// Code's quotaLimits.resetsAt; for Codex the full window of the rollout's latest rate limits); zero when it does not.
 	TurnErrorResetsAt time.Time
@@ -622,6 +627,7 @@ func ParseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		meta.FirstUser = clipTo(meta.FirstUser, pageTextLen)
 	}
 	defer func() { meta.localInput = false }()
+	meta.placeInTurn(items)
 	var fingerprint string
 	for i := range items {
 		it := &items[i]
@@ -911,7 +917,7 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		switch e.Subtype {
 		case "turn_duration":
 			meta.endTurn(seq, e.Timestamp)
-			meta.turnSucceeded = meta.turnWorked && meta.TurnError == ""
+			meta.turnSucceeded = meta.turnWorked && meta.TurnError == "" && meta.refusalStop == nil
 			if meta.turnSucceeded {
 				meta.resetUpstreamStreak()
 			}
@@ -1101,15 +1107,18 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 		if model == "<synthetic>" { // Claude Code's own lines (an API error, an interruption): no model wrote them
 			model = ""
 		}
+		refused, category := claudeRefusedReply(&e)
 		if model != "" {
 			meta.Model = model
 			if !e.IsSidechain && !meta.Updated.IsZero() {
 				meta.ModelAt = meta.Updated
 			}
-			meta.observeReplyModel(model)
+			if !refused || meta.ModelFallback == nil || meta.ModelFallback.FallbackModel != model {
+				meta.observeReplyModel(model) // a fallback that refused as well has not answered
+			}
 		}
 		var blocks []block
-		if unmarshalLine(e.Message.Content, &blocks) != nil {
+		if unmarshalLine(e.Message.Content, &blocks) != nil && !refused {
 			return nil
 		}
 		var out []proto.Item
@@ -1173,12 +1182,16 @@ func parseLine(seq int, line []byte, meta *Meta) []proto.Item {
 				meta.trackBackground(b.ID, b.Name, b.Input, e.Timestamp)
 			}
 		}
+		meta.replyAfterRefusal(&e)
 		meta.claudeReply(&e, blocks, len(out) > 0)
 		for i := range out {
 			out[i].Model = model
 		}
 		if len(out) > 0 {
 			meta.replyUsage(&e, &out[0])
+		}
+		if refused {
+			out = append(out, meta.refusedReply(&e, category, mk(len(blocks), "system", proto.KindNotice))...)
 		}
 		return out
 	}

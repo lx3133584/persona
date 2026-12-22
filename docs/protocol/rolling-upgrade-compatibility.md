@@ -982,6 +982,16 @@ sends itself is named from its own `session.start` answer, whatever the hub's ve
 | Older node, new hub and manager | The older node still seeds the first message as the title; the manager names the session the same way and the automatic name stands over that title. |
 | New node, older hub or older manager | An older hub sends no `started`, and an older manager ignores it: an app's start keeps the folder name until **Auto Rename** or a rename. With an older manager, so does a start it sends. |
 
+### Whether a turn was refused (`assistant.turn_refused`)
+
+The manager asks the node about a turn's record right before it sends into a session by itself. It is a new node method
+with no capability: the answer of an older node is an unknown method, which the manager takes as "go by the row".
+
+| Pair | What happens |
+| --- | --- |
+| New manager, older node | The session's row decides, as before: a refusal recorded in the seconds before the send can be missed. |
+| Older manager, new node | The method is never called; the node's own recovery asks itself all the same. |
+
 ### A computer's home terminal space (`pane_home_space`, #24420)
 
 `panes.home` is a new node method (`func init(){ nodeRPC(...) }`, so an older node answers it as an unknown method), and

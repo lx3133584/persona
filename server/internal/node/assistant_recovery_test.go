@@ -15,6 +15,10 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// quotaSpent is a failure the node's own chain still takes to the next model: ordinary service failures are the manager's,
+// and a safety refusal is nobody's to replay.
+const quotaSpent = "API Error: 429 quota_exhausted"
+
 // A transient failure goes to the manager's durable retry scheduler: the node must not replay the request or retry immediately.
 func TestAssistantTransientErrorWaitsForManager(t *testing.T) {
 	f := cliTest(t)
@@ -325,7 +329,7 @@ func TestAssistantFallbackDoesNotRepeatTheResolvedAlias(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { assistantRecoveryModels, assistantRecoverySend = models, send })
-	if !n.recoverAssistantResult(p, true, "API Error: safeguards flagged") {
+	if !n.recoverAssistantResult(p, true, quotaSpent) {
 		t.Fatal("the failed turn did not enter recovery")
 	}
 	select {
@@ -351,7 +355,7 @@ while IFS= read -r line; do
     *'"type":"user"'*)
       printf '%s\n' "$line" >> "$CLI_FAKE_DIR/user.jsonl"
       printf '{"type":"stream_event","event":{"type":"message_start","message":{"model":"%s","usage":{"input_tokens":5}}},"parent_tool_use_id":null}\n' "$model"
-      echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: safeguards flagged"}' ;;
+      echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 429 quota_exhausted"}' ;;
   esac
 done
 `
@@ -363,8 +367,8 @@ done
 		t.Fatal(err)
 	}
 	f.idle(t, id)
-	if got := strings.Count(f.file("user.jsonl"), `"type":"user"`); got != 2 {
-		t.Fatalf("two safeguarded models made %d requests, want 2", got)
+	if got := strings.Count(f.file("user.jsonl"), `"type":"user"`); got != 4 {
+		t.Fatalf("two failing models made %d requests, want each asked twice", got)
 	}
 	if p := f.proc(id); p == nil || p.model.Model != "fallback-model" || p.replyModel != "fallback-model" || p.busy {
 		t.Fatalf("the exhausted recovery did not retain the final model and error state: %+v", p)
@@ -501,7 +505,7 @@ func TestAssistantRecoveryKeepsSessionWorkingBetweenProcesses(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { assistantRecoveryModels, assistantRecoverySend = models, send })
-	if !n.recoverAssistantResult(p, true, "API Error: safeguards flagged") {
+	if !n.recoverAssistantResult(p, true, quotaSpent) {
 		t.Fatal("the failed turn did not enter recovery")
 	}
 	select {
@@ -662,7 +666,7 @@ func TestAssistantHandoverResumesPendingFailureWithTheSameBudget(t *testing.T) {
 	r := &assistantTurnRecovery{retried: map[string]bool{"primary-model": true}, used: map[string]bool{"primary-model": true}}
 	a.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: r})
 	a.handOverAssistants()
-	if !a.recoverAssistantResult(p, true, "API Error: safeguards flagged") {
+	if !a.recoverAssistantResult(p, true, quotaSpent) {
 		t.Fatal("a result in the handover gap was published instead of queued")
 	}
 	models := assistantRecoveryModels
@@ -766,7 +770,7 @@ func TestAssistantResultOnTheOldNodeForwardsAfterAdoption(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { assistantRecoveryModels, assistantRecoverySend = models, send })
-	if !a.recoverAssistantResult(p, true, "API Error: safeguards flagged") {
+	if !a.recoverAssistantResult(p, true, quotaSpent) {
 		t.Fatal("a result that read the old owner was not forwarded after adoption")
 	}
 	select {
@@ -810,7 +814,7 @@ func TestAssistantRecoveryCannotRestartOnTheOldNodeAfterHandover(t *testing.T) {
 		}
 		return nil
 	}
-	if !a.recoverAssistantResult(p, true, "API Error: safeguards flagged") {
+	if !a.recoverAssistantResult(p, true, quotaSpent) {
 		t.Fatal("the failed turn did not enter recovery")
 	}
 	select {
@@ -872,7 +876,7 @@ func TestAssistantPendingFailureUsesTheReplacementProcess(t *testing.T) {
 			n.processes.Register(p.id, "", replacement)
 			n.mu.Unlock()
 			// The replacement's first result arrives before its recovery send has returned.
-			n.recoverAssistantResult(replacement, true, "API Error: safeguards flagged")
+			n.recoverAssistantResult(replacement, true, quotaSpent)
 		}
 		return nil
 	}
@@ -999,8 +1003,8 @@ while IFS= read -r line; do
       printf '{"type":"stream_event","event":{"type":"message_start","message":{"model":"%s","usage":{"input_tokens":5}}},"parent_tool_use_id":null}\n' "$model"
       if [ -n "$CLI_FAKE_RETRY_RESULT_GATE" ] && [ "$count" -le 2 ]; then
         echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 503 no eligible upstream account is currently available"}'
-      elif [ "$count" -le 1 ]; then
-        echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: safeguards flagged"}'
+      elif [ "$count" -le 2 ]; then
+        echo '{"type":"result","subtype":"error_during_execution","is_error":true,"result":"API Error: 429 quota_exhausted"}'
       else
         echo '{"type":"stream_event","event":{"type":"content_block_delta","delta":{"type":"text_delta","text":"answered by fallback"}},"parent_tool_use_id":null}'
         echo '{"type":"result","subtype":"success","is_error":false,"result":"answered by fallback"}'
@@ -1019,8 +1023,8 @@ func TestAssistantFallbackAsksClaudeForItsTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cliWait(t, "the second refusal to resume on the next launcher model", func() bool {
-		return strings.Count(f.file("user.jsonl"), `"type":"user"`) == 2
+	cliWait(t, "the second failure to resume on the next launcher model", func() bool {
+		return strings.Count(f.file("user.jsonl"), `"type":"user"`) == 3
 	})
 	f.idle(t, id)
 	if p := f.proc(id); p == nil || p.model.Model != "fallback-model" {
@@ -1198,7 +1202,7 @@ func TestAssistantFirstFailureInTheHandoverGapIsCarried(t *testing.T) {
 	p := keptProc(t, a, id, "claude")
 	p.launcher, p.model, p.busy = "claude", modelExecution{Model: "primary-model"}, true
 	a.handOverAssistants()
-	if !a.recoverAssistantResult(p, true, "API Error: safeguards flagged") {
+	if !a.recoverAssistantResult(p, true, quotaSpent) {
 		t.Fatal("the first failure in the handover gap was published as final")
 	}
 	stubHandoverRecovery(t, a, b)
@@ -1213,47 +1217,55 @@ func TestAssistantFirstFailureInTheHandoverGapIsCarried(t *testing.T) {
 	b.resumeAdoptedFailures(true)
 	select {
 	case got := <-selected:
-		if got != "fallback-model" {
-			t.Fatalf("the carried safeguards failure did not select the fixture's fallback: %q", got)
+		if got != "primary-model" { // its same-model retry comes first
+			t.Fatalf("the carried first failure was resent on %q", got)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the carried first failure did not resume on the new Node")
 	}
 }
 
-// A Claude safeguards refusal goes straight to the next model because Claude Code already continued once on the same one; a Codex refusal still gets its same-model retry (#4283).
-func TestAssistantClaudeRefusalSwitchesAtOnce(t *testing.T) {
+// A safety refusal is never replayed, on the same model or on another, whichever agent met it, whatever kinds and status
+// come with it, in a strict turn as well and also when it is the model a recovery had moved to that refuses.
+func TestAssistantSafetyRefusalIsNeverReplayed(t *testing.T) {
 	const id = "11111111-2222-3333-4444-555555555555"
 	models, send := assistantRecoveryModels, assistantRecoverySend
 	t.Cleanup(func() { assistantRecoveryModels, assistantRecoverySend = models, send })
 	assistantRecoveryModels = func(context.Context, *Node, string) (proto.LauncherModels, error) {
 		return proto.LauncherModels{Models: []proto.AgentModel{{ID: "primary-model"}, {ID: "fallback-model"}}}, nil
 	}
-	for _, agent := range []string{"claude", "codex"} {
-		type sent struct {
-			model   string
-			restart bool
-		}
-		got := make(chan sent, 1)
-		assistantRecoverySend = func(ctx context.Context, _ *Node, _ *assistantProc, _, _ string, execution modelExecution) error {
-			_, restart := assistantRecoveryOf(ctx)
-			got <- sent{execution.Model, restart}
-			return nil
-		}
+	sent := make(chan string, 8)
+	assistantRecoverySend = func(_ context.Context, _ *Node, _ *assistantProc, _, _ string, execution modelExecution) error {
+		sent <- execution.Model
+		return nil
+	}
+	for _, tc := range []struct {
+		name, agent, text string
+		kinds             []string
+		strict, switched  bool
+	}{
+		{name: "claude", agent: "claude", text: "API Error: Opus 5.5's safeguards flagged this message"},
+		{name: "codex", agent: "codex", text: "API Error: Opus 5.5's safeguards flagged this message"},
+		{name: "the frontier banner", agent: "claude", text: refusalFrontierText},
+		{name: "a request error", agent: "claude", text: refusalFrontierText, kinds: []string{proto.TurnErrorUser, assistantRecordKind}},
+		{name: "wrapped in a server error", agent: "claude", text: "API Error: 500 safeguards flagged this message", kinds: []string{proto.TurnErrorTransient, assistantRecordKind}},
+		{name: "a strict turn", agent: "claude", text: "API Error: 500 safeguards flagged this message", strict: true},
+		{name: "the fallback refused", agent: "claude", text: refusalStopText, switched: true},
+	} {
 		n := assistantNode(t)
-		p := &assistantProc{id: id, agent: agent, launcher: agent, model: modelExecution{Model: "primary-model"}}
+		p := &assistantProc{id: id, agent: tc.agent, launcher: tc.agent, model: modelExecution{Model: "primary-model", Strict: tc.strict}}
 		n.processes.Register(id, "", p)
-		if !n.recoverAssistantResult(p, true, "API Error: Opus 5.5's safeguards flagged this message") {
-			t.Fatalf("%s: the refusal was not recovered", agent)
+		if tc.switched {
+			n.recoveryReg().Replace(map[string]*assistantTurnRecovery{id: {retried: map[string]bool{}, used: map[string]bool{"other-model": true}, switched: true}})
 		}
-		select {
-		case s := <-got:
-			if switched := agent == "claude"; s.restart != switched || switched && s.model != "fallback-model" {
-				t.Errorf("%s: recovery sent on %q (restart %v)", agent, s.model, s.restart)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatalf("%s: no recovery send", agent)
+		if n.recoverAssistantResult(p, true, tc.text, tc.kinds...) {
+			t.Errorf("%s: the refusal was taken for recovery", tc.name)
 		}
+	}
+	select {
+	case model := <-sent:
+		t.Fatalf("a refused request was sent again on %q", model)
+	case <-time.After(200 * time.Millisecond):
 	}
 }
 
@@ -1321,14 +1333,17 @@ func TestAssistantUnavailableFallbackIsRemembered(t *testing.T) {
 	if m := <-got; m != "haiku" {
 		t.Fatalf("went on to %q, want haiku", m)
 	}
-	// The next message's chain, from the configured model: refused on it, it must not offer fable again.
+	// The next message's chain, from the configured model: failed on it, it must not offer fable again.
 	const other = "22222222-3333-4444-5555-666666666666"
 	q := &assistantProc{id: other, agent: "claude", launcher: "claude", model: modelExecution{}}
 	n.mu.Lock()
 	n.processes.Register(other, "", q)
 	n.mu.Unlock()
-	if !n.recoverAssistantResult(q, true, "API Error: Opus 5.5's safeguards flagged this message") {
-		t.Fatal("the refusal was not recovered")
+	n.mu.Lock()
+	n.recoveryReg().Set(other, &assistantTurnRecovery{retried: map[string]bool{"": true}, used: map[string]bool{}, launcher: "claude"})
+	n.mu.Unlock()
+	if !n.recoverAssistantResult(q, true, quotaSpent) {
+		t.Fatal("the failure was not recovered")
 	}
 	if m := <-got; m != "haiku" {
 		t.Fatalf("a later chain picked %q, want haiku (fable is unavailable)", m)

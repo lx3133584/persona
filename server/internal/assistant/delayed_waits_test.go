@@ -360,6 +360,10 @@ func TestRestoredScheduledRetryCancellation(t *testing.T) {
 			n.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Status: proto.StatusWorking,
 				State: proto.StateWorking, UpdatedAt: time.Now()})
 		}},
+		{name: "refused conversation", cancel: func(_ *Service, n *fakeHub, w schedule.DelayedWait) {
+			n.setSessions("server", refusedRow(proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Cwd: "/assistant",
+				Status: proto.StatusDone, State: proto.StateIdle, UpdatedAt: w.Retry.LimitTurn}))
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, n, w := newDelayedRetryFixture(t, withDelayedWaitCAS(&memStore{}))

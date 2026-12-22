@@ -48,14 +48,18 @@ type logicalInputDeadlineStore interface {
 	ResolveExpiredConversationInput(context.Context, string, string, string, string, bool) (bool, error)
 }
 
+func (s *Service) logicalInputNow() time.Time {
+	if s.logicalInputClock != nil {
+		return s.logicalInputClock()
+	}
+	return time.Now()
+}
+
 // expireLogicalInput settles input, still unconfirmed for reason, once its deadline passed, and lets the queue behind
 // it go on now rather than at the next sweep. Before the deadline it does nothing: the reconciler asks again.
 func (s *Service) expireLogicalInput(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, input db.ConversationInput, reason string) error {
 	store, ok := st.(logicalInputDeadlineStore)
-	now := time.Now()
-	if s.logicalInputClock != nil {
-		now = s.logicalInputClock()
-	}
+	now := s.logicalInputNow()
 	if !ok || input.ClaimedAt.IsZero() || now.Sub(input.ClaimedAt) < logicalInputDeliveryDeadline {
 		return nil
 	}

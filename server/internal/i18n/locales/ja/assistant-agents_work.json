@@ -72,5 +72,6 @@
   "relay_why_not_in_session": "\n（このリンクはエージェント自身のコマンドが表示したものではないため、Persona は代わりに認可しません）",
   "relay_why_failed": "\n（Persona が代わりに認可しようとしましたが、できませんでした）",
   "relay_why_done": "\n（Persona は認可しましたが、エージェントに伝えられませんでした：「認可済み、続行」を押してください）",
-  "conversation_invalid": "この会話は無効です。圧縮されたコンテキストは別のアカウントに紐付いています。新しい会話で続けてください。"
+  "conversation_invalid": "この会話は無効です。圧縮されたコンテキストは別のアカウントに紐付いています。新しい会話で続けてください。",
+  "refusal_stopped": "安全チェックで停止（{category}）"
 }

@@ -3,6 +3,7 @@ package node
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // A failed Claude turn is recovered before its idle state reaches the manager and the scheduled-run watcher. The
@@ -137,6 +139,8 @@ type assistantRecoveryCall struct {
 var (
 	errAssistantRecoveryCancelled = errors.New("assistant recovery superseded")
 	errAssistantRecoveryTasks     = errors.New("assistant background tasks are running or not explicitly known to be empty")
+	errAssistantRecoveryRefused   = errors.New("the turn was refused for safety")
+	errAssistantRecoveryUnread    = errors.New("whether the turn was refused cannot be told now")
 )
 
 func withAssistantRecovery(ctx context.Context, recovery *assistantTurnRecovery, restart bool) context.Context {
@@ -173,7 +177,6 @@ var (
 // The pure rules are the single source in assistantrecovery; these root aliases keep existing call sites and tests.
 var (
 	assistantRecoverableError      = assistantrecovery.RecoverableError
-	assistantSafeguardsRefusal     = assistantrecovery.SafeguardsRefusal
 	assistantModelUnavailable      = assistantrecovery.ModelUnavailable
 	assistantModelRouteUnavailable = assistantrecovery.ModelRouteUnavailable
 	assistantRecoverable           = assistantrecovery.Recoverable
@@ -203,7 +206,11 @@ func (n *Node) claudeResultKinds(id string) []string {
 	if err != nil {
 		return nil
 	}
-	f := readQuickMeta(path, st).turnErr
+	m := readQuickMeta(path, st)
+	f := m.turnErr
+	if m.refused() {
+		return []string{f.kind, assistantRecordKind, assistantrecovery.RefusalStopKind}
+	}
 	if f.resumes {
 		return []string{proto.TurnErrorUsageLimit, assistantRecordKind}
 	}
@@ -337,7 +344,7 @@ func (n *Node) recoverAssistantResultFor(p *assistantProc, expected *assistantTu
 		n.logger.Printf("assistant %s: %s refused tool search for model %q: remembered, its next start loads every tool", short(p.id), p.launcher, p.model.Model)
 	}
 	// The owner picked this model for the main/supervisor conversation; quota/service failures belong to the manager's
-	// durable wait path and a refusal must not switch models. Tool search gets one independent same-model restart below.
+	// durable wait path. Tool search gets one independent same-model restart below.
 	if v.ProtectedStop() {
 		return false
 	}
@@ -489,9 +496,7 @@ func (n *Node) recoverAssistantResultFor(p *assistantProc, expected *assistantTu
 			n.noteUnavailable(launcher, replyModel)
 		}
 	}
-	if unavailable || p.agent == "claude" && assistantSafeguardsRefusal(result) {
-		// Claude Code continues a safeguards refusal once by itself ("continuing once with that noted"): a resend on the
-		// same model would be the third try at it (#4283).
+	if unavailable {
 		r.retried[key] = true
 	}
 	same := !r.retried[key]
@@ -574,6 +579,23 @@ func sendAssistantRecovery(ctx context.Context, n *Node, p *assistantProc, launc
 	return err
 }
 
+// recoveryMayGo asks, right before a recovery goes out, whether the turn it goes on with was refused after all: its
+// record can come after the result the recovery began with. While that cannot be read nothing goes either, and what looks
+// at the failed turn next asks again; a turn with no transcript has only the words the recovery went by.
+func (n *Node) recoveryMayGo(id string) error {
+	turn, err := n.turnRefused(id, time.Time{})
+	var re *rpc.Error
+	switch {
+	case turn.Refused:
+		return errAssistantRecoveryRefused
+	case errors.As(err, &re) && re.Code == codeNotFound:
+		return nil
+	case err != nil:
+		return fmt.Errorf("%w: %w", errAssistantRecoveryUnread, err)
+	}
+	return nil
+}
+
 func (n *Node) runAssistantRecovery(p *assistantProc, r *assistantTurnRecovery, launcher, cwd string, execution modelExecution, current string, same bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
@@ -582,9 +604,11 @@ func (n *Node) runAssistantRecovery(p *assistantProc, r *assistantTurnRecovery, 
 		n.finishAssistantRecovery(p, r)
 		return
 	}
+	var list proto.LauncherModels
+	var next string
 	if !same {
-		list, err := assistantRecoveryModels(ctx, n, launcher)
-		if err != nil {
+		var err error
+		if list, err = assistantRecoveryModels(ctx, n, launcher); err != nil {
 			n.logger.Printf("assistant %s: list fallback models: %v", p.id[:8], err)
 			n.finishAssistantRecovery(p, r)
 			return
@@ -596,8 +620,8 @@ func (n *Node) runAssistantRecovery(p *assistantProc, r *assistantTurnRecovery, 
 		n.markUnavailableUsed(launcher, r.used) // a model another chain found the gateway does not serve (#5234)
 		n.mu.Unlock()
 		fit := n.assistantFallbackFit(ctx, p.id, launcher, list, r.from.Model, current)
-		next, ok := nextAssistantModel(list, current, r.used, fit)
-		if !ok {
+		var ok bool
+		if next, ok = nextAssistantModel(list, current, r.used, fit); !ok {
 			if fit.need > 0 && len(fit.windows) > 0 {
 				n.logger.Printf("assistant %s: no fallback model left whose window holds %d tokens", p.id[:8], fit.need)
 			}
@@ -607,6 +631,13 @@ func (n *Node) runAssistantRecovery(p *assistantProc, r *assistantTurnRecovery, 
 		if w := fit.windows[next]; w > 0 {
 			n.logger.Printf("assistant %s: fallback %s (window %d) for a conversation needing %d", p.id[:8], next, w, fit.need)
 		}
+	}
+	if err := n.recoveryMayGo(p.id); err != nil {
+		n.logger.Printf("assistant %s: not sent again: %v", p.id[:8], err)
+		n.endAssistantRecovery(p, r, false)
+		return
+	}
+	if !same {
 		execution = assistantExecutionForModel(execution, list, next)
 		execution.PersistedModel = false
 		execution.FromRecovery = true
@@ -652,7 +683,7 @@ func (n *Node) runAssistantRecovery(p *assistantProc, r *assistantTurnRecovery, 
 	if currentProc == nil {
 		currentProc = p
 	}
-	n.finishAssistantRecovery(currentProc, r)
+	n.endAssistantRecovery(currentProc, r, !errors.Is(err, errAssistantRecoveryRefused) && !errors.Is(err, errAssistantRecoveryUnread))
 }
 
 // finishAssistantRecoveryOnExit waits for an in-flight send before treating exit as final: a failed starter may be
@@ -674,6 +705,12 @@ func (n *Node) finishAssistantRecoveryOnExit(p *assistantProc, r *assistantTurnR
 // finishAssistantRecovery publishes the exhausted or undeliverable recovery's final idle state. Its transcript keeps
 // the original upstream error; the scheduled-run watcher can fail only now, not between two recovery attempts.
 func (n *Node) finishAssistantRecovery(p *assistantProc, r *assistantTurnRecovery) {
+	n.endAssistantRecovery(p, r, true)
+}
+
+// endAssistantRecovery is finishAssistantRecovery, with no failure card to offer a Retry (exhausted) for a turn that was
+// refused, or that cannot be told of yet: no try was spent on it.
+func (n *Node) endAssistantRecovery(p *assistantProc, r *assistantTurnRecovery, exhausted bool) {
 	n.mu.Lock()
 	current := n.processes.Session(p.id) == p
 	lastResult, lastReset := r.lastResult, r.lastReset
@@ -685,7 +722,7 @@ func (n *Node) finishAssistantRecovery(p *assistantProc, r *assistantTurnRecover
 	}
 	// The failure card needs the exhausted marker for Retry with cause and reset time. A switched chain keeps From/To;
 	// one that never moved leaves them empty; a tool-search-only resend (#10365) records none (the hub words it itself).
-	if !r.toolSearchRetried || r.switched || len(r.retried) > 0 {
+	if exhausted && (!r.toolSearchRetried || r.switched || len(r.retried) > 0) {
 		n.recordRecoveryExhausted(p.id, ModelRecoveryReason(lastResult), lastReset, r.triedOrder)
 	}
 	if r.switched && assistantModelRouteUnavailable(lastResult) {

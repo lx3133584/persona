@@ -993,6 +993,37 @@ var (
 	_ logicalSegmentInputStore = (*memConvSwitchTerminalStore)(nil)
 )
 
+// movedSegment is a session a conversation went on in, and whether anything was said there.
+type movedSegment struct {
+	session, engine string
+	said            bool
+}
+
+const runtimeEngine = "agy|runtime:agy" // a runtime's session: its node never has a transcript of it
+
+// conversationMoved has conversation sid, begun on Claude Code with lines of its own, go on in each of to in turn, by
+// switches that carried no input.
+func conversationMoved(t *testing.T, d *db.DB, machine, sid string, to ...movedSegment) {
+	t.Helper()
+	ctx := t.Context()
+	source, lines := sid+"-0", 6
+	mustDo(t, d.AdoptConversation(ctx, machine, sid, source, "claude", "h1"))
+	for i, seg := range to {
+		op, epoch := fmt.Sprintf("move-%d", i+1), int64(i+1)
+		mustDo(t, d.BeginConversationSwitch(ctx, machine, sid, db.ConversationSwitch{OperationID: op, ExpectedEpoch: epoch, SourceSegment: source, Request: json.RawMessage(`{}`)}))
+		target := logwire.Segment{ID: fmt.Sprintf("%s-%d", sid, i+1), MachineID: machine, SessionID: seg.session, Engine: seg.engine}
+		mustDo(t, d.PrepareConversationSegment(ctx, machine, sid, op, target, db.SegmentRoute{}, lines))
+		mustDo(t, d.ActivateConversationSegment(ctx, machine, sid, op, epoch))
+		if ok, err := d.AcceptIdleConversationSwitch(ctx, machine, sid, op, epoch); err != nil || !ok {
+			t.Fatalf("switch %s accepted %t: %v", op, ok, err)
+		}
+		if source, lines = target.ID, 0; seg.said {
+			lines = 4
+			mustDo(t, d.MarkConversationSegmentDispatched(ctx, machine, sid, target.ID))
+		}
+	}
+}
+
 type conversationSwitchTestItem = convswitch.ConversationSwitchItem
 type conversationSwitchTestReport = convswitch.ConversationSwitchReport
 

@@ -212,6 +212,23 @@ func (f *File) openWindow(fh *os.File, st os.FileInfo, strict bool) (fresh []pro
 	return fresh, true, nil
 }
 
+// seedRefusal gives meta the turn it stands in at line (at in the file) when that began before the lines read so far and
+// line may be a refusal's record.
+func (f *File) seedRefusal(line []byte, at int64, meta *Meta) {
+	if at == 0 || meta.Codex || meta.RefusalTurnRead() ||
+		!bytes.Contains(line, []byte("model_refusal_")) && !bytes.Contains(line, []byte(`"refusal"`)) {
+		return
+	}
+	probe := Meta{Sidechain: meta.Sidechain}
+	if ParseLine(0, line, &probe); probe.refusalStop == nil {
+		return
+	}
+	if fh, err := openTranscript(f.Path); err == nil {
+		defer fh.Close()
+		meta.RefusalTurn = RefusalTurnAt(fh, at, nil)
+	}
+}
+
 // seeNotifications brings the File's meta up to date before it parses new lines (data): notifications of tasks
 // it has not seen yet, from lines before the first window, so a repeat arriving now is dropped as a full read
 // drops it. Callers hold f.mu.
@@ -563,7 +580,9 @@ func (f *File) parseLines(data []byte, pos int64, n int, meta *Meta, tree *branc
 		line, at := data[:i], pos
 		data, pos = data[i+1:], pos+int64(i)+1
 		if len(bytes.TrimSpace(line)) > 0 {
+			f.seedRefusal(line, at, meta)
 			items := ParseLine(n, line, meta)
+			uuid := meta.tree.uuid
 			drop, changed := trackLine(tree, meta, items, kept, sent)
 			if changed && f.Path != "" {
 				f.itemIdx().dirty = true
@@ -571,6 +590,10 @@ func (f *File) parseLines(data []byte, pos int64, n int, meta *Meta, tree *branc
 			if drop { // on a branch that was gone back over (branch.go)
 				n++
 				continue
+			}
+			*kept = withoutShownRefusals(*kept, items)
+			if sent != nil {
+				*sent = withoutShownRefusals(*sent, items)
 			}
 			for _, it := range items {
 				if sent != nil {
@@ -582,7 +605,7 @@ func (f *File) parseLines(data []byte, pos int64, n int, meta *Meta, tree *branc
 				if cut || it.SourceFingerprint != "" {
 					f.rememberLine(n, lineRef{at, i})
 				}
-				f.rememberLineIndex(n, lineRef{at, i}, it, cut)
+				f.rememberLineIndex(n, uuid, lineRef{at, i}, it, cut)
 			}
 		}
 		n++
@@ -676,6 +699,7 @@ func (f *File) readOlderBlock(hi int, limit int64, commit bool) (block olderBloc
 	var older []proto.Item
 	pre := &branchTree{}
 	f.parseLines(data, w.starts[b-1], b, &meta, pre, &older, nil)
+	older = withoutShownRefusals(older, f.items) // the turn the two parts share has one line for its refusal
 	if commit {
 		// A branch can start in the lines before and be abandoned in the lines after: the tree is worked out again over
 		// both, and what it now holds abandoned goes out of the items already there and the ones just read. A client that
@@ -1103,9 +1127,9 @@ func isCurrentDiskFile(path string, meta diskindex.Meta) bool {
 // rememberLineIndex records a parsed line's item locations and externalizes
 // cut (oversized) items into the content-addressed blob store. Failures are
 // silent: the raw line remains the fallback.
-func (f *File) rememberLineIndex(seq int, ref lineRef, it proto.Item, cut bool) {
-	if f.Path == "" || it.ID == "" {
-		return
+func (f *File) rememberLineIndex(seq int, uuid string, ref lineRef, it proto.Item, cut bool) {
+	if f.Path == "" || it.ID == "" || it.ModelRefusal != nil && uuid != "" && uuidOf(it.ID) != uuid {
+		return // the last: a turn's refusal shown again by a later record is looked up on the line that names it
 	}
 	idx := f.itemIdx()
 	loc := itemLocation{seq: seq, off: ref.off, n: ref.n, withdrawn: it.Withdrawn}

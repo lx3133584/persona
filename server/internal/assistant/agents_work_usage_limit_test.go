@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/limitwait"
 	"github.com/nwverse/persona/server/internal/assistant/turnrecovery"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -72,14 +73,16 @@ func TestUsageLimitIsContinuedAfterTheReset(t *testing.T) {
 	s, f := workService(t)
 	s.work.switches.Wake = false // a usage limit's continue is auto_continue's
 	reset := time.Now().Add(time.Hour)
-	f.setSessions("box", limitTurn("s1", reset, false))
+	f.setSessions("box", limitTurn("s1", reset, false), limitTurn("s2", reset, false))
 	triage(t, s, "s1")
+	triage(t, s, "s2")
+	f.setSessions("box", limitTurn("s1", reset, false), refusedRow(limitTurn("s2", reset, false)))
 	e := entryOf(t, s, "s1")
 	if e.WakeAt == nil || e.Work.On != proto.WaitExternal || e.Work.ResetsAt.IsZero() || e.Work.Max != maxLimitContinues ||
 		e.Work.Attempts != 0 || e.InteractionID != "" || len(e.Work.Questions) != 0 {
 		t.Fatalf("entry %+v", e)
 	}
-	if d := e.WakeAt.Sub(reset); d < limitContinueAfter || d >= limitContinueAfter+limitContinueSpread {
+	if d := e.WakeAt.Sub(reset); d < limitwait.LimitContinueAfter || d >= limitwait.LimitContinueAfter+limitwait.LimitContinueSpread {
 		t.Fatalf("continued %v after the reset", d)
 	}
 	ctx := context.Background()
@@ -305,7 +308,7 @@ func TestUsageLimitPush(t *testing.T) {
 		}
 		run("s1", proto.Session{LastText: limitText, TurnError: limitText, TurnErrorKind: proto.TurnErrorUsageLimit, TurnErrorResetsAt: &reset,
 			TurnErrorResumes: true})
-		if sess := listed(t, ft.s, "mac", "s1"); !usageLimitWaiting(sess, time.Now()) || sess.TurnErrorCode != proto.TurnErrorRateLimited {
+		if sess := listed(t, ft.s, "mac", "s1"); !limitwait.UsageLimitWaiting(sess, time.Now()) || sess.TurnErrorCode != proto.TurnErrorRateLimited {
 			t.Fatalf("listed: %+v", sess)
 		}
 		if got := ft.pushesOf(assistantwire.NotifyDone, 1, 400*time.Millisecond); len(got) != 0 {

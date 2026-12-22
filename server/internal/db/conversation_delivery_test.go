@@ -288,6 +288,50 @@ func TestManualReplayFencesLateReceiptAtSameEpochAndPreservesOriginalPayload(t *
 	}
 }
 
+// A cancelled input goes nowhere any more. The switch it was the first input of is taken back only when it is named, and
+// the input behind it then goes to the source; else to the target, whose own refusal of that one brings back it alone.
+func TestACancelledInputDoesNotComeBack(t *testing.T) {
+	for _, named := range []bool{true, false} {
+		t.Run(fmt.Sprintf("switch named %t", named), func(t *testing.T) {
+			d, _ := historyDB(t)
+			ctx := t.Context()
+			op := prepareLogicalSwitch(t, d)
+			must := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			claim := func(epoch int64, id, segment string) ConversationInput {
+				t.Helper()
+				row, err := d.ClaimConversationInput(ctx, "root-machine", "root-chat", epoch)
+				if err != nil || row == nil || row.ClientMsgID != id || row.DispatchSegment != segment || row.CreatedAt.IsZero() {
+					t.Fatalf("claimed %+v (%v), want %s for %s", row, err, id, segment)
+				}
+				return *row
+			}
+			must(d.ActivateConversationSegment(ctx, "root-machine", "root-chat", op.OperationID, 1))
+			for _, id := range []string{"by itself", "owner"} {
+				must(d.EnqueueConversationInput(ctx, "root-machine", "root-chat", id, 2, json.RawMessage(`{"text":"go on"}`)))
+			}
+			first, operation := claim(2, "by itself", "second"), ""
+			if named {
+				operation = op.OperationID
+			}
+			must(d.ResolveClaimedConversationDelivery(ctx, "root-machine", "root-chat", 2, first, operation, ConversationDeliveryCancelled))
+			if !named {
+				must(d.ResolveClaimedConversationDelivery(ctx, "root-machine", "root-chat", 2, claim(2, "owner", "second"), op.OperationID, "rejected"))
+			}
+			claim(3, "owner", "first")
+			var state string
+			must(d.pool.QueryRow(ctx, `SELECT state FROM conversation_inputs WHERE client_msg_id='by itself'`).Scan(&state))
+			if state != ConversationInputDismissed {
+				t.Errorf("the cancelled input is %s", state)
+			}
+		})
+	}
+}
+
 func TestManualCurrentRejectionDoesNotAutomaticallyReplayUncertainInput(t *testing.T) {
 	d, _ := historyDB(t)
 	op := prepareLogicalSwitch(t, d)

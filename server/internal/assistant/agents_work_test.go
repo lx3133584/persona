@@ -57,6 +57,14 @@ func codexFailedTurn(id, errText, kind string) proto.Session {
 	return c
 }
 
+// A turn refused for safety waits on the owner, with no card to continue it from and no wake, whatever its error says.
+func TestTriageRulesRefusalStop(t *testing.T) {
+	c := refusedRow(proto.Session{Status: proto.StatusDone, TurnError: "API Error: 503 upstream"})
+	if w, by, _ := triageRules(c, time.UTC, ""); w == nil || w.On != proto.WaitUser || by != "rule" || len(w.Questions) != 0 || !w.WakeAt.IsZero() {
+		t.Errorf("%+v %s", w, by)
+	}
+}
+
 // The kind the agent's record gives decides over the words: Codex says what failed (#2185).
 func TestTriageRulesCodexTurnError(t *testing.T) {
 	for _, tc := range []struct {
@@ -181,13 +189,14 @@ func TestWorkGuardYieldsToTheUser(t *testing.T) {
 }
 
 // "I'll run the live tests after the deploy": the manager wakes it after the wait it named, and later ones double.
+// s2's refusal is read after its wait was kept, with nothing else of its row changed: it is not woken (nor in the tests below).
 func TestExternalWaitWakes(t *testing.T) {
 	s, f := workService(t)
 	f.triage = `{"phase":"blocked","on":"external","line":"等部署跑完再跑线上测试",
 		"wait":{"what":"部署跑完","then":"跑线上测试","check_minutes":5}}`
 	reply := "已经触发部署，部署完我再跑线上测试。"
 	f.setItems(proto.Item{Kind: proto.KindText, Role: "assistant", Text: reply})
-	f.setSessions("box", stopped("s1", reply))
+	f.setSessions("box", stopped("s1", reply), stopped("s2", reply))
 	triage(t, s, "s1")
 	if len(f.triageAsked) != 1 || !strings.Contains(f.triageAsked[0].User, "部署完我再跑线上测试") {
 		t.Fatalf("the model was not shown the reply: %+v", f.triageAsked)
@@ -199,13 +208,15 @@ func TestExternalWaitWakes(t *testing.T) {
 	if d := time.Until(*e.WakeAt); d < 4*time.Minute || d > 6*time.Minute {
 		t.Fatalf("wake in %v", d)
 	}
+	triage(t, s, "s2")
+	f.setSessions("box", stopped("s1", reply), refusedRow(stopped("s2", reply)))
 	s.workTick(context.Background(), time.Now().Add(6*time.Minute))
 	got := f.sentToAgents()
 	if len(got) != 1 || !strings.Contains(got[0], "部署跑完") || !strings.Contains(got[0], "先停下来问用户") {
 		t.Fatalf("sent %v", got)
 	}
-	if e := entryOf(t, s, "s1"); e.Wakes != 1 || e.WakeAt != nil {
-		t.Fatalf("after the wake: %+v", e)
+	if e, no := entryOf(t, s, "s1"), entryOf(t, s, "s2"); e.Wakes != 1 || e.WakeAt != nil || no.WakeAt != nil {
+		t.Fatalf("after the wake: %+v, refused %+v", e, no)
 	}
 }
 
@@ -274,6 +285,7 @@ func TestDecisionCard(t *testing.T) {
 	}
 	f.setSessions("box", stopped("s1", "用哪个方案？要不要推到 beta？"))
 	ruleCard(t, s, "s1", "等你选方案", decision...)
+	f.setSessions("box", refusedRow(stopped("s1", "用哪个方案？要不要推到 beta？"))) // the owner's answer goes all the same
 	cards := s.workCards()
 	if len(cards) != 1 || len(cards[0].Questions) != 2 || cards[0].Questions[0].Options[0].Label != "用 D4" ||
 		cards[0].SessionTitle != "修登录" || cards[0].Summary != "等你选方案" || !cards[0].NoHandBack || !cards[0].ExpiresAt.Equal(turnEnd.Add(workCardTTL)) {
@@ -336,8 +348,9 @@ func TestAgentWaitWakesWhenTheOtherStops(t *testing.T) {
 	other := proto.Session{SessionID: "abcdef123456", Title: "合 PR", Status: proto.StatusWorking, UpdatedAt: turnEnd}
 	f.triage = `{"phase":"blocked","on":"agent","line":"等合 PR 那个做完再 rebase",
 		"wait":{"what":"合 PR 做完","then":"rebase","check_minutes":30,"agent":"abcdef12"}}`
-	f.setSessions("box", stopped("s1", "等隔壁合完我再 rebase"), other)
+	f.setSessions("box", stopped("s1", "等隔壁合完我再 rebase"), stopped("s2", "等隔壁合完我再 rebase"), other)
 	triage(t, s, "s1")
+	triage(t, s, "s2")
 	e := entryOf(t, s, "s1")
 	if e.Work.On != proto.WaitAgent || e.Work.Agent == nil || e.Work.Agent.SessionID != wireids.SessionID(other.SessionID) {
 		t.Fatalf("entry %+v", e.Work)
@@ -347,7 +360,7 @@ func TestAgentWaitWakesWhenTheOtherStops(t *testing.T) {
 		t.Fatal("woken while the other works")
 	}
 	other.Status, other.LastText = proto.StatusDone, "合好了"
-	f.setSessions("box", stopped("s1", "等隔壁合完我再 rebase"), other)
+	f.setSessions("box", stopped("s1", "等隔壁合完我再 rebase"), refusedRow(stopped("s2", "等隔壁合完我再 rebase")), other)
 	s.workTick(context.Background(), time.Now())
 	if got := f.sentToAgents(); len(got) != 1 || !strings.Contains(got[0], "合好了") {
 		t.Fatalf("sent %v", got)

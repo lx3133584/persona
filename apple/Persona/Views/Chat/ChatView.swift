@@ -1449,9 +1449,9 @@ struct ChatView: View {
         }
     }
 
-    /// In a leader conversation's Focused view, opens the row and the round message `msg` is folded in, for a jump to it.
+    /// Where background rounds are joined into rows, opens the row and the round message `msg` is folded in, for a jump to it.
     private func openLeaderFold(holding msg: String) {
-        guard leaderTimeline == .focused else { return }
+        guard lineBuilder.joinsBackground else { return }
         openBackgroundGroup { $0.contains { $0.holds(msg) } }
         for case .supervision(let id, let inner, _, _) in currentLines().map(\.content)
             where !isSupervisionOpen(id) && inner.contains(where: { $0.holds(msg) }) {
@@ -2302,8 +2302,8 @@ struct ChatView: View {
             return
         #endif
         case .line(let saved):
-            if lines.contains(where: { $0.id == saved }) {
-                id = saved
+            if let line = lines.first(where: { $0.keepsPlace(saved) }) {
+                id = line.id
             } else if store.backlogBuilt {
                 entry = nil
                 return

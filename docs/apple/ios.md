@@ -17,9 +17,13 @@ The console has three native tabs: **Main Chat**, **Agents**, and **Settings**. 
 segment inside Agents, not a fourth tab. The Running segment lists live terminal Agents by computer, with the herdr tab
 name above the Agent session name and no redundant terminal source chip. Settings keeps its common categories and
 **More Settings**, and search still finds every category. Main Chat keeps replies, live work and cards waiting on the
-owner while finished supervision rounds and briefing/day/inbox-suggestion feed lines stay out of its timeline. A
-leader conversation shows the same rows in every template: it has no Background activity, so what this one left out could
-not be read anywhere (`ChatLines.leavesOutFinishedRounds`).
+owner while briefing/day/inbox-suggestion feed lines stay out of its timeline, and finished background rounds do not
+fill it: a silent one is in Background activity, and one that is not there (it ended with a reply, or without a silent
+finish) is placed by the rules of a leader conversation (`ChatLines.leaderRows`, "Leader conversations" below), in one
+closed row with its handled neighbours and the assistant's own cards, or shown in full when it is the owner's: the reply
+to them that supervision landed in, a question, a model error, a refusal, a notification that may have reached them. A
+running round keeps its own line. A leader conversation shows the same rows in every template: it has no Background
+activity, so what this one left out could not be read anywhere (`ChatLines.leavesOutFinishedRounds`).
 
 A shared `/settings?...&template=...` URL is claimed by the app and opens the same preview. Device looks do not sync to
 web or iPad. Hub navigation, extension and assistant-settings parts are explicitly marked Not applied in this native
@@ -3073,9 +3077,17 @@ on the device (`LeaderTimelineChoice`): Focused, the default, and Full log. The 
 (`docs/assistant/assistant.md` "Leader conversations: Focused and Full log", `spec/fixtures/leader-timeline`).
 `ChatLines.leaderLines` cuts each turn at its inputs, folds what was handled and marks it with a `LeaderFold`; after the feed
 is merged, `joiningBackground` joins neighbouring folds and the assistant's own cards into one `BackgroundGroup` line, with
-how many of each kind and when the last one was. A row stays open by any member it was opened with, so older pages can join
-in front. A jump to a message, a call or a child session inside opens the row and the round first. With **Fold background
-rounds** off, a leader conversation has neither view and shows everything.
+how many of each kind and when the last one was. Older pages can join a row in front and change its id, so it stays open by
+any member it was opened with, and a reading place on it is kept by its newest finished round, which is there before the
+cards load and without the older pages, and found by any member (`ChatReadingCheckpoint`, `ChatLine.keepsPlace`). A card, or
+a row of cards alone, has no place: with nothing else on screen it is on the chat line below them, else the one above, else
+the chat opens at its newest. Known limit, as for any line: a cold start loads the latest two turns, and a place kept by an
+older round is not found there, so the chat opens at its newest.
+A row can stand below an answer that is later than it, also past midnight: where rows are joined, day
+lines only go forward (`daySections` with `onward`), as on the web (`withDays`), so no day has two lines with one id. Known
+limit, on both: a card from a day between a question and its answer, two midnights apart, is below the answer (`mergeFeed`)
+and that day has no line. A jump to a message, a call or a child session inside opens the row and the round first. With
+**Fold background rounds** off, a leader conversation has neither view and shows everything.
 
 To get back to a message of your own, hold the right edge of the list and slide ("Right-edge navigator" below): it lists only
 what you typed, so folded rounds are never in the way.

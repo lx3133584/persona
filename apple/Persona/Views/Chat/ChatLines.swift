@@ -168,7 +168,7 @@ struct ChatLines {
         let results = all.reduce(into: [String: Item]()) { out, item in
             if item.kind == .toolResult, let id = item.toolUseID { out[id] = item }
         }
-        let attentionReply = latestReplyNeedsAttention && foldRoutineRelayReplies ? all.last(where: Supervision.isAnswerText)?.id : nil
+        let attention = latestReplyNeedsAttention ? all.last(where: Supervision.isAnswerText)?.id : nil
         var timeline: [ChatLine] = []
         var activity: [ChatLine] = []
         var intervals: [ActivityInterval] = []
@@ -177,12 +177,7 @@ struct ChatLines {
                 timeline.append(line)
                 continue
             }
-            let quietRelay = foldRoutineRelayReplies && source?.kind == "conversation"
-            guard Supervision.completedSilent(trace.flatMap(Self.lineItems), results: results, live: running, showReply: { item in
-                !quietRelay || item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
-            }, needsAttention: { item in
-                item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
-            }) else {
+            guard movesToActivity(trace.flatMap(Self.lineItems), results: results, live: running, source: source, attention: attention) else {
                 timeline.append(line)
                 continue
             }
@@ -193,33 +188,51 @@ struct ChatLines {
                           activity: showActivity ? unfold(activity) : [], intervals: intervals)
     }
 
+    /// Whether Background activity takes this round of the main conversation out of its timeline. `attention`: the latest
+    /// reply, when it needs the owner.
+    private func movesToActivity(_ items: [Item], results: [String: Item], live: Bool, source: MessageSource?, attention: String?) -> Bool {
+        let attentionReply = foldRoutineRelayReplies ? attention : nil
+        let quietRelay = foldRoutineRelayReplies && source?.kind == "conversation"
+        return Supervision.completedSilent(items, results: results, live: live, showReply: { item in
+            !quietRelay || item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
+        }, needsAttention: { item in
+            item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
+        })
+    }
+
     /// Whether the plain template leaves finished background rounds out of this conversation. Never in a leader's: it
     /// has no Background activity, so the words those rounds hold would be nowhere.
     static func leavesOutFinishedRounds(plainTemplate: Bool, conversation: String, main: String?, leaders: Set<String>) -> Bool {
         plainTemplate && (conversation == main || !leaders.contains(conversation))
     }
 
-    /// Questions, replies and work needing the owner. Finished patrols and briefings stay in Background activity;
+    /// The main conversation in the plain template: a finished round Background activity does not take is placed by the
+    /// rules of a leader conversation (`leaderRows`), as it would be nowhere otherwise.
+    private var placesFinishedRounds: Bool { main && plainTemplate }
+    /// Whether neighbouring folded rounds and the assistant's own cards are joined into rows (`joiningBackground`).
+    var joinsBackground: Bool { leaderTimeline == .focused || placesFinishedRounds }
+
+    /// Questions, replies and work needing the owner. Silent rounds are in the main conversation's Background activity;
     /// a live supervision round, plans, tasks, live cards and errors remain in the main timeline (#17129).
     private func plainTimeline(_ lines: [ChatLine]) -> [ChatLine] {
         guard plainTemplate else { return lines }
         return lines.filter { line in
             switch line.content {
-            case .supervision(_, _, let live, _): live
+            case .supervision(_, _, let live, _): live || placesFinishedRounds
             case .feed(let item): ![FeedItem.Kind.brief, .today, .inboxSuggestion].contains(item.kind)
             default: true
             }
         }
     }
 
-    /// Persona's own conversation from its projected lines to what is on screen: the hub's items, a leader conversation's
-    /// joined background rows, quick results and a line for each day (docs/assistant/unified-entry.md).
+    /// Persona's own conversation from its projected lines to what is on screen: the hub's items, joined background rows
+    /// (`joinsBackground`), quick results and a line for each day (docs/assistant/unified-entry.md).
     func assistantTimeline(_ lines: [ChatLine], feed: [FeedItem], earliest: Date? = nil,
                            compactBackgroundSources: Bool = false) -> [ChatLine] {
         // Dispatch links have no instruction list. Keep Persona's hand-offs as their own folded lines instead
         // of hiding them as though a full task card still rendered them (#3711).
         let merged = Self.mergeFeed(lines, feed, earliest: earliest, compactBackgroundSources: compactBackgroundSources)
-        return Self.daySections(Self.quickResults(leaderTimeline == .focused ? joiningBackground(merged) : merged))
+        return Self.daySections(Self.quickResults(joinsBackground ? joiningBackground(merged) : merged), onward: joinsBackground)
     }
 
     /// The half-open timestamp span of one silent round in the loaded transcript.
@@ -250,7 +263,8 @@ struct ChatLines {
     var latestReplyNeedsAttention = false
     /// How a leader conversation is drawn (`LeaderTimeline.swift`); nil for the main conversation and every other chat.
     var leaderTimeline: LeaderTimelineMode?
-    /// The plain main-chat template (#17129): finished background rounds are left out of the timeline (`plainTimeline`).
+    /// The plain main-chat template (#17129): finished background rounds are left out of the timeline (`plainTimeline`), or
+    /// joined into rows in the main conversation (`placesFinishedRounds`).
     var plainTemplate = false
     /// The session waits for the owner: what its last round asked stays shown (`leaderLines`).
     var waitsForOwner = false
@@ -319,7 +333,8 @@ struct ChatLines {
         guard foldSupervision else { return flatLines(blocks, live: liveID, streaming: streaming) }
         if let leaderTimeline { return leaderLines(blocks, mode: leaderTimeline, live: liveID, streaming: streaming) }
         let all = blocks.flatMap(Self.transcriptItems)
-        let attentionReply = latestReplyNeedsAttention && foldRoutineRelayReplies ? all.last(where: Supervision.isAnswerText)?.id : nil
+        let attention = latestReplyNeedsAttention ? all.last(where: Supervision.isAnswerText)?.id : nil
+        let attentionReply = foldRoutineRelayReplies ? attention : nil
         let results = all.reduce(into: [String: Item]()) { out, item in
             if item.kind == .toolResult, let id = item.toolUseID { out[id] = item }
         }
@@ -330,15 +345,26 @@ struct ChatLines {
         // A background round's source and its input's transcript entry; nil for a supervision round.
         var source: MessageSource? = nil
         var entry: String? = nil
-        func flush() {
+        // The round's input, and whether it came in while a turn the owner sees was running, as in `leaderLines`.
+        var opening: Item? = nil
+        var absorbed = false
+        var shownTurn = true
+        func begin(_ input: Item?) {
+            round = []
+            opening = input
+            absorbed = shownTurn && input?.queued == true
+        }
+        func flush(until: Date? = nil) {
             defer {
                 round = nil
                 evidence = []
                 running = false
                 source = nil
                 entry = nil
+                opening = nil
             }
             guard let trace = round, !trace.isEmpty else { return }
+            shownTurn = true
             let quietRelay = foldRoutineRelayReplies && source?.kind == "conversation"
             if Supervision.visible(evidence, results: results, live: running, showReply: { item in
                 !quietRelay || item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
@@ -346,7 +372,15 @@ struct ChatLines {
                 item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
             }, replyFallback: !(main && source == nil)) {
                 out += trace
+            } else if placesFinishedRounds, !running, let opening,
+                      !movesToActivity(evidence, results: results, live: false, source: source, attention: attention) {
+                let ended = LeaderRound(input: opening, source: source, absorbed: absorbed,
+                                        lines: Self.foldAPIErrors(Self.liftingErrors(trace)), evidence: evidence)
+                let rows = leaderRows(ended, until: until, results: results, attention: attention, last: all.last?.id)
+                if rows.contains(where: { $0.leaderFold != nil }) { shownTurn = absorbed }
+                out += rows
             } else {
+                shownTurn = absorbed
                 out.append(recordLine(trace, evidence: evidence, results: results, source: source, live: running))
             }
         }
@@ -357,21 +391,23 @@ struct ChatLines {
             var isLive = false
             if case .turn(let turn) = block { isLive = turn.id == liveID }
             if case .turn(let turn) = block, turn.ordered.contains(where: \.isUserInput) {
-                flush()
+                flush(until: items.first(where: \.isUserInput)?.ts)
                 if items.contains(where: {
                     Injected.of($0)?.isSupervision == true || MessageSource.of($0)?.kind == "supervision" || (collaborationRoles && MessageSource.of($0)?.isCollaborationRole == true)
                 }) {
-                    round = []
+                    begin(items.first { $0.isUserInput && $0.kind == .text })
                 } else if foldBackground {
                     // A turn can hold several inputs (a message queued while it ran joins it): each input decides
                     // where its own lines go, so a queued message of the user's never joins a background round.
                     for line in lines {
                         if let input = Self.inputStart(line) {
-                            if source != nil, input.entry != entry { flush() }
+                            if source != nil, input.entry != entry { flush(until: Self.inputTime(line)) }
                             if round == nil, let item = input.item, let s = Self.backgroundSource(item) {
-                                round = []
+                                begin(item)
                                 source = s
                                 entry = item.entry
+                            } else if round == nil {
+                                shownTurn = true
                             }
                         }
                         if round != nil {
@@ -389,7 +425,10 @@ struct ChatLines {
                 round! += lines
                 evidence += items
                 if isLive { running = true }
-            } else { out += lines }
+            } else {
+                if items.contains(where: \.isUserInput) { shownTurn = true }
+                out += lines
+            }
         }
         // The run can resume after a recap before its first transcript item arrives.
         if round != nil, active { running = true }

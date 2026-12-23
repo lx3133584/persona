@@ -272,13 +272,15 @@ struct DayLine: View {
 
 extension ChatLines {
     /// The lines with a day line over the first line of each day (lines with no time of their own keep their place).
-    static func daySections(_ lines: [ChatLine], calendar: Calendar = .current) -> [ChatLine] {
+    /// `onward`, for chats that put a round below the answer it came before: a line of an earlier day than the one above it
+    /// begins no day, and nor does one dated after now, which would leave the days after it without their line.
+    static func daySections(_ lines: [ChatLine], onward: Bool = false, now: Date = .now, calendar: Calendar = .current) -> [ChatLine] {
         var out: [ChatLine] = []
         var lastDay: Date?
         for line in lines {
-            if let t = time(line) {
+            if let t = time(line), !onward || t <= now.addingTimeInterval(60) {
                 let day = calendar.startOfDay(for: t)
-                if day != lastDay {
+                if lastDay.map({ onward ? day > $0 : day != $0 }) ?? true {
                     out.append(.day(day))
                     lastDay = day
                 }

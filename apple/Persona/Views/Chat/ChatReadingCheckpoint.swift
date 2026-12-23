@@ -35,35 +35,44 @@ struct ChatReadingCheckpoint {
 
     private(set) var scope: Scope?
     private var order: [String: Int] = [:]
+    /// What a place on each line is kept as; none on a card, which loads apart from the transcript.
+    private var places: [String?] = []
     private(set) var top: String?
+    /// The first line on screen, when none of those there has a place.
+    private var card: Int?
     private var pending = false
 
     mutating func commit(_ lines: [ChatLine], scope: Scope?, style: ChatStyle, visible: [String]) {
         self.scope = scope
         order.removeAll(keepingCapacity: true)
+        places.removeAll(keepingCapacity: true)
         if scope != nil {
             for (rank, line) in lines.enumerated() {
-                if style == .assistant {
-                    switch line.content {
-                    case .day, .feed, .quick: continue
-                    default: break
-                    }
-                }
                 order[line.id] = rank
+                switch line.content {
+                case .day, .feed, .quick:
+                    places.append(style == .assistant ? nil : line.id)
+                case .backgroundGroup(let group):
+                    // On screen it can still have an id from before older members joined. The next time those may not be
+                    // loaded, nor its cards yet; its newest round is, and one that is finished stays in the row. A row of
+                    // cards alone is as a card.
+                    for id in group.openKeys { order[id] = rank }
+                    let rounds = group.members.filter { $0.leaderFold != nil }
+                    let finished = rounds.last { if case .supervision(_, _, let live, _) = $0.content { !live } else { true } }
+                    places.append((finished ?? rounds.last).map(BackgroundGroup.id))
+                default:
+                    places.append(line.id)
+                }
             }
         }
         updateVisible(visible)
     }
 
     mutating func updateVisible(_ ids: [String]) {
-        var first = Int.max
-        top = nil
-        for id in ids {
-            if let rank = order[id], rank < first {
-                first = rank
-                top = id
-            }
-        }
+        let shown = ids.compactMap { order[$0] }
+        let first = shown.filter { places[$0] != nil }.min()
+        top = first.flatMap { places[$0] }
+        card = first == nil ? shown.min() : nil
     }
 
     mutating func beginVisit() { pending = true }
@@ -74,6 +83,12 @@ struct ChatReadingCheckpoint {
         pending = false
         guard let scope, scope == self.scope, !landing else { return nil }
         if nearNewest { return .newest }
-        return top.map { .line($0, history: scope.clearFloor == nil ? nil : scope.history) }
+        var place = top
+        if let card {
+            // The line below the cards, else the one above. With neither, still not the place of an earlier visit.
+            place = places[card...].lazy.compactMap { $0 }.first ?? places[..<card].lazy.compactMap { $0 }.last
+            if place == nil { return .newest }
+        }
+        return place.map { .line($0, history: scope.clearFloor == nil ? nil : scope.history) }
     }
 }

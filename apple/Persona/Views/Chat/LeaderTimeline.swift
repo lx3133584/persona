@@ -63,7 +63,7 @@ nonisolated enum BackgroundCategory: CaseIterable, Hashable, Sendable {
     }
 }
 
-/// What a folded round of a leader conversation was, and when it ran: from its input until the next one.
+/// What a round folded by these rules was, and when it ran: from its input until the next one.
 struct LeaderFold: Equatable {
     var category: BackgroundCategory
     var span: ChatLines.ActivityInterval?
@@ -82,7 +82,8 @@ struct BackgroundGroup {
     /// By its first member: new rounds join at the other end, and the row stays where it is.
     static func id(_ member: ChatLine) -> String { "bg-" + member.id }
     var id: String { members.first.map(Self.id) ?? "bg-" }
-    /// Older members can join in front as history loads: a row stays open by any member it was opened with.
+    /// Its id and those it had before older members joined in front as history loads: a row stays open by any member it was
+    /// opened with, and is still the one the reader stopped at (`ChatLine.keepsPlace`).
     var openKeys: Set<String> { Set(members.map(Self.id)) }
     var hasRounds: Bool { members.contains { $0.leaderFold != nil } }
 
@@ -119,6 +120,13 @@ struct BackgroundGroup {
     }
 }
 
+extension ChatLine {
+    /// Whether a reading place kept as `id` is this line.
+    func keepsPlace(_ id: String) -> Bool {
+        if case .backgroundGroup(let group) = content { group.openKeys.contains(id) } else { self.id == id }
+    }
+}
+
 nonisolated extension FeedItem {
     /// `answered`: the assistant answered the card for the owner. What the owner answered says nothing of who did.
     var answeredByAssistant: Bool { kind == .answered && body?["by"]?.string == "assistant" }
@@ -135,7 +143,7 @@ nonisolated extension FeedItem {
 /// The rules are the web's (`web/src/lib/turns.ts`, `main-chat-fold.ts`): both read `spec/fixtures/leader-timeline`.
 extension ChatLines {
     /// One round: the input that opened it, and what the agent did until the next one.
-    private struct LeaderRound {
+    struct LeaderRound {
         var input: Item
         /// Where the input came from; nil for a supervision digest.
         var source: MessageSource?
@@ -154,6 +162,7 @@ extension ChatLines {
             if item.kind == .toolResult, let id = item.toolUseID { out[id] = item }
         }
         let attention = latestReplyNeedsAttention ? all.last(where: Supervision.isAnswerText)?.id : nil
+        let last = all.last?.id
         var out: [ChatLine] = []
         var round: LeaderRound?
         // The turn that is running began with something the owner sees (their message, a reminder of theirs).
@@ -161,34 +170,9 @@ extension ChatLines {
         func flush(until: Date? = nil) {
             guard let ended = round else { return }
             round = nil
-            guard !ended.lines.isEmpty else { return }
-            let answered = ended.absorbed && !ended.live && Supervision.backgroundReply(ended.evidence) != nil
-            let interjected = ended.absorbed && (ended.live || answered)
-            let waiting = waitsForOwner && all.last.map { last in ended.evidence.contains { $0.id == last.id } } == true
-            let kept = Self.isOwners(ended.input, source: ended.source) || Self.continuesOwnerWork(ended.input, source: ended.source)
-                || ended.lines.contains { if case .apiError = $0.content { true } else { false } }
-                || !ended.live && Supervision.endsRefused(ended.evidence)
-                || ended.evidence.contains { $0.id == attention || Self.mayHaveNotified($0, results: results) }
-            if !kept, !waiting, let category = Self.category(ended.input, source: ended.source, evidence: ended.evidence, results: results) {
-                // Only the input that came in is folded there: the owner's exchange goes on beside it.
-                let cut = interjected ? Self.inputEnd(ended.lines) : ended.lines.count
-                let start = ended.evidence.lazy.compactMap(\.ts).first
-                var row = recordLine(Array(ended.lines[..<cut]), evidence: interjected ? [ended.input] : ended.evidence, results: results,
-                                     source: ended.source, live: ended.live && !interjected)
-                row.leaderFold = LeaderFold(category: category,
-                                            span: start.map { ActivityInterval(start: $0, end: interjected ? $0 : until) })
-                // Once answered, the row goes below the answer: nothing stands between the owner's words and it.
-                let exchange = Array(ended.lines[cut...])
-                out += ended.live ? [row] + exchange : exchange + [row]
-                shownTurn = ended.absorbed
-                return
-            }
-            if kept || answered || Supervision.visible(ended.evidence, results: results, live: ended.live)
-                || waiting && Supervision.visible(ended.evidence, results: results, live: true) {
-                out += ended.lines
-            } else {
-                out.append(recordLine(ended.lines, evidence: ended.evidence, results: results, source: ended.source, live: ended.live))
-            }
+            let rows = leaderRows(ended, until: until, results: results, attention: attention, last: last)
+            if rows.contains(where: { $0.leaderFold != nil }) { shownTurn = ended.absorbed }
+            out += rows
         }
         for (index, piece) in pieces.enumerated() {
             let items = Self.transcriptItems(piece)
@@ -214,6 +198,36 @@ extension ChatLines {
         if round != nil, active { round!.live = true }
         flush()
         return Self.foldRecaps(Self.foldAPIErrors(out))
+    }
+
+    /// A round by these rules: all its lines, or a row for it, marked with a `LeaderFold` when it was handled. `until`: when
+    /// the next input came. `attention`: the latest reply, when it needs the owner. `last`: the conversation's last item.
+    func leaderRows(_ ended: LeaderRound, until: Date?, results: [String: Item], attention: String?, last: String?) -> [ChatLine] {
+        guard !ended.lines.isEmpty else { return [] }
+        let answered = ended.absorbed && !ended.live && Supervision.backgroundReply(ended.evidence) != nil
+        let interjected = ended.absorbed && (ended.live || answered)
+        let waiting = waitsForOwner && last != nil && ended.evidence.contains { $0.id == last }
+        let kept = Self.isOwners(ended.input, source: ended.source) || Self.continuesOwnerWork(ended.input, source: ended.source)
+            || ended.lines.contains { if case .apiError = $0.content { true } else { false } }
+            || !ended.live && Supervision.endsRefused(ended.evidence)
+            || ended.evidence.contains { $0.id == attention || Self.mayHaveNotified($0, results: results) }
+        if !kept, !waiting, let category = Self.category(ended.input, source: ended.source, evidence: ended.evidence, results: results) {
+            // Only the input that came in is folded there: the owner's exchange goes on beside it.
+            let cut = interjected ? Self.inputEnd(ended.lines) : ended.lines.count
+            let start = ended.evidence.lazy.compactMap(\.ts).first
+            var row = recordLine(Array(ended.lines[..<cut]), evidence: interjected ? [ended.input] : ended.evidence, results: results,
+                                 source: ended.source, live: ended.live && !interjected)
+            row.leaderFold = LeaderFold(category: category,
+                                        span: start.map { ActivityInterval(start: $0, end: interjected ? $0 : until) })
+            // Once answered, the row goes below the answer: nothing stands between the owner's words and it.
+            let exchange = Array(ended.lines[cut...])
+            return ended.live ? [row] + exchange : exchange + [row]
+        }
+        if kept || answered || Supervision.visible(ended.evidence, results: results, live: ended.live)
+            || waiting && Supervision.visible(ended.evidence, results: results, live: true) {
+            return ended.lines
+        }
+        return [recordLine(ended.lines, evidence: ended.evidence, results: results, source: ended.source, live: ended.live)]
     }
 
     /// A turn cut where each message came in: one taken in mid-turn decides for itself where what follows it goes. The
@@ -252,7 +266,7 @@ extension ChatLines {
     }
 
     /// A model error the hub wrote among an exchange's steps, as a row after them: a folded work line never hides one.
-    private static func liftingErrors(_ lines: [ChatLine]) -> [ChatLine] {
+    static func liftingErrors(_ lines: [ChatLine]) -> [ChatLine] {
         lines.flatMap { line -> [ChatLine] in
             guard case .work(let id, let items, let live, let start, let end) = line.content else { return [line] }
             let errors = items.compactMap { work -> Item? in

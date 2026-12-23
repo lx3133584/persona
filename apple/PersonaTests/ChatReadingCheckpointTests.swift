@@ -27,6 +27,25 @@ import Testing
         #expect(reading.top == nil)
     }
 
+    /// Only cards on screen: the message below them, else the one above, else the newest, but not the place of an earlier
+    /// visit. A line the transcript does not have says nothing.
+    @Test func cardsOnScreenTakeTheMessageNextToThem() {
+        let card = ChatLine.feed(FeedItem(id: "card", conversation: "test", at: .distantPast, kind: .notice, ref: nil, body: nil))
+        func left(_ lines: [ChatLine], visible: [String]) -> ChatReadingCheckpoint.Position? {
+            var reading = ChatReadingCheckpoint()
+            reading.commit(lines, scope: scope, style: .assistant, visible: visible)
+            reading.beginVisit()
+            return reading.leave(scope: scope, nearNewest: false, landing: false)
+        }
+        #expect(left([first, card, second], visible: [card.id, second.id]) == .line(second.id, history: scope.history))
+        #expect(left([first, card, second], visible: [first.id, card.id]) == .line(first.id, history: scope.history))
+        #expect(left([first, card, second], visible: [card.id]) == .line(second.id, history: scope.history))
+        #expect(left([first, card], visible: [card.id]) == .line(first.id, history: scope.history))
+        #expect(left([card], visible: [card.id]) == .newest)
+        #expect(left([first, card], visible: ["failed-bubble"]) == nil)
+        #expect(left([first, card], visible: []) == nil)
+    }
+
     @Test func repeatedDeparturesAndLoadingWindowsPreserveTheCheckpoint() {
         var reading = ChatReadingCheckpoint()
         reading.commit([first], scope: scope, style: .dev, visible: [first.id])

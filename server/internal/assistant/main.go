@@ -363,6 +363,7 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		database.Close()
 	}()
 	poolLimits.CheckCapacity(ctx, database, logf)
+	database.EnsureTaskPlansQueuedIndex(ctx, logf)
 	// Acquire the single-writer manager lease with a strictly monotonic epoch before starting background loops or
 	// state writers; fence every manager setting write against this epoch and release it after in-flight work drains.
 	writerLease, err := acquireManagerWriterLease(ctx, database, writerLeaseHolderID(o.ID), defaultWriterLeaseTTL, defaultWriterLeaseRetry, logf)

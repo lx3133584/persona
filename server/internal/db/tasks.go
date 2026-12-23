@@ -124,20 +124,48 @@ func (d *DB) StartedTaskPlansForTodo(ctx context.Context, todoID string) ([]Task
 // update first. Queueing or retrying refreshes updated_at, but the durable record must also survive a longer hub outage.
 // Rule suggestions keep TaskPlansMadeSince's creation-time semantics instead.
 func (d *DB) TaskPlansQueued(ctx context.Context, since time.Time) ([]TaskPlanRow, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans
-		WHERE state IN ('started', 'dismissed')
-		AND (updated_at >= $1 OR jsonb_path_exists(tasks, '$[*].queue ? (@.type() == "object")')) ORDER BY updated_at, id`, since)
+	rows, err := d.pool.Query(ctx, taskPlansQueuedSQL, since)
 	if err != nil {
 		return nil, err
 	}
 	return scanTaskPlans(rows)
 }
 
+// taskPlanHasQueueSQL holds for a plan with a serialized queue. It is the predicate of the partial index
+// task_plans_queued (task_plans_queued_index.go), which serves only a query that repeats it as written: started plans
+// accumulate and their tasks are stored out of line, so a lookup without the index unpacks all of them to find the few
+// that wait.
+const (
+	taskPlanQueuePath   = `$[*].queue ? (@.type() == "object")`
+	taskPlanHasQueueSQL = `jsonb_path_exists(tasks, '` + taskPlanQueuePath + `')`
+)
+
+// A to-do's lookup keeps its own condition, which implies taskPlanHasQueueSQL and still decides what it returns.
+const (
+	// The two halves part at $1, so a plan is in one of them: what was updated since then, told by the row alone, and of
+	// the older plans those with a queue. An OR of the two would unpack every older plan's tasks.
+	taskPlansQueuedSQL = `SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans
+		WHERE state IN ('started', 'dismissed') AND updated_at >= $1
+		UNION ALL
+		SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans
+		WHERE state IN ('started', 'dismissed') AND updated_at < $1 AND ` + taskPlanHasQueueSQL + `
+		ORDER BY updated_at, id`
+	taskPlansQueuedForTodoSQL = `SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans
+		WHERE state = 'started' AND ` + taskPlanHasQueueSQL + `
+		AND jsonb_path_exists(tasks, '$[*] ? (@.todo_id == $id && @.queue.type() == "object")',
+			jsonb_build_object('id', $1::text))`
+	taskPlansQueuedForTodosSQL = `SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans p
+		WHERE p.state = 'started' AND ` + taskPlanHasQueueSQL + ` AND EXISTS (
+			SELECT 1 FROM jsonb_array_elements(
+				CASE WHEN jsonb_typeof(p.tasks) = 'array' THEN p.tasks ELSE '[]'::jsonb END
+			) task
+			WHERE task->>'todo_id' = ANY($1) AND jsonb_typeof(task->'queue') = 'object'
+		) ORDER BY p.updated_at, p.id`
+)
+
 // TaskPlansQueuedForTodo reads the started plans with a queue for this exact execution binding.
 func (d *DB) TaskPlansQueuedForTodo(ctx context.Context, todoID string) ([]TaskPlanRow, error) {
-	rows, err := d.pool.Query(ctx, `SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans
-		WHERE state = 'started' AND jsonb_path_exists(tasks, '$[*] ? (@.todo_id == $id && @.queue.type() == "object")',
-			jsonb_build_object('id', $1::text))`, todoID)
+	rows, err := d.pool.Query(ctx, taskPlansQueuedForTodoSQL, todoID)
 	if err != nil {
 		return nil, err
 	}
@@ -151,13 +179,7 @@ func (d *DB) TaskPlansQueuedForTodos(ctx context.Context, todoIDs []string) ([]T
 	if len(todoIDs) == 0 {
 		return nil, nil
 	}
-	rows, err := d.pool.Query(ctx, `SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans p
-		WHERE p.state = 'started' AND EXISTS (
-			SELECT 1 FROM jsonb_array_elements(
-				CASE WHEN jsonb_typeof(p.tasks) = 'array' THEN p.tasks ELSE '[]'::jsonb END
-			) task
-			WHERE task->>'todo_id' = ANY($1) AND jsonb_typeof(task->'queue') = 'object'
-		) ORDER BY p.updated_at, p.id`, todoIDs)
+	rows, err := d.pool.Query(ctx, taskPlansQueuedForTodosSQL, todoIDs)
 	if err != nil {
 		return nil, err
 	}

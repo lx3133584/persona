@@ -381,6 +381,14 @@ func CheckLinkInput(in LinkInput) error {
 	return nil
 }
 
+// KeptLink preserves both the reported address and the provider's canonical link.
+func KeptLink(in LinkInput, only string) *LinkInput {
+	if only != "" && in.Resolved.Link.Kind != only {
+		return nil
+	}
+	return &in
+}
+
 // ParseAnswer is repo.parse's answer as the program sent it.
 type ParseAnswer = repositorywire.ParseAnswer
 

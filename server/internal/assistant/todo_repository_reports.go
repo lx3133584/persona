@@ -344,7 +344,7 @@ func (s *Service) ownedTaskRepositoryLinkInputs(ctx context.Context, todo Todo, 
 			if !found || call.TS.IsZero() || call.TS.Before(linkedAt) || call.TS.After(reportAt) {
 				continue
 			}
-			op, cwd := taskRepositoryNativeCommand(call)
+			op, cwd := repository.NativeCommand(call)
 			switch output := it.Text + "\n" + it.Outcome.Tail; op {
 			case "create":
 				urls := taskRepositoryArtifactLinks([]proto.WorkArtifact{{Kind: "pr", Ref: output}}, false)
@@ -354,7 +354,7 @@ func (s *Service) ownedTaskRepositoryLinkInputs(ctx context.Context, todo Todo, 
 					proven[urls[0]] = true
 				}
 			case "push":
-				for _, match := range repositoryPushResult.FindAllStringSubmatch(output, -1) {
+				for _, match := range repository.PushResult.FindAllStringSubmatch(output, -1) {
 					pushed[strings.TrimPrefix(match[1], "refs/heads/")] = cwd
 					if cwd != "" {
 						pushCwd = cwd

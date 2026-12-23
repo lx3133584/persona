@@ -564,21 +564,13 @@ func (s *Service) reportedLink(ctx context.Context, src linkSources, raw, only s
 	case route == routeProvider:
 		return nil, repository.CheckLinkInput(in) == nil, nil
 	case route == routeSaved:
-		return keptLink(in, only), false, nil
+		return repository.KeptLink(in, only), false, nil
 	}
 	_, link, err := repository.ParseTaskLink(raw)
 	if err != nil || only != "" && link.Kind != only {
 		return nil, false, nil
 	}
 	return &repository.LinkInput{URL: link.CanonicalURL}, false, nil
-}
-
-// keptLink preserves both the reported address and the provider's canonical link.
-func keptLink(in repository.LinkInput, only string) *repository.LinkInput {
-	if only != "" && in.Resolved.Link.Kind != only {
-		return nil
-	}
-	return &in
 }
 
 // reportedLinkBook keeps the reported addresses a provider is asked about off the hub's event loops. An address of a
@@ -659,7 +651,7 @@ func (s *Service) askReportedLater(ctx context.Context, id string, raws []string
 			case err != nil:
 				s.logf("task %s: repository link skipped: %v", id, err)
 			case handled:
-				if kept := keptLink(in, only); kept != nil {
+				if kept := repository.KeptLink(in, only); kept != nil {
 					if role := roles[raw]; role != "" {
 						kept.Role = role
 					}

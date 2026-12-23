@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -172,6 +173,60 @@ func TestExemption(t *testing.T) {
 	}
 	if len(reasons) != 3 || reasons[0] != "the site is down" || len(ends) != 3 || ends[0] != 6 || ends[1] != 6 || ends[2] != 1 {
 		t.Errorf("reasons %v, calls after each %v; want 3 reasons and 6, 6, 1", reasons, ends)
+	}
+}
+
+// The reminder and the refusal of a turn the owner's own message started give the whole call that goes on: a lead that
+// copies it, with its reason, writes a decision the hub takes and gets 6 more. In other turns nothing tells of it.
+func TestTheRefusalSaysHowToGoOn(t *testing.T) {
+	for _, lang := range []string{"en", "zh-Hans", "ja"} {
+		for call, name := range map[int]string{6: "reminder", 13: "refusal"} {
+			g := testGuard(t)
+			said := func() string {
+				var out struct {
+					HookSpecificOutput struct{ AdditionalContext, PermissionDecisionReason string }
+				}
+				_ = json.Unmarshal([]byte(shell(g, Claude)), &out)
+				return out.HookSpecificOutput.AdditionalContext + out.HookSpecificOutput.PermissionDecisionReason
+			}
+			nth := func(owner bool) (text string) {
+				g.Send(WithMessage(t.Context(), rules(owner), lang), Claude, lead, marker, "", "").Took(false)
+				for range call {
+					text = said()
+				}
+				return text
+			}
+			if text := nth(false); text == "" || strings.Contains(text, "hands_on") {
+				t.Errorf("%s: a %s in another turn: %q", lang, name, text)
+			}
+			text := nth(true)
+			from, to := strings.Index(text, "{"), strings.LastIndex(text, "}")
+			if from < 0 || !strings.Contains(text, "decision_record") {
+				t.Errorf("%s: the %s does not say how to go on: %q", lang, name, text)
+				continue
+			}
+			args := json.RawMessage(strings.ReplaceAll(text[from:to+1], "<reason>", "the site is down"))
+			var in struct {
+				Entry   json.RawMessage `json:"entry"`
+				HandsOn bool            `json:"hands_on"`
+			}
+			var e proto.AssistantEntry
+			if err := json.Unmarshal(args, &in); err != nil || !in.HandsOn {
+				t.Fatalf("%s: the call in the %s, %v: %s", lang, name, err, args)
+			}
+			if err := e.UnmarshalJSONStrict(in.Entry); err != nil {
+				t.Fatal(err)
+			}
+			e.ID, e.Type, e.By, e.Trust, e.Status, e.Scope.Executor = "entry_1", "decision", "agent", "agent", "active", "assistant" // as entrysources does
+			db.NormalizeAssistantEntry(&e)
+			if err := db.ValidateAssistantEntry(e); err != nil || e.Text != "the site is down" {
+				t.Errorf("%s: the hub refuses the call in the %s, %q: %v", lang, name, e.Text, err)
+			}
+			g.Turn(lead).Tool("decision_record", args, &proto.ToolResult{})
+			if at, want := refusedAt(g), 19-min(call, 12); at != want { // 12 without a reason, 6 with it
+				t.Errorf("%s: refused at the call %d after the one in the %s, want %d", lang, at, name, want)
+			}
+		}
 	}
 }
 

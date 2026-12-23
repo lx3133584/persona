@@ -2,7 +2,8 @@
   "reminder": "Guard reminder: {n} hands-on calls this turn. Hand the rest to a worker instead of doing it yourself.",
   "reminder_limit": " From call {n} on they are refused.",
   "refused": "Guard refusal: {n} hands-on calls this turn, so this one did not run. Hand the work to a worker, or reply to the user first. The user's own message did not start this turn, so a reason cannot allow more.",
-  "refused_owner": "Guard refusal: {n} hands-on calls this turn, so this one did not run. Hand the work to a worker, or reply to the user first. If it is truly urgent, write the reason with decision_record and hands_on: true for {more} more calls.",
+  "refused_owner": "Guard refusal: {n} hands-on calls this turn, so this one did not run. Hand the work to a worker, or reply to the user first.",
+  "exemption": " If it is truly urgent, call decision_record with {form}, your reason in place of <reason>, for {more} more calls this turn.",
   "exempted": "Allowed: {n} more hands-on calls this turn. After that write a reason again; the next turn starts without it.",
   "no_exemption": "Not allowed: the user's own message did not start this turn. Hand the work to a worker, or reply to the user first.",
   "exemption_late": "Not allowed: the turn this reason was written in is over."

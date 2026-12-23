@@ -171,11 +171,10 @@ func (g *Guard) call(conversation string, t *turn, kind string, unsure bool) (re
 		default:
 			t.refused, t.unlogged = t.refused+1, true
 			g.record(conversation, t, line{Event: "refuse", Kind: kind})
-			key := "node-leader-guard.refused"
 			if t.exempts {
-				key = "node-leader-guard.refused_owner"
+				return i18n.T(t.lang, "node-leader-guard.refused_owner", i18n.Args{"n": t.calls}) + howToExempt(t.lang), ""
 			}
-			return i18n.T(t.lang, key, i18n.Args{"n": t.calls, "more": ExemptCalls}), ""
+			return i18n.T(t.lang, "node-leader-guard.refused", i18n.Args{"n": t.calls}), ""
 		}
 	}
 	t.calls = next
@@ -191,9 +190,21 @@ func (g *Guard) call(conversation string, t *turn, kind string, unsure bool) (re
 		reminder = i18n.T(t.lang, "node-leader-guard.reminder", i18n.Args{"n": next})
 		if t.spec.RefuseAt > next {
 			reminder += i18n.T(t.lang, "node-leader-guard.reminder_limit", i18n.Args{"n": t.spec.RefuseAt})
+			if t.exempts {
+				reminder += howToExempt(t.lang)
+			}
 		}
 	}
 	return "", reminder
+}
+
+// exemptForm is the whole decision_record call that gives a reason. The hub takes no decision without a selected option.
+const exemptForm = `{"entry":{"text":"<reason>","decision":{"options":["go on"],"selected":["go on"]}},"hands_on":true}`
+
+// howToExempt is told only where a reason counts: the tool's own description, which every conversation carries, leaves
+// it out.
+func howToExempt(l i18n.Lang) string {
+	return i18n.T(l, "node-leader-guard.exemption", i18n.Args{"form": exemptForm, "more": ExemptCalls})
 }
 
 // line is one line of the record. It never holds a command or a file's content.

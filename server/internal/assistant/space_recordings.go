@@ -2,19 +2,17 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/recordingwire"
-	"math"
 	"net/http"
-	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
+	"github.com/nwverse/persona/server/internal/assistant/knowledge/recordingview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -137,12 +135,6 @@ func (s *Service) spaceRecordingMachine(ctx context.Context) (string, error) {
 	return machine, nil
 }
 
-// spaceRecordingName is the transcript's file name: the day it started in the owner's zone and its UUID, so the
-// track's recordings/ sorts by day.
-func spaceRecordingName(id string, started time.Time, loc *time.Location) string {
-	return started.In(loc).Format("2006-01-02") + "-" + id + ".md"
-}
-
 // putSpaceRecording saves upload u of recording rawID into its track: recordingwire.RecordingStored, RecordingStale (a higher
 // revision is there) or RecordingExpired (it started before recording_text_days); kb.ErrRecordingDeleted after a delete.
 // A recording saved into a track stays in it: a later upload goes there whatever it names. The answer's slug is the
@@ -174,7 +166,7 @@ func (s *Service) putSpaceRecording(ctx context.Context, rawID string, u recordi
 		return "", "", errSpaceRecordingStore
 	}
 	loc := s.location(ctx)
-	slug, name := strings.TrimSpace(u.Space), spaceRecordingName(id, u.StartedAt, loc)
+	slug, name := strings.TrimSpace(u.Space), recordingview.SpaceRecordingName(id, u.StartedAt, loc)
 	if exists {
 		if row.DeletedAt != nil {
 			return "", row.Slug, kb.ErrRecordingDeleted
@@ -196,7 +188,7 @@ func (s *Service) putSpaceRecording(ctx context.Context, rawID string, u recordi
 		return "", slug, err
 	}
 	cats, _ := s.trackFloor(ctx, slug)
-	content := renderSpaceRecording(id, u, cats, loc)
+	content := recordingview.RenderSpaceRecording(id, u, cats, loc)
 	params := map[string]any{"dir": trackRel(e), "slug": slug, "name": name, "content": content}
 	if err := s.call(ctx, machine, assistantwire.DeviceAssistantSpaceRecording, params, nil); err != nil {
 		return "", slug, err
@@ -339,69 +331,4 @@ func writeSpaceRecordingError(w http.ResponseWriter, err error) {
 	default:
 		apierr.Call(w, err) // the node's
 	}
-}
-
-// renderSpaceRecording is the transcript file of recording id saved into a track: a front matter with what the
-// recording is and the categories it carries (the track's), its title, then one line per sentence with its time from
-// the start. It is data the track's conversations read, not a prompt.
-func renderSpaceRecording(id string, u recordingwire.RecordingUpload, categories []string, loc *time.Location) string {
-	var b strings.Builder
-	quote := func(v string) string {
-		out, _ := json.Marshal(v)
-		return string(out)
-	}
-	cats := slices.Clone(categories)
-	slices.Sort(cats)
-	quoted := make([]string, len(cats))
-	for i, c := range cats {
-		quoted[i] = quote(c)
-	}
-	started := u.StartedAt.In(loc)
-	b.WriteString("---\n")
-	b.WriteString("recording: " + id + "\n")
-	if u.Title != "" {
-		b.WriteString("title: " + quote(u.Title) + "\n")
-	}
-	b.WriteString("kind: " + string(u.Kind) + "\n")
-	b.WriteString("started_at: " + started.Format(time.RFC3339) + "\n")
-	if u.EndedAt != nil {
-		b.WriteString("ended_at: " + u.EndedAt.In(loc).Format(time.RFC3339) + "\n")
-	}
-	if u.Duration > 0 {
-		fmt.Fprintf(&b, "duration_seconds: %d\n", int64(math.Round(u.Duration)))
-	}
-	if u.Language != "" {
-		b.WriteString("language: " + quote(u.Language) + "\n")
-	}
-	b.WriteString("device: " + u.Device + "\n")
-	fmt.Fprintf(&b, "complete: %t\n", u.Complete)
-	fmt.Fprintf(&b, "revision: %d\n", u.Revision)
-	b.WriteString("categories: [" + strings.Join(quoted, ", ") + "]\n")
-	b.WriteString("---\n\n")
-	title := u.Title
-	if title == "" {
-		title = started.Format("2006-01-02 15:04")
-	}
-	b.WriteString("# " + title + "\n\n")
-	for _, sg := range u.Segments {
-		b.WriteString("[" + spaceRecordingClock(sg.Start) + "] ")
-		if sg.Echo {
-			b.WriteString("(Persona) ")
-		}
-		b.WriteString(strings.Join(strings.Fields(sg.Text), " ") + "\n")
-	}
-	return b.String()
-}
-
-// spaceRecordingClock is seconds from the start as m:ss, or h:mm:ss from an hour on.
-func spaceRecordingClock(sec float64) string {
-	if sec < 0 || math.IsNaN(sec) || math.IsInf(sec, 0) {
-		sec = 0
-	}
-	t := int64(sec)
-	h, m, ss := t/3600, (t%3600)/60, t%60
-	if h > 0 {
-		return fmt.Sprintf("%d:%02d:%02d", h, m, ss)
-	}
-	return fmt.Sprintf("%d:%02d", m, ss)
 }

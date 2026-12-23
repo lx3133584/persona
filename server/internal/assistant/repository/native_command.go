@@ -1,4 +1,4 @@
-package assistant
+package repository
 
 import (
 	"encoding/json"
@@ -9,12 +9,12 @@ import (
 	"mvdan.cc/sh/v3/syntax"
 )
 
-// Match ref updates and new branches in git push's summary. A successful exit can also report deletions or no changes.
-var repositoryPushResult = lazyre.New(`(?m)^[ \t]*(?:(?:\+[ \t]+)?[[:xdigit:]]{3,}\.{2,3}[[:xdigit:]]{3,}|\*[ \t]+\[new branch\])[ \t]+[^\s]+[ \t]+->[ \t]+([^\s]+)`)
+// PushResult matches ref updates and new branches in git push's summary. A successful exit can also report deletions or no changes.
+var PushResult = lazyre.New(`(?m)^[ \t]*(?:(?:\+[ \t]+)?[[:xdigit:]]{3,}\.{2,3}[[:xdigit:]]{3,}|\*[ \t]+\[new branch\])[ \t]+[^\s]+[ \t]+->[ \t]+([^\s]+)`)
 
-// Recognize only a directly executed shell command, not a quoted example, echo,
+// NativeCommand recognizes only a directly executed shell command, not a quoted example, echo,
 // conditional, script body or read command that happens to contain these words.
-func taskRepositoryNativeCommand(it proto.Item) (op, cwd string) {
+func NativeCommand(it proto.Item) (op, cwd string) {
 	switch it.ToolName {
 	case "Bash", "bash", "exec_command", "functions.exec_command":
 	default:

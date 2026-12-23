@@ -1,6 +1,6 @@
 {
   "name": "decision_record",
-  "description": "Record {text,scope?,decision:{options[],selected[],rejected[],reason,reversible:bool|null}}. user_quotes[]:{quote,source:{machine,session,msg_uuid|card_id|file,line}} stay inferred. hands_on:true: a direction lead refused more hands-on tool calls gets 6 more this turn for this reason, if the owner's own message started it.",
+  "description": "scope?,decision:{options[],selected[],rejected[],reason,reversible?:bool|null}. user_quotes:{quote,source:{machine,session,msg_uuid|card_id|file,line}}",
   "input_schema": {
     "type": "object",
     "required": [

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
@@ -247,11 +248,15 @@ func (n *Node) agyReadonlySandbox(ch *agyChannelSpec) ([]string, error) {
 	if n == nil {
 		return nil, errors.New("read-only sandbox requires node context")
 	}
-	var env map[string]string
+	var extra []string
 	if ch != nil {
-		env = ch.Env
+		extra = writeboundary.AgyChannelExtraDirs(ch.Env)
+		// An account profile's .gemini holds that account alone, and agy sets up its config there on the first start.
+		if strings.HasPrefix(ch.ID, agyProfilePrefix) {
+			extra = append(extra, filepath.Dir(agyProfileData(ch.Env["HOME"])))
+		}
 	}
-	return writeboundary.AgyReadonlySandboxPrefix(n.bin, n.dir, n.home, n.knownAgyDirs(), writeboundary.AgyChannelExtraDirs(env))
+	return writeboundary.AgyReadonlySandboxPrefix(n.bin, n.dir, n.home, n.knownAgyDirs(), extra)
 }
 
 // startableAgyReadonlySandbox is agyReadonlySandbox once its layers have started here in ch's environment. On a computer

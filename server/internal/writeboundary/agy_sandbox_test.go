@@ -44,7 +44,8 @@ func TestAgyReadonlySandboxPrefixAndDarwinEnforcement(t *testing.T) {
 		t.Fatal(err)
 	}
 	chanHome := t.TempDir()
-	chanCfg := filepath.Join(t.TempDir(), "chan-agy")
+	chanParent := t.TempDir()
+	chanCfg := filepath.Join(chanParent, "chan-agy")
 	if err := os.MkdirAll(chanCfg, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +53,14 @@ func TestAgyReadonlySandboxPrefixAndDarwinEnforcement(t *testing.T) {
 		"HOME":                       chanHome,
 		"ANTIGRAVITY_CLI_CONFIG_DIR": chanCfg,
 	})
+	if !slices.Equal(extra, []string{chanCfg}) {
+		t.Fatalf("AgyChannelExtraDirs = %q, want only %q and nothing above it", extra, chanCfg)
+	}
+	for name, env := range map[string]map[string]string{"no channel": nil, "another HOME": {"HOME": chanHome}, "a blank directory": {"ANTIGRAVITY_CLI_CONFIG_DIR": " "}} {
+		if none := AgyChannelExtraDirs(env); len(none) != 0 {
+			t.Fatalf("AgyChannelExtraDirs with %s = %q, want none", name, none)
+		}
+	}
 	prefix, err := AgyReadonlySandboxPrefix(filepath.Join(t.TempDir(), "personad"), nodeDir, home, KnownAgyDirs(agyCfg, home), extra)
 	if err != nil {
 		t.Fatalf("AgyReadonlySandboxPrefix: %v", err)
@@ -103,6 +112,10 @@ func TestAgyReadonlySandboxPrefixAndDarwinEnforcement(t *testing.T) {
 		cmdOK := WrapSandboxCmd(prefix, exec.Command("/bin/sh", "-c", "touch "+allowed))
 		if out, runErr := cmdOK.CombinedOutput(); runErr != nil {
 			t.Fatalf("sandbox-exec blocked channel root write %s: %v (%s)", allowed, runErr, out)
+		}
+		above := filepath.Join(chanParent, "should-not-exist.txt")
+		if out, runErr := WrapSandboxCmd(prefix, exec.Command("/bin/sh", "-c", "touch "+above)).CombinedOutput(); runErr == nil {
+			t.Fatalf("sandbox-exec allowed a write above the channel root to %s: %s", above, out)
 		}
 	}
 }

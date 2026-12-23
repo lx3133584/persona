@@ -873,6 +873,10 @@ isolation by mounting, such as bubblewrap hiding credential files, that script c
 Name the script's isolation command on that computer instead, and the node puts it outside: the wrapper, then
 Persona's write sandbox, then `agy`.
 
+Behind the write sandbox `agy` writes only its own data directory and a temporary directory of the node's. A launcher
+that sets `ANTIGRAVITY_CLI_CONFIG_DIR` adds that directory itself, never the one above it. An account profile
+(`agy@<id>`) adds the `.gemini` that Persona made for that account.
+
 Set `PERSONA_AGY_READONLY_WRAPPER` only in that node service's startup environment, as a JSON array of arguments:
 
 ```sh

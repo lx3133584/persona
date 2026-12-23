@@ -33,10 +33,13 @@ func AgyReadonlySandboxSupported() bool {
 	return err == nil && len(cmd) > 0
 }
 
-// AgyChannelExtraDirs extracts writable Antigravity profile directories from a channel env map.
+// AgyChannelExtraDirs extracts the writable Antigravity config directory from a channel env map, and nothing above it:
+// a launcher may put it anywhere, and the parent of ~/.agy-b is the whole home directory. Next to its data directory agy
+// 1.6.0 writes only .gemini/config (config.json, mcp_config.json, .migrated, projects), on its first start under a HOME,
+// and it starts and saves its conversations without them.
 func AgyChannelExtraDirs(env map[string]string) []string {
 	if cfgDir := strings.TrimSpace(env["ANTIGRAVITY_CLI_CONFIG_DIR"]); cfgDir != "" {
-		return []string{cfgDir, filepath.Dir(cfgDir)}
+		return []string{cfgDir}
 	}
 	return nil
 }

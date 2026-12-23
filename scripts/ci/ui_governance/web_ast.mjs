@@ -19,6 +19,10 @@ const composerProjections = new Set([
   "projectPinnedComposerSavedPrompts", "projectUIPlacements", "useStatusControls", "wants",
   "projectConversationChrome", "panelActions", "composerPlacements.trailingActions.has", "toolbar.map",
 ]);
+// A filter or sort that decides which controls show: its text names one of these. "action" only where it starts a word
+// (`action`, `rowActions`, `ACTION_IDS`): an `interactions` list holds cards, and picking some of them hides no control.
+const picksControls = text => /menu|toolbar|placement|visible|hidden|pinned/i.test(text) ||
+  /(?<![A-Za-z])action|Action|ACTION/.test(text);
 const branch = node => ts.isBinaryExpression(node) &&
   [ts.SyntaxKind.AmpersandAmpersandToken, ts.SyntaxKind.BarBarToken, ts.SyntaxKind.QuestionQuestionToken].includes(node.operatorToken.kind);
 
@@ -1030,7 +1034,7 @@ function discover(source, imports, line, offers, config, facts = {}) {
         } else add(node, "menu binding", { click: handlers }, name, "", name);
       }
       if (name.endsWith(".createElement") && /^(button|a|option)$/.test(arg)) add(node, arg);
-      if (/\.(?:filter|sort|toSorted)$/.test(name) && /action|menu|toolbar|placement|visible|hidden|pinned/i.test(compact(node)))
+      if (/\.(?:filter|sort|toSorted)$/.test(name) && picksControls(compact(node)))
         filters.push(name + ":" + node.arguments.map(compact).join(","));
       if (name === "resolveConversationHeaderPlacements") filters.push(name + ":" + ref(node.arguments[1]));
       if (name.endsWith(".concat") && /ordered|sorted|\.sort\(|placement/i.test(compact(node.expression)))

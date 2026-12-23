@@ -1601,6 +1601,37 @@ class CoreUIGovernanceTests(CommandCase):
         self.assertIn("SidebarPeek:root loader", error)
 
     @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
+    def test_a_filter_over_cards_is_no_action_visibility_filter(self):
+        app = "web/src/App.tsx"
+        lib = "web/src/lib/attention.ts"
+        cards = "export const waiting = (interactions: Card[]) => interactions.filter((ix) => ix.session_id).length;\n"
+        controls = {
+            "rowActions.filter:(a)=>a.enabled": "export const shown = (rowActions: Row[]) => rowActions.filter((a) => a.enabled);\n",
+            "actions.filter:(a)=>a.enabled": "export const offered = (actions: Row[]) => actions.filter((a) => a.enabled);\n",
+            "interactions.filter:(ix)=>ix.visible": "export const drawn = (interactions: Row[]) => interactions.filter((ix) => ix.visible);\n",
+        }
+
+        def seed():
+            self.write(app, 'import * as attention from "./lib/attention";\n'
+                            "export default function App() { return <p>{String(attention)}</p>; }\n")
+            self.write(lib, cards + "".join(controls.values()))
+
+        self.on_main(seed)
+        self.git("merge", "-q", "main")
+        self.edit(lib, cards, "")
+        self.commit("Count the cards from the hub's number")
+        code, _, error = self.ui()
+        self.assertEqual(code, 0, error)
+
+        for text, line in controls.items():
+            with self.subTest(text):
+                self.edit(lib, line, "")
+                self.commit("Delete " + text)
+                code, _, error = self.ui()
+                self.assertEqual(code, 1, error)
+                self.assertIn("lost action visibility filter " + text, error)
+
+    @unittest.skipUnless(WEB_TS.is_file(), "requires the trusted Web TypeScript install")
     def test_renaming_shell_source_into_a_trusted_page_root_is_still_smuggling(self):
         panel = "web/src/views/PlainWidget.tsx"
         destination = "web/src/views/smugglezone/PlainWidget.tsx"

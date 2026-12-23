@@ -368,8 +368,8 @@ func TestExternalInboxWorkerFindsAnItemCommittedByAnotherManager(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.sweep(t, now)
-	if got := f.sent(); !slices.Equal(got, []string{"delivery_agent"}) {
-		t.Fatalf("a warm manager must recover a committed Inbox row and deliver it once, got %v", got)
+	if got := f.sent(); !slices.Equal(got, []string{"delivery_agent"}) || f.hub.agentSent[0]["message_source"] == nil {
+		t.Fatalf("a warm manager must recover a committed Inbox row and deliver it once, named as the Inbox's, got %v", got)
 	}
 }
 

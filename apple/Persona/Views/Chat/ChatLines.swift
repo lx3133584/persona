@@ -122,8 +122,9 @@ struct ChatLines {
         var activity: [ChatLine]
         var intervals: [ActivityInterval]
 
-        /// Task hand-offs, routed messages and answered cards produced by a silent round move with it. Plans,
-        /// messages, notices and briefs remain ordinary user-facing content and never leave the default timeline.
+        /// Task hand-offs, and the messages and answers of the assistant's, written during a silent round move with it.
+        /// What the owner picked or said meanwhile stays: a round lasts until the next message, long after its work is
+        /// done. Plans, messages, notices and briefs never leave the default timeline either.
         func feed(_ feed: [FeedItem], for presentation: Presentation) -> [FeedItem] {
             feed.filter { item in
                 let hidden = Self.movesToActivity(item) && intervals.contains { $0.contains(item.at) }
@@ -136,7 +137,8 @@ struct ChatLines {
 
         private static func movesToActivity(_ item: FeedItem) -> Bool {
             switch item.kind {
-            case .task, .routed, .answered: true
+            case .task: true
+            case .routed, .answered: !item.isOwners
             default: false
             }
         }
@@ -200,25 +202,20 @@ struct ChatLines {
         })
     }
 
-    /// Whether the plain template leaves finished background rounds out of this conversation. Never in a leader's: it
-    /// has no Background activity, so the words those rounds hold would be nowhere.
-    static func leavesOutFinishedRounds(plainTemplate: Bool, conversation: String, main: String?, leaders: Set<String>) -> Bool {
-        plainTemplate && (conversation == main || !leaders.contains(conversation))
+    /// Whether the plain template applies to this conversation. Never to a leader's, which has its own view (`leaderTimeline`).
+    static func takesPlainTemplate(_ on: Bool, conversation: String, main: String?, leaders: Set<String>) -> Bool {
+        on && (conversation == main || !leaders.contains(conversation))
     }
 
-    /// The main conversation in the plain template: a finished round Background activity does not take is placed by the
-    /// rules of a leader conversation (`leaderRows`), as it would be nowhere otherwise.
-    private var placesFinishedRounds: Bool { main && plainTemplate }
     /// Whether neighbouring folded rounds and the assistant's own cards are joined into rows (`joiningBackground`).
-    var joinsBackground: Bool { leaderTimeline == .focused || placesFinishedRounds }
+    var joinsBackground: Bool { leaderTimeline == .focused || plainTemplate }
 
     /// Questions, replies and work needing the owner. Silent rounds are in the main conversation's Background activity;
-    /// a live supervision round, plans, tasks, live cards and errors remain in the main timeline (#17129).
+    /// other supervision rounds, plans, tasks, live cards and errors remain in the timeline (#17129).
     private func plainTimeline(_ lines: [ChatLine]) -> [ChatLine] {
         guard plainTemplate else { return lines }
         return lines.filter { line in
             switch line.content {
-            case .supervision(_, _, let live, _): live || placesFinishedRounds
             case .feed(let item): ![FeedItem.Kind.brief, .today, .inboxSuggestion].contains(item.kind)
             default: true
             }
@@ -263,8 +260,8 @@ struct ChatLines {
     var latestReplyNeedsAttention = false
     /// How a leader conversation is drawn (`LeaderTimeline.swift`); nil for the main conversation and every other chat.
     var leaderTimeline: LeaderTimelineMode?
-    /// The plain main-chat template (#17129): finished background rounds are left out of the timeline (`plainTimeline`), or
-    /// joined into rows in the main conversation (`placesFinishedRounds`).
+    /// The plain main-chat template (#17129): a finished round that Background activity does not take is placed by the rules
+    /// of a leader conversation (`leaderRows`), as it would be nowhere otherwise.
     var plainTemplate = false
     /// The session waits for the owner: what its last round asked stays shown (`leaderLines`).
     var waitsForOwner = false
@@ -366,14 +363,18 @@ struct ChatLines {
             guard let trace = round, !trace.isEmpty else { return }
             shownTurn = true
             let quietRelay = foldRoutineRelayReplies && source?.kind == "conversation"
-            if Supervision.visible(evidence, results: results, live: running, showReply: { item in
+            let visible = Supervision.visible(evidence, results: results, live: running, showReply: { item in
                 !quietRelay || item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
             }, needsAttention: { item in
                 item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
-            }, replyFallback: !(main && source == nil)) {
+            }, replyFallback: !(main && source == nil))
+            // Its reply is the owner's answer: the plain template folds only the input that came in there.
+            let answersOwner = !visible && !running && Supervision.backgroundReply(evidence) != nil
+                && opening.map { Supervision.landsInOwnersTurn($0, of: all) } == true
+            if visible || answersOwner && !plainTemplate || opening.map({ Self.isOwners($0, source: source) }) == true {
                 out += trace
-            } else if placesFinishedRounds, !running, let opening,
-                      !movesToActivity(evidence, results: results, live: false, source: source, attention: attention) {
+            } else if plainTemplate, !running, let opening,
+                      answersOwner || !(main && movesToActivity(evidence, results: results, live: false, source: source, attention: attention)) {
                 let ended = LeaderRound(input: opening, source: source, absorbed: absorbed,
                                         lines: Self.foldAPIErrors(Self.liftingErrors(trace)), evidence: evidence)
                 let rows = leaderRows(ended, until: until, results: results, attention: attention, last: all.last?.id)
@@ -393,7 +394,7 @@ struct ChatLines {
             if case .turn(let turn) = block, turn.ordered.contains(where: \.isUserInput) {
                 flush(until: items.first(where: \.isUserInput)?.ts)
                 if items.contains(where: {
-                    Injected.of($0)?.isSupervision == true || MessageSource.of($0)?.kind == "supervision" || (collaborationRoles && MessageSource.of($0)?.isCollaborationRole == true)
+                    Supervision.opens($0) || (collaborationRoles && MessageSource.of($0)?.isCollaborationRole == true)
                 }) {
                     begin(items.first { $0.isUserInput && $0.kind == .text })
                 } else if foldBackground {
@@ -507,16 +508,18 @@ struct ChatLines {
     }
 
     /// The transcript items a line was built from (what decides whether its round is shown).
-    static func lineItems(_ line: ChatLine) -> [Item] {
+    static func lineItems(_ line: ChatLine) -> [Item] { lineItems(line, reports: false) }
+
+    static func lineItems(_ line: ChatLine, reports: Bool) -> [Item] {
         switch line.content {
-        case .row(let row): return transcriptItems(row)
+        case .row(let row): return transcriptItems(row, reports: reports)
         case .userImages(_, let items), .recaps(_, let items): return items
         case .apiError(let item, _, _): return [item]
-        case .collaboration(let activity): return transcriptItems(.tools([.call(activity.call)]))
+        case .collaboration(let activity): return transcriptItems(.tools([.call(activity.call)]), reports: reports)
         case .work(_, let items, _, _, _):
             return items.flatMap { work -> [Item] in
                 switch work {
-                case .step(let step): return transcriptItems(ChatRow.tools([step]))
+                case .step(let step): return transcriptItems(ChatRow.tools([step]), reports: reports)
                 case .text(let item): return [item]
                 }
             }
@@ -532,19 +535,25 @@ struct ChatLines {
         return out
     }
 
-    static func transcriptItems(_ block: ChatBlock) -> [Item] {
+    static func transcriptItems(_ block: ChatBlock) -> [Item] { transcriptItems(block, reports: false) }
+
+    static func transcriptItems(_ row: ChatRow) -> [Item] { transcriptItems(row, reports: false) }
+
+    /// `reports`: a subagent's report that woke the assistant is also part of the turn that started the subagent, as leader
+    /// conversations read it (`leaderLines`); it always is the row where it came in.
+    static func transcriptItems(_ block: ChatBlock, reports: Bool) -> [Item] {
         switch block {
-        case .row(let row): return transcriptItems(row)
-        case .turn(let turn): return (turn.ordered + turn.trailing).flatMap(transcriptItems)
+        case .row(let row): return transcriptItems(row, reports: reports)
+        case .turn(let turn): return (turn.ordered + turn.trailing).flatMap { transcriptItems($0, reports: reports) }
         }
     }
 
-    static func transcriptItems(_ row: ChatRow) -> [Item] {
+    static func transcriptItems(_ row: ChatRow, reports: Bool) -> [Item] {
         switch row {
         case .user(let i), .assistant(let i), .thinking(let i), .notice(let i), .image(let i), .recap(let i): return [i]
         case .tools(let steps): return steps.flatMap { step in
             switch step {
-            case .call(let call): return [call.use] + [call.result].compactMap { $0 }
+            case .call(let call): return [call.use] + [call.result].compactMap { $0 }.filter { reports || $0.wake != true }
             case .thought(let i), .folded(let i), .planResult(let i): return [i]
             }
         }

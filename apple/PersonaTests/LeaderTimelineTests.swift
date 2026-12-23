@@ -89,7 +89,7 @@ import PersonaWire
         ]
     }
 
-    private static let leader = "demo-leader", mainChat = "demo-main"
+    private static let leader = "demo-leader", mainChat = "demo-main", side = "demo-side"
 
     /// The conversation as `ChatView.currentLines` draws it: the projection, then the timeline with its cards. `quiet`: its
     /// Background activity instead, which the plain template never touches.
@@ -97,8 +97,7 @@ import PersonaWire
                        quiet: Bool = false, open: Set<String> = []) -> [ChatLine] {
         let blocks = ChatStore.rebuild(c.items, settled: nil).blocks
         let live = c.options?.live == true ? blocks.last.flatMap { if case .turn(let turn) = $0 { turn.id } else { nil } } : nil
-        let plain = !quiet && ChatLines.leavesOutFinishedRounds(plainTemplate: look.plain, conversation: conversation,
-                                                                main: Self.mainChat, leaders: [Self.leader])
+        let plain = !quiet && ChatLines.takesPlainTemplate(look.plain, conversation: conversation, main: Self.mainChat, leaders: [Self.leader])
         let folds = ChatLines.foldsBackground(assistant: true, conversation: conversation, main: Self.mainChat, on: true, leaders: [Self.leader])
         var chat = ChatLines(openWork: [], foldSupervision: true, foldBackground: folds, main: conversation == Self.mainChat,
                              latestReplyNeedsAttention: c.options?.attention == true,
@@ -264,31 +263,90 @@ import PersonaWire
         }
     }
 
-    /// The template changes nothing else: a leader conversation has every row in it, another assistant conversation still
-    /// leaves its finished rounds out, and without it the main conversation has a line for each.
-    @Test(arguments: cases) func onlyThePlainMainChatIsJoined(_ c: Case) {
-        func finished(_ line: ChatLine) -> Bool { if case .supervision(_, _, let live, _) = line.content { !live } else { false } }
-        func joined(_ line: ChatLine) -> Bool { if case .backgroundGroup = line.content { true } else { line.leaderFold != nil } }
+    /// The template changes nothing else: a leader conversation has every row in it, and without it the main conversation and
+    /// the others have a line for each finished round.
+    @Test(arguments: cases) func onlyThePlainTemplateJoins(_ c: Case) {
         let plain = Look(testDescription: "plain", plain: true)
         #expect(rows(lines(c, look: plain)) == c.rows)
-        let usual = lines(c, mode: nil, in: Self.mainChat)
-        #expect(!usual.contains(where: joined))
-        let side = lines(c, mode: nil, in: "demo-side"), plainSide = lines(c, mode: nil, look: plain, in: "demo-side")
-        #expect(!side.contains(where: joined))
-        #expect(plainSide.map(\.id) == side.filter { !finished($0) }.map(\.id))
-        // What the main conversation showed before, it shows: only its finished rounds are in rows now.
-        let shown = Set(lines(c, mode: nil, look: plain, in: Self.mainChat).flatMap { line in
-            if case .backgroundGroup(let group) = line.content { group.members.map(\.id) } else { [line.id] }
-        })
-        #expect(usual.filter { !finished($0) }.map(\.id).filter { !shown.contains($0) } == [])
+        for conversation in [Self.mainChat, Self.side] {
+            let usual = lines(c, mode: nil, in: conversation), joined = lines(c, mode: nil, look: plain, in: conversation)
+            #expect(!usual.contains { if case .backgroundGroup = $0.content { true } else { $0.leaderFold != nil } })
+            // What was on screen still is, in the same order: only finished rounds, the assistant's own cards and the
+            // supervision that came in during the owner's turn are in rows now.
+            let before = outside(usual)
+            #expect(outside(joined).filter(before.contains) == before)
+        }
+    }
+
+    /// The lines that are not of a background round, nor a card of the assistant's.
+    private func outside(_ lines: [ChatLine]) -> [String] {
+        lines.filter { line in
+            switch line.content {
+            case .supervision(_, _, let live, _): live
+            case .backgroundGroup: false
+            case .row(.user(let item)): !Supervision.opens(item)
+            case .feed(let item): BackgroundCategory(item) == nil
+            default: true
+            }
+        }.map(\.id)
+    }
+
+    /// Another session opened the turn, and the owner picked an option on a question asked there. What the assistant says of
+    /// it stays in sight when supervision comes in between. A routine report is in the row, also when a subagent the round
+    /// started reports after it.
+    @Test(arguments: Look.all) func whatFollowsAPickInAnotherSessionsTurnStaysInSight(_ look: Look) throws {
+        let shared = try #require(OwnerTimelineTests.cases.first { $0.name == "a_subagent_started_in_the_supervision_reports_after_the_answer" })
+        var c = Case(name: shared.name, items: shared.items, feed: shared.feed, rows: [])
+        c.items[0].from = "Example session"
+        let after: [Row] = [.fold(["sup-1", "inbox-1"]), .shown("picked-1"), .shown("own-2"), .shown("reply-2")]
+        #expect(rows(lines(c, look: look)) == [.shown("own-1")] + after)
+
+        c.items.removeAll { $0.wake == true }
+        let read = try #require(c.items.firstIndex { short($0.id) == "r1" })
+        let picked = #"""
+        [{"id": "r1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_use_id": "call-r1",
+          "tool_name": "AskUserQuestion", "tool_input": {"questions": [{"question": "Publish it?", "header": "Publish", "multiSelect": false,
+          "options": [{"label": "Publish", "description": "Now"}, {"label": "Wait", "description": "Later"}]}]}},
+         {"id": "r1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1",
+          "text": "User has answered your questions: \"Publish it?\"=\"Publish\".", "outcome": {"status": "ok", "answers": {"Publish it?": "Publish"}}}]
+        """#
+        c.items.replaceSubrange(read...(read + 1), with: try JSON.decoder.decode([Item].self, from: Data(picked.utf8)))
+        #expect(rows(lines(c, look: look)) == [.shown("own-1"), .shown("reply-1")] + after)
+    }
+
+    // MARK: Another assistant conversation in the plain template
+
+    /// It has no Background activity: each word and card is in its timeline, once, on screen or in a row that opens.
+    @Test(arguments: Look.all.filter(\.plain), cases) func aPlainSideChatHoldsEverythingOnce(_ look: Look, _ c: Case) {
+        let ids = Set(said(c))
+        #expect(lines(c, mode: nil, look: look, in: Self.side).flatMap(held).filter(ids.contains).sorted() == said(c).sorted())
+        #expect(lines(c, mode: nil, look: look, in: Self.side, quiet: true).isEmpty)
+    }
+
+    /// Its finished supervision follows the shared rows. A round that ended with a reply is shown, as in its usual template.
+    @Test(arguments: [
+        ("handled_rounds_share_one_row", [Row.shown("own-1"), .shown("reply-1"), .fold(["sup-silent"]), .shown("sup-replied")]),
+        ("supervision_during_the_owners_turn_without_a_reply", [.shown("own-1"), .fold(["sup-1"])]),
+        ("cards_between_rounds", [.shown("own-1"), .shown("reply-1"), .shown("task-1"), .fold(["sup-1", "task-2", "sup-2"]), .shown("notice-1"), .fold(["answer-1", "sup-3"])]),
+        // What the owner picked or said keeps the rounds around it apart.
+        ("owner_answers_and_words_stay_out", [.fold(["sup-1"]), .shown("picked-1"), .fold(["answer-1", "sup-2"]), .shown("said-1"), .fold(["sup-3"]), .shown("relayed-1"), .fold(["sent-1", "sup-4"])]),
+        // For the owner, or in their way: out. An interrupted and a running round keep their own lines.
+        ("a_pending_question", [.fold(["sup-1"]), .shown("sup-ask"), .shown("words-1")]),
+        ("interrupted_round", [.fold(["sup-1"]), .line("sup-stopped"), .fold(["sup-2"])]),
+        ("a_running_round", [.shown("own-1"), .shown("reply-1"), .fold(["sup-1"]), .line("sup-2")]),
+    ]) func aPlainSideChatKeepsARow(_ name: String, _ expected: [Row]) throws {
+        let c = try #require(Self.cases.first { $0.name == name })
+        for look in Look.all where look.plain {
+            #expect(Array(rows(lines(c, mode: nil, look: look, in: Self.side)).prefix(expected.count)) == expected)
+        }
     }
 
     @Test func thePlainTemplateLeavesALeaderWhole() {
-        func hides(_ conversation: String, plain: Bool = true, leaders: Set<String> = [Self.leader]) -> Bool {
-            ChatLines.leavesOutFinishedRounds(plainTemplate: plain, conversation: conversation, main: Self.mainChat, leaders: leaders)
+        func applies(_ conversation: String, plain: Bool = true, leaders: Set<String> = [Self.leader]) -> Bool {
+            ChatLines.takesPlainTemplate(plain, conversation: conversation, main: Self.mainChat, leaders: leaders)
         }
-        #expect(hides(Self.mainChat) && hides(Self.mainChat, leaders: [Self.mainChat, Self.leader]) && hides("demo-side"))
-        #expect(!hides(Self.leader) && !hides(Self.mainChat, plain: false))
+        #expect(applies(Self.mainChat) && applies(Self.mainChat, leaders: [Self.mainChat, Self.leader]) && applies(Self.side))
+        #expect(!applies(Self.leader) && !applies(Self.mainChat, plain: false))
     }
 
     nonisolated struct Receipt: Decodable, Sendable, CustomTestStringConvertible {

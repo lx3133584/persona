@@ -307,7 +307,7 @@ nonisolated enum ChatBlock: Identifiable, Hashable, Sendable {
         for row in rows {
             if let item = row.userInput {
                 let sameMessage = current?.ordered.last?.isUserInput == true && item.entry == messageEntry
-                let supervision = Injected.of(item)?.isSupervision == true
+                let supervision = Supervision.opens(item)
                 if current != nil, sameMessage || (item.queued == true && !supervision && !supervisionRound) {
                     current!.users.append(row)
                     current!.ordered.append(row)

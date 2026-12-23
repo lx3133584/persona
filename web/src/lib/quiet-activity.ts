@@ -10,15 +10,20 @@ export interface BackgroundActivityRound {
 
 const ROUND_FEED: ReadonlySet<FeedItem["kind"]> = new Set(["task", "routed", "answered"]);
 
+/** What the owner picked on a card or said to a task, and anything not known to be the assistant's or nobody's. A record from
+ *  a hub that does not say (`whose`) tells by who wrote it. iOS `FeedItem.isOwners` (spec/fixtures/owner-timeline). */
+const isOwners = (item: FeedItem) =>
+  item.kind !== "task" && !/^(assistant|nobody)$/.test(String(item.whose ?? (item.kind === "routed" ? item.body?.from : item.body?.by)));
+
 /** A round in Background activity: quiet supervision, or any round lib/main-chat-fold.ts classified (both mark `activity`). */
 function isBackgroundRound(line: ChatLine): line is QuietRound {
   return line.kind === "supervision" && (line.activity === true || line.foldCategory !== undefined);
 }
 
-/** Feed written during a background round: [its first input, the next real input). Owner answer relays and other cards never move. */
+/** Feed written during a background round: [its first input, the next real input). That is long after its work is done, so
+ *  what the owner picked or said meanwhile never moves, nor do other cards. */
 export function inRound(item: FeedItem, line: QuietRound): boolean {
-  if (!ROUND_FEED.has(item.kind)) return false;
-  if (item.kind === "routed" && item.body?.relay === "answer") return false;
+  if (!ROUND_FEED.has(item.kind) || isOwners(item)) return false;
   const at = time(item.at);
   // Missing boundaries parse as NaN. Only the far boundary may be open.
   return at >= time(line.start) && !(at >= time(line.until));

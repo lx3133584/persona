@@ -161,6 +161,8 @@ export interface FeedItem {
   ref?: string;
   /** To-do write high-water mark for a live task/plan item; older hubs and persisted reads omit it. */
   todo_write_seq?: number;
+  /** `answered` / `routed`: whose it is, as the hub says; absent from a hub before it and for other kinds. */
+  whose?: "owner" | "assistant" | "nobody";
   body?: Record<string, unknown>;
 }
 

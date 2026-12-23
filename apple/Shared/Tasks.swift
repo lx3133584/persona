@@ -432,11 +432,14 @@ nonisolated struct FeedItem: Codable, Hashable, Identifiable, Sendable {
     /// Live task/plan items carry the hub's to-do write high-water mark; older hubs and persisted reads omit it.
     var todoWriteSeq: UInt64?
     var body: JSONValue?
+    /// `answered` / `routed`: whose it is, as the hub says: owner, assistant or nobody; nil from a hub before it and for other
+    /// kinds.
+    var whose: String? = nil
     /// Item ID this feed entry is attributed after when projected inside a historical branch (`after_item_id`, #18238).
     var afterItemID: String? = nil
 
     enum CodingKeys: String, CodingKey {
-        case id, conversation, at, kind, ref, body
+        case id, conversation, at, kind, ref, body, whose
         case todoWriteSeq = "todo_write_seq"
         case afterItemID = "after_item_id"
     }
@@ -572,6 +575,12 @@ nonisolated struct FeedItem: Codable, Hashable, Identifiable, Sendable {
     /// `routed`: Persona wrote it to the task's agent (agent_send with a task, agent_interrupt's then, a rework; #1542), so
     /// it is drawn folded as Persona's (`AgentSentLine`), never as the user's bubble. What the user sent has no `from`.
     var sentByPersona: Bool { kind == .routed && string("from") == "assistant" }
+    /// What the owner picked on a card or said to a task, and anything not known to be the assistant's or nobody's. A record
+    /// from a hub that does not say (`whose`) tells by who wrote it. The web's `isOwners` (`spec/fixtures/owner-timeline`).
+    var isOwners: Bool {
+        guard kind == .answered || kind == .routed else { return false }
+        return !["assistant", "nobody"].contains(whose ?? string(kind == .routed ? "from" : "by"))
+    }
     var inboxForwardStatus: String? { sentByPersona ? string("todo_forward_status") : nil }
     var inboxForwardItemID: String? { string("inbox_item") }
 

@@ -144,9 +144,11 @@ describe("Background activity projection", () => {
     }
   });
 
-  it("splits the round and only its task/routed/answered feed cards before timeline disclosure", () => {
+  it("splits the round and only what the assistant handed out, sent and answered in it before timeline disclosure", () => {
     const all = [
-      feed("before", "task", 0), feed("task", "task", 2), feed("routed", "routed", 3), feed("answered", "answered", 4),
+      feed("before", "task", 0), feed("task", "task", 2),
+      { ...feed("routed", "routed", 3), body: { from: "assistant" } }, { ...feed("answered", "answered", 4), body: { by: "assistant" } },
+      feed("said", "routed", 3), feed("picked", "answered", 4),
       feed("plan", "plan", 2), feed("message", "message", 3), feed("notice", "notice", 4), feed("brief", "brief", 5),
       feed("review", "review", 5), feed("at-next-input", "task", 8), feed("later", "task", 9),
     ];
@@ -155,7 +157,7 @@ describe("Background activity projection", () => {
     expect(split.activity).toHaveLength(1);
     expect(split.activity[0].line).toBe(quiet);
     expect(split.activity[0].feed.map((item) => item.id)).toEqual(["task", "routed", "answered"]);
-    expect(split.timelineFeed.map((item) => item.id)).toEqual(["before", "plan", "message", "notice", "brief", "review", "at-next-input", "later"]);
+    expect(split.timelineFeed.map((item) => item.id)).toEqual(["before", "said", "picked", "plan", "message", "notice", "brief", "review", "at-next-input", "later"]);
   });
 
   it("keeps later feed in the final round's open-ended interval and never associates invalid times", () => {

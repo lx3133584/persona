@@ -3901,7 +3901,7 @@ func TestHardRuleNoDoubleWakeWithLegacyForward(t *testing.T) {
 	if len(gotSends) != 2 {
 		t.Fatalf("expected exactly 2 wakes (1 for om_dedup_1, 1 for om_dedup_2, 0 on loser/legacy/replays), got %d (%+v)", len(gotSends), gotSends)
 	}
-	if gotSends[0]["session_id"] != "s_winner" || gotSends[0]["client_msg_id"] != externalRuleDeliveryOp("rule_winner", "om_dedup_1") {
+	if gotSends[0]["session_id"] != "s_winner" || gotSends[0]["client_msg_id"] != externalRuleDeliveryOp("rule_winner", "om_dedup_1") || gotSends[0]["message_source"] == nil {
 		t.Fatalf("first wake mismatch: %+v", gotSends[0])
 	}
 	if gotSends[1]["session_id"] != "s_winner" || gotSends[1]["client_msg_id"] != externalRuleDeliveryOp("rule_winner", "om_dedup_2") {

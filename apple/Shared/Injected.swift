@@ -113,6 +113,33 @@ nonisolated enum Supervision {
         return last
     }
 
+    /// An input about supervision: a digest, or a card for the supervisor, which only its source tells.
+    static func opens(_ item: Item) -> Bool {
+        Injected.of(item)?.isSupervision == true || MessageSource.of(item)?.kind == "supervision"
+    }
+
+    /// Whether `input` was taken in while a message of the owner's, also one they queued, was still unanswered: the reply that
+    /// ends its round is then the owner's answer. In a turn another session, another conversation, Persona or a background
+    /// task (`wake`) opened it is not. Words said on the way (`narration`) answer nothing. The web's `absorbedOwnerSegment`.
+    static func landsInOwnersTurn(_ input: Item, of items: [Item]) -> Bool {
+        guard input.queued == true, let at = items.indices.last(where: { items[$0].id == input.id }) else { return false }
+        func unmarked(_ item: Item) -> Bool { item.from == nil && MessageSource.of(item) == nil && Injected.of(item) == nil }
+        for item in items[..<at].reversed() {
+            if item.wake == true || isTurnInterrupt(item) || isAnswerText(item) && item.narration != true && item.codexHeartbeatQuiet != true { return false }
+            guard item.isUserInput else { continue }
+            // A message's pictures do not say where it came from; its text does, and other items can be between them. Only a
+            // part that says nothing needs the rest looked up. That goes through the whole history: by index, which copies no
+            // item, and by the start of the id first.
+            let entry = item.entry
+            let owners = unmarked(item) && !items.indices.contains {
+                items[$0].id.hasPrefix(entry) && items[$0].isUserInput && items[$0].entry == entry && !unmarked(items[$0])
+            }
+            if owners { return true }
+            if item.queued != true { return false }
+        }
+        return false
+    }
+
     static func isAnswerText(_ item: Item) -> Bool {
         item.kind == .text && item.role == "assistant" &&
             !(item.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty

@@ -1406,17 +1406,22 @@ function turnLines(t: Turn, live: boolean, results?: ReadonlyMap<string, Item>, 
   return out;
 }
 
-/** The unanswered owner segment a queued supervision/background round continues, walking back past notices, recaps,
- *  folded supervision rounds and other queued segments absorbed into the same run. */
-function absorbedOwnerSegment(out: ChatLine[]): Segment | undefined {
+/** The unanswered owner segment a queued supervision/background round continues, also one the owner queued themselves: back
+ *  through the same run only, past notices, recaps and what else was queued into it, folded or not. A message that was not
+ *  queued, or a background task that woke the agent, starts a run: `items` tell of the wake, as a subagent's report has no
+ *  line. Words said on the way (`narration`) answer nothing. */
+function absorbedOwnerSegment(out: ChatLine[], items: Item[], input: string): Segment | undefined {
+  const at = (id: string) => items.findIndex((i) => i.id === id);
   for (let i = out.length - 1; i >= 0; i--) {
     const line = out[i];
-    if (line.kind === "notice" || line.kind === "recaps" || line.kind === "compact" || line.kind === "supervision") continue;
-    if (line.kind === "apiError") return undefined;
-    const seg = line.seg;
-    if (seg.user?.queued) continue;
-    if (seg.user && isOwnMessage(seg.user) && !seg.answer && !seg.cut) return seg;
-    return undefined;
+    for (const part of line.kind === "supervision" ? [...line.lines].reverse() : [line]) {
+      if (part.kind === "apiError") return undefined;
+      if (part.kind !== "segment") continue;
+      const { seg } = part;
+      if (seg.cut || seg.answer && !seg.answer.narration || seg.steps.some((step) => step.kind === "text" && !step.item.narration)) return undefined;
+      if (seg.user && isOwnMessage(seg.user)) return items.slice(at(seg.user.id), at(input)).some(isWake) ? undefined : seg;
+      if (!seg.user?.rawInput?.some((item) => item.queued)) return undefined;
+    }
   }
   return undefined;
 }
@@ -1545,7 +1550,7 @@ export function projectChatLines(items: Item[], opts: ChatLinesOptions) {
         : undefined;
       // Taken in mid-turn after the owner's unanswered message: that exchange went on in this round, so it is
       // not the turn's end and never "No response returned" (a queued message of the owner's is treated the same).
-      const owner = b.turn.users[0].queued && (supervision || source) ? absorbedOwnerSegment(out) : undefined;
+      const owner = b.turn.users[0].queued && (supervision || source) ? absorbedOwnerSegment(out, items, b.turn.id) : undefined;
       if (owner) delete owner.emptyResponse;
       if (!leaderFullLog && (supervision || source)) {
         const ownerVisible = ownerVisibleBackgroundRound({ items: b.turn.users, source }) || leaderFold && continuesOwnerWork(b.turn.users[0], source);

@@ -1,6 +1,7 @@
 package transcript
 
 import (
+	"slices"
 	"strings"
 	"sync"
 
@@ -117,11 +118,29 @@ func isUnansweredOwnerRound(round []proto.Item) bool {
 	return !roundHasOwnerAnswerOrCut(round, opening)
 }
 
+// ownerTyped reports whether an input is the owner's own words: nothing in it names a sender or a source.
+func ownerTyped(opening []proto.Item) bool {
+	for _, it := range opening {
+		if it.From != "" || it.Injected != nil {
+			return false
+		}
+	}
+	src := supervisionRoundSource(opening)
+	return len(opening) > 0 && (src == nil || src.Kind == "")
+}
+
+// wokeAgent reports whether a background task that ended woke the idle agent somewhere in items, which starts a run of its
+// own. In Claude Code's record that is a system notice, or the tool result of a subagent's report: neither opens a round here.
+func wokeAgent(items []proto.Item) bool {
+	return slices.ContainsFunc(items, func(it proto.Item) bool { return it.Wake && !it.Queued })
+}
+
 // isAbsorbedByUnansweredOwner reports whether round starts[idx] is a queued input that
-// landed while an earlier ordinary owner turn in the same run still had no assistant reply
-// (walking back across any intermediate queued rounds). When a queued round appears at the
-// start of a slice without earlier round context, it fails safe (returns true) so an
-// unanswered owner reply before the page cut is never folded or swallowed.
+// landed while the owner's words in the same run, which opened it or were queued into it,
+// still had no assistant reply (walking back across any intermediate queued rounds, but not
+// past a background task that woke the agent). When a queued round appears at the start of
+// a slice without earlier round context, it fails safe (returns true) so an unanswered
+// owner reply before the page cut is never folded or swallowed.
 func isAbsorbedByUnansweredOwner(items []proto.Item, starts []int, idx int) bool {
 	end := len(items)
 	if idx+1 < len(starts) {
@@ -131,11 +150,11 @@ func isAbsorbedByUnansweredOwner(items []proto.Item, starts []int, idx int) bool
 	if !openingQueued(opening) {
 		return false
 	}
-	if idx == 0 {
-		return true
-	}
 	for k := idx - 1; k >= 0; k-- {
 		prev := items[starts[k]:starts[k+1]]
+		if wokeAgent(prev) {
+			return false
+		}
 		prevOpening := supervisionRoundOpeningInput(prev)
 		if len(prevOpening) == 0 {
 			continue
@@ -143,6 +162,9 @@ func isAbsorbedByUnansweredOwner(items []proto.Item, starts []int, idx int) bool
 		if openingQueued(prevOpening) {
 			if roundHasOwnerAnswerOrCut(prev, prevOpening) {
 				return false
+			}
+			if ownerTyped(prevOpening) {
+				return true // added to this turn, whoever opened it
 			}
 			continue
 		}
@@ -152,7 +174,7 @@ func isAbsorbedByUnansweredOwner(items []proto.Item, starts []int, idx int) bool
 		}
 		return isUnansweredOwnerRound(prev)
 	}
-	return true
+	return !wokeAgent(items[:starts[0]])
 }
 
 func foldableSilentAssistantText(it proto.Item) bool {
@@ -318,6 +340,9 @@ func (t *SilentTailTracker) SeedLatest(machine, session, history string, items [
 	}
 	starts := supervisionRoundStarts(items)
 	if len(starts) == 0 {
+		if wokeAgent(items) {
+			st.hasOpening, st.pendingUnansweredOwner = true, false
+		}
 		return
 	}
 	// Replay from the nearest non-queued round before the latest round (if any) so
@@ -333,8 +358,12 @@ func (t *SilentTailTracker) SeedLatest(machine, session, history string, items [
 		}
 		fromRound--
 	}
+	from := starts[fromRound]
+	if fromRound == 0 {
+		from = 0 // a wake may stand before the first input
+	}
 	*st = silentTailState{history: st.history}
-	t.advanceLocked(st, items[starts[fromRound]:], false)
+	t.advanceLocked(st, items[from:], false)
 }
 
 // ObservePush advances per-session round state from a live WS session.items push and
@@ -493,10 +522,10 @@ func applyOpeningToState(st *silentTailState, opening []proto.Item, prevUnanswer
 	if queued {
 		// Fail safe when a queued supervision input starts with no prior round observed.
 		st.absorbedOwner = st.inSupervision && (!hadPrior || prevUnanswered)
-		st.pendingUnansweredOwner = prevUnanswered
+		st.pendingUnansweredOwner = prevUnanswered || ownerTyped(opening)
 	} else {
 		st.absorbedOwner = false
-		st.pendingUnansweredOwner = src == nil || src.Kind == ""
+		st.pendingUnansweredOwner = (src == nil || src.Kind == "") && !wokeAgent(opening)
 	}
 	if openingPromoted(opening) {
 		st.promoted = true
@@ -559,6 +588,9 @@ func (t *SilentTailTracker) advanceLocked(st *silentTailState, items []proto.Ite
 		}
 		for i := bodyStart; i < segEnd; i++ {
 			it := items[i]
+			if it.Wake && !it.Queued {
+				st.hasOpening, st.pendingUnansweredOwner = true, false
+			}
 			if it.Kind == proto.KindNotice && it.Text == InterruptedNotice {
 				st.pendingUnansweredOwner = false
 				if st.inSupervision && !st.absorbedOwner {

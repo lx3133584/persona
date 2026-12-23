@@ -2356,9 +2356,17 @@ explicit user-facing actions still follow the usual visibility rules.
   prompt is never shown in the main chat while folding is on: its source block says only which task ran, closed or open.
   A supervisor message shows its text when opened.
 - **Completed silent rounds**: in the main conversation, a completed round with a successful silent finish, no live
-  work and no promotion leaves no timeline row and contributes no unread count or badge. Its inline tool calls and
-  its `task`, `routed` and `answered` feed cards inside the same half-open round interval stay out too; plans,
-  message cards, notices and other decisions always remain visible. **Background activity**, opened from either the
+  work and no promotion leaves no timeline row and contributes no unread count or badge. Its inline tool calls stay out
+  too, and so does what the assistant did inside the same half-open round interval: the tasks it handed out, the
+  messages it sent to tasks and the cards it answered. A round lasts until the next message, long after its work is done,
+  so **what the owner picked on a card or said to a task meanwhile stays in the timeline**, at its time, as do plans,
+  message cards, notices and other decisions. The hub says whose each card is (`FeedItem.whose`); one that nothing marks
+  as the assistant's, or as answered by nobody, counts as the owner's. A reply that ends the owner's own turn is theirs too, when supervision came in
+  before it: words said on the way there (`narration`) are not the reply yet. A message they added to a turn that was
+  already running counts as theirs. In a turn that another session, another conversation or Persona opened, the closing
+  report answers nobody and goes with the round. The hub and the apps look back within that turn only: a message that was not queued,
+  or a background task that woke the assistant, starts another. `spec/fixtures/owner-timeline` holds the
+  cases, read by the web, the iPhone and the hub. **Background activity**, opened from either the
   conversation menu or Inbox, retains each such round with its input, replies, tool activity, feed cards and finish
   receipt, using the same paged history and full-record renderer. Opening it marks nothing seen. Full transcript and
   feed APIs are unchanged. The hub suppresses unread only for the matching latest silent round: earlier genuinely

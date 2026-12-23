@@ -392,7 +392,7 @@ func TestFeedTailLegacyResponseBytes(t *testing.T) {
 	must(t, database.AppendFeed(t.Context(), db.FeedRow{ID: "plan-card", Conversation: chat, Kind: "plan", Ref: "plan", At: at,
 		Body: json.RawMessage(`{"plan":{"state":"open"}}`)}))
 	const plan = `{"id":"plan","conversation":"tail-chat","tasks":[],"state":"dismissed","created_at":"2026-01-02T12:00:00Z","updated_at":"2026-01-02T12:00:00Z"}`
-	const items = `{"items":[{"id":"answer","conversation":"tail-chat","at":"2026-01-02T12:00:00Z","kind":"answered","body":{}},` +
+	const items = `{"items":[{"id":"answer","conversation":"tail-chat","at":"2026-01-02T12:00:00Z","kind":"answered","whose":"owner","body":{}},` +
 		`{"id":"plan-card","conversation":"tail-chat","at":"2026-01-02T12:00:00Z","kind":"plan","ref":"plan","body":{"plan":` + plan + `}}]`
 	const rest = `,"plans":{"plan":` + plan + `},"task_cards":[],"view_actions":{},"view_blocks":[],"views":{}}` + "\n"
 	for query, want := range map[string]string{

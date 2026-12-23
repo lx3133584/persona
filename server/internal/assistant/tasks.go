@@ -971,18 +971,15 @@ func (s *Service) tellFeedItem(ctx context.Context, conversation string, item Fe
 	} else if err != nil {
 		return err
 	}
-	s.broadcastEvent(ctx, assistantwire.FeedEvent{
-		Conversation: conversation,
-		Item:         item,
-		Type:         assistantwire.FeedItemChanged,
-	})
+	s.broadcastEvent(ctx, assistantwire.FeedEvent{Conversation: conversation, Item: item, Type: assistantwire.FeedItemChanged})
 	return nil
 }
 
 const feedPage = 500
 
-// presentFeedItem reconciles action cards with the current records before sending them to clients.
+// presentFeedItem says whose an item is and reconciles action cards with the current records before sending them to clients.
 func (s *Service) presentFeedItem(ctx context.Context, it FeedItem, current *TaskPlan) FeedItem {
+	it.Whose = feedwindow.Whose(it)
 	if it.Kind == modapi.FeedKindBrief {
 		return s.presentBriefAcceptance(ctx, it)
 	}

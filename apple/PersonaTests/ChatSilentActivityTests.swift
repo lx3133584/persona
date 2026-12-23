@@ -1,6 +1,7 @@
 import Foundation
 import Testing
 @testable import Persona
+import PersonaWire
 
 /// Main-conversation silent rounds: default timeline and Background activity are two projections of the same full
 /// transcript. Every item and feed card here is synthetic.
@@ -54,9 +55,9 @@ import Testing
         lines.first { if case .supervision = $0.content { true } else { false } }
     }
 
-    private func feed(_ id: String, _ kind: FeedItem.Kind, second: Int) -> FeedItem {
+    private func feed(_ id: String, _ kind: FeedItem.Kind, second: Int, body: JSONValue? = nil) -> FeedItem {
         FeedItem(id: id, conversation: "main", at: epoch.addingTimeInterval(TimeInterval(second)), kind: kind,
-                 ref: nil, body: nil)
+                 ref: nil, body: body)
     }
 
     @Test func completedSilentRoundLeavesMainBeforeAnyExpansion() {
@@ -144,14 +145,17 @@ import Testing
         let items = silentRound() + [realInput, item(8)]
         let split = projection(items)
         let cards = [
-            feed("task-inside", .task, second: 10), feed("routed-inside", .routed, second: 30),
-            feed("answered-inside", .answered, second: 65), feed("task-next-input", .task, second: 70),
+            feed("task-inside", .task, second: 10),
+            feed("routed-inside", .routed, second: 30, body: .object(["from": .string("assistant")])),
+            feed("answered-inside", .answered, second: 65, body: .object(["by": .string("assistant")])),
+            feed("said-inside", .routed, second: 40), feed("picked-inside", .answered, second: 60),
+            feed("task-next-input", .task, second: 70),
             feed("plan", .plan, second: 20), feed("message", .message, second: 20),
             feed("notice", .notice, second: 20), feed("brief", .brief, second: 20),
         ]
         let mainIDs = split.feed(cards, for: .timeline).map(\.id)
         let activityIDs = split.feed(cards, for: .backgroundActivity).map(\.id)
-        #expect(mainIDs == ["task-next-input", "plan", "message", "notice", "brief"])
+        #expect(mainIDs == ["said-inside", "picked-inside", "task-next-input", "plan", "message", "notice", "brief"])
         #expect(activityIDs == ["task-inside", "routed-inside", "answered-inside"])
         #expect(ChatLines.mergeFeed(split.timeline, split.feed(cards, for: .timeline)).contains { $0.holds("quiet-7#0") })
         let activity = ChatLines.mergeActivityFeed(split.activity, split.feed(cards, for: .backgroundActivity))

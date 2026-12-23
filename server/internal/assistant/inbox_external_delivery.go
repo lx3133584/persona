@@ -431,7 +431,7 @@ func (s *Service) deliverExternalPlan(ctx context.Context, store externalInboxSt
 	inserted, err := s.commitExternalPassiveProjection(ctx, store, snapshot, feeds, ask, ev.work, when, plan)
 	for _, feed := range feeds {
 		if slices.Contains(inserted, feed.ID) {
-			s.broadcastFeedItem(ctx, feed.Conversation, feed)
+			s.broadcastFeedItem(ctx, feed.Conversation, s.presentFeedItem(ctx, feed, nil))
 		}
 	}
 	if errors.Is(err, externalsourcestore.ErrExternalProjectionStale) {
@@ -553,6 +553,7 @@ func (s *Service) deliverExternalOwner(ctx context.Context, store externalInboxS
 	if work.RoutedDirection != "" {
 		routed = work.Key
 	}
+	from := i18n.T(s.lang(ctx), "assistant-conversations.inbox_notice_source")
 	if dest.Method == "session" {
 		sending, sendID := ctx, deliveryKey
 		if routed != "" {
@@ -561,6 +562,7 @@ func (s *Service) deliverExternalOwner(ctx context.Context, store externalInboxS
 		}
 		err := s.call(sending, dest.Machine, DeviceSessionSend, map[string]any{
 			"session_id": dest.Session, "text": text, "client_msg_id": sendID,
+			"message_source": &proto.MessageSource{Kind: proto.SourceNotice, Title: from}, // as a relay's: with an id of its own it reads as the owner's words
 		}, nil)
 		if errors.Is(err, externalsourcestore.ErrInboxItemGoesOut) || errors.Is(err, externalsourcestore.ErrOwnerHasInboxItem) {
 			dest.Tried = false
@@ -594,7 +596,7 @@ func (s *Service) deliverExternalOwner(ctx context.Context, store externalInboxS
 	// The existing durable relay can append to a live supervisor or queue
 	// the update for it. It does not start a task in another direction.
 	if _, err := s.queueRelayDurable(dest.Session, relayMsg{
-		From: string(dest.Target.ID), FromTitle: i18n.T(s.lang(ctx), "assistant-conversations.inbox_notice_source"),
+		From: string(dest.Target.ID), FromTitle: from,
 		Tool: noticeTool, Text: text,
 		At: work.ReceivedAt, OnceID: inboxRelayOnce + cmp.Or(routed, deliveryKey), InboxKey: routed,
 	}); err != nil {

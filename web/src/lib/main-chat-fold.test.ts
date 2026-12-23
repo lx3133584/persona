@@ -432,21 +432,23 @@ describe("chatLines full-caliber folding", () => {
 });
 
 describe("quiet-activity with full-caliber rounds", () => {
-  it("moves each folded round's task/routed/answered feed into background activity", () => {
+  it("moves what the assistant handed out, sent and answered in each folded round into background activity", () => {
     const items = [relayed(1), answer(2), scheduled(8, "scheduled_task"), answer(9), next(15)];
     const lines = chatLines(items, routine);
     const feed: FeedItem[] = [
       { id: "before", kind: "task", conversation: "main", at: at(0) },
       { id: "relay-task", kind: "task", conversation: "main", at: at(1.5) },
-      { id: "relay-routed", kind: "routed", conversation: "main", at: at(1.6) },
-      { id: "sched-answered", kind: "answered", conversation: "main", at: at(8.5) },
+      { id: "relay-routed", kind: "routed", conversation: "main", at: at(1.6), body: { from: "assistant" } },
+      { id: "said", kind: "routed", conversation: "main", at: at(1.7) },
+      { id: "sched-answered", kind: "answered", conversation: "main", at: at(8.5), body: { by: "assistant" } },
+      { id: "picked", kind: "answered", conversation: "main", at: at(8.6) },
       { id: "plan", kind: "plan", conversation: "main", at: at(1.5) },
       { id: "after", kind: "task", conversation: "main", at: at(16) },
     ];
     const split = splitBackgroundActivity(lines, feed);
     expect(split.activity).toHaveLength(2);
     expect(split.activity.flatMap((entry) => entry.feed.map((f) => f.id))).toEqual(["relay-task", "relay-routed", "sched-answered"]);
-    expect(split.timelineFeed.map((f) => f.id)).toEqual(["before", "plan", "after"]);
+    expect(split.timelineFeed.map((f) => f.id)).toEqual(["before", "said", "picked", "plan", "after"]);
     expect(split.activity.map((entry) => entry.line.foldCategory)).toEqual(["conversation", "scheduled_task"]);
   });
 });

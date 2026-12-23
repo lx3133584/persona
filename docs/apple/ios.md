@@ -22,8 +22,9 @@ fill it: a silent one is in Background activity, and one that is not there (it e
 finish) is placed by the rules of a leader conversation (`ChatLines.leaderRows`, "Leader conversations" below), in one
 closed row with its handled neighbours and the assistant's own cards, or shown in full when it is the owner's: the reply
 to them that supervision landed in, a question, a model error, a refusal, a notification that may have reached them. A
-running round keeps its own line. A leader conversation shows the same rows in every template: it has no Background
-activity, so what this one left out could not be read anywhere (`ChatLines.leavesOutFinishedRounds`).
+running round keeps its own line. Another assistant conversation follows the same rules in this template. It has no
+Background activity, so its silent rounds are in those rows too, and a round that ended with a reply is shown, as in its
+usual template. A leader conversation shows the same rows in every template (`ChatLines.takesPlainTemplate`).
 
 A shared `/settings?...&template=...` URL is claimed by the app and opens the same preview. Device looks do not sync to
 web or iPad. Hub navigation, extension and assistant-settings parts are explicitly marked Not applied in this native
@@ -3039,8 +3040,13 @@ Failed calls, arguments without success receipts and silent finishes do not esta
 
 In the main conversation, a completed, non-live round with a successful silent finish and no promotion instead leaves
 no timeline row and adds no unread count or badge. The split happens before work or supervision rows unfold, so open
-flags cannot bring its tools back. Its `task`, `routed` and `answered` feed cards inside the same half-open round
-interval move with it; plans, message cards, notices and other decisions remain visible. **Background activity** opens
+flags cannot bring its tools back. The tasks the assistant handed out, the messages it sent and the cards it answered
+inside the same half-open round interval move with it. What the owner picked on a card or said to a task meanwhile stays
+(`FeedItem.isOwners`), as do plans, message cards, notices and other decisions. So does the reply to the owner when
+supervision came in before it (`Supervision.landsInOwnersTurn`; not the closing report of a turn that another session,
+another conversation, Persona or a background task opened), and a message they typed while the supervisor had a
+permission card, whose input is supervision by its source alone (`Supervision.opens`): it is a turn of its own.
+`OwnerTimelineTests` reads the web's cases (`spec/fixtures/owner-timeline`). **Background activity** opens
 from both the conversation menu and Inbox, using the same `ChatStore`, paged `loadOlder` / unfold requests and
 `SupervisionRecordLine` / `lineView` rendering to retain the complete round and those feed cards. It creates no
 InboxItem and calls no `markSeen`. Full-history APIs are unchanged.

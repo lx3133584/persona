@@ -1351,12 +1351,11 @@ struct ChatView: View {
         return LeaderTimelineChoice.shared.mode(shownKey)
     }
 
-    /// The plain main-chat template leaves this conversation's finished background rounds out (docs/apple/ios.md).
+    /// The plain main-chat template, where it applies (docs/apple/ios.md).
     private var plainTemplate: Bool {
         style == .assistant && !backgroundActivity
-            && ChatLines.leavesOutFinishedRounds(plainTemplate: NativeTemplateStore.shared.plainMainChat,
-                                                 conversation: shownKey.sessionID, main: model.assistantMain?.sessionID,
-                                                 leaders: Set(model.assistantLeaders))
+            && ChatLines.takesPlainTemplate(NativeTemplateStore.shared.plainMainChat, conversation: shownKey.sessionID,
+                                            main: model.assistantMain?.sessionID, leaders: Set(model.assistantLeaders))
     }
 
     /// The conversation stands still for something the owner has to do, as shown now.

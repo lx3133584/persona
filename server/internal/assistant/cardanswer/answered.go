@@ -17,12 +17,15 @@ const (
 )
 
 // FeedBody is the record of card ix, which the user dealt with as r says, in l (the language the user had when they
-// answered): the summary line, every question with its answer, and, when the assistant answered for the user, by
-// whom and why. The root's answered.go appends it to the conversation of the card's task.
+// answered): the summary line, every question with its answer, and, when it was not the user, who or what it was, with
+// the assistant's reason. The root's answered.go appends it to the conversation of the card's task.
 func FeedBody(l i18n.Lang, ix proto.Interaction, r proto.Resolution) assistantwire.FeedAnsweredBody {
 	body := assistantwire.FeedAnsweredBody{Question: Question(l, ix), Answer: Answer(l, ix, r), Items: answeredItems(l, ix, r)}
+	if by := EndedBy("", &r); by != proto.AnsweredByTerminal { // a decision in the terminal is the user's too
+		body.By = by
+	}
 	if r.AnsweredBy == proto.AnsweredByAssistant {
-		body.By, body.Reason = r.AnsweredBy, r.Reason
+		body.Reason = r.Reason
 		if r.Reason != "" {
 			body.Answer = textfmt.Clip(Text(l, "by_assistant_because", i18n.Args{"answer": body.Answer, "reason": textfmt.OneLine(r.Reason)}), LineMax)
 		} else {

@@ -13,9 +13,21 @@ type FeedItem struct {
 	Kind         string    `json:"kind"`
 	Ref          string    `json:"ref,omitempty"`
 	// TodoWriteSeq is the to-do write high-water mark when this task or plan item was published; older hubs omit it.
-	TodoWriteSeq uint64          `json:"todo_write_seq,omitempty"`
-	Body         json.RawMessage `json:"body,omitempty"`
+	TodoWriteSeq uint64 `json:"todo_write_seq,omitempty"`
+	// Whose an "answered" or "routed" item is (internal/assistant/feedwindow.Whose): the apps keep the owner's in the
+	// timeline whatever they fold around it. Worked out on sending; absent for other kinds.
+	Whose FeedWhose       `json:"whose,omitempty"`
+	Body  json.RawMessage `json:"body,omitempty"`
 }
+
+// FeedWhose is who picked on a card or wrote to a task.
+type FeedWhose string
+
+const (
+	FeedWhoseOwner     FeedWhose = "owner"
+	FeedWhoseAssistant FeedWhose = "assistant"
+	FeedWhoseNobody    FeedWhose = "nobody" // the card ended unanswered, or by a rule kept earlier
+)
 
 // FeedView identifies a live view card. Ref is the view ID.
 const FeedView = "view"
@@ -48,8 +60,9 @@ type FeedAnsweredBody struct {
 	Question string             `json:"question"`
 	Answer   string             `json:"answer"`
 	Items    []FeedAnsweredItem `json:"items,omitempty"`
-	// By is "assistant" when the assistant answered for the user (internal/assistant/delegate.go), with Reason; Answer
-	// says so too, for the apps that draw only it.
+	// By is who or what ended the card when the user did not: "assistant" when the assistant answered for them
+	// (internal/assistant/delegate.go), with Reason, which Answer says too, for the apps that draw only it; otherwise as
+	// in interactions.ended_by ("timeout", "default", "remembered", …). Records from before that have only "assistant".
 	By     string `json:"by,omitempty"`
 	Reason string `json:"reason,omitempty"`
 }

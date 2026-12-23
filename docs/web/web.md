@@ -1817,8 +1817,10 @@ synthetic data and takes the screenshots; with the switch off the chat is pixel-
 
 In the main conversation, an unpromoted supervision round goes to **Background activity** from its first item. A
 working round, a rejected finish and a tool-only round all stay there until a user-facing action promotes the round.
-The drawer retains the transcript and its `task`, `routed` and `answered` cards inside the same half-open interval.
-Plans, message cards, notices, decisions and the owner's own exchanges stay in the timeline. The drawer opens from
+The drawer retains the transcript and, inside the same half-open interval, the tasks the assistant handed out, the
+messages it sent and the cards it answered. What the owner picked on a card or said to a task (`FeedItem.whose`,
+`lib/quiet-activity.ts`), plans, message cards, notices, decisions and the owner's own exchanges stay in the timeline
+(`spec/fixtures/owner-timeline`, shared with the iPhone). The drawer opens from
 the conversation menu or Inbox and marks nothing seen. The hub uses a successful silent receipt for quiet unread
 classification. A successful `task_review accepted` receipt carrying `background=true` keeps the whole
 review round and its original tool trace stay in Background activity. The hub derives that marker only from the current

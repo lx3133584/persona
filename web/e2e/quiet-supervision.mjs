@@ -79,8 +79,10 @@ async function run(browser, size, theme, scenario) {
     { id: "demo-plan-card", conversation: sid, kind: "plan", ref: waitingPlan.id, at: at(2), body: { plan: waitingPlan } },
   ] : scenario === "silent" ? [
     { id: "demo-task-card", conversation: sid, kind: "task", ref: todo.id, at: at(7), body: { wake: "created" } },
-    { id: "demo-routed", conversation: sid, kind: "routed", ref: todo.id, at: at(9), body: { from: "assistant", text: "Continue the synthetic check." } },
-    { id: "demo-answered", conversation: sid, kind: "answered", ref: todo.id, at: at(11), body: { items: [{ question: "Synthetic old question", answer: "Synthetic answer" }] } },
+    { id: "demo-routed", conversation: sid, kind: "routed", ref: todo.id, at: at(9), whose: "assistant", body: { from: "assistant", text: "Continue the synthetic check." } },
+    { id: "demo-answered", conversation: sid, kind: "answered", ref: todo.id, at: at(11), whose: "assistant", body: { by: "assistant", question: "Synthetic old question", answer: "Synthetic answer", items: [{ question: "Synthetic old question", answer: "Synthetic answer" }] } },
+    { id: "demo-picked", conversation: sid, kind: "answered", ref: todo.id, at: at(12), whose: "owner", body: { question: "Which batch first?", answer: "The small batch", items: [{ question: "Which batch first?", answer: "The small batch" }] } },
+    { id: "demo-said", conversation: sid, kind: "routed", ref: todo.id, at: at(13), whose: "owner", body: { text: "Please note the fictional version too." } },
     { id: "demo-notice", conversation: sid, kind: "notice", at: at(12), body: { text: "This ordinary notice stays in the main timeline." } },
   ] : scenario === "receipt" ? [
     { id: "demo-progress", conversation: sid, kind: "report", ref: todo.id, at: AT, body: { kind: "progress", text: "Checked two of three fictional criteria.", step: 2, steps: 3, evidence: ["https://example.com/evidence"] } },
@@ -177,12 +179,17 @@ async function run(browser, size, theme, scenario) {
     assert(!(await chat.textContent()).includes("Synthetic old question"), "answered feed card is hidden");
     assert(!(await chat.textContent()).includes("Continue the synthetic check."), "routed feed card is hidden");
     await page.getByText("This ordinary notice stays in the main timeline.", { exact: true }).waitFor();
+    // the owner's own pick and words, made while the round lasted, stay
+    const said = "Please note the fictional version too.", picked = "The small batch";
+    await chat.getByText(said, { exact: true }).waitFor();
+    for (const words of [said, picked]) assert.equal((await chat.textContent()).split(words).length, 2, `"${words}" is in the main timeline once`);
     await shot("main-without-silent-round");
 
     const { activity, backgroundQuiet } = await openActivity();
     assert.equal(await activity.locator('[data-activity-feed="task"]').count(), 1);
     assert.equal(await activity.locator('[data-activity-feed="routed"]').count(), 1);
     assert.equal(await activity.locator('[data-activity-feed="answered"]').count(), 1);
+    for (const words of [said, picked]) assert(!(await activity.textContent()).includes(words), "the owner's own is not in Background activity");
     await shot("background-folded");
     await backgroundQuiet.locator(":scope > button").click();
     await backgroundQuiet.locator("[data-supervision-input]").waitFor();

@@ -3,6 +3,7 @@ package feedwindow
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"slices"
 	"time"
 
@@ -13,6 +14,25 @@ import (
 // PageStore reads a bounded page of changes in a feed. Stores without it can still serve unpaged reads.
 type PageStore interface {
 	FeedPage(context.Context, string, time.Time, time.Time, time.Time, string, int) ([]db.FeedRow, error)
+}
+
+// Whose is whose an "answered" or "routed" item is, as its body tells. "" for every other kind.
+func Whose(it assistantwire.FeedItem) assistantwire.FeedWhose {
+	if it.Kind != "answered" && it.Kind != "routed" {
+		return ""
+	}
+	var body struct {
+		By   string `json:"by"`   // answered: who ended the card when the user did not
+		From string `json:"from"` // routed: "assistant" when it wrote the message
+	}
+	_ = json.Unmarshal(it.Body, &body)
+	switch {
+	case body.By == "assistant" || body.From == "assistant":
+		return assistantwire.FeedWhoseAssistant
+	case body.By != "":
+		return assistantwire.FeedWhoseNobody
+	}
+	return assistantwire.FeedWhoseOwner // also one that says nothing: it stays in sight
 }
 
 // SortItems puts feed items in their original chronological order.

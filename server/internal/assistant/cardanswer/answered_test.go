@@ -207,6 +207,27 @@ func TestFeedBody(t *testing.T) {
 			t.Errorf("%s:\n got %s\nwant %s", c.name, b, c.want)
 		}
 	}
+	// Nobody answered: the record says what ended the card. A decision in the terminal is the owner's own.
+	allow := true
+	for _, c := range []struct {
+		by string
+		r  proto.Resolution
+	}{
+		{"timeout", proto.Resolution{Answers: owner.Answers, AnsweredBy: proto.AnsweredByTimeout, Reason: "30 minutes"}},
+		{"default", proto.Resolution{Answers: owner.Answers, AnsweredBy: proto.AnsweredByDefault}},
+		{"remembered", proto.Resolution{Allow: &allow, Remembered: true}},
+		{"expired", proto.Resolution{Dismiss: true, Reason: proto.DismissedExpired}},
+		{"withdrawn", proto.Resolution{Dismiss: true, Reason: proto.DismissedWithdrawn}},
+		{"withdrawn", proto.TakenBackBecause("asked again with the new numbers")},
+		{"cleared", proto.Resolution{Dismiss: true, Reason: proto.DismissedCleared}},
+		{"", proto.Resolution{Allow: &allow, AnsweredBy: proto.AnsweredByTerminal}},
+		{"", proto.Resolution{Dismiss: true}},
+		{"", proto.Resolution{Dismiss: true, Reason: proto.DismissedInChat}},
+	} {
+		if body := FeedBody("", ix, c.r); body.By != c.by || body.Reason != "" {
+			t.Errorf("%+v: by %q, reason %q; want by %q", c.r, body.By, body.Reason, c.by)
+		}
+	}
 	longAnswer := map[string]string{"怎么改？": strings.Repeat("答案", LineMax)}
 	for name, r := range map[string]proto.Resolution{
 		"a long reason": {Answers: owner.Answers, AnsweredBy: proto.AnsweredByAssistant, Reason: strings.Repeat("理由", LineMax)},

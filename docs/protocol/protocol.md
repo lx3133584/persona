@@ -7857,7 +7857,11 @@ in plan order (a task without `todo_id` did not start and has no link); no extra
 
 // FeedItem: entries the hub inserts into an assistant chat, not in the transcript; clients draw them merged with the transcript by at
 {"id":"feed_…","conversation":"…","at":"...","kind":"plan|task|answered|receipt|routed|today|message|inbox_suggestion|review|report|notice|brief","ref":"plan_…, todo_…, a date or an Inbox entry id",
- "body":{…}}
+ "whose":"owner|assistant|nobody", "body":{…}}
+// whose: on answered and routed only, worked out by the hub on every read and event: owner for what the user picked on a card or said to a task (an answer the hub
+//   worded for them included), assistant for what it answered or sent, nobody for a card that ended unanswered or by a rule kept earlier. Clients keep the owner's
+//   in the timeline whatever they fold around it (docs/assistant/assistant.md "Completed silent rounds"), and a value they do not know too. An older hub omits it:
+//   a client then goes by body.by / body.from and takes anything not marked "assistant" for the owner's.
 // plan: ref is the plan id, no body; task: ref is the to-do id; body {"wake":"active|resumed"} when the task was made of an Agent
 //   it did not start (#5096, the web's hand-off badge): resumed when agent_send with a task resumed a closed Agent, active for an
 //   Agent running already (agent_supervise, agent_send with a task, an Agent that became a task when its turn ended, a task
@@ -7869,6 +7873,8 @@ in plan order (a task without `todo_id` did not start and has no link); no extra
 //   ignored ones "Ignored". Plan approvals carry the plan text and the denial reason / mode after approval; tool approvals carry the tool, summary and reason;
 //   screen dialogs carry the selected option and text typed into options; form fields are written "Label: value". 4000 characters per segment, 12000 per entry, at most 20; anything beyond is truncated.
 //   Password fields (Field.secret, the screen's secret, MCP form password / writeOnly, names that look like passwords / tokens) are written only as "(filled in, not saved)"; values are never stored.
+//   "by" when it was not the user: "assistant" (with "reason"), or what ended the card as in "Who answered a card" ("timeout", "default", "remembered", "expired", "withdrawn", "cleared"); absent for the user, a decision in
+//   the terminal included. Entries from before that name only "assistant".
 // receipt: {"title":"…","state":"done|failed|interrupted","summary":"the Agent's last reply (Markdown, cut by lines to about 600 characters, never inside a markup token)","pr":"https://github.com/…/pull/N","machine":"…",
 //           "machine_id":"…","session_id":"…"}
 //   machine_id / session_id (#10465): the run whose turn this is, on done and interrupted receipts; absent on failed starts (no run started) and on receipts

@@ -39,6 +39,7 @@ nonisolated enum BackgroundCategory: CaseIterable, Hashable, Sendable {
     /// The assistant's own card. nil for everything that is, or may be, the owner's: what they said to a task, a card they
     /// answered, a relayed choice of theirs, a notice.
     init?(_ item: FeedItem) {
+        guard !item.isOwners else { return nil }
         switch item.kind {
         case .answered where item.answeredByAssistant: self = .answered
         case .routed where item.sentByPersona && !item.relaysAnswer: self = item.inboxAutoForward ? .forwarded : .routed
@@ -87,7 +88,8 @@ struct BackgroundGroup {
     var openKeys: Set<String> { Set(members.map(Self.id)) }
     var hasRounds: Bool { members.contains { $0.leaderFold != nil } }
 
-    init(_ members: [ChatLine], open: Bool) {
+    /// `reports`: as in `ChatLines.transcriptItems`.
+    init(_ members: [ChatLine], open: Bool, reports: Bool) {
         self.members = members
         self.open = open
         var counts: [BackgroundCategory: Int] = [:]
@@ -98,7 +100,7 @@ struct BackgroundGroup {
             case .supervision(_, let trace, let running, _):
                 if let fold = member.leaderFold { counts[fold.category, default: 0] += 1 }
                 if running { live = true }
-                times += trace.flatMap(ChatLines.lineItems).compactMap(\.ts)
+                times += trace.flatMap { ChatLines.lineItems($0, reports: reports) }.compactMap(\.ts)
             case .feed(let item):
                 if let category = BackgroundCategory(item) { counts[category, default: 0] += 1 }
                 times.append(item.at)
@@ -157,7 +159,7 @@ extension ChatLines {
     /// The lines of a leader conversation, before anything opened in them is unfolded.
     func leaderLines(_ blocks: [ChatBlock], mode: LeaderTimelineMode, live liveID: String?, streaming: Bool) -> [ChatLine] {
         let pieces = blocks.flatMap(Self.exchanges)
-        let all = pieces.flatMap(Self.transcriptItems)
+        let all = pieces.flatMap { Self.transcriptItems($0, reports: true) }
         let results = all.reduce(into: [String: Item]()) { out, item in
             if item.kind == .toolResult, let id = item.toolUseID { out[id] = item }
         }
@@ -175,13 +177,13 @@ extension ChatLines {
             out += rows
         }
         for (index, piece) in pieces.enumerated() {
-            let items = Self.transcriptItems(piece)
+            let items = Self.transcriptItems(piece, reports: true)
             if case .turn = piece, let first = items.first(where: \.isUserInput) {
                 flush(until: first.ts)
                 let input = items.first { $0.isUserInput && $0.kind == .text && $0.entry == first.entry } ?? first
                 let absorbed = shownTurn && input.queued == true
                 shownTurn = true
-                let supervision = Injected.of(input)?.isSupervision == true || MessageSource.of(input)?.kind == "supervision"
+                let supervision = Supervision.opens(input)
                 let source = supervision ? nil : Self.leaderSource(input)
                 if mode == .focused, supervision || source != nil {
                     round = LeaderRound(input: input, source: source, absorbed: absorbed)
@@ -300,12 +302,13 @@ extension ChatLines {
     }
 
     /// The owner set it up, or it carries their own words or their answer on a card.
-    private static func isOwners(_ input: Item, source: MessageSource?) -> Bool {
+    static func isOwners(_ input: Item, source: MessageSource?) -> Bool {
         if MessageSource.of(input)?.ownerVisible == true { return true }
         guard let source, let text = input.text else { return false }
         switch source.kind {
         case "conversation":
-            return HubNaming.findContextBlocks(text).contains { $0.attributes.contains(#"kind="owner-request""#) }
+            let mark = #"kind="owner-request""#
+            return text.contains(mark) && HubNaming.findContextBlocks(text).contains { $0.attributes.contains(mark) }
         case "notice":
             return source.title == "Persona" && text.contains("用户在卡片上回答了：") // i18n-ignore: the hub's card receipt
         default: return false
@@ -404,7 +407,7 @@ extension ChatLines {
             let members = run.filter { !$0.inFoldedRound }
             guard last != nil || members.count > 1 else { out += run; return }
             let open = !openSupervision.isDisjoint(with: members.map(BackgroundGroup.id)) != openAllSupervision
-            out.append(.backgroundGroup(BackgroundGroup(members, open: open)))
+            out.append(.backgroundGroup(BackgroundGroup(members, open: open, reports: leaderTimeline != nil)))
             guard open else { return }
             out += run.map { line in
                 var line = line

@@ -33,5 +33,5 @@ All text, names and identifiers are made up.
 (cd web && npx vitest run src/views/assistant/leader-timeline.fixture.test.ts)
 ```
 
-The iPhone reads the same files in `apple/PersonaTests/LeaderTimelineTests.swift`, for its main conversation in the plain
-template too: a finished round that is not in Background activity follows these rows there.
+The iPhone reads the same files in `apple/PersonaTests/LeaderTimelineTests.swift`, for its main and its other assistant
+conversations in the plain template too: a finished round that is not in Background activity follows these rows there.

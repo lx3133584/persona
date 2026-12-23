@@ -26,7 +26,6 @@ import UIKit
             .modifier(OldestEndRoom(room: Self.room, pin: pin))
             .contentMargins(.top, Self.footer, for: .scrollContent)
             .environment(\.accessibilityEnabled, accessibility)
-            .frame(width: Self.page.width, height: Self.page.height)
             .padding(.top, Self.above)
             .ignoresSafeArea()
         }
@@ -35,18 +34,25 @@ import UIKit
     @MainActor private final class Page {
         final class Count { var made = 0 }
         let window: UIWindow
+        /// The page's view, sized by UIKit as a pushed one is.
+        let view: UIView
         let pin = ChatPin()
         let list: UIScrollView
         /// How many times the row at the oldest end was made.
         private let count = Count()
         var made: Int { count.made }
 
-        init(accessibility: Bool) async throws {
+        init(accessibility: Bool, height: CGFloat = List.page.height) async throws {
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             window = UIWindow(windowScene: scene)
             window.frame = CGRect(x: 0, y: 0, width: List.page.width, height: List.above + List.page.height)
             let host = UIHostingController(rootView: List(accessibility: accessibility, pin: pin) { [count] in count.made += 1 })
-            window.rootViewController = host
+            window.rootViewController = UIViewController()
+            window.rootViewController?.addChild(host)
+            window.rootViewController?.view.addSubview(host.view)
+            view = host.view
+            view.frame = CGRect(x: 0, y: 0, width: List.page.width, height: List.above + height)
+            host.didMove(toParent: window.rootViewController)
             window.isHidden = false
             window.layoutIfNeeded()
             try await Task.sleep(for: .milliseconds(200))
@@ -72,6 +78,18 @@ import UIKit
         #expect((1 ... 2).contains(page.made), "\(page.made)")
     }
 
+    /// UIKit gives a pushed page a few heights as it comes, these two of the Agent's chat over the Assistant. A page more and a
+    /// page less than it was, the second came out 810.9999999999999 and 811.0000000000001 pt in turn: set again each time, it
+    /// hung the app for good.
+    @Test func aPageOfAnotherHeightIsMeasuredOnce() async throws {
+        let page = try await Page(accessibility: true, height: 816.6862745098039)
+        page.view.frame.size.height = List.above + List.page.height
+        page.view.layoutIfNeeded()
+        try await Task.sleep(for: .milliseconds(200))
+        #expect(abs(page.pin.past - List.page.height) <= 0.5, "\(page.pin.past)")
+        #expect(abs(page.list.bounds.height - 2 * List.page.height) <= 1, "\(page.list.bounds.height)")
+    }
+
     @Test func theListStaysWhereItIsOnThePage() async throws {
         let plain = try await Page(accessibility: false), read = try await Page(accessibility: true)
         #expect(plain.list.bounds.height == List.page.height)
@@ -88,7 +106,8 @@ import UIKit
         // Jumps go by the page's height, and a client reads the list as its part on the page.
         #expect(read.pin.past == List.page.height && plain.pin.past == 0)
         for page in [plain, read] {
-            let shown = page.list.accessibilityFrame
+            // Not `accessibilityFrame`: until a client has come, UIKit answers zero for any view.
+            let shown = page.list.convert(page.pin.shown(page.list), to: nil)
             #expect(abs(shown.minY - List.above) <= 1 && abs(shown.height - List.page.height) <= 1, "\(shown)")
         }
     }

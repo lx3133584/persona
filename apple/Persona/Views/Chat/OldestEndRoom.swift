@@ -27,7 +27,10 @@ struct OldestEndRoom: ViewModifier {
             .padding(.top, -past)
             .clipped()
             .contentShape(.rect) // cut off, it would still take the touches of what the page has above the list
-            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { height = $0 }
+            // Only a height that is another one. Measured with `past` added and taken away again, the same page came out
+            // 811.0000000000001 and 810.9999999999999 pt in turn; each set the state, laid the page out and measured the
+            // other, and a chat pushed while a client read the app never came up, at 100 % CPU.
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { if abs($0 - height) > 0.5 { height = $0 } }
             .onChange(of: past, initial: true) { pin.past = past }
     }
 }

@@ -1184,6 +1184,11 @@ Use an invalidation revision as the task key and handle the flag after completio
   `content height + margin at that end - page`, and the content height counts unmade rows at the average of the made ones: a tall row raises it, the short last rows are made, the measured
   height drops, they are past the limit and go. `sample` shows `LazySubviewPlacements.updateValue` under `GraphHost.flushTransactions`; whatever else is laid out each time (here the composer) is not the cause.
   - It does not end when the last row's height plus that margin is under a page. `OldestEndRoom` gives the end a page more margin and runs the list on by as much off the page: same viewport, landings and VoiceOver pages.
+  - That page more is measured, and a height with a page added and taken away again is not the height: 811.0000000000001 and 810.9999999999999 pt in turn, a state set and a layout each time, so a chat
+    pushed while a client read the app never came up, at 100 % CPU (2026-12-23). `sample` shows the same `flushTransactions`; a breakpoint on `GraphHost.asyncTransaction` names the state that is set. Keep a measured size
+    that feeds its own layout until it is another one by more than rounding. A unit test hangs on it only when UIKit sizes the page (the hosting view's frame): sized by a SwiftUI state it stops after one more pass.
+  - `accessibilityFrame` is zero for every view, and `UIAccessibility.convertToScreenCoordinates` hands its rect back as it came, until an accessibility client has come to the simulator: a unit test of such a frame
+    passes where one has read the screen and fails on a clean one. Test the rect it is made from (`ChatPin.shown`).
   - Tried without effect: dropping `scrollPosition`, `scrollTargetLayout` or the visibility callbacks, size-change anchors, `scrollContentOffsetAdjustmentBehavior`, a wrapper `Layout` holding the height.
     `.environment(\.accessibilityEnabled, false)` on the stack ends it and takes every message out of VoiceOver: compare the element tree, not only the screen.
   - Reproduce it with a client attached: the same drag is fine without one. Stepping the offset by 2 pt over the whole range hits it every time; a finger missed it once in five.
@@ -1401,6 +1406,10 @@ Use an invalidation revision as the task key and handle the flag after completio
   simultaneously removing the underlying list navigation / search bar and flashing on chat entry (2026-10-31). Use UIKit `setTabBarHidden(_:animated:)` with appearance / disappearance
   (`hidesTabBarWhenShown`); SwiftUI sets `hidesBottomBarWhenPushed` too late. XCUITest misses the flash:
   record `xcrun simctl io <udid> recordVideo`, `tile` the first 0.3 seconds after tapping with `ffmpeg`.
+- Hide the system tab bar from `viewIsAppearing`, not `viewWillAppear` (2026-12-23). On iOS 26 and later `setTabBarHidden` lays the tab's page out there and then, and a push calls `viewWillAppear` of a controller
+  inside the new page while that page is being put into the window: the Assistant page, laid out half way through, had lost the environment and the app quit with "No Observable object of type AppModel found".
+  From the Agents list and the Inbox the same push was fine, and so was iOS 18.6. UI tests missed it: `launchPersona` pins the Separate layout, which has no system tab bar. A test of what an iPhone shows with nothing picked
+  passes `-app.navigation tabs`.
 - Entering Lark chat from a hidden-bar Messages list, iOS 27 automatic scroll-edge blur only appears after animation, allowing cached images to show clearly behind the title (#952).
   `.toolbarBackground(.visible, for: .navigationBar)` alone is insufficient; also specify `.toolbarBackground(.bar, for: .navigationBar)` to retain system frost.
   Record intermediate frames with cached colorful images under the bar; blank-loading screenshots miss it. Keep `hidesTabBarWhenShown` and regress both cancelled and completed edge-swipe returns to the original entry.

@@ -32,10 +32,15 @@ import SwiftUI
         // Read as its part on the page, not with what runs on above it: what a UI test swipes and measures.
         list.accessibilityFrameBlock = { [weak self, weak list] in
             guard let list else { return .zero }
-            var shown = list.bounds
-            shown.size.height -= self?.past ?? 0
-            return UIAccessibility.convertToScreenCoordinates(shown, in: list)
+            return UIAccessibility.convertToScreenCoordinates(self?.shown(list) ?? list.bounds, in: list)
         }
+    }
+
+    /// The list's part on the page, in the list's own coordinates.
+    func shown(_ list: UIScrollView) -> CGRect {
+        var shown = list.bounds
+        shown.size.height -= past
+        return shown
     }
 
     func detach(owner: ObjectIdentifier) {

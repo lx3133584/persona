@@ -22,8 +22,12 @@ private struct TabBarHider: UIViewControllerRepresentable {
         /// on Back).
         private var wasHidden: Bool?
 
-        override func viewWillAppear(_ animated: Bool) {
-            super.viewWillAppear(animated)
+        /// Not in `viewWillAppear`: a push calls that while UIKit is putting the page into the window, and hiding the
+        /// system tab bar lays the tab under it out there and then (iOS 26 and later). Laid out half way in, the Assistant
+        /// had lost its environment, and the app quit with "No Observable object of type AppModel found". A Back swipe
+        /// let go comes here again.
+        override func viewIsAppearing(_ animated: Bool) {
+            super.viewIsAppearing(animated)
             // Once per stay: back from a full-screen page of its own the bar is this page's hidden one.
             if wasHidden == nil { wasHidden = tabBarController?.isTabBarHidden ?? false }
             tabBarController?.setTabBarHidden(true, animated: animated)

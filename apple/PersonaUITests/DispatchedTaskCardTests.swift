@@ -14,11 +14,13 @@ final class DispatchedTaskCardTests: XCTestCase {
         self.hub = hub
     }
 
-    @MainActor private func launch(largestText: Bool = false) -> XCUIApplication {
+    /// `layout`: the Separate layout, as the other tests run in, or `tabs`, the one an iPhone has with nothing picked.
+    @MainActor private func launch(largestText: Bool = false, layout: String = "separate") -> XCUIApplication {
         let app = XCUIApplication()
         let url = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"
         app.launchArguments = ["-pairURL", url, "-holdChromeOpen", "YES", "-ui.scheme", "system", "-tab", "assistant", "-dev.openChat", "",
                                "-openAssistant", "server/b2e4d6f8-0000-4000-8000-000000000001",
+                               "-app.navigation", layout, "-shell.tabs.noticeSeen", "YES",
                                "-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]
         if largestText { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launchEnvironment["PERSONA_UI_TEST_SESSION"] = "1"
@@ -53,7 +55,7 @@ final class DispatchedTaskCardTests: XCTestCase {
     /// keep scrolling until the whole card is between the tab bar and the dock. Their frames come from the app.
     @MainActor private func link(_ app: XCUIApplication, _ id: String) -> XCUIElement {
         let link = app.buttons["dispatch.task.\(id)"]
-        let tabs = app.buttons["shell-assistant"]
+        let tabs = app.buttons.matching(NSPredicate(format: "identifier IN %@", ["shell-assistant", "assistant-new"])).firstMatch
         let dock = app.otherElements["action-bar"]
         let deadline = Date.now.addingTimeInterval(30)
         while Date.now < deadline {
@@ -148,6 +150,33 @@ final class DispatchedTaskCardTests: XCTestCase {
         back(app)
         XCTAssertTrue(app.buttons["dispatch.task.todo_task_widget"].exists)
         try shot(app, "one-back")
+    }
+
+    /// The Tab Bar layout, as an iPhone has it: the system tab bar goes with the push and comes back on Back. Hidden while
+    /// the page was on its way into the window, it quit the app at the first tap (iOS 26 and later). The tests above run
+    /// in the Separate layout, which has no system tab bar, and never saw it.
+    @MainActor func testTheCardOpensItsAgentOverTheSystemTabBar() throws {
+        let app = launch(layout: "tabs")
+        XCTAssertTrue(app.waitSystemTabBar(true), "no system tab bar:\n\(app.debugDescription)")
+        for round in 1...5 {
+            link(app, "todo_task_widget").tap()
+            assertPush(app, title: "给天气 App 加主屏幕小组件", session: "macbook/a1f3c2d4-0000-4000-8000-000000000001")
+            XCTAssertTrue(app.waitSystemTabBar(false), "round \(round): the tab bar stands over the Agent's chat")
+            back(app)
+            XCTAssertTrue(app.waitSystemTabBar(true), "round \(round): the tab bar did not come back")
+        }
+
+        // By the edge swipe: let go near the edge the chat stays, still without the bar; the whole way it goes back.
+        link(app, "todo_task_widget").tap()
+        XCTAssertTrue(app.waitSystemTabBar(false), "the tab bar stands over the Agent's chat")
+        let edge = app.coordinate(withNormalizedOffset: CGVector(dx: 0.01, dy: 0.5))
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5)), withVelocity: .slow, thenHoldForDuration: 0.5)
+        sleep(1)
+        assertPush(app, title: "给天气 App 加主屏幕小组件", session: "macbook/a1f3c2d4-0000-4000-8000-000000000001")
+        XCTAssertFalse(app.systemTabBarShown, "the tab bar stayed after a Back swipe let go")
+        edge.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)))
+        XCTAssertTrue(app.waitSystemTabBar(true), "the tab bar did not come back with the swipe")
+        XCTAssertTrue(app.buttons["action-bar.running"].isHittable, "the swipe did not go back to the Assistant")
     }
 
     @MainActor func testPlanLinksAreIndependentAndStartingTaskOpensDetail() throws {

@@ -244,6 +244,8 @@ struct HomeGalleryOverlay: View {
                         HomeAttentionGallery(page: shown.split(separator: ":").dropFirst().first.map(String.init) ?? "default", entry: entry)
                     } else if shown.hasPrefix("calendar") {
                         HomeCalendarGallery(page: shown.split(separator: ":").dropFirst().first.map(String.init) ?? "medium", entry: entry)
+                    } else if shown.hasPrefix("quota") {
+                        QuotaBoardGallery(page: shown.split(separator: ":").dropFirst().first.map(String.init) ?? "week")
                     } else if shown.hasPrefix("lock") {
                         let only = shown.split(separator: ":").dropFirst().first.map { $0.split(separator: ",").map(String.init) }
                         ForEach(HomeKind.allCases.filter { ($0.families.contains(.accessoryCircular)) && (only?.contains($0.rawValue) ?? true) }, id: \.self) { kind in

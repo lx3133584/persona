@@ -24,6 +24,7 @@ Persona app icon defaults to it while keeping `AgentsHomeWidget` (`persona.home.
 | **Calendar** | the icon's coral | weekday, the day big, the next event | Today, Week or Month (the switch at its top right): the date and the next events; the week with a dot under each day that has events, the chosen day's events under it; the month with its dots, the chosen day's beside it | Today: the rest of the day as a day view, a red line at now; Week: the week, then the days from the chosen one on; Month: the month, then the chosen day's events | circular (the date), rectangular, inline | View |
 | **To-dos** | orange | the list's disc and how many, "1 overdue" | + four to-dos to tick off | eight to-dos to tick off | circular, rectangular, inline | none |
 | **Usage** | by how full: green, orange ≥ 80 %, red ≥ 95 % | the fullest window as a ring | each account as two rings, one inside the other | today's tokens, money spent, tokens by the hour, the accounts' rings | circular gauge, rectangular, inline | Account |
+| **Quota Left** | one per maker: GPT, Claude, Google; red under 20 % left | — | what is left of six accounts' week: a jar, two tubes, a ring of three arcs (see Quota Board below) | — | — | none |
 | **Computers** | green; a computer's agents color its ring | four rings, a computer each | four rings with names and states | how many online, then each computer with its load | circular, rectangular, inline | Computer |
 | **Record** | the system's recording red | one big button | the button and what the recording is named | — (one action does not fill it) | circular and rectangular buttons | none |
 | **Health** | pink | today's steps, big, against the 7-day average | + sleep and resting heart rate | + the week's steps as bars | circular gauge, rectangular, inline | none |
@@ -281,6 +282,67 @@ Screenshot pages use `-showHomeWidgets health:<page>`: water, protein, water-mon
 access, mono, vibrant, choices and largest. They use synthetic data; tinted, clear and vibrant are gallery approximations.
 The vibrant page previews Today's Health in monochrome without registering a Lock Screen family.
 
+## Quota Board
+
+`QuotaBoardHomeWidget` (`persona.home.quota`, "Quota Left" in the widget gallery) is medium only: one GPT account, two
+Claude accounts and three Google ones, each with the percent **left** of its week. **Usage** stays as it is: it shows how
+full the windows are and takes its numbers from the app's snapshot.
+
+- **It refreshes itself**, with no push and without the app. The system wakes the extension; it asks
+  `GET /api/v1/usage/windows` (docs/server/usage-windows.md) with the pairing the app leaves for system surfaces
+  (`ExtensionSurfaceStore`, in the App Group) and names the next time: 30 minutes after an answer, 15 minutes after a
+  failure or an answer that lacks something (`QuotaRefresh`). WidgetKit decides when it really runs, about 40 to 70 times a day. The app reloads it only
+  when that pairing changes and when it comes to the foreground. A bundle signed without the App Group has no pairing to
+  read, and the widget then says "Open Persona to connect".
+- **A failed refresh is said, never hidden.** The last answer stays (`Widgets/quota.json`: percents, times and short
+  names; no address, token or email) with "Old" and the time it is from (the day, when that was not today), at once when
+  a refresh fails and after an hour when none ran. An answer that names no account is said the same way. Another pairing's
+  numbers are never shown.
+- **A refresh ends in one step** (`QuotaRefresh.settle`): it takes the pairing store's lock (`whilePaired`), looks whether
+  its pairing is still there and whether a refresh that began later is already through, and writes the numbers, or that it
+  brought none, before it lets go. One that comes too late, with an answer or with a failure, changes nothing: it shows
+  what is kept.
+- **An answer can lack accounts, and does not say so.** A hub that has just started answers with what it has read so far
+  (`usageHubReadWait`), and a gateway that has just started leaves out accounts it has not read. So what an answer lacks
+  stays just as the last one left it, marked "Old" (`QuotaFeed`): a whole account, or one reading of an account that is
+  there. Each reading (`QuotaWindow`) carries its own time, its own end and how long it has been missing, so a new week
+  beside it changes nothing about an older 5-hour reading. The hub's own row `id` says which account is which. Three things
+  end it:
+  - the provider is in the answer's `hidden_providers`, or the same account comes from a better source (a gateway's row
+    instead of a computer's own sample): at once;
+  - another account is there for the place: after 2 hours (`holdsPlace`), long past any restart;
+  - nobody needs the place: after 24 hours of answers without it (`keeps`), long enough for a computer that is off
+    overnight. The account is then taken for removed.
+
+  Only the time between two answers counts. After a failed refresh, or an hour or more with none, the first answer adds
+  nothing and the count goes on from it: a phone that was off or a hub out of reach says nothing about an account.
+- **Which accounts** (`QuotaFeed`): the rules of the web quota board (`projectQuotaBoard`). For Google, the windows of
+  its own models (`pool_group` `primary`), not the ones for other makers' models. An account that is switched off gives
+  way when there are more than the board has places for; a place with no account reads "No data".
+- **The week and the 5-hour window are judged apart** (`QuotaFace.of`): not knowing one never hides the other. One line
+  says the limit that stops the owner first. A window that is used up stays used up until it starts over, however old the
+  reading; once it has started over its number is gone, and nothing is claimed of the new one until it is read. A window
+  whose end the source did not say lasts at most its own length from its own reading:
+
+  | State | Shown |
+  | --- | --- |
+  | week under 20 % left | the number in red, the day it starts over |
+  | week used up | an empty outline, 0 %, the day it comes back |
+  | 5-hour window used up | the liquid frozen to ice, "5h" with the time it comes back, and "Old" when that reading is (under GPT's jar with the time it is from); what is left of the week stays written beside it, or "Wk no data" |
+  | 5-hour window under 20 % left | "5h 6%" in red; the week keeps its own color |
+  | stopped by the gateway at its own line (`seat_state`, `threshold_breached`, `protect_percent`) | as used up, with the number that is really left |
+  | resting at the gateway (`cooling`) with no window used up | ice as well, "Cooling" and when it is back, if the gateway said; not for Google's own feed while under one percent is left, which it rounds down to 0 and calls cooling |
+  | not in use at the gateway (`down`) | the number stepped back, "Unavailable" |
+  | old reading | the number stepped back, "Old", the time or the day it is from; no number once its week has ended |
+  | no number for the week | a dash and "No data", or "Wk no data" beside what is known of the 5 hours; never 0 % or 100 % |
+  | no 5-hour limit | nothing, or "5h no limit" where there is a line of words; "5h no data" is a different answer |
+
+  0 % means used up: the hub rounds Google's numbers down, so less than one percent left is shown as 1 %.
+- **Names** (`QuotaNames`): the plan ("Ultra", "Pro") when it is the only one of its maker; otherwise the start of the
+  account's own name, cut by its width, and a number when two are still the same. Never an email address.
+- **Tinted and clear**: every shape is told apart by outline, opacity and space: a jar, two tubes and a ring, each under
+  its maker's mark and name. Text grows with the reader's text size as far as there is room (`largestText`).
+
 ## Ticking off a to-do
 
 The box beside a to-do is a button (`CompleteTodoIntent`). The intent runs in the app, never in the extension, as the
@@ -291,7 +353,8 @@ again. Nothing fails silently. On the Lock Screen the intent asks for Face ID fi
 
 ## Data: the snapshot
 
-The widget extension never talks to the hub and never reads the keychain (it cannot on a phone,
+Except for the Quota Board (below) and the widgets of extensions, a widget never talks to the hub, and the widget
+extension never reads the keychain (it cannot on a phone,
 `docs/apple/live-activity.md`, "Why the avatar pack was still wrong in build 103"). The app writes one file into the
 App Group, and the widgets draw only that:
 
@@ -343,7 +406,7 @@ Widgets/faces/<id>_<rev>/    the chosen package's pictures, one per state, at th
 
 A widget opens its page (`persona://widget/<kind>`): the Agents list, To-dos, Machines, Recordings, Health, Inbox;
 Calendar opens To-dos too (Persona has no calendar page of its own; its switch and its days are buttons that change only
-the widget), and Usage opens Machines, where the windows are. Agents opens the most urgent agent's chat
+the widget), and Usage and the Quota Board open Machines, where the windows are. Agents opens the most urgent agent's chat
 (`persona://open?machine=…&session=…`, the Live Activity's link). Each row of the large Agents widget opens its own
 agent. The Record button runs the Record control's intent without opening the app, and the recording's Live Activity
 confirms it at once.
@@ -364,7 +427,8 @@ shots, on each PR, are the proof (both DEBUG launch arguments, in `scripts/relea
 draws the Calendar widget's views a page at a time (`medium`, `large`, `large2`, `more`; an iPad's screen holds one), and
 `-showHomeWidgets home:<kind>[,<kind>…]` only those widgets (`home:computers`: its three sizes in one screenshot), and
 `-showHomeWidgets attention:<page>` draws the Persona Attention Overview widget's states (`default`, `calm`, `quiet`,
-`mono`, `lock`, `scoped`).
+`mono`, `lock`, `scoped`), and `-showHomeWidgets quota:<page>` the Quota Board's (`week`, `low`, `paused`, `apart`, `partial`, `kept`, `stopped`, `old`,
+`missing`, `full`, `widest`, `none`, `sizes`, `mono`).
 
 ## Phases
 

@@ -47,6 +47,7 @@ struct HomeWidgetBundle: WidgetBundle {
         TodosHomeWidget()
         InboxHomeWidget()
         UsageHomeWidget()
+        QuotaBoardHomeWidget()
         ComputersHomeWidget()
         RecordHomeWidget()
     }

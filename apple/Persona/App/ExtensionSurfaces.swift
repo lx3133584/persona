@@ -1,6 +1,7 @@
 import Foundation
 import os
 import UIKit
+import WidgetKit
 
 extension AppModel {
     /// Registry reads that failed before first unlock must not clear an existing protected system snapshot.
@@ -9,13 +10,17 @@ extension AppModel {
         let configs = Dictionary(uniqueKeysWithValues: registry.groups.compactMap { group in registry.primary(group).map { (group, $0.config) } })
         let names = Dictionary(uniqueKeysWithValues: registry.groups.map { ($0, groupName($0)) })
         let devices = Dictionary(uniqueKeysWithValues: registry.groups.compactMap { group in registry.primary(group)?.deviceID.map { (group, $0) } })
-        try? ExtensionSurfaceSync.credentials(configs, names: names, devices: devices, capabilities: extensionSurfaceCapabilities)
+        let changed = try? ExtensionSurfaceSync.credentials(configs, names: names, devices: devices, capabilities: extensionSurfaceCapabilities)
+        // The Quota Board reads the hub itself: a hub just paired or removed shows at once, not at its next refresh.
+        if changed == true { WidgetCenter.shared.reloadTimelines(ofKind: QuotaBoard.widgetKind) }
     }
 
     func refreshExtensionSurfaces() {
         guard !registryUnreadable, !isDemo else { return }
         syncExtensionSurfaces()
         ExtensionSurfaceForegroundRefresh.shared.start()
+        // A reload while the app is in front is not counted against the widget's daily refreshes.
+        WidgetCenter.shared.reloadTimelines(ofKind: QuotaBoard.widgetKind)
     }
 }
 

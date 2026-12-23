@@ -175,6 +175,12 @@ nonisolated struct ExtensionSurfaceStore: Sendable {
         }
     }
 
+    /// The pairings, and nothing that changes them gets in before `body` is through. `body` must not use this store again:
+    /// it would wait for itself.
+    func whilePaired<T>(_ body: ([String: ExtensionSurfaceGroup]) throws -> T) throws -> T {
+        try transaction(write: false) { try body($0.groups) }
+    }
+
     /// Internal for tests only: callers use the named operations above.
     @discardableResult func transaction<T>(write: Bool = true, _ body: (inout ExtensionSurfaceSnapshot) throws -> T) throws -> T {
         guard let root else { throw CocoaError(.fileNoSuchFile) }

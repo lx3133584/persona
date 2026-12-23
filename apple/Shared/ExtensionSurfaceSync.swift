@@ -16,13 +16,15 @@ nonisolated enum ExtensionSurfaceSync {
         })
     }
 
-    static func credentials(_ configs: [String: ServerConfig], names: [String: String], devices: [String: String] = [:],
+    /// True when they were new and are written now.
+    @discardableResult static func credentials(_ configs: [String: ServerConfig], names: [String: String], devices: [String: String] = [:],
                             answerOnly: Bool = false, capabilities: [String: [String]] = [:],
-                            store: ExtensionSurfaceStore = .shared) throws {
+                            store: ExtensionSurfaceStore = .shared) throws -> Bool {
         let credentials = export(configs, names: names, devices: devices, answerOnly: answerOnly, capabilities: capabilities)
-        guard store.read().groups.mapValues(\.credential) != credentials else { return }
+        guard store.read().groups.mapValues(\.credential) != credentials else { return false }
         try store.replaceCredentials(credentials)
         WidgetCenter.shared.reloadTimelines(ofKind: ExtensionSystemWidget.kind)
+        return true
     }
 
     /// Off the main thread: every step reads or rewrites the shared snapshot. A cancelled refresh (the app went to the

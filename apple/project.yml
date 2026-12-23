@@ -331,6 +331,7 @@ targets:
       # The hub's recording allowance in the widgets' snapshot and the recording activity's state (#15214).
       - path: Shared/Recording/PhoneRecordingAllowance.swift
       - path: Shared/Design/HomeWidgetTokens.swift
+      - path: Shared/Design/QuotaBoardTokens.swift
       # The app's String Catalog and interface language (docs/apple/ios.md「Interface language」).
       - path: Shared/Localization
     entitlements:
@@ -404,7 +405,7 @@ targets:
       # String Catalog and interface language (docs/apple/ios.md「Interface language」). Not the Home Screen widgets: they
       # draw from the App Group with the Live Activity's files, which this extension does not build.
       - path: Shared
-        excludes: ["HomeWidgets/**", "Design/HomeWidgetTokens.swift"]
+        excludes: ["HomeWidgets/**", "Design/HomeWidgetTokens.swift", "Design/QuotaBoardTokens.swift"]
     entitlements:
       path: PersonaShare/PersonaShare.entitlements
       properties:

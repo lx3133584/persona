@@ -116,6 +116,7 @@ EXCEPTION_REGISTRY: dict[str, dict[str, tuple[int, str]]] = {
         "apple/Shared/ExtensionSurfaceStore.swift": (1, "Reads local protected extension surface snapshot file."),
         "apple/Shared/HomeWidgets/HomeCalendar.swift": (1, "Reads local home widget calendar state JSON from App Group."),
         "apple/Shared/HomeWidgets/HomeSnapshotStore.swift": (1, "Reads local home widget snapshot JSON from App Group."),
+        "apple/Shared/HomeWidgets/QuotaRefresh.swift": (1, "Reads the Quota Board widget's last answer from App Group."),
         "apple/Shared/Recording/AllDaySnapshot.swift": (1, "Reads local all-day recording snapshot JSON from App Group."),
         "apple/Shared/Recording/RecordingLibrary.swift": (2, "Reads local recording library deleted.json and entry metadata files."),
         "apple/Shared/Recording/RecordingSegmentWriter.swift": (1, "Reads local recording segment file during recovery compaction."),

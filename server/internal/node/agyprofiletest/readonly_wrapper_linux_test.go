@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -23,10 +24,7 @@ import (
 )
 
 const (
-	wrapperEnv = "PERSONA_AGY_READONLY_WRAPPER"
-	// standInEnv replaces the write sandbox alone, for a kernel without Landlock: "run" runs what follows it, and
-	// anything else is what it fails with.
-	standInEnv     = "TEST_WRITE_SANDBOX"
+	wrapperEnv     = "PERSONA_AGY_READONLY_WRAPPER"
 	connectCommand = "test-connect"
 )
 
@@ -47,11 +45,12 @@ func TestMain(m *testing.M) {
 		os.Exit(m.Run())
 	}
 	err := errors.New(os.Getenv(standInEnv))
-	switch own := strings.HasPrefix(os.Args[2], "["); {
+	switch own := os.Args[2] != "--outside"; {
 	case !own || err.Error() == "":
 		err = ossandbox.Run(os.Args[2:])
 	case err.Error() == "run":
-		err = syscall.Exec(os.Args[4], os.Args[4:], os.Environ())
+		argv := os.Args[slices.Index(os.Args, "--")+1:]
+		err = syscall.Exec(argv[0], argv, os.Environ())
 	}
 	fmt.Fprintln(os.Stderr, err)
 	os.Exit(1)
@@ -143,7 +142,7 @@ func sandboxOf(t *testing.T, raw json.RawMessage) []string {
 const companionPath = "/companion/bin:/usr/bin:/bin"
 
 // companionRun starts agy as the companion does: behind the sandbox it was sent, in its own environment with the
-// channel's over it and a PATH of its own.
+// channel's over it and a PATH of its own. It returns what agy printed to stdout.
 func companionRun(t *testing.T, raw json.RawMessage, agy string) (string, error) {
 	t.Helper()
 	var p struct {
@@ -158,7 +157,8 @@ func companionRun(t *testing.T, raw json.RawMessage, agy string) (string, error)
 	for name, value := range p.Channel.Env {
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
-	out, err := cmd.CombinedOutput()
+	cmd.Stderr = os.Stderr // where the write sandbox says that no terminal opens without a wrapper
+	out, err := cmd.Output()
 	return string(out), err
 }
 
@@ -225,7 +225,7 @@ func TestAgyReadonlyLayersHoldForAnAccountProfile(t *testing.T) {
 	wrapper, agy := filepath.Join(dir, "wrapper"), filepath.Join(dir, "agy")
 	writeWrapper(t, wrapper, `shift
 [ -d "$HOME/credentials" ] && set -- --tmpfs "$HOME/credentials" --chmod 000 "$HOME/credentials" -- "$@" || set -- -- "$@"
-exec `+bwrap+` --unshare-user --unshare-pid --die-with-parent --cap-drop ALL --bind / / --dev-bind /dev /dev --proc /proc "$@"
+exec `+bwrap+` --unshare-user --unshare-pid --die-with-parent --cap-drop ALL --bind / / --dev /dev --proc /proc "$@"
 `)
 	hub, fr, start, home, profile := startProfileNode(t, wrapper, sid)
 	work, _ := start["cwd"].(string)
@@ -285,8 +285,8 @@ func TestAgyReadonlyWrapperComesOnlyFromTheNode(t *testing.T) {
 	}
 	for name, raw := range map[string]json.RawMessage{"runtime.hello": hello, "session.start": fr.got("session.start")[0], "session.send": fr.got("session.send")[0]} {
 		sandbox := sandboxOf(t, raw)
-		if len(sandbox) != 11 || !strings.HasPrefix(sandbox[1], "TMPDIR=") || !strings.Contains(sandbox[5], `"`+wrapper+`","limits"`) ||
-			sandbox[8] != ossandbox.Command || !strings.HasPrefix(sandbox[9], "[") || sandbox[10] != "--" {
+		if len(sandbox) != 13 || !strings.HasPrefix(sandbox[1], "TMPDIR=") || !strings.Contains(sandbox[5], `"`+wrapper+`","limits"`) ||
+			sandbox[8] != ossandbox.Command || sandbox[9] != "--terminal" || !strings.HasPrefix(sandbox[11], "[") || sandbox[12] != "--" {
 			t.Fatalf("%s sandbox = %q, want TMPDIR, this computer's wrapper, then the write sandbox next to agy", name, sandbox)
 		}
 		if strings.Contains(string(raw), "request-wrapper") {
@@ -373,5 +373,41 @@ func TestAgyReadonlyRefusalWithoutAWrapper(t *testing.T) {
 	}
 	if got := fr.got("session.start"); len(got) != 0 {
 		t.Fatalf("the companion was asked to start %d refused sessions", len(got))
+	}
+}
+
+// agy cannot run a command without a terminal of its own: the session starts, and its commands are refused in words that
+// say so until one can be made.
+func TestAgyReadonlyCommandsWaitForATerminalOfTheirOwn(t *testing.T) {
+	const sid = "agy-77777777-2222-3333-4444-555555555555"
+	t.Setenv(standInEnv, "run")
+	wrapper := filepath.Join(t.TempDir(), "wrapper")
+	const opens = "shift\nexec \"$@\"\n"
+	writeWrapper(t, wrapper, opens)
+	hub, fr, work := startReadonlyWrapperNode(t, wrapper, sid)
+	if _, err := hubCallRaw(t, hub, "session.start", readonlyStart(work)); err != nil {
+		t.Fatalf("read-only start: %v", err)
+	}
+	ask := func(command string) (allowed bool, message string) {
+		t.Helper()
+		var res proto.Resolution
+		if err := fr.peer.Call(t.Context(), "interaction.create", map[string]any{"interaction": map[string]any{
+			"kind": proto.IxPermission, "session_id": sid, "tool_name": "Bash", "tool_input": map[string]string{"command": command}, "enforce_readonly": true,
+		}}, &res); err != nil || res.Allow == nil {
+			t.Fatalf("permission for %q = %+v, %v", command, res, err)
+		}
+		return *res.Allow, res.Message
+	}
+	noTerminal := i18n.T(i18n.Default, "node-dispatch-readonly.deny_no_terminal", i18n.Args{"subject": "Bash"})
+	writeWrapper(t, wrapper, "shift\ncase \"$*\" in */dev/ptmx*) echo 'synthetic terminal words' >&2; exit 1;; esac\nexec \"$@\"\n")
+	if allowed, message := ask("cat readme.txt"); allowed || message != noTerminal || strings.Contains(message, "synthetic") {
+		t.Errorf("a read without a terminal: allowed %v, %q; want %q", allowed, message, noTerminal)
+	}
+	if allowed, message := ask("rm readme.txt"); allowed || message == noTerminal {
+		t.Errorf("a write without a terminal: allowed %v, %q; want the refusal of a write", allowed, message)
+	}
+	writeWrapper(t, wrapper, opens)
+	if allowed, message := ask("cat readme.txt"); !allowed {
+		t.Errorf("a read once a terminal opens is refused: %q", message)
 	}
 }

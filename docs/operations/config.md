@@ -877,6 +877,13 @@ Behind the write sandbox `agy` writes only its own data directory and a temporar
 that sets `ANTIGRAVITY_CLI_CONFIG_DIR` adds that directory itself, never the one above it. An account profile
 (`agy@<id>`) adds the `.gemini` that Persona made for that account.
 
+`agy` opens a terminal for every command it runs. On Linux it may do so only when the outer wrapper below gave it a
+`/dev/pts` of its own: a new devpts, not the one this computer shares, with no terminal open in it yet. `agy` can then
+write to and control the terminals there, and create or remove nothing. Without a wrapper, or with one that passes on the
+computer's `/dev`, the session starts and reads files with its built-in tools, but its commands are refused with that
+reason; the computer's shared terminals are never opened to it. The node's log has the cause
+(`read-only agy cannot run commands`).
+
 Set `PERSONA_AGY_READONLY_WRAPPER` only in that node service's startup environment, as a JSON array of arguments:
 
 ```sh
@@ -891,6 +898,11 @@ PERSONA_AGY_READONLY_WRAPPER='["/absolute/path/to/limit-resources", "agy", "/abs
   the same files whichever account runs. Every other variable of the launcher reaches the wrapper as it is.
 - If `agy` is a script that asks for the same wrapper again, the wrapper has to notice that it is already in place and
   run its arguments directly.
+- For commands to run, the wrapper has to give `agy` its own terminals: with bubblewrap, `--dev /dev` in place of
+  `--dev-bind /dev /dev`. It has to mount them anew for every start and give them to nothing else. Persona checks that no
+  terminal is open there when `agy` starts, which does not prove that nothing else opens one during the session.
+- Persona stops `agy` with a signal to the process it started, which is the wrapper when that starts `agy` instead of
+  becoming it. Such a wrapper has to end everything it started too: with bubblewrap, `--unshare-pid --die-with-parent`.
 - This is local configuration. The hub, a launcher, a session or a model cannot set or change it. Persona still applies
   its own write sandbox and does not take the wrapper's word for it.
 - A read-only start or message is refused, and nothing is started with one layer less, when the value is malformed, the

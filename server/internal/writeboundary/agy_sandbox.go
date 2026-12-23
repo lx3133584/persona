@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/osproc"
@@ -106,12 +107,12 @@ func CheckAgyReadonlyLayers(ctx context.Context, prefix []string, env map[string
 	if len(prefix) == 0 || !agyReadonlyWrapperSet() {
 		return nil
 	}
-	err := probeAgyLayers(ctx, 15*time.Second, prefix, env)
+	err := probeAgyLayers(ctx, 15*time.Second, prefix, env, "/bin/echo", agyReadonlyProbe)
 	if err == nil {
 		return nil
 	}
 	// OutsidePrefix ends at the first "--"; what follows is the write sandbox.
-	outside := probeAgyLayers(ctx, 5*time.Second, prefix[:slices.Index(prefix, "--")+1], env)
+	outside := probeAgyLayers(ctx, 5*time.Second, prefix[:slices.Index(prefix, "--")+1], env, "/bin/echo", agyReadonlyProbe)
 	switch {
 	case ctx.Err() != nil:
 		return ctx.Err() // a request that was given up says nothing about the layers
@@ -122,14 +123,33 @@ func CheckAgyReadonlyLayers(ctx context.Context, prefix []string, env map[string
 	}
 }
 
-// probeAgyLayers runs a harmless command behind prefix. The answer must be the command's alone: whatever a layer prints
-// to stdout would corrupt agy's protocol stream. A layer may leave its own children behind (a wrapper that starts what
-// it wraps instead of becoming it), so the whole group ends with a probe that did not succeed.
-func probeAgyLayers(ctx context.Context, within time.Duration, prefix []string, env map[string]string) error {
+// agyTerminals remembers the prefixes behind which a terminal opened. One that did not is tried again.
+var agyTerminals sync.Map
+
+// AgyReadonlyTerminalError says why agy cannot run commands behind prefix, nil when it can: it opens a terminal for
+// each, and may only in a /dev/pts of its own, which this computer's outer wrapper gives it (ossandbox.TerminalPrefix).
+// It is always nil on macOS, whose write sandbox has no such step.
+func AgyReadonlyTerminalError(ctx context.Context, prefix []string) error {
+	key := strings.Join(prefix, "\x00")
+	if _, opened := agyTerminals.Load(key); opened || runtime.GOOS != "linux" {
+		return nil
+	}
+	err := probeAgyLayers(ctx, 15*time.Second, prefix, nil, "/bin/sh", "-c", ": <>/dev/ptmx && echo "+agyReadonlyProbe)
+	if err == nil {
+		agyTerminals.Store(key, true)
+	}
+	return err
+}
+
+// probeAgyLayers runs command, which prints agyReadonlyProbe and changes nothing, behind prefix. The answer must be the
+// command's alone: whatever a layer prints to stdout would corrupt agy's protocol stream. A layer may leave its own
+// children behind (a wrapper that starts what it wraps instead of becoming it), so the whole group ends with a probe
+// that did not succeed.
+func probeAgyLayers(ctx context.Context, within time.Duration, prefix []string, env map[string]string, command ...string) error {
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, prefix[0], append(slices.Clone(prefix[1:]), "/bin/echo", agyReadonlyProbe)...)
+	cmd := exec.CommandContext(ctx, prefix[0], append(slices.Clone(prefix[1:]), command...)...)
 	cmd.Dir, cmd.Env, cmd.Stdout, cmd.Stderr, cmd.WaitDelay = "/", os.Environ(), &stdout, &stderr, time.Second
 	for name, value := range env {
 		cmd.Env = append(cmd.Env, name+"="+value)
@@ -195,7 +215,7 @@ func AgyReadonlySandboxPrefix(bin, dir, home string, agyDirs, extra []string) ([
 	if realTmp, err := filepath.EvalSymlinks(tmp); err == nil && filepath.IsAbs(realTmp) {
 		canonicalTmp = realTmp
 	}
-	prefix, err := ossandbox.Prefix(bin, canonical)
+	prefix, err := ossandbox.TerminalPrefix(bin, canonical)
 	if err != nil {
 		return nil, err
 	}

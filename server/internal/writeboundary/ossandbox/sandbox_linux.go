@@ -22,7 +22,8 @@ type landlockPath struct {
 
 // Restrict the thread immediately before exec. On success the new program has
 // one confined thread, and all its subsequently created threads inherit it.
-func replaceWithRestrictedProcess(roots, argv []string) error {
+// Under terminals, unless nil, it may write to and control the devices that are there, and nothing else.
+func replaceWithRestrictedProcess(roots []string, terminals *os.File, argv []string) error {
 	executable, err := exec.LookPath(argv[0])
 	if err != nil {
 		return err
@@ -56,8 +57,15 @@ func replaceWithRestrictedProcess(roots, argv []string) error {
 			return err
 		}
 	}
-	for _, device := range []string{"/dev/null", "/dev/tty"} {
-		if err := addLandlockPath(rulesFD, device, access&(unix.LANDLOCK_ACCESS_FS_WRITE_FILE|unix.LANDLOCK_ACCESS_FS_IOCTL_DEV), 0); err != nil {
+	device := access & (unix.LANDLOCK_ACCESS_FS_WRITE_FILE | unix.LANDLOCK_ACCESS_FS_IOCTL_DEV)
+	for _, path := range []string{"/dev/null", "/dev/tty"} {
+		if err := addLandlockPath(rulesFD, path, device, 0); err != nil {
+			return err
+		}
+	}
+	if terminals != nil {
+		defer terminals.Close()
+		if err := addLandlockRule(rulesFD, int(terminals.Fd()), device); err != nil {
 			return err
 		}
 	}
@@ -77,6 +85,10 @@ func addLandlockPath(rulesFD uintptr, path string, access uint64, flags int) err
 		return fmt.Errorf("open assistant sandbox path: %w", err)
 	}
 	defer unix.Close(fd)
+	return addLandlockRule(rulesFD, fd, access)
+}
+
+func addLandlockRule(rulesFD uintptr, fd int, access uint64) error {
 	rule := landlockPath{allowed: access, fd: int32(fd)}
 	_, _, errno := unix.Syscall6(unix.SYS_LANDLOCK_ADD_RULE, rulesFD, unix.LANDLOCK_RULE_PATH_BENEATH, uintptr(unsafe.Pointer(&rule)), 0, 0, 0)
 	if errno != 0 {

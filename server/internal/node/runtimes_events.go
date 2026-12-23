@@ -854,6 +854,16 @@ func (n *Node) runtimeDispatchReadonlyDecision(ctx context.Context, ix proto.Int
 	}
 	classify := n.dispatchReadonlyClassifier(ctx, sid, func() string { return stCwd })
 	v := secgate.EvaluateWithServer(ix.ToolName, ix.MCPServerName, ix.ToolInput, cwd, classify, n.dir, identity.DataDir(n.home))
+	if v.Allowed && ix.ToolName == "Bash" {
+		sandbox, err := n.agyReadonlySandbox(nil)
+		if err == nil {
+			err = writeboundary.AgyReadonlyTerminalError(ctx, sandbox)
+		}
+		if err != nil {
+			n.logf("read-only agy cannot run commands: %v", err)
+			v.Allowed, v.Code, v.Subject = false, "deny_no_terminal", ix.ToolName
+		}
+	}
 	if v.Allowed {
 		return proto.Resolution{Allow: proto.Bool(true)}, nil
 	}

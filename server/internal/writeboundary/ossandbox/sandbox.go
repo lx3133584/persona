@@ -52,6 +52,20 @@ func Prefix(bin string, roots []string) ([]string, error) {
 	}
 }
 
+// terminalFlag makes Command allow terminals too, in a /dev/pts of the process's own.
+const terminalFlag = "--terminal"
+
+// TerminalPrefix is Prefix for an engine that opens a terminal for every command it runs (agy). On Linux the process may
+// open terminals when the wrapper in front of it gave it a /dev/pts of its own, where it sees no other terminal of this
+// user. Everywhere else it starts as behind Prefix, where no terminal opens, and says why on stderr.
+func TerminalPrefix(bin string, roots []string) ([]string, error) {
+	prefix, err := Prefix(bin, roots)
+	if err != nil || runtime.GOOS != "linux" {
+		return prefix, err
+	}
+	return slices.Insert(prefix, 2, terminalFlag, strconv.FormatUint(sharedTerminals(), 10)), nil
+}
+
 // outsideFlag makes Command run a computer's own wrapper in front of the write sandbox instead of the sandbox itself.
 const outsideFlag = "--outside"
 
@@ -111,6 +125,17 @@ func Run(args []string) error {
 		}
 		return osproc.Exec(argv[0], argv, env)
 	}
+	var terminals *os.File
+	if len(args) > 2 && args[0] == terminalFlag {
+		shared, err := strconv.ParseUint(args[1], 10, 64)
+		if err != nil {
+			return errors.New("invalid assistant write sandbox terminal step")
+		}
+		if terminals, err = ownTerminals(shared); err != nil {
+			fmt.Fprintln(os.Stderr, "persona: commands cannot open a terminal here:", err)
+		}
+		args = args[2:]
+	}
 	if len(args) < 3 || args[1] != "--" {
 		return errors.New("assistant write sandbox requires roots and an executable")
 	}
@@ -118,5 +143,5 @@ func Run(args []string) error {
 	if err := json.Unmarshal([]byte(args[0]), &roots); err != nil || len(roots) == 0 {
 		return errors.New("invalid assistant write sandbox directories")
 	}
-	return replaceWithRestrictedProcess(roots, args[2:])
+	return replaceWithRestrictedProcess(roots, terminals, args[2:])
 }

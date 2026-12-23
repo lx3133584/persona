@@ -21,6 +21,10 @@ import (
 	"github.com/nwverse/persona/server/internal/runtimepkg"
 )
 
+// standInEnv replaces the write sandbox alone, for a Linux computer whose kernel or bubblewrap cannot start it (TestMain
+// there): "run" runs what follows it, and anything else is what it fails with.
+const standInEnv = "TEST_WRITE_SANDBOX"
+
 func startResidentAgyPeer(t *testing.T, onHubReq func(ctx context.Context, method string, params json.RawMessage) (any, error)) (*rpc.Peer, string, func()) {
 	t.Helper()
 	home := shortHome(t)
@@ -256,6 +260,7 @@ func TestAgyEnforcedReadonlyNodeFlow(t *testing.T) {
 	})
 
 	t.Run("session start, send, modes, fork, rewind and ask enforce readonly with zero phone cards", func(t *testing.T) {
+		t.Setenv(standInEnv, "run") // a command's terminal opens
 		var askedMu sync.Mutex
 		asked := 0
 		hub, sock, cleanup := startResidentAgyPeer(t, func(ctx context.Context, method string, params json.RawMessage) (any, error) {

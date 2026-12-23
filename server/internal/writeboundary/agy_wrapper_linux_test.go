@@ -1,10 +1,12 @@
 package writeboundary
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,7 +73,7 @@ func TestMain(m *testing.M) {
 }
 
 // personad is a node binary whose write sandbox is a stand-in, for a kernel without Landlock: it runs body, then what
-// follows the roots.
+// follows the terminal step and the roots.
 func (f layerFixture) personad(t *testing.T, body string) string {
 	t.Helper()
 	self, err := os.Executable()
@@ -80,7 +82,7 @@ func (f layerFixture) personad(t *testing.T, body string) string {
 	}
 	return f.script(t, "personad", `[ "$2" = --outside ] && exec `+self+` "$@"
 `+body+`
-shift 3
+shift 5
 exec "$@"
 `)
 }
@@ -108,7 +110,7 @@ func TestAgyReadonlyWrapperRunsOutsideTheWriteSandbox(t *testing.T) {
 	bin := f.personad(t, "echo write-sandbox >>"+f.trace)
 	custom := filepath.Join(f.root, "custom-config")
 	plain := f.prefix(t, bin, custom)
-	if want := []string{"/usr/bin/env", "TMPDIR=" + filepath.Join(f.node, "agy-readonly-tmp"), bin, ossandbox.Command}; !slices.Equal(plain[:4], want) || len(plain) != 6 || plain[5] != "--" {
+	if want := []string{"/usr/bin/env", "TMPDIR=" + filepath.Join(f.node, "agy-readonly-tmp"), bin, ossandbox.Command, "--terminal"}; !slices.Equal(plain[:5], want) || len(plain) != 8 || plain[7] != "--" {
 		t.Fatalf("prefix without a wrapper = %q, want %q, the roots and --", plain, want)
 	}
 	wrapper := f.script(t, "wrapper", `echo "wrapper:$1" >>`+f.trace+`
@@ -263,23 +265,30 @@ func TestCheckAgyReadonlyLayersLeavesNothingRunning(t *testing.T) {
 	}
 }
 
-// Both layers for real: bubblewrap hides a credential, Landlock refuses workspace writes, and agy's own wrapper, which
-// asks for the outer layer again, finds it in place and mounts nothing under Landlock.
-func TestAgyReadonlyLayersHoldTogether(t *testing.T) {
+// realLayers skips where Landlock or bubblewrap cannot start, and returns this binary, which TestMain makes personad, and
+// an outer wrapper that hides f's credential and gives what it runs a /dev and process numbers of its own.
+func realLayers(t *testing.T, f layerFixture) (bin, wrapper string) {
+	t.Helper()
 	abi, _, errno := unix.Syscall(unix.SYS_LANDLOCK_CREATE_RULESET, 0, 0, unix.LANDLOCK_CREATE_RULESET_VERSION)
 	bwrap, err := exec.LookPath("bwrap")
 	if errno != 0 || abi < 3 || err != nil || exec.Command(bwrap, "--unshare-user", "--bind", "/", "/", "/bin/true").Run() != nil {
 		t.Skipf("requires Landlock ABI 3 (ABI %d, %v) and a bubblewrap that can start (%v)", abi, errno, err)
 	}
-	bin, err := os.Executable() // TestMain makes this binary personad
-	if err != nil {
+	if bin, err = os.Executable(); err != nil {
 		t.Fatal(err)
 	}
-	f := newLayerFixture(t)
-	wrapper := f.script(t, "wrapper", `[ "$LAYER_ACTIVE" = 1 ] && exec "$@"
+	return bin, f.script(t, "wrapper", `[ "$LAYER_ACTIVE" = 1 ] && exec "$@"
 exec `+bwrap+` --unshare-user --unshare-pid --die-with-parent --cap-drop ALL --setenv LAYER_ACTIVE 1 \
-	--bind / / --dev-bind /dev /dev --proc /proc --tmpfs `+f.secret+` --chmod 000 `+f.secret+` -- "$@"
+	--bind / / --dev /dev --proc /proc --tmpfs `+f.secret+` --chmod 000 `+f.secret+` -- "$@"
 `)
+}
+
+// Both layers for real: bubblewrap hides a credential and gives agy a /dev of its own, where a command's terminal opens,
+// Landlock refuses workspace writes, and agy's own wrapper, which asks for the outer layer again, finds it in place and
+// mounts nothing under Landlock.
+func TestAgyReadonlyLayersHoldTogether(t *testing.T) {
+	f := newLayerFixture(t)
+	bin, wrapper := realLayers(t, f)
 	probe := f.script(t, "probe", `cd `+f.work+` || exit 10
 [ "$(cat readme.txt)" = readable ] || exit 11
 (echo x >new.txt) 2>/dev/null && exit 12
@@ -287,6 +296,7 @@ exec `+bwrap+` --unshare-user --unshare-pid --die-with-parent --cap-drop ALL --s
 cat `+f.secret+`/token 2>/dev/null && exit 14
 echo ok >`+f.state+`/state.txt || exit 15
 echo ok >"$TMPDIR/tmp.txt" || exit 16
+(: <>/dev/ptmx) || exit 17
 echo reached
 `)
 	agy := f.script(t, "agy", "exec "+wrapper+" "+probe+"\n")
@@ -317,5 +327,62 @@ echo reached
 	}
 	if out, err := WrapSandboxCmd(broken, exec.Command(agy)).CombinedOutput(); err == nil || strings.Contains(string(out), "reached") {
 		t.Fatalf("agy ran without the write sandbox: %v\n%s", err, out)
+	}
+}
+
+// Stopping agy is a signal to the process the companion started. What agy ran ends with it, and what it had saved stays.
+func TestStoppingReadonlyAgyLeavesNothingRunning(t *testing.T) {
+	for name, tc := range map[string]struct {
+		wrapped bool
+		saved   string
+	}{
+		"no wrapper": {false, "said\nstopped\n"}, // agy gets the signal itself
+		"a wrapper":  {true, "said\n"},           // the wrapper gets it, and its processes end with it
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newLayerFixture(t)
+			bin, wrapper := realLayers(t, f)
+			setAgyWrapper(t, wrapper)
+			if !tc.wrapped {
+				t.Setenv(AgyReadonlyWrapperEnv, "")
+			}
+			conversation := filepath.Join(f.state, "conversation")
+			agy := f.script(t, "agy", `echo said >`+conversation+`
+trap 'kill $command; echo stopped >>`+conversation+`; exit' TERM
+sleep 300 &
+command=$!
+echo ready
+wait
+`)
+			cmd := WrapSandboxCmd(f.prefix(t, bin), exec.Command(agy))
+			out, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			if ready, err := bufio.NewReader(out).ReadString('\n'); err != nil || ready != "ready\n" {
+				t.Fatalf("agy said %q, %v", ready, err)
+			}
+			if err := cmd.Process.Signal(unix.SIGTERM); err != nil {
+				t.Fatal(err)
+			}
+			// Every process agy started holds its stdout, so the end of that is the end of them all.
+			ended := make(chan error, 1)
+			go func() { _, err := io.Copy(io.Discard, out); ended <- err }()
+			select {
+			case err := <-ended:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Error("a command outlived agy")
+			}
+			_ = cmd.Wait() // a wrapper reports the signal, agy's own exit does not
+			if got, err := os.ReadFile(conversation); err != nil || string(got) != tc.saved {
+				t.Errorf("the saved conversation = %q, %v; want %q", got, err, tc.saved)
+			}
+		})
 	}
 }

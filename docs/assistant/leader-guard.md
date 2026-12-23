@@ -2,7 +2,7 @@
 
 A direction lead plans, hands work to workers and reviews it. When it does the work itself for a whole turn, the user waits and nobody leads. The node counts the lead's own hands-on tool calls in each turn, reminds the lead once, and later refuses more.
 
-Code: `server/internal/node/secgate/leaderguard` (what counts, turns, record, hook), `server/internal/node/leader_guard.go` (where the hook goes in), `server/internal/assistant/leader_guard.go` (settings, and what goes with each message).
+Code: `server/internal/node/secgate/leaderguard` (what counts, turns, record, hook), `server/internal/node/leader_guard.go` (where the hook goes in), `server/internal/assistant/direction_settings.go` and `server/internal/assistant/settings/handson` (settings, and what goes with each message).
 
 ## Rules
 

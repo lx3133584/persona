@@ -280,7 +280,7 @@
         {"file": "apple/Persona/App/NavigationCounts.swift", "symbol": "AppModel.todoNavigationCount"}
       ],
       "tests": [{"file": "apple/PersonaTests/NavigationCountsTests.swift", "symbol": "tabsIncludeOtherHubsAndTodosFollowTheCurrentAssistant"}],
-      "view": {"fallback": {"file": "apple/Persona/App/NavigationCounts.swift", "symbol": "legacySidebarCount"}},
+      "view": {"fallback": {"file": "apple/Persona/App/NavigationCounts.swift", "symbol": "legacyNavigation"}},
       "status": "differs",
       "decisions": ["D8"],
       "why": "The iPhone and iPad row reads the current assistant's view. On older hubs the release fallback counts every open to-do outside quiet tasks (D8)."

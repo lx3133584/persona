@@ -165,8 +165,21 @@ import Testing
     @Test func ordinaryStartsKeepTheirAsyncFollowUp() throws {
         let view = try Self.source("Persona/Views/NewChat/NewChatView.swift")
         let start = Self.block("private func start() async", in: view)
-        #expect(start?.contains("permissionMode: StartModes.sent(startMode, for: runEntry)") == true)
+        #expect(start?.contains("permissionMode: run.permission.sends, effort: run.effort") == true)
         #expect(start?.contains("async: true") == true)
         #expect(start?.contains("model.sendNow(s.key, text: first, images: photos)") == true)
+    }
+
+    /// The form stays open while a worktree is made: what it holds then passes a tap's checks again, and the request and what
+    /// is remembered come from that one, nothing awaited in between.
+    @Test func aStartChecksThePicksAgainAfterItsWorktree() throws {
+        let view = try Self.source("Persona/Views/NewChat/NewChatView.swift")
+        let start = try #require(Self.block("private func start() async", in: view))
+        let made = try #require(start.range(of: "api.addAgentWorktree("))
+        let checked = try #require(start.range(of: "guard ready, machineID == computer, cwd == folder else { return }", range: made.upperBound..<start.endIndex))
+        let taken = try #require(start.range(of: "let run = self.run, setup = recentSetup(", range: checked.upperBound..<start.endIndex))
+        let sent = try #require(start.range(of: "api.start(", range: taken.upperBound..<start.endIndex))
+        #expect(start[checked.upperBound..<sent.lowerBound].components(separatedBy: "await").count == 2, "only the start itself")
+        #expect(!start[taken.upperBound...].contains("self.run"))
     }
 }

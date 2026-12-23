@@ -31,6 +31,7 @@ spec/
     attention/        Persona Link's "Needs you" summary against the web badge
     counts/           every place a count is drawn, the count it draws, and how the clients' replays agree
     entries/          the Assistant's two composer entries, Needs you and In progress, and the tray's groups and numbers
+    new-agent/        what a New Agent start sends after a preset, a pick by hand or following the default (web and iOS)
     needs-you/        the Agents tab's Needs you: one row per waiting session, what its header, filter and badge count
     needs-you-counted/ the same places on a hub that says which Agents count
     sidebar-chats/    the sidebar's chats and its Recent, side chats left out
@@ -92,6 +93,7 @@ spec/
 | session-search | [README](fixtures/session-search/README.md): ranked runtime-Agent search, explicit query operators and shared local/server matching (#7624) |
 | chat-export | [README](fixtures/chat-export/README.md): a conversation exported as Markdown (#7375): who wrote each part, merged replies, work steps on and off, cut text and fences, written by the web app |
 | entries | [README](fixtures/entries/README.md): which of the Assistant's two composer entries (Needs you, In progress) each task, Agent, plan and message card goes to, checked by the web app and Android (#3387); and the tray the web draws, with In progress's groups and each entry's number, in the shape the hub is to send it (`tray/cases.json`, #25810) |
+| new-agent | [README](fixtures/new-agent/README.md): which launcher, model, effort and permission mode a New Agent start sends after each way of picking, a preset's mode over the remembered one and nothing picked before once the default is followed, checked by the web's form and iOS |
 | needs-you | [README](fixtures/needs-you/README.md): the Agents tab's Needs you section, one row per session that waits for the user, and what its header, filter and badge count, checked by iOS and Android (#3580) |
 | needs-you-counted | [README](fixtures/needs-you-counted/README.md): every place that shows the Agents that need the user reads the hub's own answer (`view.counted`), checked by iOS and the web |
 | sidebar-chats | [README](fixtures/sidebar-chats/README.md): which chats the sidebar has and which five Recent lists, checked by iOS and the web |

@@ -111,7 +111,9 @@ import Testing
     /// The Traex boundary must not become a rule for every non-Claude launcher, nor for a Paseo launcher named Traex.
     @Test func onlyDiscoveredTerminalTraexLosesThoseStartControls() {
         for launcher in [Self.claude, Self.terminalCodex, Self.unknown] {
-            #expect(StartModes.modes(for: launcher).map(\.id) == SessionModes.permissionModes.map(\.id), "\(launcher.name)")
+            // Ask First is Claude Code's alone; the others' own approval may ask nothing.
+            let modes = SessionModes.permissionModes.map(\.id).filter { launcher == Self.claude || $0 != "default" }
+            #expect(StartModes.modes(for: launcher).map(\.id) == modes, "\(launcher.name)")
             #expect(StartModes.efforts(known: nil, for: launcher).map(\.id) == SessionModes.startEffortLevels.map(\.id), "\(launcher.name)")
             #expect(StartModes.sent("plan", for: launcher) == "plan", "\(launcher.name)")
         }

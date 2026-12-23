@@ -351,9 +351,9 @@ struct ProviderWizardTests {
         let r = try JSON.decoder.decode(APIClient.LaunchersResponse.self, from: Data(#"""
         {"launchers":[{"name":"claude"}],"default":{"provider":"launcher.jv_glm","model":"vendor/glm-5","effort":"high"}}
         """#.utf8))
-        #expect(r.default?.launcher == "jv_glm" && r.default?.label == "默认：jv_glm · glm-5")
-        #expect(LauncherDefault(provider: "launcher.claude").label == "默认：claude")
-        #expect(LauncherDefault(provider: nil, model: "x").label == nil)
+        #expect(r.default?.launcher == "jv_glm" && r.default?.label(StartPermission()) == "默认：jv_glm · glm-5 · \(SessionModes.effortLabel("high") ?? "")")
+        #expect(LauncherDefault(provider: "launcher.claude").label(StartPermission(sends: "plan", runs: "plan")) == "默认：claude · \(StartModes.words("plan"))")
+        #expect(LauncherDefault(provider: nil, model: "x").label(StartPermission()) == nil)
         let old = try JSON.decoder.decode(APIClient.LaunchersResponse.self, from: Data(#"{"launchers":[]}"#.utf8))
         #expect(old.default == nil)
     }

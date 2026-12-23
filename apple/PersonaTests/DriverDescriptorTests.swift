@@ -301,7 +301,8 @@ struct DriverDescriptorTests {
                 behaviors: DriverBehaviorsWire(runHere: true)
             )
         )
-        #expect(StartModes.modes(for: futurePartial).map(\.id) == ["default", "plan"])
+        // Its `default` is its own approval, Use Launcher's: Ask First is Claude Code's alone.
+        #expect(StartModes.modes(for: futurePartial).map(\.id) == ["plan"])
         #expect(StartModes.sent("plan", for: futurePartial) == "plan")
         #expect(StartModes.sent("future-mode", for: futurePartial) == nil)
         #expect(StartModes.efforts(known: nil, for: futurePartial).map(\.id) == ["low", "high"])

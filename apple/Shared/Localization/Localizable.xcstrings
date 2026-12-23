@@ -1144,6 +1144,29 @@
         }
       }
     },
+    "%@ (not supported)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ (not supported)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@（非対応）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@（不支持）"
+          }
+        }
+      }
+    },
     "%@ (optional)": {
       "extractionState": "manual",
       "localizations": {
@@ -44416,6 +44439,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择文件或粘贴 HTML 后即可继续。"
+          }
+        }
+      }
+    },
+    "Choose a permission mode first: the preset's %@ isn't supported here": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a permission mode first: the preset's %1$@ isn't supported here"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "先に権限モードを選んでください：プリセットの「%1$@」はここでは使えません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先选择权限模式：预设的「%1$@」在这里不支持"
           }
         }
       }
@@ -89535,6 +89581,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "改文件不问，跑命令还会问"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Edits files without asking. Its own approval settings decide about commands, and may already allow them": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Edits files without asking. Its own approval settings decide about commands, and may already allow them"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ファイルは確認なしで編集します。コマンドを確認するかは自身の承認設定で決まり、すでに許可している場合もあります"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改文件不问；跑命令问不问由它自己的审批设置决定，可能本来就放行"
           }
         }
       },
@@ -136208,6 +136277,29 @@
         }
       }
     },
+    "Starts in %@, as Model Configuration says.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starts in %1$@, as Model Configuration says."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデル設定に従い、「%1$@」で開始します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将按模型配置以「%1$@」启动。"
+          }
+        }
+      }
+    },
     "Starts once it merges [Task Blockers]": {
       "extractionState": "manual",
       "localizations": {
@@ -136972,6 +137064,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "此页面离线运行，无法访问扩展数据。"
+          }
+        }
+      }
+    },
+    "This preset asks for %@, which %@ doesn't have. Choose another launcher, or another permission mode below.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This preset asks for %1$@, which %2$@ doesn't have. Choose another launcher, or another permission mode below."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このプリセットは「%1$@」を指定していますが、%2$@ にはありません。別のランチャーを選ぶか、下の「権限モード」で別のモードを選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这个预设要用「%1$@」，但 %2$@ 不支持。请换个启动器，或在下面的「权限模式」里另选一项。"
           }
         }
       }
@@ -178166,25 +178281,25 @@
         }
       }
     },
-    "Picking a preset fills the launcher, model and thinking effort for this start.": {
+    "Picking a preset fills the launcher, model, thinking effort and permission mode for this start.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Picking a preset fills the launcher, model and thinking effort for this start."
+            "value": "Picking a preset fills the launcher, model, thinking effort and permission mode for this start."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "プリセットを選ぶと、今回の開始に使うランチャー、モデル、思考の強さが入力されます。"
+            "value": "プリセットを選ぶと、今回の開始に使うランチャー、モデル、思考の強さ、権限モードが入力されます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选择预设会填入本次启动的启动器、模型和思考强度。"
+            "value": "选择预设会填入本次启动的启动器、模型、思考强度和权限模式。"
           }
         }
       }

@@ -20,7 +20,7 @@ Only these ids are kept, on the device, per hub; never a message.
 | --- | --- |
 | **Record** a setup that started an Agent: drop any entry with the same machine, cwd, launcher, model, agent type, mode and effort (`at` is not compared), put the new one first, keep the first 20. | `record_into_empty`, `record_moves_the_same_setup_first`, `record_keeps_twenty`, `record_differs_by_model` |
 | **Cards**: the entries whose machine the hub still lists, in order, at most 3; each says whether its machine is online. Entries of machines the hub no longer lists are skipped (and age out). | `cards_skip_unknown_machines`, `cards_at_most_three`, `cards_offline_shown` |
-| **A machine's model**: when New Agent picks a machine (and its remembered launcher), the model is the one of that machine's latest entry with the same launcher; none: `""` (the default). | `model_of_the_latest_same_launcher`, `model_other_launcher_is_default`, `model_unknown_machine` |
+| **A machine's model**: when New Agent picks a machine (and its remembered launcher), the model is the one of that machine's latest entry with the same launcher; none: `""` (the default). New Agent asks only for a launcher of its own: following the model configuration restores no model ([new-agent](../new-agent/README.md)). | `model_of_the_latest_same_launcher`, `model_other_launcher_is_default`, `model_unknown_machine` |
 
 `record` cases give `before` and `setup` and expect `after`; `cards` cases give `entries` and `machines` (`[{id, online}]`) and expect `cards` (`[{index, online}]`, indexes into `entries`); `model` cases give `entries`, `machine` and `launcher` and expect `model`.
 

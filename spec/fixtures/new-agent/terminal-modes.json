@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "agents": {
+    "agy": {"default": "", "acceptEdits": "--mode accept-edits", "plan": "--mode plan", "auto": "--mode auto", "bypassPermissions": "--dangerously-skip-permissions"},
+    "cursor": {"default": "", "acceptEdits": "", "plan": "--mode plan", "auto": "", "bypassPermissions": "--force"},
+    "pi": {"default": "", "acceptEdits": "", "plan": "", "auto": "", "bypassPermissions": ""}
+  }
+}

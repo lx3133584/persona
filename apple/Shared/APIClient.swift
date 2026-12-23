@@ -997,6 +997,8 @@ nonisolated struct APIClient: Sendable {
         /// New Agent's presets from the model profile in use; nil from an older hub or when none apply here.
         var tiers: [AgentPreset]? = nil
         var tiersProfile: AgentPresetProfile? = nil
+        /// `default` came as null: nothing is known to run with none picked, unlike an older hub's answer without it.
+        var saysNoDefault = false
         enum CodingKeys: String, CodingKey {
             case launchers, `default`, unavailable, tiers
             case tiersProfile = "tiers_profile"
@@ -3639,6 +3641,18 @@ nonisolated struct APIClient: Sendable {
     /// Quiet hours alone (the PUT merges); the hub refuses bad times or an unknown zone (400).
     func setQuietHours(device: String, _ quiet: QuietHours) async throws -> NotifyPrefs {
         try JSON.decoder.decode(NotifyPrefs.self, from: try await request("PUT", "/api/v1/devices/\(device)/prefs", body: QuietHoursPut(quiet: quiet)))
+    }
+}
+
+nonisolated extension APIClient.LaunchersResponse {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        launchers = try c.decode([Launcher].self, forKey: .launchers)
+        `default` = try c.decodeIfPresent(LauncherDefault.self, forKey: .default)
+        unavailable = try c.decodeIfPresent([UnavailableLauncher].self, forKey: .unavailable)
+        tiers = try c.decodeIfPresent([AgentPreset].self, forKey: .tiers)
+        tiersProfile = try c.decodeIfPresent(AgentPresetProfile.self, forKey: .tiersProfile)
+        saysNoDefault = `default` == nil && c.contains(.default)
     }
 }
 

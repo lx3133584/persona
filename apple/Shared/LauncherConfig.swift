@@ -383,15 +383,22 @@ nonisolated struct LauncherImportResult: Decodable, Hashable, Sendable {
 }
 
 /// One Agent preset from the model profile in use (`tiers` of GET /api/v1/machines/{id}/launchers): a named way to fill
-/// New Agent's launcher, model and thinking effort for this start. The tier itself is not a session-start field.
+/// New Agent's launcher, model, thinking effort and permission mode for this start. The tier itself is not a
+/// session-start field.
 nonisolated struct AgentPreset: Decodable, Hashable, Sendable, Identifiable {
     var name: String
     var launcher: String
     var model: String? = nil
     var effort: String? = nil
+    var permissionMode: String? = nil
     var description: String? = nil
     var orchestrator: OrchestratorConfig? = nil
     var id: String { name }
+
+    enum CodingKeys: String, CodingKey {
+        case name, launcher, model, effort, description, orchestrator
+        case permissionMode = "permission_mode"
+    }
 }
 
 /// The model profile whose Agent presets a computer offers.
@@ -404,24 +411,23 @@ nonisolated struct AgentPresetProfile: Decodable, Hashable, Sendable {
 /// effective value for the use.
 nonisolated struct LauncherDefault: Codable, Hashable, Sendable {
     /// `launcher.<name>`, as in Model Settings.
-    var provider: String?
-    var model: String?
-    var effort: String?
-    var runtime: String?
+    var provider: String? = nil
+    var model: String? = nil
+    var effort: String? = nil
+    var runtime: String? = nil
     var orchestrator: OrchestratorConfig? = nil
+    /// The permission mode Model Settings names for it; nil: none, or an older hub.
+    var permissionMode: String? = nil
+
+    enum CodingKeys: String, CodingKey {
+        case provider, model, effort, runtime, orchestrator
+        case permissionMode = "permission_mode"
+    }
 
     /// The launcher's own name (the provider id without `launcher.`).
     var launcher: String? {
         guard let p = provider, !p.isEmpty else { return nil }
         return p.hasPrefix("launcher.") ? String(p.dropFirst("launcher.".count)) : p
-    }
-
-    /// 「默认：jv_strong · glm-5」; nil when there is no default launcher.
-    var label: String? {
-        guard let l = launcher else { return nil }
-        let m = model.flatMap { $0.isEmpty ? nil : (Fmt.model($0) ?? $0) }
-        let s = [l, m].compactMap { $0 }.joined(separator: " · ")
-        return String(localized: "Default: \(s)")
     }
 }
 

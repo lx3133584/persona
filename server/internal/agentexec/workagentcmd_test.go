@@ -1,6 +1,8 @@
 package agentexec_test
 
 import (
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
@@ -24,6 +26,35 @@ func TestAgyModeFlags(t *testing.T) {
 	} {
 		if got := agentexec.AgyModeFlags(mode); got != want {
 			t.Errorf("AgyModeFlags(%q) = %q, want %q", mode, got, want)
+		}
+	}
+}
+
+// The apps say a mode is the agent's own approval where its command says nothing of it: iOS reads the same file
+// (NewAgentPicksTests.askFirstIsOnlyWhereTheStartHoldsIt), so a flag added or dropped here changes what they may promise.
+func TestTerminalModesFixture(t *testing.T) {
+	raw, err := os.ReadFile("../../../spec/fixtures/new-agent/terminal-modes.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Agents map[string]map[string]string `json:"agents"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	for _, family := range []agentexec.Family{agentexec.FamilyAgy, agentexec.FamilyCursor, agentexec.FamilyPi} {
+		modes := fixture.Agents[string(family)]
+		if len(modes) != len(proto.PermissionModes) {
+			t.Fatalf("%s: %d modes, want %d", family, len(modes), len(proto.PermissionModes))
+		}
+		work, _ := agentexec.WorkAgentForFamily(family)
+		bare := agentexec.WorkAgentCommand("", work.Program, "", "", "", "", quote)
+		for _, mode := range proto.PermissionModes {
+			got := strings.TrimSpace(strings.TrimPrefix(agentexec.WorkAgentCommand("", work.Program, "", "", mode, "", quote), bare))
+			if want, ok := modes[mode]; !ok || got != want {
+				t.Errorf("%s in %s adds %q, want %q", family, mode, got, want)
+			}
 		}
 	}
 }

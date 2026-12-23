@@ -11,6 +11,7 @@ nonisolated enum NewAgentStart {
         case machineOffline
         case loadingMachine
         case presetNeedsModels
+        case presetModeRefused
         case directoryMissing
         case launcherMissing
         case codexNeedsMessage
@@ -35,6 +36,8 @@ nonisolated enum NewAgentStart {
         var loading: Bool
         var starting: Bool
         var presetNeedsModels: Bool = false
+        /// The picked preset's permission mode, in words, when the launcher that will run has no such mode.
+        var presetModeRefused: String? = nil
         var cwd: String
         var desktopScratch: Bool
         var launcher: String
@@ -195,6 +198,9 @@ nonisolated enum NewAgentStart {
         }
         if input.presetNeedsModels {
             return StartBlocker(kind: .presetNeedsModels, message: String(localized: "Loading the preset's model options…"))
+        }
+        if let mode = input.presetModeRefused {
+            return StartBlocker(kind: .presetModeRefused, message: String(localized: "Choose a permission mode first: the preset's \(mode) isn't supported here"))
         }
         if input.cwd.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !input.desktopScratch {
             return StartBlocker(kind: .directoryMissing, message: String(localized: "Choose a directory first"))

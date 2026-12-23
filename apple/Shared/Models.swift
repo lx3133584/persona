@@ -821,6 +821,9 @@ nonisolated struct Launcher: Codable, Identifiable, Hashable, Sendable {
     /// has an Allow Everything (`StartModes.listed`). Nil for Claude Code's launchers, which take its five, for the
     /// others, which take none, and from an older computer.
     var permissionModes: [String]? = nil
+    /// The mode a start that sends none runs in there (`default_permission_mode`), Allow Everything for Antigravity and, unless
+    /// changed, Cursor; nil: the hub doesn't say.
+    var defaultPermissionMode: String? = nil
     /// Agy launchers the node tracks by profile: which Antigravity account/profile this launcher runs under, if any.
     /// Older nodes and non-Agy launchers leave this out; a bare "agy" launcher also has no profile id.
     var profileID: String? = nil
@@ -902,7 +905,7 @@ nonisolated struct Launcher: Codable, Identifiable, Hashable, Sendable {
         return kind.isEmpty || resolvedFamily == .claude
     }
     /// A CLI launcher discovered on the computer, including the source-less responses of older hubs.
-    private var isMachineLauncher: Bool { Self.isMachineSource(source) }
+    var isMachineLauncher: Bool { Self.isMachineSource(source) }
     private static func isMachineSource(_ source: String?) -> Bool {
         source == nil || source == "" || source == "zshrc" || source == "path" || source == "builtin"
     }
@@ -927,7 +930,7 @@ nonisolated struct Launcher: Codable, Identifiable, Hashable, Sendable {
         case baseURL = "base_url"
         case promptOptional = "prompt_optional"
         case runHere = "run_here"
-        case permissionModes = "permission_modes"
+        case permissionModes = "permission_modes", defaultPermissionMode = "default_permission_mode"
         case profileID = "profile_id"
         case isolationMode = "isolation_mode"
         case activeSessions = "active_sessions"
@@ -952,6 +955,7 @@ nonisolated extension Launcher {
         source = try c.decodeIfPresent(String.self, forKey: .source)
         runHere = try c.decodeIfPresent(Bool.self, forKey: .runHere)
         permissionModes = (try? c.decodeIfPresent([String].self, forKey: .permissionModes)) ?? nil
+        defaultPermissionMode = (try? c.decodeIfPresent(String.self, forKey: .defaultPermissionMode)) ?? nil
         profileID = try c.decodeIfPresent(String.self, forKey: .profileID)
         isolationMode = try c.decodeIfPresent(String.self, forKey: .isolationMode)
         activeSessions = try c.decodeIfPresent(Int.self, forKey: .activeSessions)

@@ -1015,6 +1015,8 @@ final class AppModel {
     @ObservationIgnored private(set) var launcherCache: [MachineRef: [Launcher]] = [:]
     /// What each machine's launcher pickers run with none picked (`LauncherDefault`), loaded with `launcherCache`.
     @ObservationIgnored private(set) var launcherDefaults: [MachineRef: LauncherDefault] = [:]
+    /// The machines whose answer says there is none (`LaunchersResponse.saysNoDefault`), loaded with it.
+    @ObservationIgnored private(set) var launcherNoDefault: Set<MachineRef> = []
     /// What each machine's New Agent list says is left out there, with why (`unavailable`, #8109: the Persona-managed
     /// providers whose own-service rule skips it), loaded with `launcherCache`; empty from an older hub.
     @ObservationIgnored private(set) var launcherUnavailable: [MachineRef: [UnavailableLauncher]] = [:]
@@ -7105,6 +7107,7 @@ final class AppModel {
     func launcherDefaultsChanged() {
         launcherCache = [:]
         launcherDefaults = [:]
+        launcherNoDefault = []
         launcherUnavailable = [:]
         launcherTiers = [:]
         launcherTierProfile = [:]
@@ -7128,6 +7131,7 @@ final class AppModel {
         let r = try await api.launcherList(machine: machine.id)
         launcherCache[machine] = r.launchers
         launcherDefaults[machine] = r.default
+        if r.saysNoDefault { launcherNoDefault.insert(machine) } else { launcherNoDefault.remove(machine) }
         launcherUnavailable[machine] = r.unavailable ?? []
         launcherTiers[machine] = r.tiers ?? []
         launcherTierProfile[machine] = r.tiersProfile

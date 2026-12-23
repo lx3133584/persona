@@ -544,7 +544,8 @@ type Todo struct {
 }
 
 // ListTodosOptions configures optional pagination or closed-row bounding for GET /api/v1/todos.
-// Leave all fields zero to fetch the complete list. Setting Limit or Cursor requests paged mode.
+// Leave all fields zero to list every to-do; ClosedHasMore then says a very long history left its oldest closed ones out,
+// and ClosedNextCursor is the Cursor to read them from. Setting Limit or Cursor requests paged mode.
 type ListTodosOptions struct {
 	Limit       int
 	Cursor      string

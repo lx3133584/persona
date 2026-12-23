@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -98,6 +99,53 @@ func TestListResolveAndShow(t *testing.T) {
 	}
 	if s = runJSON(t, "show", "todo_ab1", "--rounds", "0"); strings.Contains(s, "old") {
 		t.Error(s)
+	}
+}
+
+// TestListReadsOnPastOneAnswer: a list that left its oldest closed to-dos out is read to its end wherever every to-do
+// counts (ls --all, finding one by id), and not where only the open ones do.
+func TestListReadsOnPastOneAnswer(t *testing.T) {
+	var pages int
+	setup(t, func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		switch cursor := q.Get("cursor"); {
+		case r.URL.Path == todosPath+"/todo_old2":
+			io.WriteString(w, `{"todo":{"id":"todo_old2","title":"Oldest"}}`)
+		case strings.HasPrefix(r.URL.Path, todosPath+"/"):
+			io.WriteString(w, `{"decisions":[]}`)
+		case cursor == "":
+			io.WriteString(w, `{"todos":[{"id":"todo_new","manager":"other","title":"New","done_at":"2026-01-02T00:00:00Z"},{"id":"todo_open","manager":"other","title":"Open"},{"id":"todo_late","manager":"other","title":"Closed last","done_at":"2026-01-03T00:00:00Z"},{"id":"todo_next","manager":"second","title":"Another manager's"}],"closed_cursors":{"other":{"next_cursor":"c1","has_more":true}}}`)
+		case q.Get("manager") != "other" || q.Get("limit") == "":
+			t.Errorf("a page of whose list? %s", r.URL)
+		case cursor == "c1":
+			pages++
+			io.WriteString(w, `{"todos":[{"id":"todo_old1","manager":"other","title":"Older","done_at":"2026-01-01T00:00:00Z"},{"id":"todo_open","manager":"other","title":"Open"}],"has_more":true,"next_cursor":"c2"}`)
+		case cursor == "c2":
+			pages++
+			io.WriteString(w, `{"todos":[{"id":"todo_late","manager":"other","title":"Closed last","done_at":"2026-01-03T00:00:00Z"},{"id":"todo_old2","manager":"other","title":"Oldest","done_at":"2025-12-31T00:00:00Z"}],"has_more":false}`)
+		}
+	})
+	all := runJSON(t, "ls", "--all")
+	if ids := regexp.MustCompile(`todo_[a-z0-9]+`).FindAllString(all, -1); !slices.Equal(ids, []string{"todo_new", "todo_old1", "todo_open", "todo_late", "todo_old2", "todo_next"}) {
+		t.Errorf("ls --all is out of the lists' order: %q", ids)
+	}
+	if s := runJSON(t, "show", "old2"); !strings.Contains(s, "Oldest") {
+		t.Error(s)
+	}
+	if pages != 4 {
+		t.Errorf("read %d pages, want 4", pages)
+	}
+	if s := runJSON(t, "ls"); strings.Contains(s, "todo_new") || pages != 4 {
+		t.Errorf("ls read on (%d pages): %s", pages, s)
+	}
+}
+
+func TestListStopsAtARepeatedCursor(t *testing.T) {
+	setup(t, func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"todos":[],"next_cursor":"c1","closed_cursors":{"other":{"next_cursor":"c1"}}}`)
+	})
+	if err := Run(t.Context(), []string{"ls", "--all"}, nil, io.Discard); !errors.Is(err, hubclient.ErrResponse) {
+		t.Fatalf("err = %v", err)
 	}
 }
 

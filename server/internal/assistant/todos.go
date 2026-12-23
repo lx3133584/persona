@@ -1314,8 +1314,9 @@ func (s *Service) todoRoutes() {
 	// waiting for the owner carries its ask (todo_ask.go), an open one nobody works on why (tasks_orphan.go); each its
 	// view, and the list its counts (todo_view_routes.go); to an extension's token without the to-dos it is not shown,
 	// marked partial when one it cannot be told about yet is left out, 503 when the store cannot tell (todo_scope.go).
-	// Without parameters the answer is complete. ?closed_limit= bounds the closed rows for clients that opt in
-	// (todo_pagination.go). With ?limit or ?cursor it answers one page of the whole list and how to read the next.
+	// Without parameters every to-do is listed, older closed ones without their detail once the answer is large
+	// (writeTodoList). ?closed_limit= bounds the closed rows for clients that opt in (todo_pagination.go). With ?limit or
+	// ?cursor it answers one page of the whole list and how to read the next.
 	s.handle("GET /api/v1/todos", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		limit, after, paged, err := todoListPageQuery(query)
@@ -1456,33 +1457,16 @@ func (s *Service) todoRoutes() {
 					rejectTodoListCache(ctx)
 				}
 			}
-			response := todosList{
+			writeTodoList(w, encodedTodosList{todosList: todosList{
 				TodoReadMetadata: metadata,
 				TodoBoardRead: assistantwire.TodoBoardRead{
 					CountRevision: countRevision, SharedBlockers: sharedBlockers, Board: board,
 				},
 				TodoClosedWindow: assistantwire.TodoClosedWindow{ClosedNextCursor: closedNext, ClosedHasMore: closedHasMore},
-				Todos:            list,
 				Counts:           counts,
 				TodoWriteSeq:     revision.rows,
 				Partial:          partial,
-			}
-			switch fields {
-			case todoFieldsList:
-				rows := make([]todoListRow, len(list))
-				for i := range list {
-					rows[i] = list[i].listRow()
-				}
-				apierr.WriteJSON(w, projectedTodosList{todosList: response, Todos: rows})
-			case todoFieldsNotes:
-				rows := make([]todoNotesRow, len(list))
-				for i := range list {
-					rows[i] = list[i].notesRow()
-				}
-				apierr.WriteJSON(w, notesTodosList{todosList: response, Todos: rows})
-			default:
-				apierr.WriteJSON(w, response)
-			}
+			}}, list, fields)
 		})
 	})
 	s.handle("GET /api/v1/todos/revision", s.todoRevisionRead)

@@ -3245,6 +3245,28 @@ advertises `todo_list_notes`. If a manager rejects the projection after hello, t
 400 `invalid_todo_fields` through. Clients use the same query without `fields` when the flag is absent or the
 projection is rejected.
 
+### Size of the unpaged to-do list
+
+Closed to-dos add up for as long as a hub is used, and the hub relays at most 64 MiB of a manager's answer once it is
+unpacked (`bus.MaxMessage`). An unpaged `GET /api/v1/todos` therefore keeps its rows but not all their detail
+(`todolist.FitRows`), whatever the caller:
+
+- Every row is whole while the answer takes at most 16 MiB (`todolist.DetailBytes`).
+- Past it, every row outside the Done section stays whole, and so do the 200 in it that closed last by `done_at`, however
+  long ago they were created. A closed row without `done_at` counts as not closed and stays whole. The others carry
+  `detail_omitted: true`: `brief` is `{}`, `lineage` is there only with more than one step, and `supervision` has
+  `supervisor`, `state`, `round`, `updated_at`, the newest `needs_user` review and the last review. The last review's
+  `checks` have every judged criterion with its latest `met`, and `done_when` is there while a review has yet to judge any
+  of it, so a client draws the same checklist without the evidence. A review's `note` and `reason` keep 160 code points.
+  `notes` and every other field are whole. `GET /api/v1/todos/{id}` has the rest.
+- With `fields=list` those rows are summaries whose `supervision` is cut the same way.
+- Only past 56 MiB (`todolist.AnswerBytes`) are rows left out: those others, from the end of the list. The manager then
+  sends `closed_has_more` and `closed_next_cursor`, and the hub `closed_cursors`, as for `closed_limit`; the pages read on
+  from there. They have the whole rows after that place again, open or closed last, so a client keeps one row per `id`.
+
+`counts` and `board` always describe the whole list. A client that shows a row's detail reads the to-do by id when the
+row says `detail_omitted`, and one that can page its history asks for `closed_limit` instead of growing with it.
+
 ### Due buckets on the to-do board (#19376)
 
 A `todos_v2` board on an unpaged `GET /api/v1/todos` carries `due` (`TodoBoardDue` in

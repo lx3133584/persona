@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,6 +24,7 @@ const (
 	todosPath     = "/api/v1/todos"
 	assistantPath = "/api/v1/assistant"
 	maxBytes      = 32 << 20
+	listBytes     = 64 << 20 // the whole list, which the server keeps just under what it can relay
 )
 
 type todo struct {
@@ -67,6 +70,55 @@ func (o options) matches(t todo) bool {
 	return len(o.args) == 0 || strings.Contains(strings.ToLower(strings.Join([]string{t.ID, t.Title, t.Notes, t.Direction, t.Project}, "\n")), strings.ToLower(o.args[0]))
 }
 
+// readList is the to-dos q asks for. A list too long for one answer leaves out its oldest closed to-dos and says for each
+// manager where they go on; they are read too, unless q bounds the closed ones itself.
+func readList(ctx context.Context, c *hubclient.Client, q url.Values) ([]todo, error) {
+	var list struct {
+		Todos  []todo
+		Closed map[string]struct {
+			Next string `json:"next_cursor"`
+		} `json:"closed_cursors"`
+	}
+	if _, err := c.JSON(ctx, http.MethodGet, todosPath, q, listBytes, &list); err != nil {
+		return nil, err
+	}
+	if list.Todos == nil {
+		return nil, hubclient.ErrResponse
+	}
+	if q.Has("closed_limit") || len(list.Closed) == 0 {
+		return list.Todos, nil
+	}
+	for _, manager := range slices.Sorted(maps.Keys(list.Closed)) {
+		var rest []todo // every row after the cursor: the closed ones left out, and open ones the list has too
+		for cursor := list.Closed[manager].Next; cursor != ""; {
+			var page struct {
+				Todos []todo
+				Next  string `json:"next_cursor"`
+			}
+			q := url.Values{"manager": {manager}, "limit": {"200"}, "cursor": {cursor}}
+			if _, err := c.JSON(ctx, http.MethodGet, todosPath, q, maxBytes, &page); err != nil {
+				return nil, err
+			}
+			if page.Next == cursor {
+				return nil, hubclient.ErrResponse
+			}
+			rest = append(rest, page.Todos...)
+			cursor = page.Next
+		}
+		again := make(map[string]bool, len(rest))
+		for _, t := range rest {
+			again[t.ID] = true
+		}
+		list.Todos = slices.DeleteFunc(list.Todos, func(t todo) bool { return t.Manager == manager && again[t.ID] })
+		at := len(list.Todos) // each manager's rows are together, in its order
+		for at > 0 && list.Todos[at-1].Manager != manager {
+			at--
+		}
+		list.Todos = slices.Insert(list.Todos, at, rest...)
+	}
+	return list.Todos, nil
+}
+
 func resolve(rows []todo, id string) (todo, error) {
 	var exact, matches []todo
 	for _, t := range rows {
@@ -93,21 +145,18 @@ func resolve(rows []todo, id string) (todo, error) {
 func (o options) execute(ctx context.Context, c *hubclient.Client, out io.Writer) error {
 	var target todo
 	if o.command == "ls" || o.id != "" {
-		var list struct{ Todos []todo }
 		q := url.Values{}
 		if o.command == "ls" && !o.all {
 			q.Set("closed_limit", "1")
 		}
-		if _, err := c.JSON(ctx, http.MethodGet, todosPath, q, maxBytes, &list); err != nil {
+		list, err := readList(ctx, c, q)
+		if err != nil {
 			return err
-		}
-		if list.Todos == nil {
-			return hubclient.ErrResponse
 		}
 		if o.command == "ls" {
 			rows := []todo{}
 			var lines []string
-			for _, t := range list.Todos {
+			for _, t := range list {
 				if o.matches(t) {
 					rows = append(rows, t)
 					lines = append(lines, t.line())
@@ -115,9 +164,7 @@ func (o options) execute(ctx context.Context, c *hubclient.Client, out io.Writer
 			}
 			return o.print(out, rows, lines...)
 		}
-		var err error
-		target, err = resolve(list.Todos, o.id)
-		if err != nil {
+		if target, err = resolve(list, o.id); err != nil {
 			return err
 		}
 	} else if o.command != "new" {

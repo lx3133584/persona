@@ -13,9 +13,10 @@ import (
 )
 
 // Reads of the to-dos (#14506, #15683): a list can grow past what one HTTP response can carry (some clients refuse a
-// body over 4 MiB whole), and closed history grows without bound. GET /api/v1/todos without parameters keeps the
-// complete answer; ?closed_limit=N opts into every open to-do plus N closed ones, with the counts and revision header
-// of the whole list. With ?limit or ?cursor it answers one page of the whole list and says how to read the next one.
+// body over 4 MiB whole), and closed history grows without bound. GET /api/v1/todos without parameters lists every
+// to-do, older closed ones without their detail once the answer is large (writeTodoList); ?closed_limit=N opts into every
+// open to-do plus N closed ones, with the counts and revision header of the whole list. With ?limit or ?cursor it
+// answers one page of the whole list and says how to read the next one.
 //
 // The order is the list's own (created_at descending, ties by id ascending, todo_view_routes.go). The cursor is the
 // last row's key, not an offset: a row inserted or removed between two reads cannot make a page skip or repeat one.
@@ -76,21 +77,6 @@ func encodeTodoPageCursor(row listedTodo) string {
 	return todolist.EncodePageCursor(row.CreatedAt.UTC().Format(time.RFC3339Nano), row.ID)
 }
 
-// todoAfterCursor: row comes after the cursor in the list's order (created_at descending, ties by id ascending).
-func todoAfterCursor(row listedTodo, c todoPageCursor) bool {
-	at, err := time.Parse(time.RFC3339Nano, c.CreatedAt)
-	if err != nil { // decodeTodoPageCursor checked it; a bad cursor never reaches here
-		return false
-	}
-	switch row.CreatedAt.Compare(at) {
-	case -1:
-		return true
-	case 1:
-		return false
-	}
-	return row.ID > c.ID
-}
-
 // todoPageOf cuts one page of list, which is already in the list's order. It answers the cursor of the last row while
 // more rows remain. A first row larger than the budget is the page's only row and is flagged oversized: the row is
 // never cut to fit and the next page still follows. The page holds the rows' encoded bytes from the budget pass; those
@@ -98,42 +84,12 @@ func todoAfterCursor(row listedTodo, c todoPageCursor) bool {
 func todoPageOf(list []listedTodo, limit int, after *todoPageCursor, fields string) (page []json.RawMessage, next string, hasMore, oversized bool) {
 	start := 0
 	if after != nil {
-		start = sort.Search(len(list), func(i int) bool { return todoAfterCursor(list[i], *after) })
+		start = sort.Search(len(list), func(i int) bool {
+			return todolist.AfterCursor(list[i].CreatedAt, list[i].ID, after.CreatedAt, after.ID)
+		})
 	}
-	page = make([]json.RawMessage, 0, min(limit, len(list)-start))
-	used := 0
-	for i := start; i < len(list); i++ {
-		if len(page) == limit {
-			break
-		}
-		var row any
-		switch fields {
-		case todoFieldsList:
-			row = list[i].listRow()
-		case todoFieldsNotes:
-			row = list[i].notesRow()
-		default:
-			row = list[i]
-		}
-		raw, err := json.Marshal(row)
-		if err != nil { // rows hold only JSON types; keep the page readable if that ever changes
-			break
-		}
-		size := len(raw) + 1 // the comma between rows
-		if len(page) > 0 && used+size > todoPageBudgetBytes {
-			break
-		}
-		page = append(page, raw)
-		used += size
-		if len(page) == 1 && size > todoPageBudgetBytes {
-			oversized = true
-		}
-	}
-	if len(page) == 0 { // only a row that would not marshal; nothing to continue from
-		return page, "", false, false
-	}
-	hasMore = start+len(page) < len(list)
-	if hasMore {
+	page, oversized = todolist.PageRows(len(list), start, limit, todoPageBudgetBytes, func(i int) any { return list[i].formOf(fields) })
+	if hasMore = len(page) > 0 && start+len(page) < len(list); hasMore {
 		next = encodeTodoPageCursor(list[start+len(page)-1])
 	}
 	return page, next, hasMore, oversized
@@ -144,35 +100,33 @@ func todoPageOf(list []listedTodo, limit int, after *todoPageCursor, fields stri
 // after the oldest row kept, so the existing pagination reaches every closed row left out. Pagination does not call
 // this: its cursors walk the whole list.
 func boundedTodoList(list []listedTodo, closedLimit int) (rows []listedTodo, next string, hasMore bool) {
-	if len(list) == 0 {
-		return list, "", false
+	rows, last := todolist.ClosedWindow(list, closedLimit, func(row listedTodo) bool { return row.closedForGood() })
+	if last < 0 {
+		return rows, "", false
 	}
-	keep := make(map[string]bool, len(list))
-	var boundary listedTodo
-	closed := 0
-	for _, row := range list {
-		if !row.closedForGood() {
-			keep[row.ID] = true
-			continue
-		}
-		if closed < closedLimit {
-			keep[row.ID] = true
-			boundary = row
-			closed++
-		} else {
-			hasMore = true
-		}
+	return rows, encodeTodoPageCursor(list[last]), true
+}
+
+// writeTodoList answers GET /api/v1/todos's unpaged read: every open to-do whole, and the closed ones fitted into an
+// answer the hub can relay however long the history gets (todolist.FitRows). Counts and the board describe the whole
+// list. An answer that leaves rows out says where to read on, as one bounded by ?closed_limit does.
+func writeTodoList(w http.ResponseWriter, answer encodedTodosList, list []listedTodo, fields string) {
+	answer.Todos = []json.RawMessage{}
+	envelope, err := json.Marshal(answer)
+	last := -1
+	if err == nil {
+		answer.Todos, last, err = todolist.FitRows(len(list), todolist.WholeSettled, todolist.DetailBytes-len(envelope),
+			todolist.AnswerBytes-len(envelope), func(i int) (time.Time, bool) { return list[i].settled() },
+			func(i int) any { return list[i].formOf(fields) }, func(i int) any { return list[i].settledRow(fields) })
 	}
-	if !hasMore {
-		return list, "", false
+	if err != nil {
+		apierr.Write(w, http.StatusInternalServerError, err)
+		return
 	}
-	out := make([]listedTodo, 0, len(keep))
-	for _, row := range list {
-		if keep[row.ID] {
-			out = append(out, row)
-		}
+	if last >= 0 {
+		answer.TodoClosedWindow = assistantwire.TodoClosedWindow{ClosedNextCursor: encodeTodoPageCursor(list[last]), ClosedHasMore: true}
 	}
-	return out, encodeTodoPageCursor(boundary), true
+	apierr.WriteJSON(w, answer)
 }
 
 // writeTodoPage answers GET /api/v1/todos's paginated read; p is the projection of the whole visible list, which the

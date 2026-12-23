@@ -1,10 +1,12 @@
 package assistant
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
@@ -26,11 +28,20 @@ type todoListRow struct {
 	Brief        *todoListBrief       `json:"brief,omitempty"`
 	Supervision  *todoListSupervision `json:"supervision,omitempty"`
 	Lineage      []todoListWorker     `json:"lineage,omitempty"`
+	// DetailOmitted: an older closed row past the list's size, its supervision as in todoSettledRow.
+	DetailOmitted bool `json:"detail_omitted,omitempty"`
 }
 
-type projectedTodosList struct {
-	todosList
-	Todos []todoListRow `json:"todos"`
+// todoSettledRow is a to-do closed earlier in a full-row list past its size (writeTodoList). It keeps what a client
+// lists, files, counts and searches by, and what its page says from the row: each criterion once with its latest
+// result, and the last review's first words. The evidence, earlier rounds and the brief are on GET /api/v1/todos/{id}.
+// Notes are never cut: a client that edits them writes back the text this row gave it.
+type todoSettledRow struct {
+	*listedTodo
+	Brief         *struct{}            `json:"brief,omitempty"` // its presence says the row is a task
+	Supervision   *todoListSupervision `json:"supervision,omitempty"`
+	Lineage       []LineageStep        `json:"lineage,omitempty"`
+	DetailOmitted bool                 `json:"detail_omitted"`
 }
 
 // todoNotesRow carries the complete notes for search. The hub stamps the manager on each row.
@@ -39,9 +50,10 @@ type todoNotesRow struct {
 	Notes string `json:"notes"`
 }
 
-type notesTodosList struct {
+// encodedTodosList is todosList with its rows encoded, in whichever representation was asked for.
+type encodedTodosList struct {
 	todosList
-	Todos []todoNotesRow `json:"todos"`
+	Todos []json.RawMessage `json:"todos"`
 }
 
 func (row *listedTodo) notesRow() todoNotesRow {
@@ -161,6 +173,75 @@ func (row *listedTodo) listRow() todoListRow {
 	return out
 }
 
+// settled is when the to-do closed, once the list files it under Done for good: its row then only adds to the history.
+// One without that time is not closed for good, so its row stays whole.
+func (row *listedTodo) settled() (closedAt time.Time, ok bool) {
+	if !row.closedForGood() || row.View != nil && row.View.Section != assistantwire.TodoListSectionDone {
+		return time.Time{}, false
+	}
+	return *row.DoneAt, true
+}
+
+// settledRow is a settled row without its detail, in the requested representation; a row that has none is as it was.
+func (row *listedTodo) settledRow(fields string) any {
+	if fields == todoFieldsNotes {
+		return row.notesRow()
+	}
+	if row.Supervision == nil && row.Brief == nil && row.Lineage == nil {
+		return row.formOf(fields)
+	}
+	supervision := settledSupervision(row.Supervision)
+	if fields == todoFieldsList {
+		out := row.listRow()
+		out.Supervision, out.DetailOmitted = supervision, true
+		return out
+	}
+	out := todoSettledRow{listedTodo: row, Supervision: supervision, DetailOmitted: true}
+	if row.Brief != nil {
+		out.Brief = &struct{}{}
+	}
+	if len(row.Lineage) > 1 { // one step is the to-do itself
+		out.Lineage = row.Lineage
+	}
+	return out
+}
+
+// formOf is the row in the requested representation.
+func (row *listedTodo) formOf(fields string) any {
+	switch fields {
+	case todoFieldsList:
+		return row.listRow()
+	case todoFieldsNotes:
+		return row.notesRow()
+	}
+	return row
+}
+
+// settledSupervision is listSupervision with the results of every review in the last one (todolist.FoldChecks). Clients
+// draw the same checklist from it as from the whole ledger (#22450), without the evidence.
+func settledSupervision(v *Supervision) *todoListSupervision {
+	out := listSupervision(v)
+	if out == nil {
+		return nil
+	}
+	out.Criteria, out.Progress, out.Parked = nil, nil, nil
+	if len(out.Reviews) == 0 {
+		return out
+	}
+	for i := range out.Reviews {
+		out.Reviews[i].Checks = nil
+	}
+	var judged []ReviewCheck
+	out.DoneWhen, judged = todolist.FoldChecks(v.DoneWhen, len(v.Reviews), v.checks)
+	final := &out.Reviews[len(out.Reviews)-1]
+	for _, c := range judged {
+		final.Checks = append(final.Checks, todoListCheck{Criterion: c.Criterion, Met: c.Met})
+	}
+	return out
+}
+
+func (v *Supervision) checks(review int) []ReviewCheck { return v.Reviews[review].Checks }
+
 func listSupervision(v *Supervision) *todoListSupervision {
 	if v == nil {
 		return nil
@@ -195,7 +276,9 @@ func listSupervision(v *Supervision) *todoListSupervision {
 		out.Reviews = append(out.Reviews, listReview(&v.Reviews[last]))
 		if len(v.DoneWhen) == 0 && len(v.Reviews) > len(out.Reviews) {
 			final := &out.Reviews[len(out.Reviews)-1]
-			final.Checks = append(final.Checks, listOmittedChecks(v.Reviews, ownerReview)...)
+			for _, c := range todolist.OmittedChecks(len(v.Reviews), ownerReview, v.checks) {
+				final.Checks = append(final.Checks, todoListCheck{Criterion: c.Criterion, Met: c.Met})
+			}
 		}
 	}
 	if p := v.Parked; p != nil {
@@ -216,27 +299,4 @@ func listReview(r *TaskReview) todoListReview {
 		out.Checks[i] = todoListCheck{Criterion: c.Criterion, Met: c.Met}
 	}
 	return out
-}
-
-// Legacy checklists read the last check for each criterion across all reviews (#22450).
-// Carry those results forward when their reviews were left out.
-func listOmittedChecks(reviews []TaskReview, ownerReview int) []todoListCheck {
-	last := len(reviews) - 1
-	seen := make(map[string]bool)
-	var carried []todoListCheck
-	for i := last; i >= 0; i-- {
-		checks := reviews[i].Checks
-		for j := len(checks) - 1; j >= 0; j-- {
-			c := checks[j]
-			if seen[c.Criterion] {
-				continue
-			}
-			seen[c.Criterion] = true
-			if i != last && i != ownerReview {
-				carried = append(carried, todoListCheck{Criterion: c.Criterion, Met: c.Met})
-			}
-		}
-	}
-	slices.Reverse(carried)
-	return carried
 }

@@ -722,6 +722,16 @@ refreshing it in place.
 Moving a lazy entry also moves its path in `web/src/i18n/early-entries.json`. Vitest can resolve the new import even
 while the production build rejects the old catalog entry.
 
+## Whatever the main conversation's first messages wait for must be an early entry (#35494)
+
+On a cold load of `/` the rest catalog waits for the first messages, and every lazy import not in `early-entries.json`
+waits for the rest catalog. #33477 made the transcript read its IndexedDB page cache before its first page, through a
+lazy `lib/feed-cache-idb.ts` that was not an early entry, so the two waited for each other until the gate's ten-second
+deadline: "Loading conversation" for ten seconds on every load, unless the user clicked or pressed a key first. Unit
+tests load all catalogs and cannot see it, and the main thread is idle meanwhile. A production build against the mock
+hub shows it as a gap with no requests; wrapping `globalThis.__personaI18nRest` to log each caller's stack names the
+held import.
+
 ## A dynamic import of a first-screen module keeps all of its exports there (#34631)
 
 #34361 bound the recorder's triage loader in `App.tsx` with `const m = await import("./lib/todo-triage")` and read three

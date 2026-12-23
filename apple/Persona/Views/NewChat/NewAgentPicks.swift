@@ -2,28 +2,42 @@ import Foundation
 import PersonaWire
 
 /// What New Agent's form has picked for a start (`NewChatView`) and what each pick changes, as on the web
-/// (`web/src/views/NewAgent.tsx`): the last pick counts, a preset's permission mode goes over the one remembered for the
-/// computer, a mode picked by hand after it goes over the preset's, and following the default leaves nothing picked before.
+/// (`web/src/lib/start-permission.ts`). A permission mode and an effort belong to the launcher they were picked for, Claude
+/// Code's launchers sharing theirs (`owner`): another launcher shows and sends its own. Only a pick of a mode, a preset that
+/// names one and a recent setup's card change the mode; another model, effort, launcher or the default leaves it as it is.
 /// What a start then sends and what the form says of it is `NewAgentRun`. Both clients run spec/fixtures/new-agent/picks.json.
 nonisolated struct NewAgentPicks: Equatable {
     /// "": follows Model Configuration.
     var launcher = ""
     /// "": the launcher's default.
     var model = ""
-    /// Claude Code's thinking effort picked by hand; "": the launcher's.
-    var effort = ""
-    /// The effort for a launcher that takes only those its model lists: picked here and never remembered, so the
-    /// remembered `effort` stays Claude Code's (#8261).
-    var providerEffort = ""
-    /// Claude Code's permission mode, whichever of its launchers runs, remembered per computer; "": the launcher's.
-    var mode = ""
-    /// The modes picked for the other launchers, by name: each one's own, for this sheet alone (#8144, #8261).
-    private var otherModes: [String: String] = [:]
+    /// The modes and efforts picked by hand, by `owner`; "" or none: the launcher's. Claude Code's are remembered per computer,
+    /// the others' are for this sheet alone (#8144, #8261).
+    private var modes: [String: String] = [:]
+    private var efforts: [String: String] = [:]
+    /// The modes presets asked for, by the `owner` that ran them, each over the one by hand; "": the launcher's own. They stay
+    /// when the preset is no longer marked, until a mode is picked by hand for that owner.
+    private var presetModes: [String: String] = [:]
     /// The Agent preset whose fields are still intact. Its effort is read from it, so it goes with it.
     private(set) var preset: AgentPreset?
-    /// The preset's permission mode, over the launcher's in `subscript(modeOf:)`, which waits underneath and is back once the
-    /// preset is dropped; "": its launcher's own. Nil: it sets none, or a mode was picked by hand after it.
-    fileprivate var presetMode: String?
+
+    /// Whose modes and efforts a launcher takes: "" for all of Claude Code's, else its own name.
+    private static func owner(_ launcher: Launcher?) -> String {
+        guard let launcher, !StartModes.isClaudeCode(launcher) else { return "" }
+        return launcher.name
+    }
+
+    /// Claude Code's mode as remembered on the computer.
+    var rememberedMode: String {
+        get { modes[""] ?? "" }
+        set { modes[""] = newValue }
+    }
+
+    /// Claude Code's effort as remembered on the computer.
+    var rememberedEffort: String {
+        get { efforts[""] ?? "" }
+        set { efforts[""] = newValue }
+    }
 
     /// The model the form opens with on a computer whose launcher is restored: the last one that launcher ran there.
     /// Following the default opens with none, so what runs is what the form says, whatever was last picked over it.
@@ -31,33 +45,19 @@ nonisolated struct NewAgentPicks: Equatable {
         launcher.isEmpty ? "" : RecentSetups.model(recents, machine: machine, launcher: launcher)
     }
 
-    /// The mode picked for a launcher. Every pick is kept and read here, so none reaches a launcher it wasn't picked for.
-    fileprivate subscript(modeOf launcher: Launcher?) -> String {
-        get {
-            guard let launcher, !StartModes.isClaudeCode(launcher) else { return mode }
-            return otherModes[launcher.name] ?? ""
-        }
-        set {
-            guard let launcher, !StartModes.isClaudeCode(launcher) else { return mode = newValue }
-            otherModes[launcher.name] = newValue
-        }
-    }
-
     // MARK: Picks by hand
 
-    /// A launcher by hand; "" follows the default, which leaves no model or effort picked before it, also where the
-    /// default runs the launcher picked until now. The launcher already picked changes nothing.
-    mutating func pick(launcher next: String) {
-        if next.isEmpty {
-            dropPreset()
-            launcher = ""
-            model = ""
-            effort = ""
-            providerEffort = ""
-        } else if next != launcher {
-            dropPreset()
-            launcher = next
-        }
+    /// A launcher by hand, `entry` as the computer lists the one that runs then; "" follows the default, which leaves no model
+    /// or effort picked before it, also where the default runs the launcher picked until now. The launcher already picked
+    /// changes nothing. `current`: the one that ran until now.
+    mutating func pick(launcher next: String, on entry: Launcher?, from current: Launcher?) {
+        guard next.isEmpty || next != launcher else { return }
+        carryRefusedMode(from: current, to: entry)
+        dropPreset()
+        launcher = next
+        guard next.isEmpty else { return }
+        model = ""
+        efforts = [:]
     }
 
     /// Another model leaves an effort picked by hand; a preset's was its model's and goes.
@@ -67,61 +67,85 @@ nonisolated struct NewAgentPicks: Equatable {
         model = next
     }
 
-    /// `scoped`: the launcher takes only the efforts its model lists (`providerEffort`).
-    mutating func pick(effort next: String, scoped: Bool) {
-        guard next != picked(effort: scoped) else { return }
+    mutating func pick(effort next: String, for launcher: Launcher?) {
+        guard next != effort(for: launcher) else { return }
         dropPreset()
-        if scoped { providerEffort = next } else { effort = next }
+        efforts[Self.owner(launcher)] = next
     }
 
-    /// A mode by hand goes over the preset's; the preset stays marked, its other fields are intact. The launcher's own ("") is
-    /// asked for by name where it takes one, as a preset's is, so nothing configured runs in its place: only a start with
-    /// nothing picked sends none. Picked instead of a preset's mode it can't run it leaves the remembered mode; that mode's own
-    /// row picks nothing.
+    /// Drops the launcher's effort when the model that will run doesn't take it; the other launchers keep theirs.
+    mutating func settle(efforts taken: [String], for launcher: Launcher?) {
+        let owner = Self.owner(launcher)
+        if let effort = efforts[owner], !taken.contains(effort) { efforts[owner] = nil }
+    }
+
+    /// A mode by hand goes over a preset's; the preset stays marked, its other fields are intact. Use Launcher's ("") is none
+    /// picked. Picked instead of a mode the launcher can't run it leaves the remembered one. The row marked picks nothing: a
+    /// preset's `default` is not dropped by picking it again.
     mutating func pick(mode next: String, for launcher: Launcher?) {
-        let refused = presetMode.flatMap { StartModes.permission($0, asked: true, for: launcher).refused }
-        guard refused == nil || next != refused else { return }
-        let mode = next.isEmpty ? StartModes.own(launcher) ?? "" : next
-        if refused != nil, next.isEmpty { return presetMode = mode }
-        presetMode = nil
-        self[modeOf: launcher] = mode
+        let owner = Self.owner(launcher), current = permission(on: launcher, configured: nil)
+        guard next != current.row else { return }
+        if current.refused != nil, next.isEmpty {
+            presetModes[owner] = next
+        } else {
+            presetModes[owner] = nil
+            modes[owner] = next
+        }
     }
 
     // MARK: Presets
 
-    /// Fills a preset's launcher, model, effort and permission mode; `entry` is its launcher as the computer lists it.
-    mutating func pick(preset next: AgentPreset, on entry: Launcher?) {
-        let named = next.permissionMode ?? ""
-        // One that names none starts Claude Code in the mode from before it, another launcher in its own.
-        presetMode = named.isEmpty && StartModes.isClaudeCode(entry) ? nil : named
+    /// Fills a preset's launcher, model, effort and permission mode; `entry` is its launcher as the computer lists it, `current`
+    /// the one that ran until now. One that names no mode leaves the one its launcher shows.
+    mutating func pick(preset next: AgentPreset, on entry: Launcher?, from current: Launcher?) {
+        if let mode = next.permissionMode, !mode.isEmpty {
+            presetModes[Self.owner(entry)] = mode
+        } else {
+            carryRefusedMode(from: current, to: entry)
+        }
         preset = next
         launcher = next.launcher
         model = next.model ?? ""
-        effort = ""
-        providerEffort = ""
+        efforts[Self.owner(entry)] = nil // the preset's own counts there, and leaves with it
     }
 
-    /// Something else was picked by hand: the preset is no longer marked, its effort and mode go, the mode from before is back.
+    /// Something else was picked by hand: the preset is no longer marked and its effort goes. Its mode stays, as the form shows it.
     mutating func dropPreset() {
         preset = nil
-        presetMode = nil
+    }
+
+    /// The mode a preset asked for that its launcher can't run, which holds the start.
+    private func refusedMode(for launcher: Launcher?) -> String? {
+        presetModes[Self.owner(launcher)].flatMap { StartModes.permission($0, asked: true, for: launcher).refused }
+    }
+
+    /// Another launcher picked to run a mode the last one couldn't is asked for it too, not started in one of its own.
+    private mutating func carryRefusedMode(from current: Launcher?, to next: Launcher?) {
+        if let mode = refusedMode(for: current) { presetModes[Self.owner(next)] = mode }
     }
 
     /// A recent setup's card: its launcher (its model waits for that launcher's list), and Claude Code's mode and effort;
-    /// another agent's card leaves the computer's own.
+    /// another agent's card leaves the computer's own. It is a whole setup: no mode of a preset picked before it is left.
     mutating func pick(card fill: RecentSetupCard.Fill) {
         dropPreset()
+        presetModes = [:]
         launcher = fill.launcher
-        if let mode = fill.mode { self.mode = mode }
-        if let effort = fill.effort { self.effort = effort }
+        if let mode = fill.mode { rememberedMode = mode }
+        if let effort = fill.effort { rememberedEffort = effort }
     }
 
     // MARK: What the picks come to
 
-    /// The effort picked: the preset's, else the one by hand for that kind of launcher (`scoped`).
-    func picked(effort scoped: Bool) -> String {
+    /// The effort picked: the preset's, else the one by hand for that launcher.
+    func effort(for launcher: Launcher?) -> String {
         if let preset { return OrchestratorModelLogic.isOrchestratorModelID(preset.model) ? "" : preset.effort ?? "" }
-        return scoped ? providerEffort : effort
+        return efforts[Self.owner(launcher)] ?? ""
+    }
+
+    /// The permission a start on a launcher gets: the preset's mode, else the one by hand, else what `configured` says.
+    func permission(on launcher: Launcher?, configured: String?, host: String? = nil) -> StartPermission {
+        let owner = Self.owner(launcher), asked = presetModes[owner]
+        return StartModes.permission(asked ?? modes[owner] ?? "", asked: asked != nil, configured: configured, host: host, for: launcher)
     }
 }
 
@@ -135,14 +159,13 @@ nonisolated struct NewAgentRun: Equatable {
     var choice: LauncherModelChoice?
     /// The model that will run is an orchestrator, whose roles take their own efforts.
     var orchestrated = false
-    /// The permission mode Model Configuration names, which the hub gives a start that sends none, whichever launcher it picks.
+    /// The permission mode Model Configuration names, for a start with none picked, whichever launcher runs it.
     var configured: String?
+    /// The engine it opens in: the workspace's, else the computer's default.
+    var host: String?
 
     /// How the launcher takes an effort: its list says, else as the web's `effortRule`: a Codex takes those its model reports.
     private var effortRule: String? { choice?.effortRule ?? (entry?.isCodex == true ? "listed" : nil) }
-
-    /// It takes only the efforts its model lists, if any: picked for this start alone, never Claude Code's remembered one.
-    var scopesEffort: Bool { StartModes.limited(entry) || effortRule == "listed" || effortRule == "none" }
 
     /// The efforts the model that will run takes: rendered directly from server-supplied `effort_options` / `effort_rule`
     /// when present, otherwise falling back to legacy launcher rules (`StartModes.efforts`).
@@ -154,17 +177,54 @@ nonisolated struct NewAgentRun: Equatable {
     /// has no field for one: only a preset names it.
     var effort: String? {
         guard !orchestrated, picks.preset != nil || entry?.isCodex != true || StartModes.listed(entry) != nil else { return nil }
-        let picked = picks.picked(effort: scopesEffort)
+        let picked = picks.effort(for: entry)
         return efforts.contains { $0.id == picked } ? picked : nil
     }
 
-    /// The preset's mode, else the one picked for that launcher, for Claude Code also remembered.
-    var permission: StartPermission {
-        StartModes.permission(picks.presetMode ?? picks[modeOf: entry], asked: picks.presetMode != nil, configured: configured, for: entry)
+    var permission: StartPermission { picks.permission(on: entry, configured: configured, host: host) }
+
+    /// The modes to pick besides Use Launcher's. A Codex that lists none has no field for one: only the one a preset picked is
+    /// there, for Use Launcher's to replace. Empty: no choice, the form says `permission` all the same.
+    var modes: [SessionModes.Option] {
+        let modes = StartModes.modes(for: entry)
+        guard entry?.isCodex == true, StartModes.listed(entry) == nil else { return modes }
+        return modes.filter { $0.id == permission.row }
+    }
+
+    /// Use Launcher's in words. Marked, it says what the start as shown gets, a preset's `default` included; else what picking
+    /// it would get: none is picked then, so the mode it names is Model Configuration's or the computer's.
+    var followWords: String {
+        let start = permission.row.isEmpty ? permission : StartModes.permission("", asked: false, configured: configured, host: host, for: entry)
+        if start.inherited { return String(localized: "Model Configuration: \(start.words)") }
+        return start.runs.isEmpty ? start.words : String(localized: "Use Launcher's (\(start.words))")
+    }
+
+    /// Under the Permission Mode row: what the mode the start runs in does as this launcher runs it (Allow Everything that can be
+    /// switched back where the launcher lists its modes), or that Model Configuration's runs with none picked, as the web says.
+    /// Else what holds in the launcher's own approval, which may allow everything, whichever agent but Claude Code it is. One
+    /// that lists its modes (#8261) can be switched in the chat later, which it says except in a terminal; one from an older
+    /// computer promises nothing about that, its mode can't be changed in the chat there (#8144).
+    var modeNote: String {
+        if permission.refused != nil { return "" }
+        if permission.inherited { return String(localized: "Starts in \(permission.words), as Model Configuration says.") }
+        if let detail = StartModes.detail(permission.row, for: entry) { return detail }
+        if !permission.runs.isEmpty { return String(localized: "Starts in \(permission.words), as this computer is set.") }
+        if StartModes.isClaudeCode(entry) {
+            return efforts.isEmpty ? String(localized: "This model's thinking effort can't be changed. You can change the permission mode anytime in the chat.")
+                : String(localized: "You can change the permission mode and thinking effort anytime in the chat.")
+        }
+        guard permission.picked == nil, StartModes.limited(entry), !StartModes.inTerminal(entry), !modes.isEmpty else {
+            return SessionModes.listedOption(SessionModes.ModeID.launcherDefault).detail
+        }
+        return StartModes.listed(entry) != nil ? String(localized: "This agent uses its own approval settings unless you choose Allow Everything. You can switch in the chat later.")
+            : String(localized: "This agent uses its own approval settings unless you choose Allow Everything.")
     }
 
     /// The mode the computer remembers after the start: Claude Code's. Nil: another launcher's start, which leaves it as it was.
-    var remembers: String? { StartModes.isClaudeCode(entry) ? permission.sends ?? picks.mode : nil }
+    var remembersMode: String? { StartModes.isClaudeCode(entry) ? permission.picked ?? picks.rememberedMode : nil }
+
+    /// The effort it remembers, on a hub without Model Configuration: Claude Code's, as `remembersMode`.
+    var remembersEffort: String? { StartModes.isClaudeCode(entry) ? effort ?? "" : nil }
 
     /// The picked preset under the form: its own words, else what it runs on, then the mode the start runs in.
     var presetLine: String? {

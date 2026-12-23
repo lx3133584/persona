@@ -33,7 +33,7 @@ import { agentId, providerAgent } from "../lib/agent-kind";
 import { modelPurpose, modelSummary, type ModelBinding } from "../lib/model-config";
 import { formatFollowDetail, resolveFollowBinding, resolvedStartModel } from "../lib/new-agent-follow";
 import {
-  defaultModel, effortChoices, effortRule, fitEffort, followedBinding, inlineTextStart, launcherAgent, listedModel, listedModes, machineLaunchers, nativeOmpStart, pickerLauncher, startCatalogHost, startPicks, tierLeftOut, type OrchestratorConfig, type PickerTier,
+  defaultModel, effortChoices, effortRule, fitEffort, followedBinding, inlineTextStart, launcherAgent, listedModel, machineLaunchers, nativeOmpStart, pickerLauncher, startCatalogHost, startPicks, tierLeftOut, type OrchestratorConfig, type PickerTier,
   type MachineLaunchers, type UnavailableLauncher,
 } from "../lib/launcher-models";
 import { OrchestratorPickers } from "./settings/OrchestratorPickers";
@@ -46,7 +46,11 @@ import { hostListChoice, hostListKey, listedHost } from "../lib/new-agent-host";
 import { readModels } from "../lib/session-models";
 import { startSpeedOptions, startSpeedTier } from "../lib/session-speed";
 import { permissionModeLook, permissionModeToneClass } from "../lib/header-mode";
-import { BYPASS_MODE, bypassWarning, effortTitle, listedModeOption, modeTitle, permissionModes } from "../lib/session-actions";
+import { BYPASS_MODE, effortTitle, modeTitle } from "../lib/session-actions";
+import {
+  followWords, modeRows, moveLauncher, NO_MODES, permissionNote, permissionWords, pickedPermission, pickMode, pickPresetMode, rememberedMode, withClaudeMode, withoutPresetModes,
+  type StartLauncher, type StartPermission,
+} from "../lib/start-permission";
 import {
   clearRecentSetups, forgetSetup, formHolds, loadRecentSetups, machineModel, recentCards, rememberSetup, setupKey, setupTime, type RecentCard, type RecentSetup,
 } from "../lib/recent-setups";
@@ -108,15 +112,6 @@ const NewFolderNaming = lazyPage(() => import("./NewAgentDesktop").then((m) => m
 
 /** A forwarded picture (lib/drafts.ts DraftImage, base64) as a file for the first message's tray. */
 const draftImageFile = (img: DraftImage) => base64File(img.name, img.mime, img.data);
-
-/** Classifies a launcher's permission-mode controls so preset picks and rendering share one rule (#8261, #17239). */
-function launcherPermissionKinds(agent: string, entry: Launcher | undefined, nativeOmp = false) {
-  const listed = listedModes(entry);
-  const agyModes = agent === "agy" ? listed : undefined;
-  const claudeModes = effortRule(agent) === "any" && (Boolean(agyModes) || !listed);
-  const providerModes = claudeModes || nativeOmp ? undefined : listed;
-  return { agyModes, claudeModes, providerModes };
-}
 
 interface Dirs {
   path: string;
@@ -325,23 +320,11 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const [ultracode, setUltracode] = useState(false);
   const [speedChoice, setSpeedChoice] = useState<{ key: string; value: string }>();
   const features = useStore((s) => s.features);
-  // Claude Code's permission mode for this start ("": the launcher's), remembered per computer like iOS's mode.<machine>
-  const [mode, setMode] = useState("");
-  // the mode picked for a launcher that lists its own (Paseo's other providers, #8261): its own ("") or Full access,
-  // picked on this sheet and never remembered, so a mode left from a Claude Code start never reaches such a start
-  const [providerMode, setProviderMode] = useState("");
+  // The permission modes picked, each for the launcher it was picked for (lib/start-permission.ts). Claude Code's launchers
+  // share one, remembered per computer like iOS's mode.<machine>; the others' are for this sheet alone (#8261)
+  const [modes, setModes] = useState(NO_MODES);
   // where a start that keeps the default opens, as the hub says (#17650, lib/orca-chat.ts); for the computer `launchersOf` names
   const [defaultOpens, setDefaultOpens] = useState<DefaultOpens | undefined>();
-  // Pre-preset mode values so dropping or switching away from a preset restores them without leaking across launchers.
-  const presetModeRestore = useRef<{ mode: string; providerMode: string } | null>(null);
-  const chooseMode = (next: string) => {
-    presetModeRestore.current = null;
-    setMode(next);
-  };
-  const chooseProviderMode = (next: string) => {
-    presetModeRestore.current = null;
-    setProviderMode(next);
-  };
   const [host, setHost] = useState(""); // the engine host to open in (#2576); "": the machine's default
   const { useNewAgentSlots } = useNewAgentSlotSurface();
   const newAgentSlots = useNewAgentSlots(open, mid);
@@ -490,6 +473,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   choiceNow.current = { launcher, model, effort, ...executionRoute };
   const previousLauncher = useRef("");
   // the preset, list and provider names as they stand, for a host's list read after them (#19313)
+  const startNow = useRef<StartLauncher>({ name: "", agent: "claude" });
   const tierNow = useRef(tier);
   tierNow.current = tier;
   const namesNow = useRef<Named[]>([]);
@@ -505,6 +489,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const folderInputRef = useRef<HTMLInputElement>(null);
   const workspaceCardRef = useRef<HTMLDivElement>(null);
   const worktreeBranchRef = useRef<HTMLInputElement>(null);
+  const permissionRef = useRef<HTMLDivElement>(null);
   const autoExpandedKey = useRef("");
   const attachmentsRef = useRef(attachments);
   attachmentsRef.current = attachments;
@@ -530,8 +515,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     submitted.current = false;
     setEffort("");
     setOrchestrator(undefined);
-    setProviderMode("");
-    presetModeRestore.current = null;
+    setModes(NO_MODES);
     setTier(null);
     setDropped(null);
     setRecents(loadRecentSetups());
@@ -740,7 +724,6 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     setOrchestrator(undefined);
     setTiers([]);
     setTier(null);
-    presetModeRestore.current = null;
     setModelDefault("");
     setConfigured(null);
     // A read that fails settles too (#10952): the pill leaves its spinner for its failed state, the line under the box
@@ -833,7 +816,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       setCwdAuto(mid, fromSession ? "session" : machineHome ? "home" : "empty");
       followFilled("");
     }
-    setMode(card?.agent_type === "claude" ? card.mode : (localStorage.getItem(`new.mode.${mid}`) ?? ""));
+    setModes((m) => withClaudeMode(m, card?.agent_type === "claude" ? card.mode : (localStorage.getItem(`new.mode.${mid}`) ?? "")));
     setCwdFor(mid);
     setDirsSettledFor("");
     setNaming(false);
@@ -862,6 +845,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const listLauncher = launchersOf === mid ? pickerLauncher(launcher, followed) : "";
   if (launchersOf === mid) previousLauncher.current = listLauncher;
   const listEntry = launchers.find((l) => l.name === listLauncher);
+  const defaultRuns = unified && launchersOf === mid ? pickerLauncher("", followedBinding("", configured)) : "";
   const desktopStart = !explicitRoute && startsInDesktopApp(listEntry);
   const opensIn = desktopStart ? undefined : workspace?.host ?? (host || undefined);
   const startHost = workspace?.host ?? (host || hostDefault);
@@ -901,7 +885,10 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       }
       hostCarry.current = held;
       setDropped({ name: launcherTitle(held.launcher, names), computer: picked?.name ?? mid, engine: engineName(listHost || hostDefault, picked) });
-      setLauncher(effective !== null ? "" : initialLauncher(null, ls));
+      const next = effective !== null ? "" : initialLauncher(null, ls);
+      const runs = pickerLauncher(next, followedBinding(next, effective));
+      setModes((m) => moveLauncher(m, startNow.current, launcherToStart({ launcher: next, model: "", effort: "" }, ls, runs)));
+      setLauncher(next);
       setModel("");
       setEffort("");
       setTier(null);
@@ -952,11 +939,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     setDropped(null);
     const changed = c.launcher !== launcher || c.model !== model || c.effort !== effort;
     if (preset || changed) setTier(preset);
-    if (!preset && changed && presetModeRestore.current) {
-      setMode(presetModeRestore.current.mode);
-      setProviderMode(presetModeRestore.current.providerMode);
-      presetModeRestore.current = null;
-    }
+    setModes((m) => pickPresetMode(m, startLauncher, launcherToStart(c), preset?.permission_mode));
     setExecutionRoute({ runtime: c.runtime, channel: c.channel });
     setLauncher(c.launcher);
     setModel(c.model);
@@ -969,30 +952,8 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   };
   // a preset: the launcher, model, effort and optional permission mode it fills in (the model is checked once the list is in)
   const pickTier = (x: PickerTier) => {
-    const base = presetModeRestore.current ?? { mode, providerMode };
     pickModel({ launcher: x.launcher, model: x.model ?? "", effort: x.effort ?? "" }, x);
     setOrchestrator(normalizeOrchestratorConfig(x.orchestrator));
-    const targetLauncher = launchers.find((l) => l.name === x.launcher);
-    const targetAgent = launcherAgent(x.launcher, launchers, undefined);
-    const { agyModes: targetAgyModes, claudeModes: targetClaudeModes, providerModes: targetProviderModes } = launcherPermissionKinds(targetAgent, targetLauncher);
-    if (targetProviderModes) {
-      setMode(base.mode);
-      setProviderMode(x.permission_mode && targetProviderModes.includes(x.permission_mode) ? x.permission_mode : "");
-      presetModeRestore.current = base;
-    } else if (targetClaudeModes) {
-      setProviderMode(base.providerMode);
-      if (x.permission_mode) {
-        setMode(!targetAgyModes || targetAgyModes.includes(x.permission_mode) ? x.permission_mode : "");
-        presetModeRestore.current = base;
-      } else {
-        setMode(base.mode);
-        presetModeRestore.current = null;
-      }
-    } else {
-      setMode(base.mode);
-      setProviderMode(base.providerMode);
-      presetModeRestore.current = null;
-    }
   };
   const followDefault = () => {
     pickModel({ launcher: "", model: "", effort: "" });
@@ -1016,21 +977,26 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       setTier(null);
     }
   }, [open, opensIn, nativeOmp, listLauncher, agent]);
-  // what a start on it takes besides the model (#8261): Claude Code's modes and efforts (or Antigravity's subset when
-  // its runtime narrows permission_modes), or the permission modes a launcher lists (Paseo's other providers) and the
-  // efforts its model lists, or Codex's reported efforts alone
-  const { agyModes, claudeModes, providerModes } = launcherPermissionKinds(agent, listEntry, nativeOmp);
-  const claudeModeOptions = agyModes ? permissionModes().filter((m) => agyModes.includes(m.id)) : permissionModes();
-  const effectiveClaudeMode = agyModes && mode && !agyModes.includes(mode) ? "" : mode;
-  const resolvedDefaultPermissionMode = (!explicitRoute ? (followed?.permission_mode || listEntry?.default_permission_mode) : listEntry?.default_permission_mode) || "";
-  const resolvedClaudeDefault = resolvedDefaultPermissionMode && (!agyModes || agyModes.includes(resolvedDefaultPermissionMode)) ? resolvedDefaultPermissionMode : "";
-  const resolvedClaudeMode = effectiveClaudeMode || resolvedClaudeDefault;
-  const resolvedProviderDefault = providerModes
-    ? (resolvedDefaultPermissionMode && resolvedDefaultPermissionMode !== "default" && providerModes.includes(resolvedDefaultPermissionMode) ? resolvedDefaultPermissionMode : "")
-    : "";
-  const resolvedProviderMode = providerModes
-    ? (providerMode && providerMode !== "default" && providerModes.includes(providerMode) ? providerMode : resolvedProviderDefault)
-    : "";
+  // What a start on it takes besides the model (#8261): a permission mode of its launcher's, worked out once for the field, the
+  // lines that say it and the request; and the efforts below.
+  const launcherToStart = (c: ModelChoice, among = launchers, runs = defaultRuns): StartLauncher => {
+    const route = !c.launcher && Boolean(c.runtime || c.channel);
+    const name = route ? agySpecAccount(c) || "" : c.launcher || runs;
+    const entry = among.find((l) => l.name === name);
+    const kind = route && c.runtime ? c.runtime : launcherAgent(name, among);
+    return { name: name || kind, agent: kind, entry, nativeOmp: nativeOmpStart(kind, entry, startHost), host: startHost };
+  };
+  const startLauncher: StartLauncher = explicitRoute ? { ...launcherToStart({ launcher: "", model: "", effort: "", ...executionRoute }), agent }
+    : { name: listLauncher, agent, entry: listEntry, nativeOmp, host: startHost };
+  startNow.current = startLauncher;
+  const configuredMode = (unified && configured?.permission_mode) || "";
+  // A start on its way goes with what the form held at the tap: that one is said until it is off.
+  const admitted = useRef<{ launcher: StartLauncher; permission: StartPermission } | null>(null);
+  const shownStart = wtBusy && admitted.current ? admitted.current
+    : { launcher: startLauncher, permission: pickedPermission(modes, startLauncher, configuredMode) };
+  const { permission } = shownStart;
+  const permissionRows = modeRows(shownStart.launcher, permission, configuredMode);
+  const chooseMode = (next: string) => setModes((m) => pickMode(m, startLauncher, next));
   // Codex CLI can omit the first message when prompt_optional is advertised. The App needs one to expose its new chat.
   const codex = agent === "codex";
   const needsFirst = codex && (desktopStart || listEntry?.prompt_optional !== true);
@@ -1223,7 +1189,6 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     const nav = breadcrumbRef.current;
     if (nav) nav.scrollLeft = nav.scrollWidth;
   }, [dirs?.path, showRecent, drivesView]);
-  const defaultRuns = unified && launchersOf === mid ? pickerLauncher("", followedBinding("", configured)) : "";
   const defaultEntry = launchers.find((l) => l.name === defaultRuns);
   const defaultBlock = defaultRuns ? launcherBlock(defaultEntry) : null;
   const helpLauncher = helpFor ? launchers.find((l) => l.name === helpFor) : undefined;
@@ -1282,12 +1247,15 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   const tierMissed = tier && listLauncher === tier.launcher && models.list !== undefined && models.list !== null ? tierLeftOut(tier, startModelOptions) : [];
   // the follow row's second line: what Model settings › New agent runs (the unified effective binding, by display names)
   const defaultList = useModelList(open ? mid : "", defaultRuns, startCatalogHost(defaultEntry, opensIn, startHost)).list;
-  const followDetail = formatFollowDetail(unified ? configured : null, defaultRuns, defaultList, names) || modelDefault;
+  const followLauncher = launcherToStart({ launcher: "", model: "", effort: "" });
+  const followPermission = pickedPermission(moveLauncher(modes, startLauncher, followLauncher), followLauncher, configuredMode);
+  const followMode = defaultRuns && (followPermission.runs || followPermission.refused) ? permissionWords(followPermission) : "";
+  const followDetail = formatFollowDetail(unified ? configured : null, defaultRuns, defaultList, names, followMode) || modelDefault;
   const ultracodeBlocked = ultracodeShown ? startBlocked(picked?.claude_version) : "";
   // with the computer's switch on, a start that keeps the default opens as its Orca chat (#17650): the hub says which, the
   // form only checks that this start still keeps the default
   const orcaChat = launchersOf === mid && !desktopStart && !projectDocument ? opensAsOrcaChat(defaultOpens, {
-    launcher, tier: Boolean(tier), model, host: opensIn, mode: claudeModes ? effectiveClaudeMode : "",
+    launcher, tier: Boolean(tier), model, host: opensIn, mode: permission.sends ?? "",
     ultracode: ultracodeShown && !ultracodeBlocked && ultracode, serviceTier: fasterServiceTier,
   }) : null;
 
@@ -1303,7 +1271,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
   }, [open]);
   const settled = launchersOf === mid && !loadingModels;
   const pickedCard = pickedSetup ? cards.find((c) => setupKey(c.setup) === pickedSetup) : undefined;
-  const pickedShown = pickedCard && (!settled || formHolds(pickedCard.setup, { machine: mid, cwd, launcher, model, mode, effort })) ? pickedSetup : "";
+  const pickedShown = pickedCard && (!settled || formHolds(pickedCard.setup, { machine: mid, cwd, launcher, model, mode: permission.picked ?? "", effort })) ? pickedSetup : "";
   // A tap fills every field and puts the focus in the first message; Start stays the user's.
   const pickSetup = ({ setup, online: up }: RecentCard) => {
     if (!up || !online.some((m) => m.id === setup.machine)) return;
@@ -1311,7 +1279,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     if (setup.launcher && !isAgyAccount(setup.launcher)) setAccountIntent(undefined);
     setPickedSetup(setupKey(setup));
     setTier(null);
-    presetModeRestore.current = null;
+    setModes(withoutPresetModes);
     touched.current = false;
     carrying.current = null;
     hostCarry.current = null;
@@ -1326,7 +1294,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
       setCwdPicked(Boolean(setup.cwd));
       setCwdAuto(mid, "manual");
       followFilled(setup.cwd);
-      if (setup.agent_type === "claude") setMode(setup.mode);
+      if (setup.agent_type === "claude") setModes((m) => withClaudeMode(m, setup.mode));
       if (launchersOf === mid) restoreLauncher(mid, setup, launchers, unified ? configured : null);
       else pendingSetup.current = setup; // the launchers being read put it in
     }
@@ -1351,6 +1319,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     presetUnavailable,
     presetNeedsModels,
     presetCatalogFailed,
+    modeRefused: permission.refused !== undefined,
     execBlocked,
     startOrchProblem,
     workspaceCurrent,
@@ -1395,6 +1364,8 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     } else if (advancedBlockerField === "worktree") {
       worktreeBranchRef.current?.focus({ preventScroll: true });
       worktreeBranchRef.current?.scrollIntoView?.({ block: "nearest" });
+    } else if (advancedBlockerField === "permission") {
+      permissionRef.current?.scrollIntoView?.({ block: "nearest" });
     }
   }, [open, mid, advancedBlockerField, startBlocker?.code, wtError, advancedOpen]);
   const catalogFailed = catalog.owner === credential && catalog.manager === manager
@@ -1425,20 +1396,16 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     const dir = desktopScratch ? "" : launchDirectory;
     if (dir) localStorage.setItem(`new.cwd.${mid}`, dir);
     if (launcher && !unified) localStorage.setItem(`new.launcher.${mid}`, launcher);
-    // a Codex keeps its own modes; the choice stays for this computer's next Claude Code. A launcher that lists its own
-    // takes one of those alone, never the remembered one (its own goes as no mode).
-    const permissionMode = claudeModes ? effectiveClaudeMode
-      : providerModes ? (providerMode && providerModes.includes(providerMode) ? providerMode : "")
-      : tier && listLauncher === tier.launcher && tier.permission_mode ? tier.permission_mode : "";
-    const presetFilteredMode = Boolean(agyModes && tier && listLauncher === tier.launcher && tier.permission_mode && !agyModes.includes(tier.permission_mode) && presetModeRestore.current);
-    if (claudeModes && !presetFilteredMode && (!agyModes || !mode || agyModes.includes(mode))) {
-      if (mode) localStorage.setItem(`new.mode.${mid}`, mode);
-      else localStorage.removeItem(`new.mode.${mid}`);
-    }
+    // the mode the form says; the computer remembers Claude Code's alone
+    admitted.current = { launcher: startLauncher, permission };
+    const permissionMode = permission.sends ?? "";
+    const remembered = rememberedMode(modes, startLauncher, configuredMode);
+    if (remembered) localStorage.setItem(`new.mode.${mid}`, remembered);
+    else if (remembered !== undefined) localStorage.removeItem(`new.mode.${mid}`);
     // this start as a recent setup (#2134): the folder picked (not the worktree made from it), the model and effort sent;
     // mode and effort only for Claude Code
     const claude = agent === "claude";
-    const setup = { machine: mid, cwd: dir, launcher, model: picks.model ?? "", agent_type: agent, mode: claude ? permissionMode : "", effort: claude ? (picks.effort ?? "") : "" };
+    const setup = { machine: mid, cwd: dir, launcher, model: picks.model ?? "", agent_type: agent, mode: claude ? permission.picked ?? "" : "", effort: claude ? (picks.effort ?? "") : "" };
     // only an explicit "on" is sent: off is what a new Claude is anyway
     const ultra = ultracodeShown && !ultracodeBlocked && ultracode ? true : undefined;
     const inline = !workspace && !desktopStart && launchersOf === mid && agent === "traex"
@@ -1575,7 +1542,7 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
     !desktopScratch && cwd.trim() ? shortPath(cwd) : "",
     inWorktree && worktreeOffered && !desktopScratch ? wtBranch.trim() || t("newagent.worktree") : "",
     runCount > 1 ? t("newagent.advanced_runs", { count: runCount }) : "",
-    claudeModes ? (resolvedClaudeMode ? modeTitle(resolvedClaudeMode) : "") : providerModes && resolvedProviderMode ? listedModeOption(resolvedProviderMode).title : "",
+    permission.runs || permission.refused ? permissionWords(permission) : "",
     advancedEffort ? effortTitle(advancedEffort) : "",
   ].filter(Boolean).join(" · ");
 
@@ -1817,11 +1784,11 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
                   </button>
                 </Note>
               )}
-              {tier && (
+              {tier && permission.refused === undefined && (
                 <Note data-testid="new-agent-preset-hint" icon={tierMissed.length ? "warning" : "layers"} tone={tierMissed.length ? "orange" : undefined}>
                   {tierMissed.length
                     ? t("newagent.preset_left_out", { what: tierMissed.map((v) => (v === tier.effort ? effortTitle(v) : v)).join(" · ") })
-                    : t("newagent.preset_picked", { name: tier.name, what: tier.description || tierRuns(tier, names) })}
+                    : t("newagent.preset_picked", { name: tier.name, what: tierRuns(tier, names, permission) })}
                 </Note>
               )}
             </ModelNotes>
@@ -2243,61 +2210,28 @@ function AgentForm({ open, onClose, preset }: NewAgentProps) {
             </Field>
           )}
 
-          {claudeModes && (
-            <Field label={t("newagent.permission_mode")}>
-              <div role="radiogroup" aria-label={t("newagent.permission_mode")} className="flex flex-wrap gap-1.5">
-                <Choice radio selected={effectiveClaudeMode === ""} onClick={() => chooseMode("")}>
-                  {resolvedClaudeDefault ? t("newagent.follow_launcher_mode", { mode: modeTitle(resolvedClaudeDefault) }) : t("newagent.follow_launcher")}
-                </Choice>
-                {claudeModeOptions.map((m) => (
-                  <Choice key={m.id} radio selected={effectiveClaudeMode === m.id} onClick={() => chooseMode(m.id)} title={m.detail}>
-                    {m.title}
-                  </Choice>
-                ))}
-              </div>
-              <p className={cx("mt-1.5 text-submeta", resolvedClaudeMode === BYPASS_MODE ? "text-red" : "text-ink-3")}>
-                {effectiveClaudeMode === BYPASS_MODE
-                  ? bypassWarning()
-                  : effectiveClaudeMode
-                    ? claudeModeOptions.find((m) => m.id === effectiveClaudeMode)?.detail ?? t("newagent.permission_mode_hint")
-                    : resolvedClaudeDefault
-                      ? t("newagent.permission_mode_resolved", {
-                        mode: modeTitle(resolvedClaudeDefault),
-                        detail: resolvedClaudeDefault === BYPASS_MODE
-                          ? bypassWarning()
-                          : claudeModeOptions.find((m) => m.id === resolvedClaudeDefault)?.detail ?? t("newagent.permission_mode_hint"),
-                      })
-                      : t("newagent.permission_mode_hint")}
-              </p>
-            </Field>
-          )}
-
-          {/* a launcher that lists its own modes (Paseo's other providers, #8261): its own, or what else it lists (Full
-              access), the two its conversation switches between; one with nothing more than its own shows no field */}
-          {providerModes && providerModes.some((m) => m !== "default") && (
-            <Field label={t("newagent.permission_mode")}>
-              <div role="radiogroup" aria-label={t("newagent.permission_mode")} data-testid="new-agent-provider-modes" className="flex flex-wrap gap-1.5">
-                <Choice radio selected={providerMode === "" || providerMode === "default" || !providerModes.includes(providerMode)} onClick={() => chooseProviderMode("")}>
-                  {t("newagent.follow_launcher")}
-                </Choice>
-                {providerModes.filter((id) => id !== "default").map(listedModeOption).map((m) => (
-                  <Choice key={m.id} radio selected={providerMode === m.id} onClick={() => chooseProviderMode(m.id)} title={m.detail}>
-                    {m.title}
-                  </Choice>
-                ))}
-              </div>
-              <p className={cx("mt-1.5 text-submeta", resolvedProviderMode === BYPASS_MODE ? "text-red" : "text-ink-3")}>
-                {resolvedProviderMode === BYPASS_MODE
-                  ? bypassWarning()
-                  : !providerMode && resolvedProviderDefault
-                    ? t("newagent.permission_mode_resolved", {
-                      mode: listedModeOption(resolvedProviderDefault).title,
-                      detail: listedModeOption(resolvedProviderDefault).detail || t("newagent.provider_mode_hint"),
-                    })
-                    : t("newagent.provider_mode_hint")}
-              </p>
-            </Field>
-          )}
+          <Field label={t("newagent.permission_mode")}>
+            <div ref={permissionRef} data-testid="new-agent-permission" data-start-blocker-field={permission.refused === undefined ? undefined : "permission"}>
+              {permissionRows.length ? (
+                <div role="radiogroup" aria-label={t("newagent.permission_mode")} className="flex flex-wrap gap-1.5">
+                  {permissionRows.map((m) => (
+                    <Choice key={m.id} radio selected={permission.row === m.id} disabled={wtBusy || m.refused} onClick={() => chooseMode(m.id)} title={m.detail}>
+                      {m.title}
+                    </Choice>
+                  ))}
+                </div>
+              ) : (
+                <span className="text-meta text-ink-2">{followWords(shownStart.launcher, permission, configuredMode)}</span>
+              )}
+              {permission.refused === undefined ? (
+                <p className={cx("mt-1.5 text-submeta", permission.runs === BYPASS_MODE ? "text-red" : "text-ink-3")}>{permissionNote(shownStart.launcher, permission)}</p>
+              ) : (
+                <p data-testid="new-agent-mode-refused" className="mt-1.5 text-submeta text-red">
+                  {t("newagent.mode_refused", { mode: modeTitle(permission.refused), launcher: launcherTitle(shownStart.launcher.name, names) })}
+                </p>
+              )}
+            </div>
+          </Field>
 
           {newAgentSlots.slot}
 
@@ -2433,18 +2367,21 @@ function RecentSetups({ cards, machines, names, picked, onPick, onForget, onClea
   );
 }
 
-/** What a preset runs on, in a line: its launcher ("Title (id)", #5029), model and effort (its name). */
-function tierRuns(x: PickerTier, names: Named[]): string {
-  return [providerLabel(namedLauncher(x.launcher, names)), x.model, x.effort && effortTitle(x.effort), x.permission_mode && modeTitle(x.permission_mode)].filter(Boolean).join(" · ");
+/** The picked preset in a line: its own words, else its launcher ("Title (id)", #5029), model and effort (its name); then the
+ *  mode the start runs in, which one picked by hand after it changes. */
+function tierRuns(x: PickerTier, names: Named[], permission: StartPermission): string {
+  const about = x.description || [providerLabel(namedLauncher(x.launcher, names)), x.model, x.effort && effortTitle(x.effort)].filter(Boolean).join(" · ");
+  return permission.runs || x.permission_mode ? `${about} · ${permissionWords(permission)}` : about;
 }
 
-function Choice({ selected, onClick, title, radio, children }: { selected: boolean; onClick: () => void; title?: string; /** One of a radiogroup. */ radio?: boolean; children: React.ReactNode }) {
+function Choice({ selected, onClick, title, radio, disabled, children }: { selected: boolean; onClick: () => void; title?: string; /** One of a radiogroup. */ radio?: boolean; disabled?: boolean; children: React.ReactNode }) {
   return (
     <button
       type="button"
       role={radio ? "radio" : undefined}
       aria-checked={radio ? selected : undefined}
       aria-pressed={radio ? undefined : selected}
+      disabled={disabled}
       onClick={onClick}
       title={title}
       className={cx(

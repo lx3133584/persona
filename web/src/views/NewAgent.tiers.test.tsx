@@ -435,22 +435,23 @@ describe("New agent: presets (#2225)", () => {
 
     // Pick a listed-mode preset, then explicitly reset to Follow launcher: must NOT fall back to tier.permission_mode.
     await pick("preset:grok-bypass");
-    const followBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[data-testid="new-agent-provider-modes"] button')]
-      .find((b) => b.textContent?.trim() === "跟随启动器")!;
-    act(() => followBtn.click());
+    act(() => button("跟随启动器").click());
     await flush();
     act(() => button("启动").click());
     expect(launched[0]).toMatchObject({ launcher: "grok" });
     expect(launched[0]?.permissionMode).toBeUndefined();
 
-    // Reopen and pick a preset carrying an unlisted mode: must NOT send the unlisted mode.
+    // Reopen and pick a preset carrying an unlisted mode: nothing starts until another is picked, never in one nobody chose.
     act(() => root.render(<><NewAgent open={false} onClose={() => {}} /><Toasts /></>));
     await flush();
     await open();
     await pick("preset:grok-unlisted");
     act(() => button("启动").click());
-    expect(launched[1]).toMatchObject({ launcher: "grok" });
-    expect(launched[1]?.permissionMode).toBeUndefined();
+    expect(launched).toHaveLength(1);
+    act(() => button("完全访问").click());
+    await flush();
+    act(() => button("启动").click());
+    expect(launched[1]).toMatchObject({ launcher: "grok", permissionMode: "bypassPermissions" });
   });
 
   it("preserves explicit default mode from a listed-mode preset over agent.new bypassPermissions", async () => {
@@ -472,18 +473,15 @@ describe("New agent: presets (#2225)", () => {
     act(() => button("启动").click());
     expect(launched[0]).toMatchObject({ launcher: "grok", permissionMode: "default" });
 
-    // Reopen, pick preset, then explicitly click Follow launcher: clears permissionMode to undefined.
+    // Reopen, pick preset, then click the Follow launcher it marks: nothing changes.
     act(() => root.render(<><NewAgent open={false} onClose={() => {}} /><Toasts /></>));
     await flush();
     await open();
     await pick("preset:grok-default");
-    const followBtn = [...document.body.querySelectorAll<HTMLButtonElement>('[data-testid="new-agent-provider-modes"] button')]
-      .find((b) => b.textContent?.trim() === "跟随启动器")!;
-    act(() => followBtn.click());
+    act(() => button("跟随启动器").click());
     await flush();
     act(() => button("启动").click());
-    expect(launched[1]).toMatchObject({ launcher: "grok" });
-    expect(launched[1]?.permissionMode).toBeUndefined();
+    expect(launched[1]).toMatchObject({ launcher: "grok", permissionMode: "default" });
   });
 
   it("passes permissionMode on Codex presets without leaking into Claude mode on manual switch", async () => {
@@ -513,14 +511,14 @@ describe("New agent: presets (#2225)", () => {
     act(() => button("启动").click());
     expect(launched[1]).toMatchObject({ launcher: "claude", permissionMode: "default" });
 
-    // Reopen: pick Claude preset with "plan", then drop preset by picking another Claude launcher -> restores prior "default".
+    // Reopen: pick Claude preset with "plan", then drop preset by picking another Claude launcher -> it keeps the mode shown.
     act(() => root.render(<><NewAgent open={false} onClose={() => {}} /><Toasts /></>));
     await flush();
     await open();
     await pick("preset:fast-plan");
     await pick("model:claude\ndefault");
     act(() => button("启动").click());
-    expect(launched[2]).toMatchObject({ launcher: "claude", permissionMode: "default" });
+    expect(launched[2]).toMatchObject({ launcher: "claude", permissionMode: "plan" });
   });
 
   it("applies allowed preset modes and filters unavailable auto for restricted Antigravity (#17239)", async () => {
@@ -550,12 +548,16 @@ describe("New agent: presets (#2225)", () => {
     act(() => button("启动").click());
     expect(launched[1]).toMatchObject({ launcher: "claude", permissionMode: "plan" });
 
-    // Picking a restricted agy preset carrying unavailable "auto" clears to launcher default and keeps remembered mode intact.
+    // A restricted agy preset carrying unavailable "auto" holds the start until a mode is picked, and the remembered mode stays.
     localStorage.setItem("new.mode.mac", "plan");
     act(() => root.render(<><NewAgent open={false} onClose={() => {}} /><Toasts /></>));
     await flush();
     await open();
     await pick("preset:agy-auto");
+    act(() => button("启动").click());
+    expect(launched).toHaveLength(2);
+    act(() => button("跟随启动器").click());
+    await flush();
     act(() => button("启动").click());
     expect(launched[2]).toMatchObject({ launcher: "agy" });
     expect(launched[2]?.permissionMode).toBeUndefined();

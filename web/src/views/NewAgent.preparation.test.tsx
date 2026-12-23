@@ -400,6 +400,19 @@ describe("New Agent preparation ownership", () => {
     expect(messages()).toHaveLength(1);
   });
 
+  it("says the permission the start on its way goes with, and lets none be picked until it is off", async () => {
+    const field = () => [...document.querySelectorAll<HTMLButtonElement>("[data-testid=new-agent-permission] [role=radio]")];
+    const plan = t("lib-session-actions.mode_plan"), all = t("lib-session-actions.mode_bypass_permissions");
+    await click(plan);
+    const request = await prepare();
+    expect(field().find((b) => b.getAttribute("aria-checked") === "true")?.textContent).toBe(plan);
+    expect(field().every((b) => b.disabled)).toBe(true);
+    await click(all);
+    expect(field().find((b) => b.getAttribute("aria-checked") === "true")?.textContent).toBe(plan);
+    await answer(request);
+    expect(starts()[0].body).toMatchObject({ cwd: worktree.path, permission_mode: "plan" });
+  });
+
   it("starts directly through the existing launch flow and clears only the submitted content", async () => {
     await attach("submitted.txt");
     await click(t("newagent.start"));

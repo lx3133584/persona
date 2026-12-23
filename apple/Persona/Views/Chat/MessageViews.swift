@@ -1279,8 +1279,8 @@ nonisolated enum ModeChangeWords {
     /// A mode's name as the session's own menu calls it.
     static func mode(_ id: String?, session: Session?) -> String {
         guard let id, !id.isEmpty else { return "" }
-        if session?.listedModes?.contains(id) == true { return SessionModes.listedOption(id).title }
-        return SessionModes.modeLabel(id) ?? id
+        if session?.listedModes?.contains(id) == false { return SessionModes.modeLabel(id) ?? id }
+        return SessionModes.infoLabel(id, session: session) ?? id
     }
 
     static func who(_ c: APIClient.ModeChange) -> String {

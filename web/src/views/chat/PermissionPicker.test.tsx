@@ -24,7 +24,7 @@ vi.mock("../../ui/confirm", () => ({ askConfirm }));
 
 import { PermissionPicker, usePlanMode, type PlanMode } from "./PermissionPicker";
 import { requestPermissionPicker } from "../../lib/permissions-command";
-import { permissionModes, switchableModes } from "../../lib/session-actions";
+import { listedModeOption, modeTitle, permissionModes, switchableModes } from "../../lib/session-actions";
 import type { Session } from "../../lib/types";
 import { t } from "../../i18n";
 import { Icon } from "../../ui/icons";
@@ -330,6 +330,15 @@ describe("chip and checked row share one mapping (#27077)", () => {
     expect(glyph(bypassRow)).toBe(glyph(chip()));
     expect(glyph(chip())).toContain(drawn("warning"));
     expect(glyph(chip())).not.toContain(drawn("shield"));
+    // A terminal Antigravity in its own approval, which may allow everything: Launcher default too, never Ask first.
+    showAll({ machine_id: "m", session_id: "parity", agent: "agy", status: "idle", permission_mode: "default",
+      capabilities: { read: true, send: true, modes: true, permission_modes: ["default", "plan"] } } as unknown as Session);
+    expect(chip().textContent).toContain(listedModeOption("default").title);
+    expect(glyph(chip())).toContain(drawn("shield"));
+    const ownRow = rows().find((r) => r.getAttribute("aria-checked") === "true")!;
+    expect(ownRow.textContent).toContain(listedModeOption("default").title);
+    expect(glyph(ownRow)).toBe(glyph(chip()));
+    expect(document.body.textContent).not.toContain(modeTitle("default"));
   });
 });
 

@@ -10,7 +10,7 @@ import { memo, useCallback, useContext, useEffect, useMemo, useRef, useState, us
 import { ComposerLayout } from "../shell/chat/composer-layout/host";
 import { bypassNote, leavePlanTo, modeConfirmation, modeMenuItems, permissionModeLook } from "../../lib/header-mode";
 import { onPermissionPicker } from "../../lib/permissions-command";
-import { BYPASS_MODE, bypassWarning, listedModeNow, listedModeOption, listedModesOf, modeTitle, permissionMode } from "../../lib/session-actions";
+import { BYPASS_MODE, bypassWarning, listedModeNow, listedModesOf, modeTitle, permissionMode, sessionModeOption } from "../../lib/session-actions";
 import type { Session } from "../../lib/types";
 import { cx, Menu, useMenu } from "../../ui/atoms";
 import { askConfirm } from "../../ui/confirm";
@@ -34,14 +34,13 @@ function modeTip(mode: string | undefined): string {
  *  it does not take effect at once (`bypassNote`: a restart, the next message). */
 export function pickerItems(s: Session, pick: (mode: string) => void, assistant?: boolean, all?: boolean): MenuItem[] {
   const later = bypassNote(s, assistant);
-  const listed = !assistant && listedModesOf(s);
   return modeMenuItems(s, pick, { assistant })
     .filter((r) => all || r.key !== PLAN)
     .map((r) => {
       // one mapping for chip and rows: a listed session's own approval (#8261) is the shield, everything else its mode
       // symbol. The checked row carries the same semantic tone as the chip (Auto's accent); an offered Full access row is
       // calm until it asks (confirmDanger), and only a waiting restart paints the target row red at rest (#27077).
-      const look = permissionModeLook(r.key, { listedDefault: Boolean(listed && r.key === "default") });
+      const look = permissionModeLook(r.key, { listedDefault: !assistant && sessionModeOption(s, r.key)?.id === "default" });
       const pendingBypass = r.key === BYPASS_MODE && Boolean(s.bypass_pending);
       return {
         ...r,
@@ -75,7 +74,7 @@ export const PermissionPicker = memo(function PermissionPicker({ session, assist
   }), [key]);
   // A mode not known yet (Claude Code's before its first prompt, which can still be changed) is named by no value: just
   // "Permission mode", as on iOS (#5756, #5596), never a mode the agent may not have.
-  const own = listed ? listedModeOption(mode ?? "default") : undefined;
+  const own = assistant ? undefined : sessionModeOption(session, mode);
   const label = own ? own.title : mode ? modeTitle(mode) : t("chat-sessiondialogs.permission_mode");
   // a restart into Full access waits for the turn to end: the chip says so on hover, the mode shown is the one it runs in
   const tip = session.bypass_pending ? bypassNote(session, assistant) : own && mode !== BYPASS_MODE ? own.detail : modeTip(mode);
@@ -86,7 +85,7 @@ export const PermissionPicker = memo(function PermissionPicker({ session, assist
     (variant !== "label" && Boolean(assistant) && (mode ?? "default") === "default"));
   // the chip and the checked menu row read the same mapping: a listed session's own approval is the shield, Full access
   // the warning triangle (never the shield); only the pending wait turns the chip red.
-  const look = permissionModeLook(mode, { listedDefault: Boolean(own && mode === "default"), pending: needsAction });
+  const look = permissionModeLook(mode, { listedDefault: own?.id === "default", pending: needsAction });
   const chipIcon = look.icon;
   return (
     <>

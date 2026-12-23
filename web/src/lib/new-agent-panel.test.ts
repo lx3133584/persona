@@ -379,6 +379,14 @@ describe("presets", () => {
     expect(sections[1].rows.map((r) => [r.kind, r.preset?.name, r.current])).toEqual([["preset", "quick", false], ["preset", "review", false]]);
   });
 
+  it("name the mode as their launcher takes it, and say when it has none such", () => {
+    const row = (launcher: string, permission_mode: string) => panel({ tiers: [{ name: "p", launcher, permission_mode }] }).presets[0].description;
+    expect(row("claude", "plan")).toBe("Claude Code · 计划模式");
+    // a terminal Codex starts in Plan Only or Allow Everything alone
+    expect(row("codex", "bypassPermissions")).toMatch(/ · 完全访问$/);
+    expect(row("codex", "acceptEdits")).toMatch(/（不支持）$/);
+  });
+
   it("stand on a row their launcher's group has: a model a fixed or untyped launcher lacks gives way to its Default row", () => {
     const p = panel({ tiers: [{ name: "fast", launcher: "sonnetcc", model: "opus", effort: "high" }, { name: "x", launcher: "claude", model: "vendor/other" }, { name: "y", launcher: "p-relay", model: "m-1" }] });
     expect(p.presets.map((x) => x.setup)).toEqual([

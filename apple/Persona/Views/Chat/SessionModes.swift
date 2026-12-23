@@ -73,8 +73,11 @@ nonisolated enum SessionModes {
     /// (`bypassNote`).
     static func switchableModes(_ session: Session?) -> [Option] {
         guard let s = session, s.assistant || s.isAgy || s.bypassAvailable || bypassRestarts(s) else { return switchableModes }
-        guard let note = bypassNote(s) else { return assistantModes }
-        return assistantModes.map { o in o.id == ModeID.bypass ? Option(id: o.id, title: o.title, detail: note, symbol: o.symbol) : o }
+        let note = bypassNote(s)
+        return assistantModes.map { o in
+            if let note, o.id == ModeID.bypass { return Option(id: o.id, title: o.title, detail: note, symbol: o.symbol) }
+            return ownWords(o.id, session: s) ?? o
+        }
     }
 
     /// Maps known permission modes from a driver descriptor into display options (unrecognized newer-peer tokens skipped).
@@ -175,6 +178,30 @@ nonisolated enum SessionModes {
         }
     }
 
+    /// Whether an agent's command in a terminal holds it to a mode (spec/fixtures/new-agent/terminal-modes.json): Antigravity's
+    /// says nothing of `default`, nor Cursor's of any but Plan Only and Allow Everything, nor Pi's of any. There the approval
+    /// set on that computer decides, and may already allow everything. Claude Code's says each.
+    static func terminalHolds(_ mode: String, agent: String?) -> Bool {
+        switch agent {
+        case "agy": mode != ModeID.launcherDefault
+        case "cursor": mode == "plan" || mode == ModeID.bypass
+        case "pi": false
+        default: true
+        }
+    }
+
+    /// A mode as a session has it where Claude Code's name for it would be wrong: one it lists (`listedOption`), its own
+    /// approval for any other; and that too where its terminal doesn't hold it to the mode, never Ask First. Nil: Claude Code's.
+    private static func ownWords(_ id: String?, session s: Session?) -> Option? {
+        guard let s else { return nil }
+        if let ids = s.listedModes { return listedOption(id.flatMap { ids.contains($0) ? $0 : nil } ?? ModeID.launcherDefault) }
+        // A Cursor whose modes are switched here runs over ACP, which holds it to each.
+        guard let id, !s.assistant, !s.hasSource, s.isAgy || s.capabilities?.modes != true,
+              !terminalHolds(id, agent: s.isAgy ? "agy" : s.agent) else { return nil }
+        let own = listedOption(ModeID.launcherDefault)
+        return Option(id: id, title: own.title, detail: own.detail, symbol: own.symbol)
+    }
+
     /// The listed mode a session runs in: the one it reports when listed, else its own (no mode reported is its own).
     static func listedNow(_ s: Session, listed: [String]) -> String {
         if let m = s.permissionMode, listed.contains(m) { return m }
@@ -201,26 +228,21 @@ nonisolated enum SessionModes {
     /// The mode chip's symbol: the current mode's, a listed session's own approval the plain permissions symbol;
     /// Ask First's while no mode is known, as the chip has always drawn it.
     static func chipSymbol(_ s: Session?) -> String {
-        if s?.listedModes != nil, let now = current(s) { return listedOption(now).symbol }
-        return mode(s?.permissionMode)?.symbol ?? Theme.Icon.askFirst
+        (ownWords(s?.permissionMode, session: s) ?? mode(s?.permissionMode))?.symbol ?? Theme.Icon.askFirst
     }
 
-    /// The current mode's name: a listed session's in its own words.
-    static func currentLabel(_ s: Session) -> String? {
-        guard s.listedModes != nil else { return modeLabel(s.permissionMode) }
-        return current(s).map { listedOption($0).title }
-    }
+    /// The current mode's name, in the session's own words (`ownWords`).
+    static func currentLabel(_ s: Session) -> String? { infoLabel(s.permissionMode, session: s) }
 
-    /// "Permission Mode: …" for a session (`modeHeading`), a listed one's mode in its own words.
+    /// "Permission Mode: …" for a session (`modeHeading`), in its own words.
     static func modeHeading(session s: Session) -> String {
-        guard s.listedModes != nil, let label = currentLabel(s) else { return modeHeading(s.permissionMode) }
-        return String(localized: "Permission Mode: \(label)")
+        guard let own = ownWords(s.permissionMode, session: s) else { return modeHeading(s.permissionMode) }
+        return String(localized: "Permission Mode: \(own.title)")
     }
 
-    /// Session Info's word for the mode the session reported: a listed session's in its own words, no mode being its own.
+    /// Session Info's word for the mode the session reported, in its own words: with none reported a listed session is in its own.
     static func infoLabel(_ id: String?, session: Session?) -> String? {
-        guard let ids = session?.listedModes else { return modeLabel(id) }
-        return listedOption(id.flatMap { ids.contains($0) ? $0 : nil } ?? ModeID.launcherDefault).title
+        ownWords(id, session: session)?.title ?? modeLabel(id)
     }
 
     // MARK: The Agents header's mode (#3719)
@@ -247,12 +269,11 @@ nonisolated enum SessionModes {
         return HeaderLook(symbol: tone == .unknown ? Theme.Icon.permissions : mode(id)?.symbol ?? Theme.Icon.permissions, tone: tone)
     }
 
-    /// The header's look for a session's mode: a listed session on its own approval (#8261) is the plain permissions
+    /// The header's look for a session's mode: one on its own approval (#8261, `ownWords`) is the plain permissions
     /// symbol in no tone, as a mode not known, never Ask First's raised hand: its own settings may allow everything.
     static func headerLook(session s: Session) -> HeaderLook {
-        let now = current(s)
-        if s.listedModes != nil, now == ModeID.launcherDefault { return headerLook(nil as String?) }
-        return headerLook(now)
+        let own = ownWords(s.permissionMode, session: s)
+        return headerLook(own?.symbol == Theme.Icon.permissions ? nil : own?.id ?? s.permissionMode)
     }
 
     /// The header shows an agent's mode when there is one to see or to change: Claude Code's, before its first prompt
@@ -983,7 +1004,7 @@ struct SessionModesMenu: View, Equatable {
                     }
                 }
             } label: {
-                Label(SessionModes.modeHeading(mode), systemImage: SessionModes.mode(mode)?.symbol ?? Theme.Icon.askFirst)
+                Label(session.map { SessionModes.modeHeading(session: $0) } ?? SessionModes.modeHeading(mode), systemImage: SessionModes.chipSymbol(session))
             }
         } else if listsModes, let s = session {
             Picker(selection: Binding(get: { SessionModes.current(s) ?? "" }, set: { new in change(mode: new) })) {

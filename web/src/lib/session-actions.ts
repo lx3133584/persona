@@ -2,6 +2,7 @@
 // (docs/protocol/protocol.md `/mutes`, `/modes`, `/rename`; iOS Pins.togglingMute, SessionModes).
 import { t } from "../i18n";
 import type { AgentMutes } from "./agent-groups";
+import { agentId } from "./agent-kind";
 import { lookupActiveDescriptor } from "./driver-store";
 import { sessionCan, sessionHasRenameTab, sessionHasRenameTitle } from "./format";
 import type { DriverDescriptorWire, Session } from "./types";
@@ -138,6 +139,27 @@ export function listedModesOf(s: Session | undefined): string[] | undefined {
   const modes = s?.capabilities?.permission_modes;
   if (!s || s.assistant || hasModes(s) || !modes || modes.length < 2) return undefined;
   return modes;
+}
+
+/** Whether an agent's command in a terminal holds it to a mode (spec/fixtures/new-agent/terminal-modes.json): Antigravity's says
+ *  nothing of `default`, nor Cursor's of any but Plan and Full access, nor Pi's of any. There the approval set on that computer
+ *  decides, and may already allow everything. Claude Code's says each. */
+export function terminalHolds(mode: string, agent: string | undefined): boolean {
+  if (agent === "agy") return mode !== "default";
+  if (agent === "cursor") return mode === "plan" || mode === BYPASS_MODE;
+  return agent !== "pi";
+}
+
+/** A mode as `s` has it where Claude Code's name for it would be wrong: one it lists, its own approval for any other; and that
+ *  too where its terminal doesn't hold it to the mode, never Ask first (iOS `SessionModes`). Undefined: Claude Code's name. */
+export function sessionModeOption(s: Session | undefined, id: string | undefined): ModeOption | undefined {
+  const listed = listedModesOf(s);
+  if (listed) return listedModeOption(id && listed.includes(id) ? id : "default");
+  if (!s || !id || s.assistant || s.source_kind) return undefined;
+  const agent = agentId(s.agent);
+  // A Cursor whose modes are switched here runs over ACP, which holds it to each.
+  if (terminalHolds(id, agent) || (agent !== "agy" && s.capabilities?.modes === true)) return undefined;
+  return launcherDefault();
 }
 
 /** The listed mode `s` runs in: the one it reports when listed, else its own (`default`): no mode reported is its own. */

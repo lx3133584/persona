@@ -19,7 +19,8 @@ import { cleanSetup, contextSize, type PanelConfig, type PanelModel, type PanelP
 import { providerIdNote, providerTitle } from "./provider-names";
 import { modelQuotaReason } from "./quota";
 import { usesAgyAccount } from "./agy-account-group";
-import { effortTitle, modeTitle } from "./session-actions";
+import { effortTitle } from "./session-actions";
+import { permissionWords, startPermission } from "./start-permission";
 import { isCurrentModel } from "./model-switch";
 import { currentModelRow, defaultRunsName, modelLabel, type ModelList, type PillSetup } from "./session-models";
 import type { Launcher } from "./types";
@@ -225,6 +226,13 @@ export function newAgentPanel({ launchers, listOf, choice, configured, runs, tie
   };
   if (!activeIsOrch && !choice.effort && inheritedEffort) state.currentEffortDisplayOnly = agent === "agy" ? "all" : "agy";
 
+  // the mode as its launcher takes it: that launcher's own, or that it has none such
+  const presetModeWords = (x: PickerTier) => {
+    if (!x.permission_mode) return "";
+    const entry = launchers.find((l) => l.name === x.launcher);
+    const agent = launcherAgent(x.launcher, launchers);
+    return permissionWords(startPermission({ name: x.launcher, agent, entry, nativeOmp: nativeOmpStart(agent, entry, startHost) }, x.permission_mode, true));
+  };
   const presets = tiers.map((x): PanelPreset => {
     const list = listOf(x.launcher).list;
     const runsOn = providers.find((p) => p.id === x.launcher);
@@ -234,7 +242,7 @@ export function newAgentPanel({ launchers, listOf, choice, configured, runs, tie
     const own = runsOn?.models;
     const takes = x.model && (!own || runsOn?.typable || own.some((m) => !m.providerDefault && isCurrentModel(m, x.model)));
     const setup = cleanSetup({ provider: x.launcher, model: (takes ? x.model : "") || DEFAULT_ROW, effort: x.effort });
-    const description = x.description || [runsOn?.name ?? x.launcher, x.model && modelTitle(list, x.model), x.effort && effortTitle(x.effort), x.permission_mode && modeTitle(x.permission_mode)].filter(Boolean).join(" · ");
+    const description = x.description || [runsOn?.name ?? x.launcher, x.model && modelTitle(list, x.model), x.effort && effortTitle(x.effort), presetModeWords(x)].filter(Boolean).join(" · ");
     return { key: x.name, name: x.name, ...(description ? { description } : {}), setup };
   });
   return { providers, state, presets };

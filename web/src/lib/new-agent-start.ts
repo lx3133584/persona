@@ -13,6 +13,7 @@ export type StartBlockerCode =
   | "preset_unavailable"
   | "preset_needs_models"
   | "preset_catalog_failed"
+  | "permission_mode_refused"
   | "execution_blocked"
   | "orchestrator_invalid"
   | "workspace_changed"
@@ -24,7 +25,7 @@ export type StartBlockerCode =
   | "document_unsupported"
   | "prompt_required";
 
-export type AdvancedBlockerField = "folder" | "workspace" | "worktree";
+export type AdvancedBlockerField = "folder" | "workspace" | "worktree" | "permission";
 export type StartBlockerTone = "muted" | "info" | "error";
 
 export interface StartBlocker {
@@ -46,6 +47,8 @@ export interface StartBlockerInput {
   presetUnavailable: boolean;
   presetNeedsModels: boolean;
   presetCatalogFailed: boolean;
+  /** A preset asked for a permission mode the launcher that will run hasn't (`StartPermission.refused`). */
+  modeRefused?: boolean;
   execBlocked: boolean;
   startOrchProblem: boolean;
   workspaceCurrent: boolean;
@@ -131,6 +134,9 @@ export function firstStartBlocker(input: StartBlockerInput): StartBlocker | null
   }
   if (input.presetCatalogFailed) {
     return { code: "preset_catalog_failed", key: "newagent.start_blocked_preset_failed", tone: "error" };
+  }
+  if (input.modeRefused) {
+    return { code: "permission_mode_refused", key: "newagent.start_blocked_permission_mode", tone: "error", advancedField: "permission" };
   }
   if (input.execBlocked) {
     return { code: "execution_blocked", key: "newagent.start_blocked_execution", tone: "error" };

@@ -5240,21 +5240,32 @@ and the provider's own settings decide what it asks. One rule on every client (w
 rather than from provider names:
 
 - **New Agent**, for a launcher that lists `permission_modes` (`docs/protocol/protocol.md`, `launchers.list`): the
-  Permission mode field offers **Launcher default** (the launcher's own approval, sent as no mode) and **Allow all**
-  only where it lists both, in each client's existing words for its follow-the-launcher choice and for bypassPermissions
+  Permission mode field offers **Launcher default** (the launcher's own approval) and the others it lists, such as
+  **Allow all**, in each client's existing words for its follow-the-launcher choice and for bypassPermissions
   (the web: Launcher default, Full access; Android: Follow launcher, Allow everything; iOS: Use Launcher's, Allow
-  Everything); a launcher with its own approval alone shows no field. The pick is made on the sheet and never
-  remembered, so a mode left from a Claude Code start never reaches such a start. The effort offers only the levels its
-  model lists, none while that is not known. A Claude Code launcher keeps its five modes and remembered choice.
+  Everything). The pick is made on the sheet and never remembered, and is that launcher's alone: a mode left from a
+  Claude Code start never reaches such a start, nor one picked here another launcher. The effort offers only the levels
+  its model lists, none while that is not known. A Claude Code launcher keeps its five modes and remembered choice,
+  which all of Claude Code's launchers share.
+- **New Agent says the permission it starts in, for every launcher** (web, iOS; `spec/fixtures/new-agent/README.md`): the
+  field is always there, words alone where there is nothing to pick, as for a Codex that lists no modes. Only picking a
+  mode, a preset with one or a recent setup changes it; another model, effort or the default never does. A mode the
+  launcher doesn't have reads "not supported" and holds the start until something it has is picked. The start
+  sends a mode only when it was picked, or when a wider one set in Model settings meanwhile would run in place of the
+  one named; else none. Launcher default is picking none: it is marked then, and names the mode the start gets and whose
+  it is, where that is known. A choice describes itself as the line under the field does once it is picked.
 - **A running chat**, for a session that lists `capabilities.permission_modes` with two: the client's existing mode
   control (the web's composer permission picker, Android's and iOS's mode menu) with those two rows alone. "Launcher
   default" carries a neutral mark (the plain shield, never the raised hand of "asks first"), since the provider's own
   settings may approve everything; no mode reported is Launcher default. Going into Allow all asks first, as it does for
   Claude Code; leaving it does not, since it can be turned on again. No Plan mode row.
+- **A terminal Antigravity or Cursor** (web, iOS) that its command doesn't hold to a mode
+  (`spec/fixtures/new-agent/terminal-modes.json`) is on its own approval too: New Agent and the running chat both read
+  Launcher default with the plain mark, never "asks first".
 - **Session info** leaves out counts nobody gives (`usage_unknown`) rather than showing zeros.
 
 Reason: the same start and the same running chat behave the same on every client and entry point (principle 4), the
-default is the launcher's own and nothing is sent unless the user picks it (principle 1), and Allow all stays a
+default is the launcher's own and nothing is sent in its place (principle 1), and Allow all stays a
 confirmed, reversible choice (principle 3). It reuses each client's mode field, picker, menu rows, warning text and
 confirmation; it adds no component, token or motion. `capabilities.modes` stays false on these rows, so clients
 older than the list show no Claude Code chips there.

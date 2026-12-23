@@ -23,6 +23,39 @@ struct HeaderModeTests {
         }
     }
 
+    /// An open terminal Antigravity or Cursor is named as New Agent names it, by the same table of what its command says
+    /// (spec/fixtures/new-agent/terminal-modes.json): a mode it says nothing of is Use Launcher's in every place, never Ask
+    /// First, since the approval set on that computer may allow everything. An Antigravity the phone can switch says so in its
+    /// menu too. Claude Code's modes, another source's session and a Persona conversation keep their names.
+    @Test func aTerminalSessionSaysOnlyWhatItsCommandHolds() throws {
+        struct Terminals: Decodable { let agents: [String: [String: String]] }
+        let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let table = try JSONDecoder().decode(Terminals.self, from: Data(contentsOf: url.appending(path: "spec/fixtures/new-agent/terminal-modes.json"))).agents
+        let own = SessionModes.listedOption("default"), plain = SessionModes.HeaderLook(symbol: Theme.Icon.permissions, tone: .unknown)
+        func expect(_ s: Session, _ mode: String, own isOwn: Bool, _ about: Comment) {
+            let label = isOwn ? own.title : SessionModes.modeLabel(mode)
+            #expect(SessionModes.currentLabel(s) == label && SessionModes.infoLabel(mode, session: s) == label, about)
+            #expect(SessionModes.modeHeading(session: s) == String(localized: "Permission Mode: \(label ?? "")"), about)
+            #expect(SessionModes.headerLook(session: s) == (isOwn ? plain : SessionModes.headerLook(mode)), about)
+            #expect(SessionModes.chipSymbol(s) == (isOwn ? own.symbol : SessionModes.mode(mode)?.symbol), about)
+            #expect(ModeChangeWords.mode(mode, session: s) == label, about)
+        }
+        for (agent, modes) in table {
+            for (mode, says) in modes {
+                let s = try session(#","agent":"\#(agent)","permission_mode":"\#(mode)","capabilities":{"send":true,"modes":false}"#)
+                expect(s, mode, own: says.isEmpty, "\(agent) \(mode)")
+            }
+        }
+        let switched = try session(#","agent":"agy","permission_mode":"default","capabilities":{"send":true,"modes":true,"permission_modes":["default","plan"]}"#)
+        expect(switched, "default", own: true, "agy that can switch")
+        #expect(SessionModes.menuOptions(switched).first { $0.id == "default" }?.title == own.title)
+        #expect(SessionModes.menuOptions(switched).first { $0.id == "plan" }?.title == SessionModes.modeLabel("plan"))
+        for other in [#","agent":"claude""#, #","agent":"agy","assistant":true"#, #","agent":"agy","source_kind":"runtime""#,
+                      #","agent":"cursor","capabilities":{"send":true,"modes":true}"#] {
+            expect(try session(other + #","permission_mode":"default""#), "default", own: false, "\(other)")
+        }
+    }
+
     /// Not reported yet, or a mode this app does not know: the plain permissions symbol, never a guessed Ask First.
     @Test func anUnknownModeIsNeverDrawnAsAskFirst() {
         #expect(SessionModes.headerLook(nil) == .init(symbol: Theme.Icon.permissions, tone: .unknown))

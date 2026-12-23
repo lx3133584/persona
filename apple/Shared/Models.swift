@@ -821,8 +821,8 @@ nonisolated struct Launcher: Codable, Identifiable, Hashable, Sendable {
     /// has an Allow Everything (`StartModes.listed`). Nil for Claude Code's launchers, which take its five, for the
     /// others, which take none, and from an older computer.
     var permissionModes: [String]? = nil
-    /// The mode a start that sends none runs in there (`default_permission_mode`), Allow Everything for Antigravity and, unless
-    /// changed, Cursor; nil: the hub doesn't say.
+    /// The mode a start that sends none runs in there (`default_permission_mode`), Allow Everything for Antigravity in a terminal
+    /// (its companion asks as it is set to there) and, unless changed, Cursor; nil: the hub doesn't say.
     var defaultPermissionMode: String? = nil
     /// Agy launchers the node tracks by profile: which Antigravity account/profile this launcher runs under, if any.
     /// Older nodes and non-Agy launchers leave this out; a bare "agy" launcher also has no profile id.

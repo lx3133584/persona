@@ -170,6 +170,17 @@ import Testing
         #expect(start?.contains("model.sendNow(s.key, text: first, images: photos)") == true)
     }
 
+    /// With no mode to pick, or nothing at all, the form says the permission the start gets all the same.
+    @Test func theFormAlwaysSaysTheStartsPermission() throws {
+        let view = try Self.source("Persona/Views/NewChat/NewChatView.swift")
+        let picks = try #require(Self.block("if modesShown {", in: view))
+        #expect(Self.block("if offersModes {", in: picks)?.contains("Picker(selection: modeByHand)") == true)
+        #expect(Self.block("if offersModes {", in: picks)?.contains("Text(run.followWords).tag(\"\")") == true)
+        #expect(picks.contains("} else {\n                            startsIn\n"))
+        #expect(view.contains("} else {\n                    Section { startsIn } header:"))
+        #expect(Self.block("var startsIn: some View {", in: view)?.contains("Text(run.permission.words)") == true)
+    }
+
     /// The form stays open while a worktree is made: what it holds then passes a tap's checks again, and the request and what
     /// is remembered come from that one, nothing awaited in between.
     @Test func aStartChecksThePicksAgainAfterItsWorktree() throws {
@@ -181,5 +192,8 @@ import Testing
         let sent = try #require(start.range(of: "api.start(", range: taken.upperBound..<start.endIndex))
         #expect(start[checked.upperBound..<sent.lowerBound].components(separatedBy: "await").count == 2, "only the start itself")
         #expect(!start[taken.upperBound...].contains("self.run"))
+        // A start held back leaves its worktree be, and the next makes its own: another chat may be in that one by now.
+        #expect(start.components(separatedBy: "dir = try await api.addAgentWorktree(").count == 2)
+        #expect(view.components(separatedBy: "addAgentWorktree(").count == 2)
     }
 }

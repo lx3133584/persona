@@ -195,8 +195,8 @@ struct NewChatView: View {
     /// 「默认：jv_strong · glm-5 · High」: what runs with no pick (#2455), in the permission mode a start on it gets here.
     private var defaultLabel: String {
         var followed = run
-        followed.picks.pick(launcher: "")
         followed.entry = launchers.first { $0.name == defaultLauncher }
+        followed.picks.pick(launcher: "", on: followed.entry, from: runEntry)
         return follow?.label(followed.permission) ?? String(localized: "Use Model Configuration")
     }
 
@@ -290,7 +290,7 @@ struct NewChatView: View {
     /// What the start sends of the picks, and what the form says of it.
     private var run: NewAgentRun {
         NewAgentRun(picks: picks, entry: runEntry, choice: modelChoice, orchestrated: isOrchestratorActive,
-                    configured: follow?.permissionMode)
+                    configured: follow?.permissionMode, host: targetPreset?.host ?? machine?.defaultStartHost)
     }
 
     /// What of the picked preset this start would leave out, once its own model-list request has settled. A missing or
@@ -326,23 +326,12 @@ struct NewChatView: View {
     private var runEntry: Launcher? { launchers.first(where: { $0.name == runLauncher }) }
     /// What the picked launcher is called (Paseo's "Grok" for `grok`, #8261): its title, else its name.
     private var launcherTitle: String { launchers.first(where: { $0.name == launcher })?.title ?? launcher }
-    /// It takes its own modes, not Claude Code's: it lists them (#8261), or it is a Paseo provider other than Claude Code
-    /// and Codex on an older computer (#8144). Use Launcher's and, where it has one, Allow Everything, and only the
-    /// efforts its model lists, both picked for this start alone (`NewAgentPicks`).
-    private var limitedModes: Bool { StartModes.limited(runEntry) }
-    /// Effort is scoped to the current sheet (`NewAgentPicks.providerEffort`, never saved over Claude's remembered effort).
-    private var usesProviderEffort: Bool { run.scopesEffort }
-    /// The launcher lists the modes a start on it takes (#8261): a Codex of Paseo's takes them too, and its chat can
-    /// switch between them, which the footer says.
-    private var listsModes: Bool { StartModes.listed(runEntry) != nil }
-    /// Its mode and effort are picked here: not a Codex's that lists no modes, which keeps its own.
-    private var hasOwnRows: Bool { !codex || listsModes }
-    private var modeOptions: [SessionModes.Option] { hasOwnRows ? StartModes.modes(for: runEntry) : [] }
-    /// There is a mode to pick besides the launcher's own (none for a launcher whose own approval is all it lists), or one
-    /// of a preset's the launcher can't run to replace.
+    /// Its efforts are picked here: not those of a Codex that lists no modes, which keeps its own.
+    private var hasOwnRows: Bool { !codex || StartModes.listed(runEntry) != nil }
+    private var modeOptions: [SessionModes.Option] { run.modes }
+    /// There is a mode to pick besides the launcher's own, or one of a preset's the launcher can't run to replace.
     private var offersModes: Bool { !modeOptions.isEmpty || run.permission.refused != nil }
-    /// Permissions & Thinking is shown: Claude Code's modes and efforts, or a limited launcher's that has a choice to
-    /// make; for a Codex that lists no modes, which keeps its own, only while a preset names one it can't run.
+    /// There is a mode or an effort to pick; with neither the form still says the permission it starts in.
     private var modesShown: Bool {
         offersModes || (hasOwnRows && ((!isOrchestratorActive && !effortOptions.isEmpty) || ultracodeShown))
     }
@@ -370,23 +359,6 @@ struct NewChatView: View {
         // Claude only for Claude Code: a Paseo provider such as Grok, TRAE CLI or a runtime's agent is just the agent (#8144).
         if startAgent != "claude" { return String(localized: "What should the agent do? (Optional)") }
         return String(localized: "What should Claude do? (Optional)")
-    }
-
-    /// Permissions & Thinking's footer: what the picked mode does as this launcher runs it (Allow Everything that can be
-    /// switched back where the launcher lists its modes), or that Model Configuration's runs with none picked, as the web says.
-    /// Else what holds in the launcher's own: a limited launcher is told as it is, its own approval unless Allow Everything.
-    /// One that lists its modes (#8261) can be switched in the chat later, which it says except in a terminal; one from an older
-    /// computer promises nothing about that, its mode can't be changed in the chat there (#8144). No words where there is no mode to pick.
-    private var modesFooter: String {
-        let permission = run.permission
-        if permission.refused != nil { return "" }
-        if permission.inherited { return String(localized: "Starts in \(permission.words), as Model Configuration says.") }
-        if let detail = StartModes.detail(permission.row, for: runEntry) { return detail }
-        if permission.sends != nil || StartModes.inTerminal(runEntry) { return SessionModes.listedOption(SessionModes.ModeID.launcherDefault).detail }
-        if listsModes { return offersModes ? String(localized: "This agent uses its own approval settings unless you choose Allow Everything. You can switch in the chat later.") : "" }
-        if limitedModes { return String(localized: "This agent uses its own approval settings unless you choose Allow Everything.") }
-        return effortOptions.isEmpty ? String(localized: "This model's thinking effort can't be changed. You can change the permission mode anytime in the chat.")
-            : String(localized: "You can change the permission mode and thinking effort anytime in the chat.")
     }
 
     private var readinessInput: NewAgentStart.ReadinessInput {
@@ -641,7 +613,7 @@ struct NewChatView: View {
                     }
                     if let refused = run.permission.refused {
                         let title = runEntry?.title ?? runLauncher
-                        Label(String(localized: "This preset asks for \(StartModes.words(refused)), which \(title) doesn't have. Choose another launcher, or another permission mode below."),
+                        Label(String(localized: "The preset asked for \(StartModes.words(refused)), which \(title) doesn't have. Choose another launcher, or another permission mode below."),
                               systemImage: Theme.Icon.error)
                             .font(Theme.Font.label).foregroundStyle(Theme.cautionText)
                             .accessibilityIdentifier("newChat.preset.modeRefused")
@@ -662,18 +634,21 @@ struct NewChatView: View {
                     let about = unifiedModels ? String(localized: "Uses Model Configuration › New Agent by default. A choice here applies to this session only and doesn't change the global default.")
                         : String(localized: "Claude Code / Codex launchers from this machine. It runs in a new tab in the terminal engine.")
                     // A Paseo provider of another kind has no terminal and no /model (#8144).
-                    Text(modelChoice?.canPick == true && !limitedModes ? String(localized: "\(about) Models are the same as what /model shows in the terminal.") : about)
+                    Text(modelChoice?.canPick == true && !StartModes.limited(runEntry) ? String(localized: "\(about) Models are the same as what /model shows in the terminal.") : about)
                 }
 
-                if modesShown { // Claude Code's modes, or a limited launcher's (`StartModes`); a Codex that lists none keeps its own
+                if modesShown {
                     Section {
                         if offersModes {
                             Picker(selection: modeByHand) {
                                 // Stands picked until one the launcher has is chosen, its own included.
                                 if let refused = run.permission.refused { Text(run.permission.words).selectionDisabled().tag(refused) }
-                                Text("Use Launcher's").tag("")
+                                Text(run.followWords).tag("")
                                 ForEach(modeOptions) { o in Label(o.title, systemImage: o.symbol).tag(o.id) }
-                            } label: { Label { Text("Permission Mode") } icon: { ThemedIcon(Theme.Icon.permissions).foregroundStyle(Theme.accent) } }
+                            } label: { modeLabel }
+                                .accessibilityIdentifier("newChat.mode")
+                        } else {
+                            startsIn
                         }
                         if hasOwnRows, !isOrchestratorActive && !effortOptions.isEmpty {
                             Picker(selection: effortByHand) {
@@ -685,12 +660,14 @@ struct NewChatView: View {
                             UltracodeStartRow(on: $ultracode, blocked: ultracodeBlocked, group: ref.group)
                         }
                     } header: {
-                        if offersModes { Text("Permissions & Thinking") } else { Text("Thinking Effort") }
+                        Text("Permissions & Thinking")
                     } footer: {
-                        if !modesFooter.isEmpty { Text(modesFooter) }
+                        if !run.modeNote.isEmpty { Text(run.modeNote) }
                     }
                     .pickerStyle(.menu)
                     .tint(Theme.accent)
+                } else {
+                    Section { startsIn } header: { Text("Permission Mode") } footer: { Text(run.modeNote) }
                 }
 
                 Section {
@@ -921,6 +898,22 @@ struct NewChatView: View {
         }
     }
 
+    private var modeLabel: some View {
+        Label { Text("Permission Mode") } icon: { ThemedIcon(Theme.Icon.permissions).foregroundStyle(Theme.accent) }
+    }
+
+    /// The permission a start on a launcher with no mode to pick gets, in words.
+    private var startsIn: some View {
+        LabeledContent { Text(run.permission.words) } label: { modeLabel }
+            .accessibilityIdentifier("newChat.mode")
+    }
+
+    /// The launcher as this computer lists it; "": the one the default runs.
+    private func entry(_ name: String) -> Launcher? {
+        let name = name.isEmpty && unifiedModels ? defaultLauncher : name
+        return launchers.first { $0.name == name }
+    }
+
     private var launcherByHand: Binding<String> {
         Binding(get: { launcher }, set: { next in
             chosenAccount = nil
@@ -928,7 +921,7 @@ struct NewChatView: View {
             guard next.isEmpty || next != launcher else { return }
             orchestrator = nil
             restoredModel = nil
-            picks.pick(launcher: next)
+            picks.pick(launcher: next, on: entry(next), from: runEntry)
             presetLoading = false
         })
     }
@@ -945,8 +938,7 @@ struct NewChatView: View {
             guard next != pickedModel else { return }
             clearPickedTier(model: next)
             if OrchestratorModelLogic.isOrchestratorModelID(next) {
-                picks.effort = ""
-                picks.providerEffort = ""
+                picks.settle(efforts: [], for: runEntry)
             } else if !next.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 orchestrator = nil
             } else if !isOrchestratorActive {
@@ -957,7 +949,7 @@ struct NewChatView: View {
 
     private var effortByHand: Binding<String> {
         Binding(get: { run.effort ?? "" }, set: { value in
-            picks.pick(effort: value, scoped: usesProviderEffort)
+            picks.pick(effort: value, for: runEntry)
             presetLoading = presetLoading && pickedTier != nil
         })
     }
@@ -976,7 +968,7 @@ struct NewChatView: View {
     /// Fills a preset's fields (`NewAgentPicks.pick(preset:on:)`). `restoredModel` carries the model onto a new launcher's list.
     private func pickTier(_ tier: AgentPreset) {
         if launcher != tier.launcher { chosenAccount = nil }
-        picks.pick(preset: tier, on: launchers.first { $0.name == tier.launcher })
+        picks.pick(preset: tier, on: entry(tier.launcher), from: runEntry)
         orchestrator = OrchestratorModelLogic.isOrchestratorModelID(tier.model) ? tier.orchestrator?.normalized() : nil
         restore(model: tier.model ?? "")
         let expected = modelList.catalogKey(ref, launcher: tier.launcher, host: modelHost)
@@ -1077,14 +1069,14 @@ struct NewChatView: View {
     private func showsPicked(_ s: RecentSetup) -> Bool {
         guard pickedRecent == s, pendingFill == nil, machineID == s.machine, cwd == s.cwd, launcher == s.launcher,
               (restoredModel?.id ?? pickedModel) == s.model else { return false }
-        return s.agentType != "claude" || ((run.permission.sends ?? "") == s.mode && (run.effort ?? "") == s.effort)
+        return s.agentType != "claude" || ((run.permission.picked ?? "") == s.mode && (run.effort ?? "") == s.effort)
     }
 
     /// The setup a start records (#2134): the fields as they are, the model the start sends ("" for the default).
     private func recentSetup(agent: String) -> RecentSetup {
         let claude = agent == "claude"
         return RecentSetup(machine: machineID, cwd: desktopScratch ? "" : cwd, launcher: launcher, model: sentModel ?? "", agentType: agent,
-                           mode: claude ? run.permission.sends ?? "" : "", effort: claude ? run.effort ?? "" : "", at: "")
+                           mode: claude ? run.permission.picked ?? "" : "", effort: claude ? run.effort ?? "" : "", at: "")
     }
 
     private func record(_ setup: RecentSetup) {
@@ -1178,6 +1170,7 @@ struct NewChatView: View {
             if purpose != nil, follow == nil { follow = LauncherDefault() }
             let (ls, dirs) = try await (l, d)
             guard current() else { return }
+            let ran = runEntry
             launchers = ls
             follow = LauncherDefault.followed(model.launcherDefaults[ref], saysNone: model.launcherNoDefault.contains(ref), purpose: purpose?.effective)
             agyProfiles?.setLaunchers(ls)
@@ -1188,9 +1181,9 @@ struct NewChatView: View {
             if firstLoad {
                 defaultsFor = machineID
                 let saved = UserDefaults.standard.string(forKey: "launcher.\(machineID)")
-                picks.mode = UserDefaults.standard.string(forKey: "mode.\(machineID)") ?? ""
-                picks.effort = UserDefaults.standard.string(forKey: "effort.\(machineID)") ?? ""
-                if unifiedModels { picks.launcher = ""; picks.effort = ""; orchestrator = nil }
+                picks.rememberedMode = UserDefaults.standard.string(forKey: "mode.\(machineID)") ?? ""
+                picks.rememberedEffort = UserDefaults.standard.string(forKey: "effort.\(machineID)") ?? ""
+                if unifiedModels { picks.launcher = ""; picks.rememberedEffort = ""; orchestrator = nil }
                 else { picks.launcher = LauncherChoices.initial(saved: saved, in: ls) }
                 if let preset = targetPreset {
                     cwd = preset.cwd
@@ -1207,8 +1200,9 @@ struct NewChatView: View {
             }
             if !ls.contains(where: { $0.name == launcher }), !(unifiedModels && launcher.isEmpty) {
                 chosenAccount = nil
-                // Gone from this computer's list: what was picked with it, a preset's mode too, goes as well.
-                picks.pick(launcher: unifiedModels ? "" : LauncherChoices.initial(saved: nil, in: ls))
+                // Gone from this computer's list: what was picked with it goes as well.
+                let next = unifiedModels ? "" : LauncherChoices.initial(saved: nil, in: ls)
+                picks.pick(launcher: next, on: entry(next), from: ran)
             }
             // A card tapped for this machine wins over its saved defaults (#2134); without one, the model is the one its
             // latest recent setup with this launcher started (none, or following the default: the default).
@@ -1324,11 +1318,7 @@ struct NewChatView: View {
 
     /// Drops an effort only after the list for the launcher and model that will run has settled.
     private func settleEffort(_ ids: [String]) {
-        // Only the picker on screen: the remembered Claude Code effort is not dropped for a provider-scoped launcher's
-        // model, whose own pick is `providerEffort`.
-        if usesProviderEffort {
-            if !picks.providerEffort.isEmpty, !ids.contains(picks.providerEffort) { picks.providerEffort = "" }
-        } else if !picks.effort.isEmpty, !ids.contains(picks.effort) { picks.effort = "" }
+        picks.settle(efforts: ids, for: runEntry)
     }
 
     /// The model list of the launcher that will run. Again only when that launcher (or machine) changed, or refresh:
@@ -1447,8 +1437,8 @@ struct NewChatView: View {
                 // with that thread (one session, already working on it). With none, the start answers with Codex
                 // waiting for it (Session.awaitingFirstMessage). omp gets it in its command, and the start answers with
                 // its session once the node has it (docs/integrations/omp.md).
-                // A Codex of Paseo's that lists its modes (#8261) takes the mode and effort picked for it; any other takes
-                // only a preset's (it has no field for them here), and omp takes none (`NewAgentRun`).
+                // A Codex of Paseo's that lists its modes (#8261) takes the mode and effort picked for it; any other has no
+                // field for an effort and picks only between a mode it was given and its own; omp takes none (`NewAgentRun`).
                 let s = try await api.start(.init(machineID: ref.id, cwd: dir, launcher: launcher, prompt: contextBlock == nil ? prompt : outgoing,
                                                   workspaceID: targetPreset?.workspaceID, host: targetPreset?.host,
                                                   permissionMode: run.permission.sends, effort: run.effort,
@@ -1476,10 +1466,10 @@ struct NewChatView: View {
                                               orchestrator: sentOrchestrator))
             if !unifiedModels {
                 UserDefaults.standard.set(setup.launcher, forKey: "launcher.\(computer)")
-                // The remembered effort is Claude Code's: a provider-scoped launcher's start leaves it as it was (#8261).
-                if !run.scopesEffort { UserDefaults.standard.set(run.effort ?? "", forKey: "effort.\(computer)") }
+                // The remembered effort is Claude Code's: another launcher's start leaves it as it was (#8261).
+                if let effort = run.remembersEffort { UserDefaults.standard.set(effort, forKey: "effort.\(computer)") }
             }
-            if let mode = run.remembers { UserDefaults.standard.set(mode, forKey: "mode.\(computer)") }
+            if let mode = run.remembersMode { UserDefaults.standard.set(mode, forKey: "mode.\(computer)") }
             UserDefaults.standard.set(folder, forKey: "cwd.\(computer)")
             record(setup)
             Haptics.success()

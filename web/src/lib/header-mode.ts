@@ -5,7 +5,7 @@ import { t } from "../i18n";
 import type { IconName } from "../ui/icons";
 import type { MenuItem } from "../ui/menu-model";
 import {
-  BYPASS_MODE, bypassWarning, canSwitchToBypass, hasModes, listedModeNow, listedModeOption, listedModesOf, modeTitle, permissionMode, switchableModes,
+  BYPASS_MODE, bypassWarning, canSwitchToBypass, hasModes, listedModeNow, listedModeOption, listedModesOf, modeTitle, permissionMode, sessionModeOption, switchableModes,
 } from "./session-actions";
 import { lookupActiveDescriptor } from "./driver-store";
 import type { Session } from "./types";
@@ -85,10 +85,11 @@ export function modeMenuItems(s: Session, pick: (mode: string) => void, opts: { 
   const rows: MenuItem[] = (allowed?.length ? choices.filter((m) => allowed.includes(m.id)) : choices).map((m) => {
     const ask = modeConfirmation(s, m.id, opts.assistant);
     const later = (m.id === BYPASS_MODE || stopped) && note ? note : "";
+    const own = opts.assistant ? undefined : sessionModeOption(s, m.id);
     return {
       key: m.id,
-      label: m.title,
-      detail: later || m.detail,
+      label: (own ?? m).title,
+      detail: later || (own ?? m).detail,
       radio: true,
       checked: mode === m.id,
       disabled: opts.locked,

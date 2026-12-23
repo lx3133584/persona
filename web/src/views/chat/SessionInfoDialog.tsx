@@ -6,7 +6,7 @@ import { api, errorText, sessionPath } from "../../lib/api";
 import { formatArchiveSource } from "../../lib/archive-source";
 import { ago, copyableSessionId, externalLink, resumeCommand, shortPath } from "../../lib/format";
 import { openLink } from "../../lib/links";
-import { effortTitle, listedModeOption, listedModesOf, modeTitle } from "../../lib/session-actions";
+import { effortTitle, modeTitle, sessionModeOption } from "../../lib/session-actions";
 import { formatTokens } from "../../lib/tokens";
 import { modelDisplayName } from "../../lib/model-display";
 import type { ArchiveSource, Session } from "../../lib/types";
@@ -169,8 +169,7 @@ function SessionInfoDialogView({
 }: SessionInfoDialogViewProps) {
   // counts nobody gives (#8261) are left out, not shown as zeros; a session that lists its own modes runs in one of them
   const counted = info && !info.usage_unknown ? info : undefined;
-  const listed = listedModesOf(session);
-  const mode = listed ? listedModeOption(info?.permission_mode && listed.includes(info.permission_mode) ? info.permission_mode : "default").title : modeTitle(info?.permission_mode);
+  const mode = sessionModeOption(session, info?.permission_mode)?.title ?? modeTitle(info?.permission_mode);
   const externalUrl = externalLink(session);
   const resume = !session.assistant ? resumeCommand(session) : "";
   const handleCopy = (text: string, kind: SessionInfoCopyKind) => {

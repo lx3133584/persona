@@ -30,7 +30,7 @@ nonisolated extension LauncherDefault {
     func label(_ permission: StartPermission) -> String? {
         guard let launcher else { return nil }
         let words = [launcher, model.flatMap { Fmt.model($0) ?? $0 }, effort.flatMap { SessionModes.effortLabel($0) },
-                     permission.runs.isEmpty ? nil : permission.words]
+                     permission.runs.isEmpty && permission.refused == nil ? nil : permission.words]
         return String(localized: "Default: \(words.compactMap { $0?.isEmpty == false ? $0 : nil }.joined(separator: " · "))")
     }
 }

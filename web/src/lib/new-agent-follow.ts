@@ -39,17 +39,21 @@ export function resolveFollowBinding(
     };
   }
   if (hubDefault === null) {
-    return configEffective !== null && configEffective !== undefined ? {} : null;
+    // Nothing is known to run there, but the hub still gives its permission mode to a start on another launcher that sends none.
+    const mode = configEffective?.permission_mode;
+    return configEffective !== null && configEffective !== undefined ? (mode ? { permission_mode: mode } : {}) : null;
   }
   return configEffective ?? null;
 }
 
-/** Formats the "Follow model settings" row's detail line from the exact same effective binding used by the pill and panel. */
+/** Formats the "Follow model settings" row's detail line from the exact same effective binding used by the pill and panel.
+ *  `permission`: the mode a start on it gets here, in words; New agent's own (`lib/start-permission.ts`) go over the configured. */
 export function formatFollowDetail(
   configured: ModelBinding | null,
   runs: string,
   list: LauncherModels | null | undefined,
   names: readonly Named[],
+  permission: string | undefined = configured?.permission_mode && modeTitle(configured.permission_mode),
 ): string {
   if (!configured) return "";
   const provider = runs || (configured.provider?.startsWith("launcher.") ? configured.provider.slice("launcher.".length) : "");
@@ -61,7 +65,7 @@ export function formatFollowDetail(
     orch?.planner && modelTitle(list, orch.planner),
     orch?.executor && modelTitle(list, orch.executor),
     !isOrch && configured.effort && effortTitle(configured.effort),
-    configured.permission_mode && modeTitle(configured.permission_mode),
+    permission,
   ]
     .filter(Boolean)
     .join(" · ");

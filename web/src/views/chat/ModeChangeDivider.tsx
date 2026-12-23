@@ -4,14 +4,15 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { currentLanguage, t } from "../../i18n";
 import { clock } from "../../lib/format";
-import { listedModeOption, listedModesOf, modeTitle } from "../../lib/session-actions";
+import { listedModesOf, modeTitle, sessionModeOption } from "../../lib/session-actions";
 import type { Session } from "../../lib/types";
 import type { ModeChange } from "./mode-changes";
 
 /** A mode's name as the session's own menu calls it (a session that lists its modes names them its way). */
 function modeName(id: string | undefined, session: Session | undefined): string {
   if (!id) return "";
-  return listedModesOf(session)?.includes(id) ? listedModeOption(id).title : modeTitle(id);
+  if (listedModesOf(session)?.includes(id) === false) return modeTitle(id);
+  return sessionModeOption(session, id)?.title ?? modeTitle(id);
 }
 
 /** Who made the change: the device by its name, the hub's own token, an extension by its name. */

@@ -106,6 +106,7 @@ describe("firstStartBlocker", () => {
     expect(firstStartBlocker(ready({ presetUnavailable: true }))?.code).toBe("preset_unavailable");
     expect(firstStartBlocker(ready({ presetNeedsModels: true }))).toMatchObject({ code: "preset_needs_models", transient: true });
     expect(firstStartBlocker(ready({ presetCatalogFailed: true }))?.code).toBe("preset_catalog_failed");
+    expect(firstStartBlocker(ready({ modeRefused: true }))).toMatchObject({ code: "permission_mode_refused", advancedField: "permission" });
     expect(firstStartBlocker(ready({ execBlocked: true }))?.code).toBe("execution_blocked");
     expect(firstStartBlocker(ready({ startOrchProblem: true }))?.code).toBe("orchestrator_invalid");
     expect(firstStartBlocker(ready({ workspaceCurrent: false }))).toMatchObject({ code: "workspace_changed", advancedField: "workspace" });

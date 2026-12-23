@@ -3,13 +3,16 @@
 // (`usage_unknown`, its zeros only standing in for older apps), and shows no "0 tokens" or "0" turns. A session that
 // lists its own permission modes runs in one of them: no mode reported is "Launcher default". The chat's header draws
 // it from SessionDialogs, which loads it on its first open (its own chunk, off the first screen).
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n } from "../../i18n";
 import { setToken } from "../../lib/api";
-import { listedModeOption, modeTitle } from "../../lib/session-actions";
+import { listedModeOption, modeTitle, sessionModeOption } from "../../lib/session-actions";
 import type { Session } from "../../lib/types";
+import type { ModeChange } from "./mode-changes";
+import { modeChangeLabel } from "./ModeChangeDivider";
 import { SessionInfoDialog as LazySessionInfo } from "./SessionDialogs";
 import { SessionInfoDialog } from "./SessionInfoDialog";
 
@@ -57,6 +60,26 @@ describe("Session info", () => {
     expect(Object.keys(rows)).not.toContain("Turns");
     expect(Object.keys(rows)).not.toContain("Output");
     expect(document.querySelector("[role=dialog]")!.textContent).not.toContain("0 tokens");
+  });
+
+  // Named as New agent names them: what the command says holds (spec/fixtures/new-agent/terminal-modes.json).
+  it("names a terminal session's mode only where its command holds it to it", async () => {
+    const { agents } = JSON.parse(readFileSync("../spec/fixtures/new-agent/terminal-modes.json", "utf8")) as { agents: Record<string, Record<string, string>> };
+    for (const [agent, says] of Object.entries(agents)) {
+      for (const [mode, flag] of Object.entries(says)) {
+        const s = { machine_id: "m", session_id: `${agent}-${mode}`, title: "Fix the build", agent, status: "idle", permission_mode: mode,
+          capabilities: { read: true, send: true, modes: false } } as unknown as Session;
+        const words = flag ? modeTitle(mode) : listedModeOption("default").title;
+        info = { session_id: s.session_id, permission_mode: mode };
+        await show(s);
+        expect(rowsOf()["Permission mode"], `${agent} ${mode}`).toBe(words);
+        expect(modeChangeLabel({ id: "1", from: "plan", to: mode, at: "2026-12-22T06:00:00Z", applied: "live" } as unknown as ModeChange, s), `${agent} ${mode}`).toContain(words);
+      }
+    }
+    // Claude Code's is as it reports it, as is a Persona conversation's and another source's.
+    for (const other of [claude, { ...claude, agent: "agy", assistant: true }, { ...claude, agent: "agy", source_kind: "runtime" }] as Session[]) {
+      expect(sessionModeOption(other, "default")).toBeUndefined();
+    }
   });
 
   it("shows the counts a transcript gives, zeros too", async () => {

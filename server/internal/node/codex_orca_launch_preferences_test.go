@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/orcart/orcarttest"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const orcaCodexPreferencePrompt = "hello"
@@ -176,6 +177,65 @@ func TestOrcaCodexLaunchPreferencesSupplyPermissionModelAndEffort(t *testing.T) 
 	})
 	if got := f.o.Count("settings.getAgentLaunch"); got != 1 {
 		t.Errorf("settings.getAgentLaunch calls = %d, want one", got)
+	}
+}
+
+// What New Agent sends for Codex on Orca (spec/fixtures/new-agent/picks.json), down to the command: with none picked, Launcher
+// default picked by hand included, the arguments stored in Orca stay, unless the form names another mode for the start.
+func TestOrcaCodexLaunchPreferencesUnderNewAgentPicks(t *testing.T) {
+	raw, err := os.ReadFile("../../../spec/fixtures/new-agent/picks.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Cases []struct {
+			Name    string `json:"name"`
+			Host    string `json:"host"`
+			Default struct {
+				PermissionMode string `json:"permission_mode"`
+			} `json:"computer_default"`
+			Expected struct {
+				Launcher       string `json:"launcher"`
+				PermissionMode string `json:"permission_mode"`
+				ShownMode      string `json:"shown_mode"`
+			} `json:"expected"`
+		} `json:"cases"`
+	}
+	if err := json.Unmarshal(raw, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	// By the mode the form says the start runs in.
+	want := map[string][]string{
+		"":               {"codex", "--sandbox", "read-only", "--ask-for-approval", "on-request"},
+		proto.ModePlan:   append([]string{"codex"}, codexCapabilitySpecFor(codexCapReadOnly).cliReadOnlyArgs()...),
+		proto.ModeBypass: {"codex", "--dangerously-bypass-approvals-and-sandbox"},
+	}
+	ran := map[string]int{}
+	for _, c := range fixture.Cases {
+		if c.Host != proto.EngineOrca || c.Expected.Launcher != "codex" {
+			continue
+		}
+		ran[c.Expected.ShownMode]++
+		t.Run(c.Name, func(t *testing.T) {
+			f := newOrcaCodexPreferenceFixture(t, map[string][]string{})
+			f.answerPreferences(orcaCodexPreferenceAnswer(orcaCodexPreferenceSettings("--sandbox read-only --ask-for-approval on-request")))
+			extra := map[string]any{}
+			// The hub puts in the mode Model settings names where a start sends none.
+			if mode := cmp.Or(c.Expected.PermissionMode, c.Default.PermissionMode); mode != "" {
+				extra["permission_mode"] = mode
+			}
+			if err := f.start(t, extra); err != nil {
+				t.Fatalf("session.start: %v", err)
+			}
+			argv := want[c.Expected.ShownMode]
+			if c.Expected.ShownMode == proto.ModePlan {
+				argv = wantReadonlyReports(slices.Clone(argv), f.n.bin)
+			}
+			f.requireArgv(t, argv)
+		})
+	}
+	if ran[""] < 2 || ran[proto.ModePlan] < 2 || ran[proto.ModeBypass] < 1 {
+		t.Errorf("cases by the mode the form says = %v", ran)
 	}
 }
 

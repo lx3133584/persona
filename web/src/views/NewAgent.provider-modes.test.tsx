@@ -28,6 +28,7 @@ vi.mock("../lib/new-agent", async (original) => ({ ...(await original<typeof imp
 
 import { NewAgent } from "./NewAgent";
 import { t } from "../i18n";
+import { listedModeOption, permissionModes } from "../lib/session-actions";
 import { resetModelListsForTests } from "../lib/session-models";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -44,7 +45,7 @@ let host: HTMLDivElement;
 let root: Root;
 const flush = () => act(async () => { for (let i = 0; i < 8; i++) await Promise.resolve(); });
 const button = (text: string) => [...document.body.querySelectorAll("button")].find((b) => b.textContent?.trim() === text)!;
-const providerField = () => document.body.querySelector<HTMLElement>("[data-testid=new-agent-provider-modes]");
+const providerField = () => document.body.querySelector<HTMLElement>("[data-testid=new-agent-permission]");
 const choices = (el: HTMLElement | null) => [...(el?.querySelectorAll<HTMLButtonElement>("[role=radio]") ?? [])].map((b) => [b.textContent?.trim(), b.getAttribute("aria-checked")]);
 
 /** Advanced options are a fold whose fields mount when it opens: open() opens it, as these tests work in its fields. */
@@ -111,9 +112,10 @@ describe("New agent on a launcher that lists its permission modes", () => {
     expect(localStorage.getItem("new.mode.mac")).toBe("plan");
   });
 
-  it("a provider with nothing but its own shows no field and sends no mode", async () => {
+  it("a provider with nothing but its own says so, with nothing to pick, and sends no mode", async () => {
     await open("kimi", "c");
-    expect(providerField()).toBeNull();
+    expect(choices(providerField())).toEqual([]);
+    expect(providerField()?.textContent).toBe(`跟随启动器${listedModeOption("default").detail}`);
     expect(button("计划模式")).toBeUndefined();
     act(() => button("启动").click());
     expect(launched[0]).toMatchObject({ launcher: "kimi" });
@@ -122,17 +124,17 @@ describe("New agent on a launcher that lists its permission modes", () => {
 
   it("Claude Code keeps its five modes and the one remembered", async () => {
     await open("claude", "d");
-    expect(providerField()).toBeNull();
-    expect(button("计划模式")).toBeDefined();
+    expect(choices(providerField()).map(([title]) => title)).toEqual(["跟随启动器", ...permissionModes().map((m) => m.title)]);
     act(() => button("启动").click());
     expect(launched[0]).toMatchObject({ launcher: "claude", permissionMode: "plan" });
   });
 
-  it("Antigravity with restricted permission_modes hides Auto, keeps Ask first, and ignores a stale remembered auto (#17239)", async () => {
+  it("Antigravity with restricted permission_modes hides Auto, never says Ask first, and takes no mode remembered for Claude Code (#17239)", async () => {
     localStorage.setItem("new.mode.mac", "auto");
     await open("agy", "e");
-    expect(providerField()).toBeNull();
-    expect(button(t("lib-session-actions.mode_default"))).toBeDefined();
+    // its own approval may allow everything
+    expect(button(t("lib-session-actions.mode_default"))).toBeUndefined();
+    expect(choices(providerField()).filter(([, on]) => on === "true")).toEqual([["跟随启动器", "true"]]);
     expect(button(t("lib-session-actions.mode_accept_edits"))).toBeDefined();
     expect(button(t("lib-session-actions.mode_plan"))).toBeDefined();
     expect(button(t("lib-session-actions.mode_bypass_permissions"))).toBeDefined();

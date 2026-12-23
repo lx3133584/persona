@@ -54,6 +54,8 @@ describe("resolveFollowBinding", () => {
   it("returns an empty binding when hubDefault is explicitly null on a unified hub", () => {
     expect(resolveFollowBinding(null, { provider: "launcher.agy" })).toEqual({});
     expect(resolveFollowBinding(null, null)).toBeNull();
+    // Its permission mode still goes to a start on another launcher that sends none.
+    expect(resolveFollowBinding(null, { provider: "launcher.agy", permission_mode: "bypassPermissions" })).toEqual({ permission_mode: "bypassPermissions" });
   });
 });
 
@@ -70,6 +72,11 @@ describe("formatFollowDetail", () => {
       [{ name: "claude" }],
     );
     expect(detail).toBe("Claude Code · DeepSeek V4.1 Flash · Max");
+    // The mode named is the one a start gets, where the form has picked over the configured one; else the configured.
+    const configured = { provider: "launcher.claude", permission_mode: "bypassPermissions" };
+    expect(formatFollowDetail(configured, "claude", list, [{ name: "claude" }])).toBe("Claude Code · 完全访问");
+    expect(formatFollowDetail(configured, "claude", list, [{ name: "claude" }], "计划模式")).toBe("Claude Code · 计划模式");
+    expect(formatFollowDetail(configured, "claude", list, [{ name: "claude" }], "")).toBe("Claude Code");
   });
 });
 

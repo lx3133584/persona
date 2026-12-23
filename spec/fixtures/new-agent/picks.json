@@ -1,6 +1,7 @@
 {
   "schema_version": 1,
   "machine": "mac",
+  "host": "herdr",
   "launchers": [
     {"name": "cc", "agent": "claude", "agent_type": "claude"},
     {"name": "fast", "agent": "claude", "agent_type": "claude"},
@@ -8,11 +9,17 @@
     {"name": "codex-old", "agent": "codex", "agent_type": "codex", "prompt_optional": true},
     {"name": "grok", "agent": "grok", "source": "paseo", "permission_modes": ["default", "bypassPermissions"]},
     {"name": "agy", "agent": "agy", "source": "agy", "permission_modes": ["default", "acceptEdits", "plan", "bypassPermissions"], "default_permission_mode": "bypassPermissions"},
+    {"name": "agy-fresh", "agent": "agy", "source": "agy", "default_permission_mode": "bypassPermissions"},
+    {"name": "agy-ready", "agent": "agy", "source": "agy", "permission_modes": ["default", "acceptEdits", "plan", "auto", "bypassPermissions"], "default_permission_mode": "bypassPermissions"},
     {"name": "agy-cli", "agent": "agy", "source": "zshrc", "default_permission_mode": "bypassPermissions", "driver": {"family": "agy", "protocol": "acp", "permission_modes": ["default", "acceptEdits", "plan", "auto", "bypassPermissions"], "effort_levels": ["low", "medium", "high", "xhigh", "max"]}},
     {"name": "agy-old", "agent": "agy", "source": "zshrc", "permission_modes": ["default", "acceptEdits", "plan", "bypassPermissions"]},
     {"name": "cursor", "agent": "cursor", "source": "zshrc", "permission_modes": ["default", "acceptEdits", "plan", "bypassPermissions"], "default_permission_mode": "bypassPermissions"},
     {"name": "cursor-set", "agent": "cursor", "source": "zshrc", "permission_modes": ["default", "acceptEdits", "plan", "bypassPermissions"], "default_permission_mode": "acceptEdits"},
-    {"name": "pi", "agent": "pi", "source": "zshrc"}
+    {"name": "cursor-old", "agent": "cursor", "source": "zshrc", "driver": {"family": "cursor", "protocol": "acp", "permission_modes": ["default", "acceptEdits", "plan", "bypassPermissions"]}},
+    {"name": "pi", "agent": "pi", "source": "zshrc"},
+    {"name": "codex-paseo", "agent": "codex", "source": "paseo", "prompt_optional": true, "permission_modes": ["default", "plan", "bypassPermissions"]},
+    {"name": "cc-set", "agent": "claude", "agent_type": "claude", "default_permission_mode": "bypassPermissions"},
+    {"name": "yolo", "agent": "grok", "source": "paseo", "permission_modes": ["bypassPermissions"], "default_permission_mode": "bypassPermissions"}
   ],
   "models": {
     "cc": {"agent": "claude", "effort_rule": "any", "models": [{"id": "default", "name": "Default", "default": true, "efforts": ["low", "medium", "high", "xhigh", "max"]}, {"id": "opus", "name": "Opus", "efforts": ["low", "medium", "high", "xhigh", "max"]}, {"id": "haiku", "name": "Haiku", "efforts": ["low", "medium", "high", "xhigh", "max"]}]},
@@ -21,11 +28,17 @@
     "codex-old": {"agent": "codex", "models": [{"id": "gpt-5.5", "name": "GPT-5.5", "default": true, "efforts": ["low", "medium", "high"]}, {"id": "gpt-mini", "name": "GPT-Mini", "efforts": ["low"]}]},
     "grok": {"agent": "grok", "effort_rule": "listed", "models": [{"id": "grok", "name": "Grok", "default": true}]},
     "agy": {"agent": "agy", "effort_rule": "any", "models": [{"id": "gemini", "name": "Gemini", "default": true}]},
-    "agy-cli": {"agent": "agy", "effort_rule": "any", "models": [{"id": "gemini", "name": "Gemini", "default": true}]},
+    "agy-fresh": {"agent": "agy", "effort_rule": "any", "models": [{"id": "gemini", "name": "Gemini", "default": true}]},
+    "agy-ready": {"agent": "agy", "effort_rule": "any", "models": [{"id": "gemini", "name": "Gemini", "default": true}]},
+    "agy-cli": {"agent": "agy", "effort_rule": "any", "models": [{"id": "gemini", "name": "Gemini", "default": true, "efforts": ["low", "high"]}]},
     "cursor": {"agent": "cursor", "effort_rule": "listed", "models": [{"id": "composer", "name": "Composer", "default": true}]},
     "pi": {"agent": "pi", "effort_rule": "none", "models": [{"id": "pi", "name": "Pi", "default": true}]},
     "agy-old": {"agent": "agy", "effort_rule": "any", "models": [{"id": "gemini", "name": "Gemini", "default": true}]},
-    "cursor-set": {"agent": "cursor", "effort_rule": "listed", "models": [{"id": "composer", "name": "Composer", "default": true}]}
+    "cursor-set": {"agent": "cursor", "effort_rule": "listed", "models": [{"id": "composer", "name": "Composer", "default": true}]},
+    "cursor-old": {"agent": "cursor", "effort_rule": "listed", "models": [{"id": "composer", "name": "Composer", "default": true}]},
+    "codex-paseo": {"agent": "codex", "effort_rule": "listed", "models": [{"id": "gpt-5.5", "name": "GPT-5.5", "default": true, "efforts": ["low", "medium", "high"]}]},
+    "cc-set": {"agent": "claude", "effort_rule": "any", "models": [{"id": "default", "name": "Default", "default": true, "efforts": ["low", "medium", "high", "xhigh", "max"]}]},
+    "yolo": {"agent": "grok", "effort_rule": "listed", "models": [{"id": "big", "name": "Big", "default": true}]}
   },
   "tiers": [
     {"name": "plan-only", "launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "plan"},
@@ -45,8 +58,64 @@
     {"name": "agy-auto", "launcher": "agy", "permission_mode": "auto"},
     {"name": "agy-cli-own", "launcher": "agy-cli", "permission_mode": "default"},
     {"name": "cursor-own", "launcher": "cursor", "permission_mode": "default"},
-    {"name": "cursor-edits", "launcher": "cursor", "permission_mode": "acceptEdits"}
+    {"name": "cursor-edits", "launcher": "cursor", "permission_mode": "acceptEdits"},
+    {"name": "cursor-old-plan", "launcher": "cursor-old", "permission_mode": "plan"},
+    {"name": "cc-all", "launcher": "cc", "permission_mode": "bypassPermissions"},
+    {"name": "codex-edits", "launcher": "codex", "permission_mode": "acceptEdits"},
+    {"name": "pi-all", "launcher": "pi", "permission_mode": "bypassPermissions"}
   ],
+  "choices": [
+    {"launcher": "cc", "says": {"default": "mode", "acceptEdits": "mode", "plan": "mode", "auto": "mode", "bypassPermissions": "mode"}},
+    {"launcher": "grok", "says": {"bypassPermissions": "mode"}},
+    {"launcher": "yolo", "says": {"bypassPermissions": "mode"}},
+    {"launcher": "codex-paseo", "says": {"plan": "mode", "bypassPermissions": "mode"}},
+    {"launcher": "agy", "says": {"acceptEdits": "own_commands", "plan": "mode", "bypassPermissions": "mode"}},
+    {"launcher": "agy-cli", "says": {"acceptEdits": "own_commands", "plan": "mode", "auto": "mode", "bypassPermissions": "mode"}},
+    {"launcher": "cursor", "says": {"acceptEdits": "own", "plan": "mode", "bypassPermissions": "mode"}},
+    {"launcher": "cursor-old", "says": {}},
+    {"launcher": "codex", "says": {}},
+    {"launcher": "pi", "says": {}}
+  ],
+  "switches": {
+    "follow": {"provider": "launcher.cc", "model": "opus"},
+    "shared": ["cc", "fast"],
+    "launchers": [
+      {"launcher": "cc", "start": {"permission_mode": "", "shown_mode": ""}, "picks": [
+        {"mode": "plan", "permission_mode": "plan", "shown_mode": "plan"},
+        {"mode": "bypassPermissions", "permission_mode": "bypassPermissions", "shown_mode": "bypassPermissions"},
+        {"preset": "plan-only", "permission_mode": "plan", "shown_mode": "plan"}
+      ]},
+      {"launcher": "fast", "start": {"permission_mode": "", "shown_mode": ""}, "picks": [
+        {"mode": "acceptEdits", "permission_mode": "acceptEdits", "shown_mode": "acceptEdits"},
+        {"preset": "fast-ask", "permission_mode": "default", "shown_mode": "default"}
+      ]},
+      {"launcher": "codex", "start": {"permission_mode": "", "shown_mode": ""}, "picks": [
+        {"preset": "codex-plan", "permission_mode": "plan", "shown_mode": "plan"}
+      ]},
+      {"launcher": "codex-paseo", "start": {"permission_mode": "", "shown_mode": ""}, "picks": [
+        {"mode": "plan", "permission_mode": "plan", "shown_mode": "plan"},
+        {"mode": "bypassPermissions", "permission_mode": "bypassPermissions", "shown_mode": "bypassPermissions"}
+      ]},
+      {"launcher": "grok", "start": {"permission_mode": "", "shown_mode": ""}, "picks": [
+        {"mode": "bypassPermissions", "permission_mode": "bypassPermissions", "shown_mode": "bypassPermissions"},
+        {"preset": "grok-all", "permission_mode": "bypassPermissions", "shown_mode": "bypassPermissions"}
+      ]},
+      {"launcher": "agy", "start": {"permission_mode": "", "shown_mode": ""}, "picks": [
+        {"mode": "acceptEdits", "permission_mode": "acceptEdits", "shown_mode": "acceptEdits"},
+        {"preset": "agy-own", "permission_mode": "default", "shown_mode": ""}
+      ]},
+      {"launcher": "agy-cli", "start": {"permission_mode": "", "shown_mode": "bypassPermissions"}, "picks": [
+        {"mode": "plan", "permission_mode": "plan", "shown_mode": "plan"},
+        {"mode": "", "permission_mode": "", "shown_mode": "bypassPermissions"}
+      ]},
+      {"launcher": "cursor", "start": {"permission_mode": "", "shown_mode": "bypassPermissions"}, "picks": [
+        {"mode": "plan", "permission_mode": "plan", "shown_mode": "plan"},
+        {"preset": "cursor-edits", "permission_mode": "acceptEdits", "shown_mode": ""}
+      ]},
+      {"launcher": "pi", "start": {"permission_mode": "", "shown_mode": ""}, "picks": []},
+      {"launcher": "cursor-old", "start": {"permission_mode": "", "shown_mode": ""}, "picks": []}
+    ]
+  },
   "cases": [
     {
       "name": "follow_leaves_out_the_last_hand_picked_model",
@@ -55,7 +124,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [{"machine": "mac", "cwd": "/code/app", "launcher": "", "model": "haiku", "agent_type": "claude", "mode": "", "effort": "", "at": "2026-12-22T06:00:00Z"}],
       "steps": [],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "opus", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "opus", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "follow_leaves_out_every_older_model",
@@ -64,7 +133,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [{"machine": "mac", "cwd": "/code/app", "launcher": "cc", "model": "haiku", "agent_type": "claude", "mode": "", "effort": "", "at": "2026-12-22T07:00:00Z"}, {"machine": "mac", "cwd": "/code/app", "launcher": "", "model": "haiku", "agent_type": "claude", "mode": "", "effort": "", "at": "2026-12-22T06:00:00Z"}],
       "steps": [],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "opus", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "opus", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "follow_keeps_the_remembered_mode",
@@ -73,7 +142,7 @@
       "remembered": {"mode": "acceptEdits", "launcher": ""},
       "recents": [{"machine": "mac", "cwd": "/code/app", "launcher": "", "model": "haiku", "agent_type": "claude", "mode": "", "effort": "", "at": "2026-12-22T06:00:00Z"}],
       "steps": [],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "acceptEdits", "shown_model": "opus", "preset": "", "remembered_mode": "acceptEdits"}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "acceptEdits", "shown_mode": "acceptEdits", "marked": "acceptEdits", "shown_model": "opus", "preset": "", "remembered_mode": "acceptEdits"}
     },
     {
       "name": "follow_after_a_model_picked_by_hand",
@@ -82,7 +151,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "cc", "model": "haiku"}, {"pick": "follow"}],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "opus", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "opus", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "follow_after_an_effort_picked_by_hand",
@@ -91,25 +160,25 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "cc", "model": "haiku"}, {"pick": "effort", "value": "max"}, {"pick": "follow"}],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "opus", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "opus", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "follow_after_a_preset",
-      "why": "And all a preset filled in: launcher, model, effort and mode.",
+      "why": "And all a preset filled in but its mode: nobody picked another, so the one shown stays.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "plan-only"}, {"pick": "follow"}],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "bypassPermissions", "shown_model": "opus", "preset": "", "remembered_mode": "bypassPermissions"}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "opus", "preset": "", "remembered_mode": "plan"}
     },
     {
       "name": "follow_after_a_preset_on_another_launcher",
-      "why": "The same from another launcher.",
+      "why": "The same from another of Claude Code's launchers, also over a stricter mode remembered: the form says Ask First.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "plan", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "fast-ask"}, {"pick": "follow"}],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "plan", "shown_model": "opus", "preset": "", "remembered_mode": "plan"}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "default", "shown_mode": "default", "marked": "default", "shown_model": "opus", "preset": "", "remembered_mode": "default"}
     },
     {
       "name": "a_model_picked_by_hand_is_sent",
@@ -118,7 +187,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "cc", "model": "haiku"}],
-      "expected": {"launcher": "cc", "model": "haiku", "effort": "", "permission_mode": "", "shown_model": "haiku", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "cc", "model": "haiku", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "haiku", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "a_recent_card_fills_its_model",
@@ -127,7 +196,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [{"machine": "mac", "cwd": "/code/app", "launcher": "", "model": "haiku", "agent_type": "claude", "mode": "", "effort": "", "at": "2026-12-22T06:00:00Z"}],
       "steps": [{"pick": "recent", "index": 0}],
-      "expected": {"launcher": "", "model": "haiku", "effort": "", "permission_mode": "", "shown_model": "haiku", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "", "model": "haiku", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "haiku", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "follow_after_a_recent_card",
@@ -136,7 +205,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [{"machine": "mac", "cwd": "/code/app", "launcher": "fast", "model": "haiku", "agent_type": "claude", "mode": "", "effort": "max", "at": "2026-12-22T06:00:00Z"}],
       "steps": [{"pick": "recent", "index": 0}, {"pick": "follow"}],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "opus", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "opus", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "an_older_hub_restores_the_model_of_its_launcher",
@@ -145,7 +214,7 @@
       "remembered": {"mode": "", "launcher": "fast"},
       "recents": [{"machine": "mac", "cwd": "/code/app", "launcher": "fast", "model": "haiku", "agent_type": "claude", "mode": "", "effort": "", "at": "2026-12-22T06:00:00Z"}],
       "steps": [],
-      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "", "shown_model": "haiku", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "haiku", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "an_older_hub_leaves_out_another_launchers_model",
@@ -154,7 +223,7 @@
       "remembered": {"mode": "", "launcher": "cc"},
       "recents": [{"machine": "mac", "cwd": "/code/app", "launcher": "fast", "model": "haiku", "agent_type": "claude", "mode": "", "effort": "", "at": "2026-12-22T06:00:00Z"}],
       "steps": [],
-      "expected": {"launcher": "cc", "model": "", "effort": "", "permission_mode": "", "shown_model": "default", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "cc", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "default", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "preset_mode_over_the_remembered_one",
@@ -163,7 +232,7 @@
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [{"machine": "mac", "cwd": "/code/app", "launcher": "", "model": "haiku", "agent_type": "claude", "mode": "", "effort": "", "at": "2026-12-22T06:00:00Z"}],
       "steps": [{"pick": "preset", "value": "plan-only"}],
-      "expected": {"launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "plan", "shown_model": "opus", "preset": "plan-only", "remembered_mode": "plan"}
+      "expected": {"launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "opus", "preset": "plan-only", "remembered_mode": "plan"}
     },
     {
       "name": "preset_mode_with_nothing_remembered",
@@ -172,7 +241,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "plan-only"}],
-      "expected": {"launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "plan", "shown_model": "opus", "preset": "plan-only", "remembered_mode": "plan"}
+      "expected": {"launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "opus", "preset": "plan-only", "remembered_mode": "plan"}
     },
     {
       "name": "preset_ask_first_over_allow_everything",
@@ -181,7 +250,7 @@
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "fast-ask"}],
-      "expected": {"launcher": "fast", "model": "", "effort": "", "permission_mode": "default", "shown_model": "default", "preset": "fast-ask", "remembered_mode": "default"}
+      "expected": {"launcher": "fast", "model": "", "effort": "", "permission_mode": "default", "shown_mode": "default", "marked": "default", "shown_model": "default", "preset": "fast-ask", "remembered_mode": "default"}
     },
     {
       "name": "preset_without_a_mode_keeps_the_remembered_one",
@@ -190,7 +259,7 @@
       "remembered": {"mode": "acceptEdits", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "no-mode"}],
-      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "acceptEdits", "shown_model": "haiku", "preset": "no-mode", "remembered_mode": "acceptEdits"}
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "acceptEdits", "shown_mode": "acceptEdits", "marked": "acceptEdits", "shown_model": "haiku", "preset": "no-mode", "remembered_mode": "acceptEdits"}
     },
     {
       "name": "mode_picked_after_a_preset_wins",
@@ -199,7 +268,7 @@
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "plan-only"}, {"pick": "mode", "value": "acceptEdits"}],
-      "expected": {"launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "acceptEdits", "shown_model": "opus", "preset": "plan-only", "remembered_mode": "acceptEdits"}
+      "expected": {"launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "acceptEdits", "shown_mode": "acceptEdits", "marked": "acceptEdits", "shown_model": "opus", "preset": "plan-only", "remembered_mode": "acceptEdits"}
     },
     {
       "name": "launchers_own_mode_picked_after_a_preset_wins",
@@ -208,7 +277,7 @@
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "plan-only"}, {"pick": "mode", "value": ""}],
-      "expected": {"launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "", "shown_model": "opus", "preset": "plan-only", "remembered_mode": ""}
+      "expected": {"launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "opus", "preset": "plan-only", "remembered_mode": ""}
     },
     {
       "name": "mode_picked_by_hand_outlives_the_preset",
@@ -217,7 +286,7 @@
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "plan-only"}, {"pick": "mode", "value": "acceptEdits"}, {"pick": "model", "launcher": "fast", "model": "haiku"}],
-      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "acceptEdits", "shown_model": "haiku", "preset": "", "remembered_mode": "acceptEdits"}
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "acceptEdits", "shown_mode": "acceptEdits", "marked": "acceptEdits", "shown_model": "haiku", "preset": "", "remembered_mode": "acceptEdits"}
     },
     {
       "name": "the_later_preset_wins_over_a_mode_picked_before",
@@ -226,7 +295,7 @@
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "mode", "value": "acceptEdits"}, {"pick": "preset", "value": "plan-only"}],
-      "expected": {"launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "plan", "shown_model": "opus", "preset": "plan-only", "remembered_mode": "plan"}
+      "expected": {"launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "opus", "preset": "plan-only", "remembered_mode": "plan"}
     },
     {
       "name": "another_preset_brings_its_own_mode",
@@ -235,43 +304,52 @@
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "plan-only"}, {"pick": "preset", "value": "fast-ask"}],
-      "expected": {"launcher": "fast", "model": "", "effort": "", "permission_mode": "default", "shown_model": "default", "preset": "fast-ask", "remembered_mode": "default"}
+      "expected": {"launcher": "fast", "model": "", "effort": "", "permission_mode": "default", "shown_mode": "default", "marked": "default", "shown_model": "default", "preset": "fast-ask", "remembered_mode": "default"}
     },
     {
-      "name": "another_preset_without_a_mode_goes_back",
-      "why": "Switching to one that names none: the mode from before the first.",
+      "name": "another_preset_without_a_mode_keeps_the_one_shown",
+      "why": "Switching to one that names none: the mode shown stays, not the one from before the first.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
-      "remembered": {"mode": "acceptEdits", "launcher": ""},
+      "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "plan-only"}, {"pick": "preset", "value": "no-mode"}],
-      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "acceptEdits", "shown_model": "haiku", "preset": "no-mode", "remembered_mode": "acceptEdits"}
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "haiku", "preset": "no-mode", "remembered_mode": "plan"}
     },
     {
-      "name": "dropping_a_preset_restores_the_mode",
-      "why": "Another model by hand drops the preset, and its mode and effort with it.",
+      "name": "a_model_by_hand_keeps_the_presets_mode",
+      "why": "Another launcher and model by hand unmark the preset and take its effort; its Plan Only stays, not the remembered Allow Everything.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
-      "remembered": {"mode": "acceptEdits", "launcher": ""},
+      "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "plan-only"}, {"pick": "model", "launcher": "fast", "model": "haiku"}],
-      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "acceptEdits", "shown_model": "haiku", "preset": "", "remembered_mode": "acceptEdits"}
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "haiku", "preset": "", "remembered_mode": "plan"}
     },
     {
-      "name": "dropping_a_preset_restores_the_mode_picked_before_it",
-      "why": "A mode picked by hand before the preset comes back.",
+      "name": "a_model_by_hand_keeps_the_presets_mode_over_one_picked_before",
+      "why": "Nor does a mode picked by hand before the preset come back: the last pick counts.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "mode", "value": "acceptEdits"}, {"pick": "preset", "value": "plan-only"}, {"pick": "model", "launcher": "fast", "model": "haiku"}],
-      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "acceptEdits", "shown_model": "haiku", "preset": "", "remembered_mode": "acceptEdits"}
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "haiku", "preset": "", "remembered_mode": "plan"}
     },
     {
-      "name": "an_effort_by_hand_drops_the_preset",
-      "why": "Another effort by hand drops it too.",
+      "name": "an_effort_by_hand_keeps_the_presets_mode",
+      "why": "Another effort by hand unmarks it too, and leaves its mode.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
-      "remembered": {"mode": "acceptEdits", "launcher": ""},
+      "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "plan-only"}, {"pick": "effort", "value": "low"}],
-      "expected": {"launcher": "cc", "model": "opus", "effort": "low", "permission_mode": "acceptEdits", "shown_model": "opus", "preset": "", "remembered_mode": "acceptEdits"}
+      "expected": {"launcher": "cc", "model": "opus", "effort": "low", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "opus", "preset": "", "remembered_mode": "plan"}
+    },
+    {
+      "name": "a_presets_allow_everything_stays_too",
+      "why": "The rule is what the form shows, not which is stricter: the preset's Allow Everything stays, and is said.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "plan", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "cc-all"}, {"pick": "effort", "value": "low"}],
+      "expected": {"launcher": "cc", "model": "", "effort": "low", "permission_mode": "bypassPermissions", "shown_mode": "bypassPermissions", "marked": "bypassPermissions", "shown_model": "opus", "preset": "", "remembered_mode": "bypassPermissions"}
     },
     {
       "name": "the_presets_own_model_again_keeps_it",
@@ -280,7 +358,7 @@
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "plan-only"}, {"pick": "model", "launcher": "cc", "model": "opus"}],
-      "expected": {"launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "plan", "shown_model": "opus", "preset": "plan-only", "remembered_mode": "plan"}
+      "expected": {"launcher": "cc", "model": "opus", "effort": "high", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "opus", "preset": "plan-only", "remembered_mode": "plan"}
     },
     {
       "name": "a_recent_card_after_a_preset",
@@ -289,34 +367,162 @@
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [{"machine": "mac", "cwd": "/code/app", "launcher": "fast", "model": "haiku", "agent_type": "claude", "mode": "acceptEdits", "effort": "low", "at": "2026-12-22T06:00:00Z"}],
       "steps": [{"pick": "preset", "value": "plan-only"}, {"pick": "recent", "index": 0}],
-      "expected": {"launcher": "fast", "model": "haiku", "effort": "low", "permission_mode": "acceptEdits", "shown_model": "haiku", "preset": "", "remembered_mode": "acceptEdits"}
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "low", "permission_mode": "acceptEdits", "shown_mode": "acceptEdits", "marked": "acceptEdits", "shown_model": "haiku", "preset": "", "remembered_mode": "acceptEdits"}
+    },
+    {
+      "name": "another_agents_card_takes_the_presets_mode_along",
+      "why": "A card is a setup of its own: Claude Code picked by hand after a Codex card runs in the mode from before the preset.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "acceptEdits", "launcher": ""},
+      "recents": [{"machine": "mac", "cwd": "/code/app", "launcher": "codex", "model": "gpt-5.5", "agent_type": "codex", "mode": "", "effort": "", "at": "2026-12-22T06:00:00Z"}],
+      "steps": [{"pick": "preset", "value": "plan-only"}, {"pick": "recent", "index": 0}, {"pick": "model", "launcher": "cc", "model": ""}],
+      "expected": {"launcher": "cc", "model": "", "effort": "", "permission_mode": "acceptEdits", "shown_mode": "acceptEdits", "marked": "acceptEdits", "shown_model": "opus", "preset": "", "remembered_mode": "acceptEdits"}
+    },
+    {
+      "name": "another_agents_card_takes_a_kept_mode_along",
+      "why": "Also once the preset was unmarked.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "plan", "launcher": ""},
+      "recents": [{"machine": "mac", "cwd": "/code/app", "launcher": "codex", "model": "gpt-5.5", "agent_type": "codex", "mode": "", "effort": "", "at": "2026-12-22T06:00:00Z"}],
+      "steps": [{"pick": "preset", "value": "cc-all"}, {"pick": "model", "launcher": "cc", "model": "haiku"}, {"pick": "recent", "index": 0}, {"pick": "model", "launcher": "cc", "model": ""}],
+      "expected": {"launcher": "cc", "model": "", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "opus", "preset": "", "remembered_mode": "plan"}
     },
     {
       "name": "codex_preset_mode_and_effort",
-      "why": "Codex lists no modes and has no field for one: the preset's mode and effort go with the start, the remembered mode stays Claude Code's.",
+      "why": "A Codex that lists no modes has no field to pick one: the preset's mode and effort go with the start, the remembered mode stays Claude Code's.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "codex-plan"}],
-      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "high", "permission_mode": "plan", "shown_model": "gpt-5.5", "preset": "codex-plan", "remembered_mode": "bypassPermissions"}
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "high", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "gpt-5.5", "preset": "codex-plan", "remembered_mode": "bypassPermissions"}
     },
     {
       "name": "codex_without_a_preset_sends_no_mode",
-      "why": "Claude Code's remembered mode never reaches Codex.",
+      "why": "Nothing picked: none is sent, not the remembered mode, which is Claude Code's, nor `default`, which would drop what its host starts it with.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "codex", "model": "gpt-5.5"}],
-      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "", "permission_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": "bypassPermissions"}
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": "bypassPermissions"}
+    },
+    {
+      "name": "codex_in_orca_keeps_what_it_is_launched_with",
+      "why": "Orca starts it with the arguments stored there, which any mode replaces.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "host": "orca",
+      "steps": [{"pick": "model", "launcher": "codex", "model": "gpt-5.5"}],
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_in_orca_takes_a_presets_mode",
+      "why": "Plan Only asked for by name replaces them.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "bypassPermissions", "launcher": ""},
+      "recents": [],
+      "host": "orca",
+      "steps": [{"pick": "preset", "value": "codex-plan"}],
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "high", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "gpt-5.5", "preset": "codex-plan", "remembered_mode": "bypassPermissions"}
+    },
+    {
+      "name": "codex_in_orca_own_by_hand_keeps_what_it_is_launched_with",
+      "why": "Use Launcher's by hand is none picked there too: what Orca launches it with stays.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "host": "orca",
+      "steps": [{"pick": "preset", "value": "codex-plan"}, {"pick": "mode", "value": ""}],
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "high", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "codex-plan", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_in_orca_own_by_hand_over_a_configured_plan",
+      "why": "The one the default names is what it then gets: said, and sent so a wider one set there meanwhile does not go in its place.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "launcher.cc", "model": "opus", "effort": "", "permission_mode": "plan"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "host": "orca",
+      "steps": [{"pick": "preset", "value": "codex-plan"}, {"pick": "mode", "value": ""}],
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "high", "permission_mode": "plan", "shown_mode": "plan", "shown_model": "gpt-5.5", "preset": "codex-plan", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_in_orca_own_by_hand_over_a_configured_mode",
+      "why": "Allow Everything from the default is said, and needs no sending.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "launcher.cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "host": "orca",
+      "steps": [{"pick": "preset", "value": "codex-plan"}, {"pick": "mode", "value": ""}],
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "high", "permission_mode": "", "shown_mode": "bypassPermissions", "shown_model": "gpt-5.5", "preset": "codex-plan", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_by_hand_over_a_configured_mode",
+      "why": "The one the default names: the form says so, in words alone. None is sent, as nothing starts it wider.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "codex", "model": "gpt-5.5"}],
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_by_hand_over_a_configured_plan",
+      "why": "Plan Only is sent too, so Allow Everything set there meanwhile does not go in its place.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "launcher.cc", "model": "opus", "effort": "", "permission_mode": "plan"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "codex", "model": "gpt-5.5"}],
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_own_by_hand_over_a_configured_mode",
+      "why": "Use Launcher's is none picked: the one the default names runs again, and the form says so.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "codex-plan"}, {"pick": "mode", "value": ""}],
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "high", "permission_mode": "", "shown_mode": "bypassPermissions", "shown_model": "gpt-5.5", "preset": "codex-plan", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_by_hand_over_a_mode_it_has_not",
+      "why": "Codex has no equal of it: it starts as it is set to, which may allow everything, and is not called Auto-Edit.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "cc", "model": "opus", "effort": "", "permission_mode": "acceptEdits"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "codex", "model": "gpt-5.5"}],
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_preset_mode_it_has_not",
+      "why": "Nor is one asked for by a preset sent.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "plan", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "codex-edits"}],
+      "expected": {"launcher": "codex", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "acceptEdits", "shown_model": "gpt-5.5", "preset": "codex-edits", "remembered_mode": "plan", "refused_mode": "acceptEdits"}
+    },
+    {
+      "name": "codex_own_by_hand_after_a_preset",
+      "why": "Use Launcher's by hand is none picked: nothing is sent, not even `default`.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "bypassPermissions", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "codex-plan"}, {"pick": "model", "launcher": "codex-old", "model": "gpt-mini"}, {"pick": "model", "launcher": "codex", "model": "gpt-5.5"}, {"pick": "mode", "value": ""}],
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": "bypassPermissions"}
     },
     {
       "name": "codex_preset_mode_does_not_leak",
-      "why": "Dropped for a Claude Code launcher, the Codex preset's mode does not go along.",
+      "why": "Another agent's launcher after it: the Codex preset's mode does not go along.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "acceptEdits", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "codex-plan"}, {"pick": "model", "launcher": "fast", "model": "haiku"}],
-      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "acceptEdits", "shown_model": "haiku", "preset": "", "remembered_mode": "acceptEdits"}
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "acceptEdits", "shown_mode": "acceptEdits", "marked": "acceptEdits", "shown_model": "haiku", "preset": "", "remembered_mode": "acceptEdits"}
     },
     {
       "name": "listed_modes_preset",
@@ -325,7 +531,7 @@
       "remembered": {"mode": "plan", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "grok-all"}],
-      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "bypassPermissions", "shown_model": "grok", "preset": "grok-all", "remembered_mode": "plan"}
+      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "bypassPermissions", "shown_mode": "bypassPermissions", "marked": "bypassPermissions", "shown_model": "grok", "preset": "grok-all", "remembered_mode": "plan"}
     },
     {
       "name": "listed_modes_preset_names_its_own",
@@ -334,8 +540,7 @@
       "remembered": {"mode": "plan", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "grok-own"}],
-      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "default", "shown_model": "grok", "preset": "grok-own", "remembered_mode": "plan"},
-      "ios": {"shown_mode": ""}
+      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "default", "shown_mode": "", "marked": "", "shown_model": "grok", "preset": "grok-own", "remembered_mode": "plan"}
     },
     {
       "name": "listed_modes_preset_not_listed",
@@ -344,27 +549,61 @@
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "grok-plan"}],
-      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "", "shown_model": "grok", "preset": "grok-plan", "remembered_mode": "bypassPermissions"},
-      "ios": {"shown_mode": "", "refused_mode": "plan", "sends_own": "default"}
+      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "plan", "shown_model": "grok", "preset": "grok-plan", "remembered_mode": "bypassPermissions", "refused_mode": "plan"}
+    },
+    {
+      "name": "a_refused_mode_goes_on_to_the_next_launcher",
+      "why": "Another launcher picked instead: nobody picked another mode, so the one shown is asked of it, not its remembered Allow Everything.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "bypassPermissions", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "grok-plan"}, {"pick": "model", "launcher": "cc", "model": ""}],
+      "expected": {"launcher": "cc", "model": "", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "opus", "preset": "", "remembered_mode": "plan"}
+    },
+    {
+      "name": "a_refused_mode_is_refused_by_the_next_launcher_too",
+      "why": "And holds the start there as well when that one has it neither.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "bypassPermissions", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "grok-plan"}, {"pick": "model", "launcher": "pi", "model": ""}],
+      "expected": {"launcher": "pi", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "plan", "shown_model": "pi", "preset": "", "remembered_mode": "bypassPermissions", "refused_mode": "plan"}
+    },
+    {
+      "name": "pi_has_no_mode_a_preset_asks_for",
+      "why": "Its computer drops any mode Pi is sent, Allow Everything too: held, not started in another.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "plan", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "pi-all"}],
+      "expected": {"launcher": "pi", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "bypassPermissions", "shown_model": "pi", "preset": "pi-all", "remembered_mode": "plan", "refused_mode": "bypassPermissions"}
+    },
+    {
+      "name": "a_mode_picked_instead_of_a_refused_one",
+      "why": "One it has, picked instead, goes.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "bypassPermissions", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "agy-auto"}, {"pick": "mode", "value": "plan"}],
+      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "gemini", "preset": "agy-auto", "remembered_mode": "bypassPermissions"}
     },
     {
       "name": "listed_modes_own_picked_after_a_preset",
-      "why": "Its own picked by hand after the preset: no mode.",
+      "why": "Use Launcher's by hand is none picked: it goes over the preset's and sends none.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "plan", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "grok-all"}, {"pick": "mode", "value": ""}],
-      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "", "shown_model": "grok", "preset": "grok-all", "remembered_mode": "plan"},
-      "ios": {"shown_mode": "", "sends_own": "default"}
+      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "grok", "preset": "grok-all", "remembered_mode": "plan"}
     },
     {
       "name": "listed_modes_preset_does_not_leak",
-      "why": "Dropped for a Claude Code launcher, the remembered mode is back.",
+      "why": "Claude Code's launcher after it runs in Claude Code's own mode.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "plan", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "grok-all"}, {"pick": "model", "launcher": "fast", "model": "haiku"}],
-      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "plan", "shown_model": "haiku", "preset": "", "remembered_mode": "plan"}
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "haiku", "preset": "", "remembered_mode": "plan"}
     },
     {
       "name": "listed_modes_by_hand_do_not_leak",
@@ -373,7 +612,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "grok", "model": ""}, {"pick": "mode", "value": "bypassPermissions"}, {"pick": "model", "launcher": "fast", "model": "haiku"}],
-      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "", "shown_model": "haiku", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "haiku", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "listed_modes_by_hand_are_not_remembered",
@@ -382,7 +621,16 @@
       "remembered": {"mode": "acceptEdits", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "cursor", "model": ""}, {"pick": "mode", "value": "plan"}],
-      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "plan", "shown_model": "composer", "preset": "", "remembered_mode": "acceptEdits"}
+      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "composer", "preset": "", "remembered_mode": "acceptEdits"}
+    },
+    {
+      "name": "antigravity_by_hand_is_not_remembered",
+      "why": "Nor is Antigravity's, whose modes go by Claude Code's names.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "acceptEdits", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "agy-cli", "model": ""}, {"pick": "mode", "value": "plan"}],
+      "expected": {"launcher": "agy-cli", "model": "", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "gemini", "preset": "", "remembered_mode": "acceptEdits"}
     },
     {
       "name": "a_claude_code_mode_by_hand_does_not_leak",
@@ -391,16 +639,52 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "mode", "value": "plan"}, {"pick": "model", "launcher": "cursor", "model": ""}],
-      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "", "shown_model": "composer", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "composer", "preset": "", "remembered_mode": ""}
     },
     {
-      "name": "listed_modes_preset_without_a_mode",
-      "why": "A preset that names none starts such a launcher in its own, not in one picked there before.",
+      "name": "a_claude_code_mode_remembered_does_not_leak",
+      "why": "The remembered one is Claude Code's too: this one runs in its companion, as it is set to there.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "plan", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "agy", "model": ""}],
+      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": "plan"}
+    },
+    {
+      "name": "an_antigravity_effort_does_not_leak",
+      "why": "An effort is the launcher's it was picked for too.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "agy-cli", "model": ""}, {"pick": "effort", "value": "low"}, {"pick": "model", "launcher": "cc", "model": ""}],
+      "expected": {"launcher": "cc", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "opus", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "a_claude_code_effort_does_not_leak",
+      "why": "Both ways.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "cc", "model": ""}, {"pick": "effort", "value": "max"}, {"pick": "model", "launcher": "agy-cli", "model": ""}],
+      "expected": {"launcher": "agy-cli", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "an_effort_picked_on_two_launchers",
+      "why": "Each one's own goes.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "cc", "model": ""}, {"pick": "effort", "value": "max"}, {"pick": "model", "launcher": "agy-cli", "model": ""}, {"pick": "effort", "value": "low"}],
+      "expected": {"launcher": "agy-cli", "model": "", "effort": "low", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "listed_modes_preset_without_a_mode_keeps_the_one_shown",
+      "why": "A preset that names none leaves the one picked there before, which the form shows.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "plan", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "grok", "model": ""}, {"pick": "mode", "value": "bypassPermissions"}, {"pick": "preset", "value": "grok-no-mode"}],
-      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "", "shown_model": "grok", "preset": "grok-no-mode", "remembered_mode": "plan"}
+      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "bypassPermissions", "shown_mode": "bypassPermissions", "marked": "bypassPermissions", "shown_model": "grok", "preset": "grok-no-mode", "remembered_mode": "plan"}
     },
     {
       "name": "antigravity_preset",
@@ -409,7 +693,7 @@
       "remembered": {"mode": "acceptEdits", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "agy-edits"}],
-      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "acceptEdits", "shown_model": "gemini", "preset": "agy-edits", "remembered_mode": "acceptEdits"}
+      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "acceptEdits", "shown_mode": "acceptEdits", "marked": "acceptEdits", "shown_model": "gemini", "preset": "agy-edits", "remembered_mode": "acceptEdits"}
     },
     {
       "name": "antigravity_preset_not_listed",
@@ -418,8 +702,7 @@
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "agy-auto"}],
-      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "", "shown_model": "gemini", "preset": "agy-auto", "remembered_mode": "bypassPermissions"},
-      "ios": {"shown_mode": "", "refused_mode": "auto", "sends_own": "default"}
+      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "auto", "shown_model": "gemini", "preset": "agy-auto", "remembered_mode": "bypassPermissions", "refused_mode": "auto"}
     },
     {
       "name": "follow_the_computers_own_default",
@@ -429,7 +712,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "haiku", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "fast", "model": "haiku", "effort": "high", "permission_mode": ""}}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "haiku", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "fast", "model": "haiku", "effort": "high", "permission_mode": ""}}
     },
     {
       "name": "follow_the_computers_default_with_a_mode",
@@ -439,7 +722,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "haiku", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "plan"}}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "", "shown_model": "haiku", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "plan"}}
     },
     {
       "name": "follow_an_older_answer_without_a_default",
@@ -448,7 +731,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "opus", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "cc", "model": "opus", "effort": "max", "permission_mode": ""}}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "opus", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "cc", "model": "opus", "effort": "max", "permission_mode": ""}}
     },
     {
       "name": "follow_the_computers_default_without_model_settings",
@@ -458,7 +741,7 @@
       "remembered": {"mode": "", "launcher": "cc"},
       "recents": [],
       "steps": [],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "haiku", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "fast", "model": "haiku", "effort": "high", "permission_mode": ""}}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "haiku", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "fast", "model": "haiku", "effort": "high", "permission_mode": ""}}
     },
     {
       "name": "the_computers_default_takes_its_own_models_efforts",
@@ -468,7 +751,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "effort", "value": "max"}],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "lite", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "fast", "model": "lite", "effort": "", "permission_mode": ""}}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "lite", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "fast", "model": "lite", "effort": "", "permission_mode": ""}}
     },
     {
       "name": "the_default_again_after_a_pick_is_the_computers",
@@ -478,7 +761,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "cc", "model": "opus"}, {"pick": "effort", "value": "max"}, {"pick": "follow"}],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "haiku", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "fast", "model": "haiku", "effort": "high", "permission_mode": ""}}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "haiku", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "fast", "model": "haiku", "effort": "high", "permission_mode": ""}}
     },
     {
       "name": "model_settings_model_stays_off_a_launcher_the_computer_does_not_default_to",
@@ -488,7 +771,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "cc", "model": ""}],
-      "expected": {"launcher": "cc", "model": "", "effort": "", "permission_mode": "", "shown_model": "default", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "cc", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "default", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "codex_without_an_effort_rule_takes_a_presets_effort",
@@ -497,8 +780,7 @@
       "remembered": {"mode": "bypassPermissions", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "codex-old-plan"}],
-      "expected": {"launcher": "codex-old", "model": "gpt-5.5", "effort": "high", "permission_mode": "plan", "shown_model": "gpt-5.5", "preset": "codex-old-plan", "remembered_mode": "bypassPermissions"},
-      "ios": {"shown_mode": "plan"}
+      "expected": {"launcher": "codex-old", "model": "gpt-5.5", "effort": "high", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "gpt-5.5", "preset": "codex-old-plan", "remembered_mode": "bypassPermissions"}
     },
     {
       "name": "codex_without_an_effort_rule_says_an_effort_its_model_lacks",
@@ -507,7 +789,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "codex-old-max"}],
-      "expected": {"launcher": "codex-old", "model": "gpt-5.5", "effort": "", "permission_mode": "", "shown_model": "gpt-5.5", "preset": "codex-old-max", "remembered_mode": "", "left_out": ["max"]}
+      "expected": {"launcher": "codex-old", "model": "gpt-5.5", "effort": "", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "codex-old-max", "remembered_mode": "", "left_out": ["max"]}
     },
     {
       "name": "codex_without_an_effort_rule_says_an_effort_of_a_typed_model",
@@ -516,7 +798,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "codex-old-typed"}],
-      "expected": {"launcher": "codex-old", "model": "gpt-next", "effort": "", "permission_mode": "", "shown_model": "gpt-next", "preset": "codex-old-typed", "remembered_mode": "", "left_out": ["high"]}
+      "expected": {"launcher": "codex-old", "model": "gpt-next", "effort": "", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-next", "preset": "codex-old-typed", "remembered_mode": "", "left_out": ["high"]}
     },
     {
       "name": "codex_without_an_effort_rule_after_a_claude_effort",
@@ -525,7 +807,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [{"machine": "mac", "cwd": "/code/app", "launcher": "cc", "model": "haiku", "agent_type": "claude", "mode": "", "effort": "high", "at": "2026-12-22T06:00:00Z"}],
       "steps": [{"pick": "recent", "index": 0}, {"pick": "model", "launcher": "codex-old", "model": "gpt-5.5"}],
-      "expected": {"launcher": "codex-old", "model": "gpt-5.5", "effort": "", "permission_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "codex-old", "model": "gpt-5.5", "effort": "", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "codex_without_an_effort_rule_and_a_remembered_claude_effort",
@@ -534,16 +816,16 @@
       "remembered": {"mode": "", "launcher": "codex-old", "effort": "high"},
       "recents": [],
       "steps": [],
-      "expected": {"launcher": "codex-old", "model": "", "effort": "", "permission_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "codex-old", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "codex_without_an_effort_rule_after_dropping_a_preset",
-      "why": "A preset dropped by another model takes its effort and mode along.",
+      "why": "A preset unmarked by another model takes its effort along and leaves its mode.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "codex-old-plan"}, {"pick": "model", "launcher": "codex-old", "model": "gpt-mini"}],
-      "expected": {"launcher": "codex-old", "model": "gpt-mini", "effort": "", "permission_mode": "", "shown_model": "gpt-mini", "preset": "", "remembered_mode": ""}
+      "expected": {"launcher": "codex-old", "model": "gpt-mini", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "gpt-mini", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "codex_preset_names_its_own_approval",
@@ -552,19 +834,17 @@
       "remembered": {"mode": "plan", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "codex-own"}],
-      "expected": {"launcher": "codex", "model": "", "effort": "", "permission_mode": "default", "shown_model": "gpt-5.5", "preset": "codex-own", "remembered_mode": "plan"},
-      "ios": {"shown_mode": ""}
+      "expected": {"launcher": "codex", "model": "", "effort": "", "permission_mode": "default", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "codex-own", "remembered_mode": "plan"}
     },
     {
       "name": "follow_a_configured_mode_under_the_remembered_one",
-      "why": "The computer's remembered mode is sent, over the one the default names.",
+      "why": "The computer's remembered mode is sent, over the one the default names, and the default's row says it.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "computer_default": {"provider": "cc", "model": "opus", "effort": "", "permission_mode": "plan"},
       "remembered": {"mode": "acceptEdits", "launcher": ""},
       "recents": [],
       "steps": [],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "acceptEdits", "shown_model": "opus", "preset": "", "remembered_mode": "acceptEdits", "shown_default": {"launcher": "cc", "model": "opus", "effort": "", "permission_mode": "plan"}},
-      "ios": {"shown_mode": "acceptEdits", "default_mode": "acceptEdits"}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "acceptEdits", "shown_mode": "acceptEdits", "marked": "acceptEdits", "shown_model": "opus", "preset": "", "remembered_mode": "acceptEdits", "shown_default": {"launcher": "cc", "model": "opus", "effort": "", "permission_mode": "acceptEdits"}}
     },
     {
       "name": "follow_a_default_in_its_launchers_own_approval",
@@ -574,8 +854,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "grok", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "grok", "model": "grok", "effort": "", "permission_mode": "default"}},
-      "ios": {"shown_mode": "", "default_mode": ""}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "grok", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "grok", "model": "grok", "effort": "", "permission_mode": ""}}
     },
     {
       "name": "antigravity_preset_in_its_own_approval",
@@ -584,19 +863,27 @@
       "remembered": {"mode": "default", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "agy-own"}],
-      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "default", "shown_model": "gemini", "preset": "agy-own", "remembered_mode": "default"},
-      "ios": {"shown_mode": ""}
+      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "default", "shown_mode": "", "marked": "", "shown_model": "gemini", "preset": "agy-own", "remembered_mode": "default"}
     },
     {
       "name": "listed_modes_preset_not_listed_over_a_configured_mode",
-      "why": "A start that sends none would run in the mode the default names, not in the launcher's own.",
+      "why": "Use Launcher's instead of it is none picked: the form then says the one the default names, which runs.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "computer_default": {"provider": "grok", "model": "grok", "effort": "", "permission_mode": "bypassPermissions"},
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "grok-plan"}],
-      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "", "shown_model": "grok", "preset": "grok-plan", "remembered_mode": ""},
-      "ios": {"shown_mode": "", "refused_mode": "plan", "sends_own": "default", "default_mode": "bypassPermissions"}
+      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "plan", "shown_model": "grok", "preset": "grok-plan", "remembered_mode": "", "refused_mode": "plan", "shown_default": {"launcher": "grok", "model": "grok", "effort": "", "permission_mode": "bypassPermissions"}}
+    },
+    {
+      "name": "listed_modes_presets_own_over_a_configured_mode",
+      "why": "Only a preset that names it asks for the launcher's own approval over the default's.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "launcher.cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "grok-own"}],
+      "expected": {"launcher": "grok", "model": "", "effort": "", "permission_mode": "default", "shown_mode": "", "marked": "", "shown_model": "grok", "preset": "grok-own", "remembered_mode": ""}
     },
     {
       "name": "a_launcher_by_hand_over_a_configured_mode",
@@ -606,8 +893,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "fast", "model": "haiku"}],
-      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "", "shown_model": "haiku", "preset": "", "remembered_mode": ""},
-      "ios": {"shown_mode": "bypassPermissions", "default_mode": "bypassPermissions"}
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "haiku", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"}}
     },
     {
       "name": "preset_without_a_mode_over_a_configured_one",
@@ -617,19 +903,17 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "no-mode"}],
-      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "", "shown_model": "haiku", "preset": "no-mode", "remembered_mode": ""},
-      "ios": {"shown_mode": "plan", "default_mode": "plan"}
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "", "shown_model": "haiku", "preset": "no-mode", "remembered_mode": "", "shown_default": {"launcher": "cc", "model": "opus", "effort": "", "permission_mode": "plan"}}
     },
     {
       "name": "the_launchers_own_by_hand_over_a_configured_mode",
-      "why": "Use Launcher's by hand sends none either.",
+      "why": "Claude Code has no name for Use Launcher's: it stands for the configured one, which the form says.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "computer_default": {"provider": "cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"},
       "remembered": {"mode": "plan", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "mode", "value": "acceptEdits"}, {"pick": "mode", "value": ""}],
-      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_model": "opus", "preset": "", "remembered_mode": ""},
-      "ios": {"shown_mode": "bypassPermissions", "default_mode": "bypassPermissions"}
+      "expected": {"launcher": "", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "opus", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"}}
     },
     {
       "name": "antigravity_terminal_preset_in_its_own_approval",
@@ -638,18 +922,16 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "agy-cli-own"}],
-      "expected": {"launcher": "agy-cli", "model": "", "effort": "", "permission_mode": "default", "shown_model": "gemini", "preset": "agy-cli-own", "remembered_mode": "default"},
-      "ios": {"shown_mode": "", "remembered_mode": ""}
+      "expected": {"launcher": "agy-cli", "model": "", "effort": "", "permission_mode": "default", "shown_mode": "", "marked": "", "shown_model": "gemini", "preset": "agy-cli-own", "remembered_mode": ""}
     },
     {
       "name": "antigravity_terminal_own_approval_by_hand",
-      "why": "By hand too, with no preset: `default` is sent, and iOS calls it Use Launcher's.",
+      "why": "Back to Use Launcher's: none picked again, which its terminal starts in Allow Everything, and the form says so.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
-      "steps": [{"pick": "model", "launcher": "agy-cli", "model": ""}, {"pick": "mode", "value": "plan"}, {"pick": "mode", "value": "default"}],
-      "expected": {"launcher": "agy-cli", "model": "", "effort": "", "permission_mode": "default", "shown_model": "gemini", "preset": "", "remembered_mode": "default"},
-      "ios": {"shown_mode": "", "remembered_mode": ""}
+      "steps": [{"pick": "model", "launcher": "agy-cli", "model": ""}, {"pick": "mode", "value": "plan"}, {"pick": "mode", "value": ""}],
+      "expected": {"launcher": "agy-cli", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "antigravity_terminal_with_no_mode_allows_everything",
@@ -658,8 +940,45 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "agy-cli", "model": ""}],
-      "expected": {"launcher": "agy-cli", "model": "", "effort": "", "permission_mode": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""},
-      "ios": {"shown_mode": "bypassPermissions"}
+      "expected": {"launcher": "agy-cli", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "antigravity_companion_with_no_mode_asks_as_set_there",
+      "why": "Its companion runs this one: sent nothing it asks as it is set to on the computer, and Allow Everything is neither said nor sent.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "agy", "model": ""}],
+      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "antigravity_companion_own_by_hand_after_a_mode",
+      "why": "Back to Use Launcher's: none again.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "agy", "model": ""}, {"pick": "mode", "value": "plan"}, {"pick": "mode", "value": ""}],
+      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "antigravity_in_another_engine_with_no_mode_asks_as_set_there",
+      "why": "The same command, started where no herdr pane opens: a connected companion runs it.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "host": "orca",
+      "steps": [{"pick": "model", "launcher": "agy-cli", "model": ""}],
+      "expected": {"launcher": "agy-cli", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "antigravity_in_another_engine_by_hand",
+      "why": "One picked is sent there too.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "host": "orca",
+      "steps": [{"pick": "model", "launcher": "agy-cli", "model": ""}, {"pick": "mode", "value": "plan"}],
+      "expected": {"launcher": "agy-cli", "model": "", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "gemini", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "antigravity_auto_from_the_default_allows_everything",
@@ -669,8 +988,47 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "agy", "model": ""}],
-      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""},
-      "ios": {"shown_mode": "bypassPermissions", "default_mode": "auto"}
+      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "cc", "model": "opus", "effort": "", "permission_mode": "auto"}}
+    },
+    {
+      "name": "antigravity_that_lists_no_modes_yet_under_a_configured_auto",
+      "why": "Its companion has just connected and lists no modes: Auto may start it in Allow Everything, so it is neither said nor sent.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "launcher.cc", "model": "opus", "effort": "", "permission_mode": "auto"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "agy-fresh", "model": ""}],
+      "expected": {"launcher": "agy-fresh", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "antigravity_that_lists_auto_under_a_configured_auto",
+      "why": "Listed, it is known to run: said, and sent.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "launcher.cc", "model": "opus", "effort": "", "permission_mode": "auto"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "agy-ready", "model": ""}],
+      "expected": {"launcher": "agy-ready", "model": "", "effort": "", "permission_mode": "auto", "shown_mode": "auto", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "antigravity_own_by_hand_over_a_configured_plan",
+      "why": "Use Launcher's by hand does not leave out the one the default names: it is what runs, said and sent.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "launcher.cc", "model": "opus", "effort": "", "permission_mode": "plan"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "agy", "model": ""}, {"pick": "mode", "value": "bypassPermissions"}, {"pick": "mode", "value": ""}],
+      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "antigravity_presets_own_tapped_again_over_a_configured_mode",
+      "why": "The Use Launcher's a preset's own approval marks, picked again, changes nothing: Allow Everything from the default does not come in its place.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "launcher.cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "agy-own"}, {"pick": "mode", "value": ""}],
+      "expected": {"launcher": "agy", "model": "", "effort": "", "permission_mode": "default", "shown_mode": "", "marked": "", "shown_model": "gemini", "preset": "agy-own", "remembered_mode": ""}
     },
     {
       "name": "cursor_preset_in_its_own_approval",
@@ -679,8 +1037,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "cursor-own"}],
-      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "default", "shown_model": "composer", "preset": "cursor-own", "remembered_mode": ""},
-      "ios": {"shown_mode": ""}
+      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "default", "shown_mode": "", "marked": "", "shown_model": "composer", "preset": "cursor-own", "remembered_mode": ""}
     },
     {
       "name": "cursor_with_no_mode_allows_everything",
@@ -689,8 +1046,7 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "cursor", "model": ""}],
-      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "", "shown_model": "composer", "preset": "", "remembered_mode": ""},
-      "ios": {"shown_mode": "bypassPermissions"}
+      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "composer", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "pi_takes_no_mode",
@@ -699,30 +1055,27 @@
       "remembered": {"mode": "acceptEdits", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "pi", "model": ""}],
-      "expected": {"launcher": "pi", "model": "", "effort": "", "permission_mode": "", "shown_model": "pi", "preset": "", "remembered_mode": "acceptEdits"},
-      "ios": {"shown_mode": ""}
+      "expected": {"launcher": "pi", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "shown_model": "pi", "preset": "", "remembered_mode": "acceptEdits"}
     },
     {
       "name": "cursor_with_no_pick_over_a_configured_mode",
-      "why": "Nothing picked: none is sent, and the one the default names holds.",
+      "why": "Nothing picked: the one the default names is said, and none is sent.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "computer_default": {"provider": "launcher.cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"},
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "cursor", "model": ""}],
-      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "", "shown_model": "composer", "preset": "", "remembered_mode": ""},
-      "ios": {"shown_mode": "bypassPermissions", "default_mode": "bypassPermissions"}
+      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "composer", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"}}
     },
     {
       "name": "cursor_own_by_hand_over_a_configured_mode",
-      "why": "Use Launcher's picked by hand is asked for by name on iOS, so the default's does not run instead.",
+      "why": "Back to Use Launcher's: the one the default names again.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "computer_default": {"provider": "launcher.cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"},
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "cursor", "model": ""}, {"pick": "mode", "value": "plan"}, {"pick": "mode", "value": ""}],
-      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "", "shown_model": "composer", "preset": "", "remembered_mode": ""},
-      "ios": {"shown_mode": "", "sends_own": "default", "default_mode": "bypassPermissions"}
+      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "composer", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"}}
     },
     {
       "name": "antigravity_from_an_older_hub_with_no_pick",
@@ -732,39 +1085,100 @@
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "agy-old", "model": ""}],
-      "expected": {"launcher": "agy-old", "model": "", "effort": "", "permission_mode": "", "shown_model": "gemini", "preset": "", "remembered_mode": ""},
-      "ios": {"shown_mode": "bypassPermissions", "default_mode": "bypassPermissions"}
+      "expected": {"launcher": "agy-old", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": "", "shown_default": {"launcher": "cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"}}
     },
     {
       "name": "antigravity_from_an_older_hub_own_by_hand",
-      "why": "And its own approval by hand is still `default`.",
+      "why": "Back to Use Launcher's: the one the default names again.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "computer_default": {"provider": "launcher.cc", "model": "opus", "effort": "", "permission_mode": "bypassPermissions"},
       "remembered": {"mode": "default", "launcher": ""},
       "recents": [],
-      "steps": [{"pick": "model", "launcher": "agy-old", "model": ""}, {"pick": "mode", "value": "acceptEdits"}, {"pick": "mode", "value": "default"}],
-      "expected": {"launcher": "agy-old", "model": "", "effort": "", "permission_mode": "default", "shown_model": "gemini", "preset": "", "remembered_mode": "default"},
-      "ios": {"shown_mode": "", "default_mode": "default"}
+      "steps": [{"pick": "model", "launcher": "agy-old", "model": ""}, {"pick": "mode", "value": "acceptEdits"}, {"pick": "mode", "value": ""}],
+      "expected": {"launcher": "agy-old", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "gemini", "preset": "", "remembered_mode": "default", "shown_default": {"launcher": "cc", "model": "opus", "effort": "", "permission_mode": "default"}}
     },
     {
       "name": "cursor_auto_edit_is_its_own_approval",
-      "why": "A terminal Cursor's command says nothing of Auto-Edit: it is sent, and iOS promises no more than Cursor's own approval.",
+      "why": "A terminal Cursor's command says nothing of Auto-Edit: it is sent, and called no more than Cursor's own approval.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "preset", "value": "cursor-edits"}],
-      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "acceptEdits", "shown_model": "composer", "preset": "cursor-edits", "remembered_mode": ""},
-      "ios": {"shown_mode": ""}
+      "expected": {"launcher": "cursor", "model": "", "effort": "", "permission_mode": "acceptEdits", "shown_mode": "", "marked": "acceptEdits", "shown_model": "composer", "preset": "cursor-edits", "remembered_mode": ""}
     },
     {
-      "name": "cursor_set_to_auto_edit_with_no_pick",
-      "why": "Set as Cursor's default on the hub, it is no more than that in a terminal either.",
+      "name": "cursor_set_to_less_than_everything_with_no_pick",
+      "why": "Set to less than Allow Everything on the hub, which a project may widen: neither named nor sent.",
       "follow": {"provider": "launcher.cc", "model": "opus"},
       "remembered": {"mode": "", "launcher": ""},
       "recents": [],
       "steps": [{"pick": "model", "launcher": "cursor-set", "model": ""}],
-      "expected": {"launcher": "cursor-set", "model": "", "effort": "", "permission_mode": "", "shown_model": "composer", "preset": "", "remembered_mode": ""},
-      "ios": {"shown_mode": ""}
+      "expected": {"launcher": "cursor-set", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "composer", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "cursor_on_an_older_computer",
+      "why": "A computer that lists no modes for Cursor starts it in its own approval whatever is sent: nothing to pick, and none is promised.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "cursor-old", "model": ""}],
+      "expected": {"launcher": "cursor-old", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "shown_model": "composer", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "cursor_on_an_older_computer_over_a_configured_mode",
+      "why": "Nor is the one the default names.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "launcher.cc", "model": "opus", "effort": "", "permission_mode": "plan"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "cursor-old", "model": ""}],
+      "expected": {"launcher": "cursor-old", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "shown_model": "composer", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "cursor_on_an_older_computer_has_no_mode_a_preset_asks_for",
+      "why": "One a preset asks for holds the start.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "cursor-old-plan"}],
+      "expected": {"launcher": "cursor-old", "model": "", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "plan", "shown_model": "composer", "preset": "cursor-old-plan", "remembered_mode": "", "refused_mode": "plan"}
+    },
+    {
+      "name": "claude_code_set_to_a_mode_with_no_pick",
+      "why": "Its computer starts this one in Allow Everything: said, and not sent.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "cc-set", "model": ""}],
+      "expected": {"launcher": "cc-set", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "default", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "claude_code_set_to_a_mode_under_a_configured_one",
+      "why": "The one the default names goes over it.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "computer_default": {"provider": "cc", "model": "opus", "effort": "", "permission_mode": "plan"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "cc-set", "model": ""}],
+      "expected": {"launcher": "cc-set", "model": "", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "", "shown_model": "default", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "claude_code_set_to_a_mode_keeps_one_picked",
+      "why": "One picked for Claude Code goes over what the computer starts it in.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "cc", "model": ""}, {"pick": "mode", "value": "plan"}, {"pick": "model", "launcher": "cc-set", "model": ""}],
+      "expected": {"launcher": "cc-set", "model": "", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "default", "preset": "", "remembered_mode": "plan"}
+    },
+    {
+      "name": "a_launcher_with_one_mode_alone_says_it",
+      "why": "It lists Allow Everything alone, so its computer starts it in that: said, and not sent.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "yolo", "model": ""}],
+      "expected": {"launcher": "yolo", "model": "", "effort": "", "permission_mode": "", "shown_mode": "bypassPermissions", "marked": "", "shown_model": "big", "preset": "", "remembered_mode": ""}
     }
   ]
 }

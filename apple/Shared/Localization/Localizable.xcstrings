@@ -44351,25 +44351,25 @@
         }
       }
     },
-    "Choose a permission mode first: the preset's %@ isn't supported here": {
+    "Choose a permission mode first: %@ isn't supported here": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Choose a permission mode first: the preset's %1$@ isn't supported here"
+            "value": "Choose a permission mode first: %1$@ isn't supported here"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "先に権限モードを選んでください：プリセットの「%1$@」はここでは使えません"
+            "value": "先に権限モードを選んでください：「%1$@」はここでは使えません"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "请先选择权限模式：预设的「%1$@」在这里不支持"
+            "value": "请先选择权限模式：这里不支持「%1$@」"
           }
         }
       }
@@ -136461,6 +136461,29 @@
         }
       }
     },
+    "Model Configuration: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Model Configuration: %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデル設定：%1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "按模型配置：%1$@"
+          }
+        }
+      }
+    },
     "Starts in %@, as Model Configuration says.": {
       "extractionState": "manual",
       "localizations": {
@@ -136480,6 +136503,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "将按模型配置以「%1$@」启动。"
+          }
+        }
+      }
+    },
+    "Starts in %@, as this computer is set.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Starts in %1$@, as this computer is set."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターの設定に従い、「%1$@」で開始します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将按这台电脑的设置以「%1$@」启动。"
           }
         }
       }
@@ -137003,6 +137049,29 @@
         }
       }
     },
+    "The preset asked for %@, which %@ doesn't have. Choose another launcher, or another permission mode below.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The preset asked for %1$@, which %2$@ doesn't have. Choose another launcher, or another permission mode below."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プリセットは「%1$@」を指定していましたが、%2$@ にはありません。別のランチャーを選ぶか、下の「権限モード」で別のモードを選んでください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预设要用「%1$@」，但 %2$@ 不支持。请换个启动器，或在下面的「权限模式」里另选一项。"
+          }
+        }
+      }
+    },
     "The screen connection was refused (409). Check that Persona and the hub are up to date.": {
       "extractionState": "manual",
       "localizations": {
@@ -137248,29 +137317,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "此页面离线运行，无法访问扩展数据。"
-          }
-        }
-      }
-    },
-    "This preset asks for %@, which %@ doesn't have. Choose another launcher, or another permission mode below.": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This preset asks for %1$@, which %2$@ doesn't have. Choose another launcher, or another permission mode below."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "このプリセットは「%1$@」を指定していますが、%2$@ にはありません。別のランチャーを選ぶか、下の「権限モード」で別のモードを選んでください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "这个预设要用「%1$@」，但 %2$@ 不支持。请换个启动器，或在下面的「权限模式」里另选一项。"
           }
         }
       }
@@ -270574,6 +270620,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Use Launcher's (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use Launcher's (%1$@)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ランチャーに従う（%1$@）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跟随启动器（%1$@）"
+          }
+        }
+      }
     },
     "Use Model Configuration": {
       "localizations": {

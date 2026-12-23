@@ -1,0 +1,9 @@
+{
+  "reminder": "护栏提醒：本轮已动手 {n} 次。剩下的活派给 worker，别自己接着做。",
+  "reminder_limit": "第 {n} 次起会被拦下。",
+  "refused": "护栏拦下：本轮已动手 {n} 次，这次没有执行。把活转给 worker，或先回复用户。这一轮不是用户本人发消息触发的，写理由也不能放宽。",
+  "refused_owner": "护栏拦下：本轮已动手 {n} 次，这次没有执行。把活转给 worker，或先回复用户。确实急：用 decision_record 写明理由并带 hands_on: true，可再动手 {more} 次。",
+  "exempted": "已放宽：本轮可再动手 {n} 次，用完要重写理由，下一轮自动失效。",
+  "no_exemption": "没有放宽：这一轮不是用户本人发消息触发的。把活转给 worker，或先回复用户。",
+  "exemption_late": "没有放宽：写这条理由的那一轮已经结束。"
+}

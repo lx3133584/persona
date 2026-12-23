@@ -243,9 +243,10 @@ func (n *Node) callRuntimeTool(ctx context.Context, reg *runtimeRegistry, h *run
 			params["origin"] = origin
 		}
 	}
+	turn := n.resident.LeaderGuard().Turn(mcpSID)
 	err := n.peer.Call(ctx, "mcp.call", params, &res)
 	if err == nil {
-		res = n.toolViews.stripRaw(p.SessionID, p.Name, res)
+		res = turn.ToolRaw(p.Name, p.Args, n.toolViews.stripRaw(p.SessionID, p.Name, res))
 	}
 	return res, err
 }

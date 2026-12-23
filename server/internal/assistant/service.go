@@ -1159,6 +1159,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		} else {
 			delete(p, "is_leader")
 		}
+		s.putLeaderGuard(ctx, cfg, id, role == "leader", p)
 		// Interactive Claude Code (#10058) and follows_setting key the node's process (settings.PutSendProcessPolicies).
 		settings.PutSendProcessPolicies(id, s.claudeInteractive(ctx), settings.SubmitConfirmOn(s.settings(ctx).TUISubmitConfirm), s.supervisionPolicyOf().FollowsSetting(ctx, id), p)
 	}

@@ -76,6 +76,8 @@ type direction struct {
 	NotesInEffect    *string                        `json:"notes_in_effect,omitempty"`
 	RoleInEffect     string                         `json:"role_in_effect,omitempty"`
 	AutoReviewPolicy assistantwire.AutoReviewPolicy `json:"auto_review_policy,omitempty"`
+	// HandsOnOff: the lead is neither reminded nor refused when it does too much itself (leader_guard.go).
+	HandsOnOff bool `json:"hands_on_off,omitempty"`
 }
 
 type leaderTold struct {

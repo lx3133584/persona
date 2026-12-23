@@ -69,6 +69,7 @@ func (n *Node) editCodexQueue(ctx context.Context, id string, keep []int, expect
 		remaining = append(remaining, expected[idx])
 	}
 	n.rememberCodexQueueTexts(thread.id, remaining)
+	n.resident.LeaderGuard().Requeued(id, expected, keep)
 	if cid := entry.ClientMsgID(); cid != "" {
 		n.markCodexQueuedWithdrawn(id, cid)
 	}

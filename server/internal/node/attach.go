@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/node/assistantrecovery"
 	"github.com/nwverse/persona/server/internal/node/resident"
+	"github.com/nwverse/persona/server/internal/node/secgate/leaderguard"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/sessionexec/assistant"
 )
@@ -170,6 +171,9 @@ func AttachWithTransport(ctx context.Context, newNode func() (*Node, error), ext
 	// Process-long Resident kernel (issue-33387 Wave6-1): the node-free L1 aggregate owns the execution
 	// directory and the injectable generic slots. It is shared by every Node generation.
 	kernel := resident.New(filepath.Join(config.DataDir, "run", "perm-occurrences.json"))
+	home, _ := os.UserHomeDir()
+	kernel.KeepLeaderGuard(leaderguard.New(config.DataDir, home, logf))
+	defer kernel.LeaderGuard().Close()
 	// Process-long singleton: publish the empty recovery table before any process handoff, shared by keeper and all Nodes (#33387).
 	recoveryReg := assistantrecovery.NewRegistry[*assistantTurnRecovery]()
 	keeper := newAssistantKeeper()

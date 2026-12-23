@@ -158,7 +158,7 @@ func TestManagedCodexAssistantCommandUsesAppServer(t *testing.T) {
 		Args: []string{"-c", "features.apps=false"},
 	}}
 	n.managed.mu.Unlock()
-	assistantArgs := n.codexAssistantArgs("proc-test", false)
+	assistantArgs := n.codexAssistantArgs("proc-test", false, false)
 	cmd := n.codexAssistantCommand("/bin/bash", "provider", assistantArgs)
 	args := strings.Join(cmd.Args, " ")
 	if strings.Contains(args, " launch ") || !strings.Contains(args, "app-server") || strings.Contains(args, "mcp_servers.persona") || !strings.Contains(args, "model_providers") {

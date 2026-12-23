@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/secgate/leaderguard"
 	"github.com/nwverse/persona/server/internal/nodeclient"
 
 	"github.com/nwverse/persona/server/internal/assistantskills"
@@ -921,6 +922,11 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 	n.invalidateRuntimeReadFlights(id)
 	defer n.invalidateRuntimeReadFlights(id)
 	finishAgy := n.runtimes.agyWorkBegin(h, "session.send", id)
+	var guarded *leaderguard.Message
+	if conversation, ok := agyConversationID(id); ok {
+		guarded = n.resident.LeaderGuard().Send(ctx, leaderguard.Agy, id, conversation, text, leaderguard.While(beforeSend))
+		n.syncAgyLeaderGuard()
+	}
 	err := h.peer.Call(cctx, "session.send", params, &said)
 	if err != nil && revision && !revisionDeferred && supportsPolicy && !isGuest && rpcCode(err) == assistantwire.CodeConversationBusy {
 		// The runtime still works although its row did not say so (it refuses a policy change until its turn ends, and
@@ -973,6 +979,7 @@ func (n *Node) assistantSendRuntime(ctx context.Context, h *runtimeConn, id, cwd
 		}
 	}
 	finishAgy(err, false)
+	guarded.Sent(runtimeAnswerFlag(said, "queued"), err, neverDelivered(err))
 	if err == nil && !rotates && runtimeAnswerFlag(said, "context_reset") {
 		// The runtime started a new session although the node expected none (its record of the policy differed): the
 		// next input carries everything again, so nothing the model needs stays lost.
@@ -1171,7 +1178,11 @@ func (n *Node) interruptRuntimeTurn(ctx context.Context, h *runtimeConn, id stri
 	n.invalidateRuntimeReadFlights(id)
 	defer n.invalidateRuntimeReadFlights(id)
 	finishAgy := n.runtimes.agyWorkBegin(h, "session.interrupt", id)
+	dropped := n.resident.LeaderGuard().Stopping(id)
 	err := h.peer.Call(cctx, "session.interrupt", nodekit.InterruptParams(id, interactive), &out)
+	if err == nil {
+		dropped() // the runtime empties its queue
+	}
 	settled := runtimeAnswerFlag(out, "settled")
 	finishAgy(err, settled)
 	return settled, err

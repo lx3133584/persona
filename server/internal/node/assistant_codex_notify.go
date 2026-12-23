@@ -96,9 +96,10 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			Error  json.RawMessage `json:"error"`
 		} `json:"turn"`
 		Item struct {
-			Type    string `json:"type"`
-			ID      string `json:"id"`
-			Text    string `json:"text"`
+			Type    string          `json:"type"`
+			ID      string          `json:"id"`
+			Text    string          `json:"text"`
+			Content json.RawMessage `json:"content"`
 			Changes []struct {
 				Path string `json:"path"`
 			} `json:"changes"`
@@ -176,6 +177,9 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			n.emitDelta(p.id, "")
 		}
 	case "item/started":
+		if ev.Item.Type == "userMessage" {
+			n.resident.LeaderGuard().TookInput(p.id, ev.TurnID, ev.Item.Content)
+		}
 		if ev.Item.Type == "fileChange" {
 			var paths []string
 			for _, ch := range ev.Item.Changes {
@@ -273,6 +277,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 		}
 		recovering := n.recoverAssistantResult(p, failure != "", failure, failureKinds...)
 		if !recovering {
+			n.resident.LeaderGuard().EndedReply(p.id, ev.Turn.ID)
 			n.clearAssistantRecovery(p, failure == "")
 			if failure != "" {
 				n.handleModelRouteFailure(p, failure)

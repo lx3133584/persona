@@ -69,6 +69,7 @@ func (n *Node) sendCodexQueuedNow(ctx context.Context, id string) error {
 		return refusal(perr.Code, perr.Message, nil)
 	}
 
+	n.resident.LeaderGuard().Hurried(id, entry.Text())
 	if err := c.wire.call(ctx, "turn/steer", map[string]any{
 		"threadId":       t.id,
 		"expectedTurnId": turnID,

@@ -670,7 +670,7 @@ func (h directionHandoffHost) CommitSwap(ctx context.Context, oldID, oldMachine,
 			newDir := &direction{
 				MachineID: newMachine, Project: oldCopy.Project, By: cmp.Or(oldCopy.By, directionByUser), At: now,
 				Name: oldCopy.Name, NameBy: oldCopy.NameBy, Notes: oldCopy.Notes, NotesAt: oldCopy.NotesAt,
-				NotesLastAt: oldCopy.NotesLastAt, AutoReviewPolicy: oldCopy.AutoReviewPolicy,
+				NotesLastAt: oldCopy.NotesLastAt, AutoReviewPolicy: oldCopy.AutoReviewPolicy, HandsOnOff: oldCopy.HandsOnOff,
 			}
 			if oldCopy.Progress != nil {
 				cp := *oldCopy.Progress

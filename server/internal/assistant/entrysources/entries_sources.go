@@ -262,6 +262,7 @@ func (c *Component) Tool(ctx context.Context, machine, session, name string, arg
 	var in struct {
 		Entry      json.RawMessage   `json:"entry"`
 		UserQuotes []json.RawMessage `json:"user_quotes"`
+		HandsOn    bool              `json:"hands_on"` // the caller's node acts on it (secgate/leaderguard)
 	}
 	if err := strictParams(name, args, &in); err != nil {
 		return "", err

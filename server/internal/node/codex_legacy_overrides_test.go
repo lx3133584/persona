@@ -21,8 +21,8 @@ func TestCodexLegacyOverrides(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"assistant", n.codexAssistantArgs("proc-test", false), ""},
-		{"boundary", n.codexAssistantArgs("proc-test", true), `
+		{"assistant", n.codexAssistantArgs("proc-test", false, false), ""},
+		{"boundary", n.codexAssistantArgs("proc-test", true, false), `
 			hooks.PreToolUse.matcher hooks.PreToolUse.hooks.type hooks.PreToolUse.hooks.command
 			hooks.PreToolUse.hooks.onFailure hooks.PreToolUse.hooks.timeout`},
 		{"reports", readonlyReportArgs(n.bin), `

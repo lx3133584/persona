@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/secgate/leaderguard"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -99,6 +100,11 @@ func (c *codexConn) start(ctx context.Context, id, cwd string, resume bool, star
 		if writeBoundary {
 			if err := c.trustBoundaryHook(ctx, cwd, config); err != nil {
 				return err
+			}
+		}
+		if !writeBoundary && leaderGuarded(c.p.model.SupervisionRole) {
+			if err := leaderguard.TrustCodex(ctx, c.call, n.leaderGuardCommand(n.bin, leaderguard.Codex, c.key), cwd, config); err != nil {
+				n.logger.Printf("assistant codex: starts without the leader guard: %v", err)
 			}
 		}
 		if mainCodex {
@@ -311,7 +317,7 @@ func codexSandboxPolicy(mode, memDir string) map[string]any {
 
 // deliver starts an idle thread or sends a follow-up to the active thread.
 // live is the optional <persona-context> block (assistant_context.go).
-func (c *codexConn) deliver(ctx context.Context, live, text string, images []proto.Image, skills ...assistantskills.Entry) error {
+func (c *codexConn) deliver(ctx context.Context, live, text string, images []proto.Image, skills ...assistantskills.Entry) (err error) {
 	n := c.p.ownerOr(c.n)
 	input := []map[string]any{}
 	for _, skill := range skills {
@@ -349,9 +355,14 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 			return err
 		}
 	}
+	message := n.resident.LeaderGuard().Send(ctx, leaderguard.Codex, sessionID, c.key, text, turn)
+	queued := false
+	defer func() { message.Sent(queued, err, neverDelivered(err)) }()
 	if turn != "" {
 		// Older Assistant sends omit the choice and merge into the live turn.
 		if explicitQueue(ctx) || waiting || c.p.compactionInProgress() || n.steerBlocked(sessionID) {
+			queued = true
+			message.Answered(queued, false) // before it is: a queued message never goes into the running turn
 			return c.queueInput(ctx, thread, input)
 		}
 		err := c.call(ctx, "turn/steer", map[string]any{"threadId": thread, "input": input, "expectedTurnId": turn}, nil)

@@ -901,6 +901,7 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		n.invalidateRuntimeReadFlights(p.SessionID)
 		defer n.invalidateRuntimeReadFlights(p.SessionID)
 		out, err := call(method, editParams)
+		n.resident.LeaderGuard().RequeuedRaw(p.SessionID, out, edit.Keep)
 		return out, err, true
 	case "session.queue.send_now":
 		if !caps.QueueSendNow || strings.Contains(p.SessionID, subagentSep) {

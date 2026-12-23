@@ -637,8 +637,11 @@ func draftMessage(draft string) string {
 	return "电脑上的输入框里有没发出去的内容：「" + draft + "」。这条消息没有发出去，免得拼在一起。"
 }
 
-func uncertain(err error) error       { return sessionexec.Uncertain(err) }
-func maybeDelivered(err error) bool   { return sessionexec.MaybeDelivered(err) }
+func uncertain(err error) error     { return sessionexec.Uncertain(err) }
+func maybeDelivered(err error) bool { return sessionexec.MaybeDelivered(err) }
+func neverDelivered(err error) bool {
+	return sessionexec.NeverDelivered(err) || errors.As(err, new(*codexError))
+}
 func deliveredOf(e *rpc.Error) string { return sessionexec.DeliveredOf(e) }
 
 // Herdr resumes offline sessions in a new pane, and so does Orca (all but Claude Code since #17044) once nothing has

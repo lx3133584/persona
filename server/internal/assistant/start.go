@@ -1778,6 +1778,9 @@ func (s *Service) messageParams(ctx context.Context, p SendParams, owner bool) (
 		}
 	}
 	if err == nil && said {
+		if guard, ok := params["leader_guard"].(*assistantwire.LeaderGuard); ok {
+			guard.ByOwner = owner && own && !marked && (p.Human || p.ReplyInput || p.ChannelOwner)
+		}
 		if owner && (p.Human || p.ReplyInput || p.ChannelOwner) && !marked && id != "" {
 			sharedelegation.RecordAssistantOwnerText(ctx, s.store(), p.MachineID, p.SessionID, id, text)
 			finalText, _ := params["text"].(string)
@@ -1827,6 +1830,7 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 	params["model_source"] = s.conversationModelSource(ctx, p.MachineID, p.SessionID)
 	delete(params, "external")
 	delete(params, "cache_keepalive") // only the manager may attest a refresh role, including on early returns
+	delete(params, "leader_guard")
 	if launcher, _ := params["launcher"].(string); proto.IsExternalLauncher(launcher) {
 		return nil, false, badRequest(i18n.Err("external-adapter.scope_required"), s.appLang(ctx, p.Lang))
 	}
@@ -1991,6 +1995,7 @@ func (s *Service) sendModel(ctx context.Context, machine, sid string, p map[stri
 	} else {
 		delete(p, "is_leader")
 	}
+	s.putLeaderGuard(ctx, cfg, sid, role == "leader", p)
 	if role != "" {
 		p["idle_compaction"] = s.idleCompactionPolicy(ctx)
 	}

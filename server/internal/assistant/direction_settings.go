@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/convpins"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/handson"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -83,7 +84,7 @@ func (s *Service) directionOwnSettings(ctx context.Context) []ownSetting {
 			set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
 				return s.setDirectionAutoReviewPolicySetting(ctx, id, name, raw)
 			},
-		})
+		}, s.directionHandsOnSetting(id, name))
 	}
 	return out
 }
@@ -247,4 +248,148 @@ func disambiguateApprovalNames(names map[string]string) { settings.DisambiguateA
 
 func directionApprovalGroup(l i18n.Lang, before, after []string, names map[string]string) settings.CardDiffGroup {
 	return settings.DirectionApprovalGroup(l, before, after, names)
+}
+
+// ---- the guard on a direction lead's own hands-on work (docs/assistant/leader-guard.md) ----
+//
+// The manager says with each message from which tool call of a turn the node reminds the lead and from which it refuses
+// more; the node counts.
+
+// putLeaderGuard puts the guard into p, a message for conversation id, which leads a direction or not. Without it the
+// node guards the conversation no more.
+func (s *Service) putLeaderGuard(ctx context.Context, cfg Settings, id string, leads bool, p map[string]any) {
+	was, _ := p["leader_guard"].(*assistantwire.LeaderGuard) // the owner's own message, marked before it is sent
+	delete(p, "leader_guard")
+	remind, refuse := handson.Counts(cfg.LeaderRemindAt, cfg.LeaderRefuseAt)
+	if !leads || remind == 0 && refuse == 0 {
+		return
+	}
+	d, _, loaded := s.directionSnapshot(ctx, id)
+	if !loaded || d.HandsOnOff {
+		return
+	}
+	p["leader_guard"] = &assistantwire.LeaderGuard{Direction: id, Name: s.leaderNames(ctx, []string{id})[id],
+		RemindAt: remind, RefuseAt: refuse, ByOwner: was != nil && was.ByOwner}
+}
+
+func (s *Service) leaderHandsOnSetting(actions []string) ownSetting {
+	return ownSetting{Setting: handson.Setting(actions),
+		cardTitle: func(l i18n.Lang) string { return i18n.T(l, "assistant-settings_tool.title_leader_hands_on") },
+		get: func(ctx context.Context) (string, error) {
+			v := s.settings(ctx)
+			return handson.Show(handson.Counts(v.LeaderRemindAt, v.LeaderRefuseAt)), nil
+		},
+		set: s.setLeaderHandsOn}
+}
+
+func (s *Service) setLeaderHandsOn(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+	was := s.settings(ctx)
+	wasRemind, wasRefuse := handson.Counts(was.LeaderRemindAt, was.LeaderRefuseAt)
+	remind, refuse, ok := handson.Read(raw, wasRemind, wasRefuse)
+	switch {
+	case !ok:
+		return nil, i18n.Err("assistant-settings_tool.bad_leader_hands_on")
+	case remind == wasRemind && refuse == wasRefuse:
+		return &ownChange{summary: i18n.T(s.lang(ctx), "assistant-settings_tool.leader_hands_on_unchanged")}, nil
+	case s.store() == nil:
+		return nil, errors.New("no database on this hub")
+	}
+	says := func(l i18n.Lang, key string) string {
+		return i18n.T(l, key, i18n.Args{"remind": remind, "refuse": refuse, "was_remind": wasRemind, "was_refuse": wasRefuse})
+	}
+	saved := says(s.lang(ctx), "assistant-settings_tool.leader_hands_on_saved")
+	assign := func(v *Settings) error {
+		v.LeaderRemindAt, v.LeaderRefuseAt = new(remind), new(refuse)
+		return nil
+	}
+	return &ownChange{
+		cardText: func(l i18n.Lang) string { return says(l, "assistant-settings_tool.change_leader_hands_on") },
+		apply: func(ctx context.Context) (string, error) {
+			if _, err := s.updateSettings(ctx, assign); err != nil {
+				return "", err
+			}
+			s.settingsChanged(ctx)
+			return saved, nil
+		},
+		reversible: s.settingsReversible(ctx, handson.Show(wasRemind, wasRefuse), handson.Show(remind, refuse),
+			func(v Settings) any { return []*int{v.LeaderRemindAt, v.LeaderRefuseAt} }, assign, saved, nil),
+	}, nil
+}
+
+func (s *Service) directionHandsOnSetting(id, name string) ownSetting {
+	return ownSetting{Setting: handson.DirectionSetting(id, name, []string{"get", "set"}),
+		cardTitle: func(l i18n.Lang) string {
+			return i18n.T(l, "assistant-settings_tool.title_direction_hands_on", i18n.Args{"name": name})
+		},
+		get: func(context.Context) (string, error) {
+			d := s.directionOf(id)
+			if d == nil {
+				return "", errNoDirection
+			}
+			return handson.Switch(d.HandsOnOff), nil
+		},
+		set: func(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+			return s.setDirectionHandsOnSetting(ctx, id, name, raw)
+		},
+	}
+}
+
+func (s *Service) setDirectionHandsOnSetting(ctx context.Context, id, name string, raw json.RawMessage) (*ownChange, error) {
+	d := s.directionOf(id)
+	if d == nil {
+		return nil, errNoDirection
+	}
+	off, err := handson.Off(raw)
+	if err != nil {
+		return nil, err
+	}
+	key, before, value := handson.DirectionKey(id), handson.Switch(d.HandsOnOff), handson.Switch(off)
+	if value == before {
+		return &ownChange{summary: key + " is unchanged"}, nil
+	}
+	if s.store() == nil {
+		return nil, errors.New("no database on this hub")
+	}
+	label := func(l i18n.Lang, value string) string {
+		return i18n.T(l, "assistant-settings_tool.direction_hands_on_"+value)
+	}
+	apply := func(ctx context.Context) (string, error) {
+		if err := s.setDirectionHandsOn(ctx, id, off); err != nil {
+			return "", err
+		}
+		return key + " updated to " + value + ".", nil
+	}
+	return &ownChange{
+		applyChecksProposal: true,
+		preview:             &settingChangePreview{before: before, after: value},
+		proposalDigest:      settingProposalDigest(key, "set", before, value),
+		cardText: func(l i18n.Lang) string {
+			return i18n.T(l, "assistant-settings_tool.change_direction_hands_on", i18n.Args{"name": name, "before": label(l, before), "after": label(l, value)})
+		},
+		apply:      apply,
+		reversible: &reversibleSetting{before: reversibleSettingJSON(before), after: reversibleSettingJSON(value), customSave: apply},
+	}, nil
+}
+
+// setDirectionHandsOn switches the guard of current direction id, refusing a card made before another change of it. Lock
+// order as in setDirectionAutoReviewPolicy.
+func (s *Service) setDirectionHandsOn(ctx context.Context, id string, off bool) error {
+	s.prefs.change.Lock()
+	defer s.prefs.change.Unlock()
+	b := &s.directions
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !s.directionsLocked(ctx) {
+		return errors.New("the directions could not be read")
+	}
+	d := b.m[id]
+	if d == nil || !s.isLeader(ctx, id) || d.HandsOnOff == off {
+		return fmt.Errorf("%w: %v", approvalops.ErrStale, errNoDirection)
+	}
+	d.HandsOnOff = off
+	if err := s.saveDirectionsCheckedLocked(ctx); err != nil {
+		d.HandsOnOff = !off
+		return err
+	}
+	return nil
 }

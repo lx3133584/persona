@@ -27,6 +27,7 @@ package resident
 
 import (
 	"github.com/nwverse/persona/server/internal/hooks"
+	"github.com/nwverse/persona/server/internal/node/secgate/leaderguard"
 	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
@@ -48,6 +49,9 @@ type Resident struct {
 	// observe the same pending questions. Its zero value is ready; New builds
 	// one explicitly for the shared kernel.
 	activeAsks hooks.ActiveAsks
+
+	// leaderGuard counts the direction leads' hands-on calls: a turn goes on while the hub reconnects.
+	leaderGuard *leaderguard.Guard
 }
 
 // New builds the kernel with its process-long execution directory. The
@@ -60,6 +64,17 @@ func New(permOccurrencesPath string) *Resident {
 		directory: sessionexec.NewDirectory(),
 		approvals: NewPermLedgerWithOccurrences(permOccurrencesPath),
 	}
+}
+
+// KeepLeaderGuard makes g the process-long guard on the direction leads.
+func (r *Resident) KeepLeaderGuard(g *leaderguard.Guard) { r.leaderGuard = g }
+
+// LeaderGuard returns the process-long guard on the direction leads, nil (which guards nobody) without one.
+func (r *Resident) LeaderGuard() *leaderguard.Guard {
+	if r == nil {
+		return nil
+	}
+	return r.leaderGuard
 }
 
 // Directory returns the process-long execution directory.

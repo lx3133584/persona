@@ -3,6 +3,8 @@ package node
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,8 +13,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/resident"
+	"github.com/nwverse/persona/server/internal/node/secgate/leaderguard"
 	"github.com/nwverse/persona/server/internal/nodeclient"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 const (
@@ -716,5 +723,72 @@ func TestAgyScanRootsScansWhenHerdrAndHookDiffer(t *testing.T) {
 	t.Cleanup(func() { agyPaneRoots = origPaneRoots })
 	if !n.agyScanRoots() || scans != 1 || n.agyRootKnownFor(hookConvB) != altRoot {
 		t.Fatalf("agyScanRoots failed: scans=%d root=%q want=%q", scans, n.agyRootKnownFor(hookConvB), altRoot)
+	}
+}
+
+// The leader guard goes into each agy home while an agy lead is guarded, and out again, also when the message was not sent.
+func TestLeaderGuardPluginInEveryAgyHome(t *testing.T) {
+	n, _ := runtimeNode(t)
+	on, full := &assistantwire.LeaderGuard{RefuseAt: 13}, rpc.New("full", io.Discard)
+	n.bin, n.resident, full.WriteLimit = "/opt/personad", resident.New(""), 4<<10
+	addAgyProfileFixture(t, n.home, "work")
+	writeAgyProfileFixture(t, filepath.Join(agyProfileData(n.home), "settings.json"), "{}")
+	for i, spec := range []*assistantwire.LeaderGuard{nil, on, nil, on, nil, on} {
+		ctx, id := leaderguard.WithMessage(t.Context(), spec, "en"), "agy-"+hookConvA
+		if i%4 == 0 { // the node starts, after the one before stopped
+			if before := n.resident.LeaderGuard(); before != nil {
+				before.Close()
+			}
+			n.resident.KeepLeaderGuard(leaderguard.New(n.dir, n.home, t.Logf))
+		} else if i < 5 {
+			n.resident.LeaderGuard().Send(ctx, leaderguard.Agy, id, hookConvA, "go", "").Took(false)
+		} else if _, err := n.assistantSendRuntime(ctx, &runtimeConn{peer: full, ready: true}, id, n.dir, agyAgent, strings.Repeat("x", 8<<10), nil, "", false, false, false, "", true, nil, 0); !strings.Contains(err.Error(), "session.send is") {
+			t.Fatal(err)
+		}
+		n.syncAgyLeaderGuard()
+		for _, base := range []string{n.home, agyProfileHome(n.home, "work")} {
+			if _, err := os.Stat(filepath.Join(base, ".gemini/config/plugins/persona-leader-guard/hooks.json")); (err == nil) != (i%2 == 1 && i < 5) {
+				t.Errorf("step %d: plugin in %s: %v", i, base, err)
+			}
+		}
+	}
+}
+
+// The guard hears that Codex is to queue a message before Codex has answered, and which reply a turn's end is of.
+func TestLeaderGuardHearsFromCodex(t *testing.T) {
+	n := assistantNode(t)
+	n.dir, n.resident = t.TempDir(), resident.New("")
+	guard := leaderguard.New(n.dir, n.home, t.Logf)
+	n.resident.KeepLeaderGuard(guard)
+	p, c, f := newFakeCodex(t, n, t.TempDir())
+	p.id, p.busy, c.threadID, c.turnID = testThread, true, testThread, "turn-1"
+	hook := func(event string) string {
+		b, _ := json.Marshal(guard.Hook(leaderguard.Codex, c.key, json.RawMessage(`{"hook_event_name":"`+event+`","turn_id":"turn-1","prompt":"start","tool_name":"Bash","tool_input":{"command":"ls"}}`)))
+		return string(b)
+	}
+	ctx := leaderguard.WithMessage(t.Context(), &assistantwire.LeaderGuard{RefuseAt: 2, ByOwner: true}, "en")
+	guard.Send(ctx, leaderguard.Codex, testThread, c.key, "start", "")
+	hook("UserPromptSubmit")
+	hook("PreToolUse")
+	waiting := ""
+	f.onCall = func(method string, _ json.RawMessage) (any, *codexError, bool) {
+		if method == "thread/queue/add" {
+			waiting = hook("PreToolUse")
+		}
+		return map[string]any{"queuedSubmission": map[string]any{"id": "q"}}, nil, true
+	}
+	if err := c.deliver(withRuntimeInterject(ctx, false), "", "later", nil); err != nil || !strings.Contains(waiting, "deny") {
+		t.Errorf("a call while the queue has not answered: %s, %v", waiting, err)
+	}
+	for _, turn := range []string{"turn-0", "turn-1"} {
+		_ = f.push(map[string]any{"method": "turn/completed", "params": map[string]any{"threadId": testThread, "turn": map[string]any{"id": turn, "status": "completed"}}})
+		if err := c.call(t.Context(), "after", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		var res proto.ToolResult
+		guard.Turn(testThread).Tool("decision_record", json.RawMessage(`{"hands_on":true,"entry":{"text":"urgent"}}`), &res)
+		if said := fmt.Sprint(res.Content); strings.Contains(said, "6 more") != (turn == "turn-0") {
+			t.Errorf("a reason after the end of %s: %s", turn, said)
+		}
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	machineprobe "github.com/nwverse/persona/server/internal/machineops/probe"
 	"github.com/nwverse/persona/server/internal/modelhttp"
 	"github.com/nwverse/persona/server/internal/node/launchhook"
 	"github.com/nwverse/persona/server/internal/nodeclient"
@@ -434,7 +435,7 @@ func agentExecutableOnDisk(bin string) string {
 		filepath.Join(home, ".claude", "local", bin),
 		filepath.Join(home, ".volta", "bin", bin),
 	)
-	for _, dir := range nvmVersionsDirs(home) {
+	for _, dir := range machineprobe.NvmVersionsDirs(home) {
 		paths, _ := filepath.Glob(filepath.Join(dir, "*", "bin", bin))
 		slices.Reverse(paths)
 		candidates = append(candidates, paths...)
@@ -536,7 +537,7 @@ func canProbeManagedDirectly(agent string) bool {
 	if exe == "" {
 		return false
 	}
-	dir, needsNode := launcherNodeDir(exe)
+	dir, needsNode := machineprobe.LauncherNodeDir(exe)
 	if dir != "" {
 		return true
 	}
@@ -1099,7 +1100,7 @@ func launchExec(agent, exe string, argv, env []string) (string, []string, []stri
 	logf := func(format string, a ...any) { fmt.Fprintf(os.Stderr, "personad launch: "+format+"\n", a...) }
 	command := append([]string{exe}, rest...)
 	if (agent == "claude" || agent == "codex") && os.Getenv(managedModelProbeEnv) == "1" {
-		if dir, _ := launcherNodeDir(exe); dir != "" {
+		if dir, _ := machineprobe.LauncherNodeDir(exe); dir != "" {
 			// Only the probe needs this interpreter. Keep the child environment's PATH order for every other command.
 			exe = filepath.Join(dir, "node")
 			command = append([]string{exe}, command...)
@@ -1129,7 +1130,7 @@ func launchExecWithHook(ctx context.Context, launcher, agent, exe string, argv, 
 		cwd, _ := os.Getwd()
 		reqExe, reqArgv := exe, argv
 		if (agent == "claude" || agent == "codex") && os.Getenv(managedModelProbeEnv) == "1" {
-			if dir, _ := launcherNodeDir(exe); dir != "" {
+			if dir, _ := machineprobe.LauncherNodeDir(exe); dir != "" {
 				reqExe = filepath.Join(dir, "node")
 				reqArgv = append([]string{reqExe, exe}, argv[1:]...)
 			}

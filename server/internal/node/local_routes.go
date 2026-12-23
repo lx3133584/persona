@@ -122,6 +122,8 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 		switch req.Kind {
 		case nodeclient.AgyHookKind: // an Antigravity CLI hook's report of the pane's conversation (agyhooks.go)
 			resp = n.agyHookKind(req)
+		case nodeclient.LeaderGuardKind: // a direction lead's tool call (leader_guard.go)
+			resp = n.resident.LeaderGuard().Hook(sent.Name, sent.SessionID, sent.Input)
 		case nodeclient.CodexBoundaryKind:
 			resp = n.handleCodexBoundaryHook(ctx, sent)
 		case nodeclient.CursorHookKind: // a Cursor CLI hook's report of the pane's conversation and turn (cursor_pane.go)
@@ -534,6 +536,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 					params["wait_updates"], params["call_id"] = true, waitID
 				}
 			}
+			turn := n.resident.LeaderGuard().Turn(sid)
 			if err := n.peer.Call(ctx, "mcp.call", params, &res); err != nil {
 				res = proto.TextResult("Persona hub error: "+err.Error(), true)
 			}
@@ -541,6 +544,7 @@ func (n *Node) serveHookConn(ctx context.Context, c net.Conn, binding *socketBin
 				mcpcatalog.EvictSession(&n.toolVisibility, mcpSID)
 			}
 			n.toolViews.stripResult(viewSession, req.Name, &res)
+			turn.Tool(req.Name, req.Args, &res)
 			resp = res
 		default:
 			if strings.HasPrefix(req.Kind, "bundle_update.") && (n.guestOrUnloadedAssistantSockCaller(ctx, c)) {

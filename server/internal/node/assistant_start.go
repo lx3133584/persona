@@ -533,6 +533,9 @@ func (n *Node) spawnClaudeWith(id, cwd, launcher string, resume, spare bool, rou
 			return nil, settingsErr
 		}
 	}
+	if !guest && leaderGuarded(execution.SupervisionRole) {
+		settings = n.leaderGuardSettings(id, cwd, settings)
+	}
 	if settings != "" {
 		args = append(args, "--settings", settings)
 	}

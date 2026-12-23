@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/nwverse/persona/server/internal/assistant/settings/handson"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -40,15 +41,13 @@ func CheckSettingLocation(action, key, machineID, sessionID, mainSession, mainMa
 		}
 		return nil
 	}
-	if _, ok := DirectionAutoReviewPolicyID(key); ok {
-		if !isMain {
-			return errors.New("only the main conversation may change direction auto-review policies")
-		}
+	if _, ok := DirectionAutoReviewPolicyID(key); ok && !isMain {
+		return errors.New("only the main conversation may change direction auto-review policies")
 	}
 	if key == assistantwire.AutoReviewEnabledKey && !isMain {
 		return errors.New("only the main conversation may change the main switch of automatic code review")
 	}
-	return nil
+	return handson.MayChange(key, isMain)
 }
 
 // Tool lists the owner catalogs or gives an action to its owner. The manager applies its own actions, including

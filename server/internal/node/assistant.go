@@ -28,6 +28,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/codexspare"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/resident"
+	"github.com/nwverse/persona/server/internal/node/secgate/leaderguard"
 	"github.com/nwverse/persona/server/internal/node/steerrest"
 	"github.com/nwverse/persona/server/internal/node/subagentlife"
 	"github.com/nwverse/persona/server/internal/node/turnresume"
@@ -2044,6 +2045,8 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		a2aOpt := a2aPriorityFrom(ctx)
 		if werr == nil {
 			sentAt := time.Now()
+			in.guard = n.resident.LeaderGuard().Send(ctx, leaderguard.Claude, id, id, in.text, id)
+			in.guard.Behind(wasBusy)
 			if a2aOpt.urgent() && wasBusy {
 				werr = n.writeUrgentInput(ctx, p, in)
 			} else {
@@ -2088,6 +2091,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 			break
 		}
 		timing.mark("start_attempt_failed", false)
+		in.guard.Answered(false, true)
 		n.stopAssistantProcess(id)
 		if round.rewind {
 			// Fail closed: never silently fall back to plain --resume <id>, which would expose truncated history (#18238).
@@ -2469,6 +2473,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 			recovering := n.recoverAssistantResult(p, ev.IsError, ev.Result, kinds...)
 			n.answerOnly.ObserveResult(p.id, recovering) // a recovery retry keeps the answer-only fence (#33624 R5-P2)
 			if !recovering {
+				n.resident.LeaderGuard().Ended(p.id)
 				n.clearAssistantRecovery(p, !ev.IsError)
 				if ev.IsError {
 					n.handleModelRouteFailure(p, ev.Result)

@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/reportline"
 	"github.com/nwverse/persona/server/internal/assistant/settingcard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/assistant/settings/handson"
 	"github.com/nwverse/persona/server/internal/assistant/spacereview"
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
@@ -596,6 +597,7 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 		{Setting: settings.ManagerEntry("assistant.rulebooks", getSet), get: s.getRulebooks, set: s.setRulebooks},
 		{Setting: settings.ManagerEntry("assistant.factbooks", getSet), get: s.getFactbooks, set: s.setFactbooks},
 		{Setting: settings.ManagerEntry("assistant.machine_fallbacks", getSet), get: s.getMachineFallbacks, set: s.setMachineFallbacks},
+		s.leaderHandsOnSetting(getSet),
 		{Setting: settings.ManagerEntry("assistant.machine_fallback_minutes", getSet),
 			get: func(ctx context.Context) (string, error) {
 				return fmt.Sprint(machineFallbackMinutesOf(s.settings(ctx))), nil
@@ -934,6 +936,9 @@ func missingManagedSettingErr(key string) error {
 		return errNoDirection
 	}
 	if _, ok := directionAutoReviewPolicySettingID(key); ok {
+		return errNoDirection
+	}
+	if handson.IsDirectionKey(key) {
 		return errNoDirection
 	}
 	return settings.MissingModuleSetting(key)

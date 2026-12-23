@@ -427,6 +427,10 @@ type Settings struct {
 	// (A), and after this many idle hours the main conversation gets one direction_idle line without a push (B,
 	// #33595); 0 turns the notice off, nil is 3 (the default).
 	DirectionIdleHours *int `json:"direction_idle_hours,omitempty"`
+	// LeaderRemindAt and LeaderRefuseAt: from which hands-on tool call of one turn a direction lead is told to hand the
+	// rest to workers, and from which it is refused more (leader_guard.go); 0 leaves that step out, nil is 6 and 13.
+	LeaderRemindAt *int `json:"leader_remind_at,omitempty"`
+	LeaderRefuseAt *int `json:"leader_refuse_at,omitempty"`
 	// ArchiveClosedDays: a closed session idle this many days, on no to-do or only on done ones, is archived by itself
 	// (agent_archive_auto.go, #3618); 0 turns it off, nil is 3 (the default).
 	ArchiveClosedDays *int `json:"archive_closed_days,omitempty"`

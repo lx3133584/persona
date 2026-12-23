@@ -15,15 +15,18 @@ import (
 
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
+	"github.com/nwverse/persona/server/internal/node/secgate/leaderguard"
 	"github.com/nwverse/persona/server/internal/noderunner"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func (n *Node) codexAssistantArgs(key string, boundary bool) []string {
+func (n *Node) codexAssistantArgs(key string, boundary, leader bool) []string {
 	args := []string{"--disable", "memories", "--enable", "mcp_tool_list_changed"}
 	if boundary {
 		args = append(args, n.codexBoundaryArgs(key)...)
+	} else if leader {
+		args = append(args, leaderguard.CodexArgs(n.leaderGuardCommand(n.bin, leaderguard.Codex, key))...)
 	}
 	return args
 }
@@ -163,6 +166,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 	startup := codexThreadOptions{mode: mode}
 	var writePolicy proto.AssistantWriteBoundary
 	var personaMCPOnly bool
+	leaderGuard := leaderGuarded(execution.SupervisionRole)
 	var cmd *exec.Cmd
 	if agent == traexAgent {
 		var args []string
@@ -183,7 +187,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 				return nil, err
 			}
 		}
-		cmd = n.codexAssistantCommand(shell, launcher, n.codexAssistantArgs(key, !writePolicy.IsZero()))
+		cmd = n.codexAssistantCommand(shell, launcher, n.codexAssistantArgs(key, !writePolicy.IsZero(), leaderGuard))
 		if route, ok := n.managedLauncher(launcher); ok && route.RouteCodexProvider != "" {
 			bin, err := agentExecutable("codex")
 			managed := managedEnv(route)
@@ -195,7 +199,7 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 				return nil, errors.New("a machine-routed Codex launcher needs the native CLI or its official launcher")
 			}
 			prefix := launchArgv("codex", nil, routedCodexArgs(route.Args, route.RouteCodexProvider), "", route.Model, managed, "")
-			args := append(append(prefix[1:], n.codexAssistantArgs(key, !writePolicy.IsZero())...), "app-server")
+			args := append(append(prefix[1:], n.codexAssistantArgs(key, !writePolicy.IsZero(), leaderGuard)...), "app-server")
 			cmd = exec.Command(bin, args...)
 			cmd.Env = cmdEnv
 		}

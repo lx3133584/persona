@@ -1,4 +1,4 @@
-package node
+package probe
 
 import (
 	"os"
@@ -6,11 +6,10 @@ import (
 	"runtime"
 	"slices"
 	"strings"
-
-	machineprobe "github.com/nwverse/persona/server/internal/machineops/probe"
 )
 
-func nvmVersionsDirs(home string) []string {
+// NvmVersionsDirs are the folders nvm keeps Node.js versions in.
+func NvmVersionsDirs(home string) []string {
 	standard := filepath.Join(home, ".nvm", "versions", "node")
 	if root := os.Getenv("NVM_DIR"); filepath.IsAbs(root) {
 		if configured := filepath.Join(root, "versions", "node"); configured != standard {
@@ -53,8 +52,8 @@ func fnmVersionsDirs(home string) []string {
 	return out
 }
 
-// fnmNodePaths returns Node.js binaries installed by fnm, newest version first within each fnm directory.
-func fnmNodePaths(home string) []string {
+// FnmNodePaths returns Node.js binaries installed by fnm, newest version first within each fnm directory.
+func FnmNodePaths(home string) []string {
 	relGlob := filepath.Join("*", "installation", "bin", "node")
 	if runtime.GOOS == "windows" {
 		relGlob = filepath.Join("*", "installation", "node.exe")
@@ -67,7 +66,7 @@ func fnmNodePaths(home string) []string {
 		slices.SortFunc(paths, func(a, b string) int {
 			va, _, _ := strings.Cut(strings.TrimPrefix(a, prefix), string(filepath.Separator))
 			vb, _, _ := strings.Cut(strings.TrimPrefix(b, prefix), string(filepath.Separator))
-			return machineprobe.CompareVersionNames(vb, va)
+			return CompareVersionNames(vb, va)
 		})
 		for _, p := range paths {
 			if !seen[p] {
@@ -79,9 +78,9 @@ func fnmNodePaths(home string) []string {
 	return out
 }
 
-// launcherNodeDir finds the interpreter paired with an env-node launcher. npm links bin/<command> to
+// LauncherNodeDir finds the interpreter paired with an env-node launcher. npm links bin/<command> to
 // lib/node_modules/<package>/… under the same installation prefix, including when another bin links to the command.
-func launcherNodeDir(exe string) (dir string, needsNode bool) {
+func LauncherNodeDir(exe string) (dir string, needsNode bool) {
 	if runtime.GOOS == "windows" {
 		return "", false
 	}

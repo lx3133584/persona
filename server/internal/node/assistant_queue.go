@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/node/secgate/leaderguard"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -42,6 +43,7 @@ type assistantInput struct {
 	beforeWrite func() error
 	// urgent: inserted through the opt-in urgent A2A channel so subsequent normal inputs stay behind it.
 	urgent bool
+	guard  *leaderguard.Message // hears of the message once Claude Code starts it
 }
 
 // assistantInputKeep is how long a message whose lifecycle never comes (a Claude Code without command_lifecycle,
@@ -68,6 +70,7 @@ func (p *assistantProc) writeInput(in assistantInput) error {
 		p.mu.Lock()
 		p.written = slices.DeleteFunc(p.written, func(w assistantInput) bool { return w.id == in.id })
 		p.mu.Unlock()
+		in.guard.Answered(false, true)
 		return err
 	}
 	return nil
@@ -91,6 +94,11 @@ func (p *assistantProc) commandLifecycle(id, state string) bool {
 			return changed
 		}
 		was = p.written[i].queued
+		if state == "started" {
+			p.written[i].guard.Took(p.busy)
+		} else {
+			p.written[i].guard.Answered(false, true) // taken back, or over without a start
+		}
 		p.written = slices.Delete(p.written, i, i+1)
 	}
 	if state == "started" && !p.busy {
@@ -262,6 +270,7 @@ func (n *Node) writeQueuedAgain(p *assistantProc, w assistantInput) error {
 	p.mu.Lock()
 	wasBusy := p.busy
 	p.busy = true
+	w.guard.Behind(wasBusy)
 	if !wasBusy {
 		p.printed() // The rewrite starts a new turn when the conversation is idle.
 	}

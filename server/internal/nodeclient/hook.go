@@ -87,6 +87,10 @@ func RunHook(ctx context.Context, args []string, stdin io.Reader, stdout io.Writ
 		RunCursorHook(ctx, args[1:], stdin, stdout, os.Getenv)
 		return
 	}
+	if len(args) > 0 && args[0] == LeaderGuardFlag { // a direction lead's tool call
+		RunLeaderGuard(ctx, args[1:], stdin, stdout)
+		return
+	}
 	readonlyFlag := len(args) > 0 && args[0] == DispatchReadonlyFlag
 	if readonlyFlag {
 		args = args[1:]

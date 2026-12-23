@@ -140,6 +140,16 @@ func MaybeDelivered(err error) bool {
 	return errors.As(err, &e) && DeliveredOf(e) == DeliveredUnknown
 }
 
+// NeverDelivered reports a failure that certainly put nothing before the agent: a refusal that does not leave it open, or
+// a request that was never written out. Any other failure (a timeout, a lost connection) says nothing about it.
+func NeverDelivered(err error) bool {
+	var e *rpc.Error
+	if errors.As(err, &e) {
+		return DeliveredOf(e) != DeliveredUnknown
+	}
+	return errors.Is(err, rpc.ErrNotSent) || errors.Is(err, rpc.ErrNotWritten) || errors.Is(err, rpc.ErrMessageTooLarge)
+}
+
 // DeliveredOf is the delivered an RPC error's data says, "" for none.
 func DeliveredOf(e *rpc.Error) string {
 	var d struct {

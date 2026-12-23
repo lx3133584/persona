@@ -887,7 +887,7 @@ func TestUnwrapShell(t *testing.T) {
 }
 
 func TestCodexArgsAndShell(t *testing.T) {
-	args := codexTestNode(t).codexAssistantArgs("proc-ab", false)
+	args := codexTestNode(t).codexAssistantArgs("proc-ab", false, false)
 	if slices.Contains(args, "-c") || slices.Contains(args, "--config") {
 		t.Fatalf("unexpected process overrides: %q", args)
 	}
@@ -1019,7 +1019,7 @@ func checkAssistantCodexFeatures(t *testing.T, args []string, want map[string]st
 
 func TestCodexAssistantInheritsAppsPolicy(t *testing.T) {
 	n := codexTestNode(t)
-	checkAssistantCodexFeatures(t, n.codexAssistantArgs("proc-test", false), map[string]string{"memories": "--disable", "mcp_tool_list_changed": "--enable"})
+	checkAssistantCodexFeatures(t, n.codexAssistantArgs("proc-test", false, false), map[string]string{"memories": "--disable", "mcp_tool_list_changed": "--enable"})
 }
 
 func TestReadsOnlyMemory(t *testing.T) {

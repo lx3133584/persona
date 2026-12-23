@@ -139,13 +139,14 @@ nonisolated enum InboxBar {
     }
 
     /// The agents waiting on the user that head Needs You: none under a source or folder filter (they appear only in
-    /// All folders), only under no kind or Agent, never a muted one, and under a search only those it finds (by the
-    /// card's title as the row draws it).
+    /// All folders), only under no kind or Agent, never a muted one or one its task's supervisor holds
+    /// (`Interaction.supervisorHeld`: not the user's yet), and under a search only those it finds (by the card's title
+    /// as the row draws it).
     @MainActor static func waiting(_ interactions: [Interaction], source: String, kind: String, query: String,
                                    folder: String = "", muted: (SessionKey) -> Bool) -> [Interaction] {
         guard source.isEmpty, folder.isEmpty, kind.isEmpty || kind == "agent" else { return [] }
         return interactions.filter { ix in
-            !muted(ix.sessionKey) && (query.isEmpty || [ix.sessionTitle ?? "", ix.summary ?? "", ix.title].contains { $0.localizedCaseInsensitiveContains(query) })
+            !ix.supervisorHeld && !muted(ix.sessionKey) && (query.isEmpty || [ix.sessionTitle ?? "", ix.summary ?? "", ix.title].contains { $0.localizedCaseInsensitiveContains(query) })
         }
     }
 }

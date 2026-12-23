@@ -1,8 +1,10 @@
+import PersonaWire
 import SwiftUI
 
 /// The Agents tab's Needs You, counted one way wherever it is named (docs/design/PRINCIPLES.md, "Consistency first"):
 /// one row per Agent session that waits for the user, so the section's header, the Needs You filter and the tab's badge
-/// all count sessions, never cards (spec/fixtures/needs-you/cases.json). A session waits while it has a pending card, or
+/// all count sessions, never cards (spec/fixtures/needs-you/cases.json), and only the rows that count (`counts`), which
+/// are the ones the section lists. A session waits while it has a pending card, or
 /// while the hub says it needs the user and no card was read (a prompt only its terminal shows); its cards sit under its
 /// name, oldest first. A card that belongs to no session (`personad ask` outside herdr) is a row of its own. Rows go
 /// oldest first: by their oldest card or, with none, by when the session started waiting.
@@ -69,8 +71,8 @@ nonisolated extension AgentsNeedsYou {
             .map(\.element)
     }
 
-    /// The sessions that wait for the user whether or not a card was read, as the Needs You filter matches them;
-    /// never the Persona tab's own conversations.
+    /// The sessions that wait for the user whether or not a card was read, counted or not; never the Persona tab's own
+    /// conversations.
     static func waiting(_ sessions: [Session]) -> [Session] {
         ChildSessions.fold(sessions.filter { $0.hiddenByDirectory != true }).filter { !$0.assistant && $0.countedState == .needsYou }
     }
@@ -78,7 +80,14 @@ nonisolated extension AgentsNeedsYou {
     /// The Agents tab's badge: its rows less the ones that are not the tab's to announce (`counts`).
     static func badge(_ rows: [Row], session: (SessionKey) -> Session? = { _ in nil },
                       place: (SessionKey) -> TabBadges.Place) -> Int {
-        rows.count { counts($0, session: session, place: place) }
+        count(rows, session: session, place: place).n
+    }
+
+    /// The rows that count, in the shape a counts view has: how many, and the card of each. Beside the hub's own Persona
+    /// count that tells the ones the hub has there (a card on no session, or on a conversation this app has not read).
+    static func count(_ rows: [Row], session: (SessionKey) -> Session?, place: (SessionKey) -> TabBadges.Place) -> CountsViewCount {
+        let counted = rows.filter { counts($0, session: session, place: place) }
+        return CountsViewCount(n: counted.count, keys: counted.compactMap { $0.cards.first.map(CountsRow.init(card:)) })
     }
 
     /// Whether a row counts in the Agents tab's Needs you: a session the hub sent a view for counts exactly when its view
@@ -86,8 +95,14 @@ nonisolated extension AgentsNeedsYou {
     /// `agent_view`, the rows that are the tab's to announce (`TabBadges.place`): no muted agents and spaces, and no
     /// quiet task's agents, which the main conversation tells about.
     static func counts(_ row: Row, session: (SessionKey) -> Session?, place: (SessionKey) -> TabBadges.Place) -> Bool {
-        if let view = session(row.key)?.view { return view.counted == true }
-        return place(row.key) == .agents
+        counts(session(row.key)?.view, place: place(row.key))
+    }
+
+    /// The one judgement of whether an Agent that waits counts, for the section, the badge and the Needs You filter.
+    /// With no view and a mute this app cannot see (`TabBadges.place` without the pins), it counts.
+    static func counts(_ view: AgentView?, place: TabBadges.Place) -> Bool {
+        if let view { return view.counted == true }
+        return place == .agents
     }
 
     /// The row each session of `sessions` is in, as the hub's fleetcount decides it, for a hub that sends no view

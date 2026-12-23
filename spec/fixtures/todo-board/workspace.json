@@ -1,0 +1,1029 @@
+{
+  "version": 1,
+  "directions": {
+    "dir_release": "Release",
+    "dir_quality": "Quality"
+  },
+  "cases": [
+    {
+      "name": "finished_children_are_not_open_tasks",
+      "description": "A direction has one open task whose three children are done: one open task, and the children are not listed beside it.",
+      "input": {
+        "tasks": [
+          {
+            "id": "todo_plan",
+            "title": "Plan the launch",
+            "section": "in_progress",
+            "direction_id": "dir_release"
+          },
+          {
+            "id": "todo_copy",
+            "title": "Write the copy",
+            "section": "done",
+            "direction_id": "dir_release",
+            "part_of": "todo_plan"
+          },
+          {
+            "id": "todo_images",
+            "title": "Pick the images",
+            "section": "done",
+            "direction_id": "dir_release",
+            "part_of": "todo_plan"
+          },
+          {
+            "id": "todo_dates",
+            "title": "Agree on the dates",
+            "section": "done",
+            "direction_id": "dir_release",
+            "part_of": "todo_plan"
+          }
+        ],
+        "board": {
+          "status_groups": [
+            {
+              "key": "needs_you",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "can_wait",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "in_progress",
+              "total_count": 1,
+              "visible_count": 1,
+              "entries": [
+                {
+                  "todo_id": "todo_plan",
+                  "folded_child_ids": [
+                    "todo_copy",
+                    "todo_dates",
+                    "todo_images"
+                  ],
+                  "folded_count": 3,
+                  "child_summary": {
+                    "total": 3,
+                    "open": 0,
+                    "needs_you": 0,
+                    "working": 0,
+                    "done": 3
+                  }
+                }
+              ]
+            },
+            {
+              "key": "pending_review",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "waiting",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "todo",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "someday",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "done",
+              "total_count": 3,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "cancelled",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            }
+          ],
+          "direction_groups": [
+            {
+              "direction_id": "dir_release",
+              "label": "Release",
+              "counts": {
+                "needs_you": 0,
+                "in_progress": 1,
+                "pending_review": 0,
+                "waiting": 0,
+                "done": 3,
+                "total": 4
+              },
+              "todo_ids": [
+                "todo_plan",
+                "todo_copy",
+                "todo_dates",
+                "todo_images"
+              ]
+            }
+          ],
+          "sidebar_tree": [
+            {
+              "todo_id": "todo_plan",
+              "section": "in_progress",
+              "item_type": "task",
+              "direction_id": "dir_release",
+              "child_ids": [
+                "todo_copy",
+                "todo_dates",
+                "todo_images"
+              ],
+              "folded_count": 3,
+              "needs_you_count": 0,
+              "active_count": 1,
+              "child_summary": {
+                "total": 3,
+                "open": 0,
+                "needs_you": 0,
+                "working": 0,
+                "done": 3
+              }
+            }
+          ],
+          "counts": {
+            "needs_you": 0,
+            "can_wait": 0,
+            "in_progress": 1,
+            "pending_review": 0,
+            "waiting": 0,
+            "todo": 0,
+            "someday": 0,
+            "done": 3,
+            "cancelled": 0,
+            "open_total": 1
+          }
+        }
+      },
+      "expected": {
+        "directions": [
+          {
+            "id": "dir_release",
+            "open": [
+              "todo_plan"
+            ]
+          }
+        ],
+        "sections": [
+          {
+            "key": "in_progress",
+            "tasks": [
+              "todo_plan"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an_open_child_is_in_its_own_section",
+      "description": "A task and its child are both in progress, and another child waits: each is listed under its own state.",
+      "input": {
+        "tasks": [
+          {
+            "id": "todo_plan",
+            "title": "Plan the launch",
+            "section": "in_progress",
+            "direction_id": "dir_release"
+          },
+          {
+            "id": "todo_build",
+            "title": "Build the page",
+            "section": "in_progress",
+            "direction_id": "dir_release",
+            "part_of": "todo_plan"
+          },
+          {
+            "id": "todo_reply",
+            "title": "Wait for the reply",
+            "section": "waiting",
+            "direction_id": "dir_release",
+            "part_of": "todo_plan"
+          }
+        ],
+        "board": {
+          "status_groups": [
+            {
+              "key": "needs_you",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "can_wait",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "in_progress",
+              "total_count": 2,
+              "visible_count": 2,
+              "entries": [
+                {
+                  "todo_id": "todo_build",
+                  "parent_title": "Plan the launch",
+                  "part_of": "todo_plan"
+                },
+                {
+                  "todo_id": "todo_plan",
+                  "child_summary": {
+                    "total": 2,
+                    "open": 2,
+                    "needs_you": 0,
+                    "working": 1,
+                    "done": 0
+                  }
+                }
+              ]
+            },
+            {
+              "key": "pending_review",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "waiting",
+              "total_count": 1,
+              "visible_count": 1,
+              "entries": [
+                {
+                  "todo_id": "todo_reply",
+                  "parent_title": "Plan the launch",
+                  "part_of": "todo_plan"
+                }
+              ]
+            },
+            {
+              "key": "todo",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "someday",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "done",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "cancelled",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            }
+          ],
+          "direction_groups": [
+            {
+              "direction_id": "dir_release",
+              "label": "Release",
+              "counts": {
+                "needs_you": 0,
+                "in_progress": 2,
+                "pending_review": 0,
+                "waiting": 1,
+                "done": 0,
+                "total": 3
+              },
+              "todo_ids": [
+                "todo_build",
+                "todo_plan",
+                "todo_reply"
+              ]
+            }
+          ],
+          "sidebar_tree": [
+            {
+              "todo_id": "todo_build",
+              "section": "in_progress",
+              "item_type": "task",
+              "direction_id": "dir_release",
+              "folded_count": 0,
+              "needs_you_count": 0,
+              "active_count": 1,
+              "parent_title": "Plan the launch"
+            },
+            {
+              "todo_id": "todo_plan",
+              "section": "in_progress",
+              "item_type": "task",
+              "direction_id": "dir_release",
+              "folded_count": 0,
+              "needs_you_count": 0,
+              "active_count": 1,
+              "child_summary": {
+                "total": 2,
+                "open": 2,
+                "needs_you": 0,
+                "working": 1,
+                "done": 0
+              }
+            },
+            {
+              "todo_id": "todo_reply",
+              "section": "waiting",
+              "item_type": "task",
+              "direction_id": "dir_release",
+              "folded_count": 0,
+              "needs_you_count": 0,
+              "active_count": 0,
+              "parent_title": "Plan the launch"
+            }
+          ],
+          "counts": {
+            "needs_you": 0,
+            "can_wait": 0,
+            "in_progress": 2,
+            "pending_review": 0,
+            "waiting": 1,
+            "todo": 0,
+            "someday": 0,
+            "done": 0,
+            "cancelled": 0,
+            "open_total": 3
+          }
+        }
+      },
+      "expected": {
+        "directions": [
+          {
+            "id": "dir_release",
+            "open": [
+              "todo_build",
+              "todo_plan",
+              "todo_reply"
+            ]
+          }
+        ],
+        "sections": [
+          {
+            "key": "in_progress",
+            "tasks": [
+              "todo_build",
+              "todo_plan"
+            ]
+          },
+          {
+            "key": "waiting",
+            "tasks": [
+              "todo_reply"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "cancelled_children_and_an_open_grandchild",
+      "description": "Under an open task: a cancelled child, a done child, and an open child with a done child of its own. Only the two open ones are listed.",
+      "input": {
+        "tasks": [
+          {
+            "id": "todo_plan",
+            "title": "Plan the launch",
+            "section": "todo",
+            "direction_id": "dir_release"
+          },
+          {
+            "id": "todo_old",
+            "title": "Old outline",
+            "section": "cancelled",
+            "direction_id": "dir_release",
+            "part_of": "todo_plan"
+          },
+          {
+            "id": "todo_copy",
+            "title": "Write the copy",
+            "section": "done",
+            "direction_id": "dir_release",
+            "part_of": "todo_plan"
+          },
+          {
+            "id": "todo_build",
+            "title": "Build the page",
+            "section": "needs_you",
+            "direction_id": "dir_release",
+            "part_of": "todo_plan"
+          },
+          {
+            "id": "todo_draft",
+            "title": "First draft",
+            "section": "done",
+            "direction_id": "dir_release",
+            "part_of": "todo_build"
+          }
+        ],
+        "board": {
+          "status_groups": [
+            {
+              "key": "needs_you",
+              "total_count": 1,
+              "visible_count": 1,
+              "entries": [
+                {
+                  "todo_id": "todo_build",
+                  "folded_child_ids": [
+                    "todo_draft"
+                  ],
+                  "folded_count": 1,
+                  "child_summary": {
+                    "total": 1,
+                    "open": 0,
+                    "needs_you": 0,
+                    "working": 0,
+                    "done": 1
+                  },
+                  "parent_title": "Plan the launch",
+                  "part_of": "todo_plan"
+                }
+              ]
+            },
+            {
+              "key": "can_wait",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "in_progress",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "pending_review",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "waiting",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "todo",
+              "total_count": 1,
+              "visible_count": 1,
+              "entries": [
+                {
+                  "todo_id": "todo_plan",
+                  "folded_child_ids": [
+                    "todo_copy",
+                    "todo_old"
+                  ],
+                  "folded_count": 2,
+                  "child_summary": {
+                    "total": 3,
+                    "open": 1,
+                    "needs_you": 1,
+                    "working": 0,
+                    "done": 2
+                  }
+                }
+              ]
+            },
+            {
+              "key": "someday",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "done",
+              "total_count": 2,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "cancelled",
+              "total_count": 1,
+              "visible_count": 0,
+              "entries": []
+            }
+          ],
+          "direction_groups": [
+            {
+              "direction_id": "dir_release",
+              "label": "Release",
+              "counts": {
+                "needs_you": 1,
+                "in_progress": 0,
+                "pending_review": 0,
+                "waiting": 0,
+                "done": 2,
+                "total": 5
+              },
+              "todo_ids": [
+                "todo_build",
+                "todo_plan",
+                "todo_copy",
+                "todo_draft",
+                "todo_old"
+              ]
+            }
+          ],
+          "sidebar_tree": [
+            {
+              "todo_id": "todo_build",
+              "section": "needs_you",
+              "item_type": "task",
+              "direction_id": "dir_release",
+              "child_ids": [
+                "todo_draft"
+              ],
+              "folded_count": 1,
+              "needs_you_count": 1,
+              "active_count": 0,
+              "child_summary": {
+                "total": 1,
+                "open": 0,
+                "needs_you": 0,
+                "working": 0,
+                "done": 1
+              },
+              "parent_title": "Plan the launch"
+            },
+            {
+              "todo_id": "todo_plan",
+              "section": "todo",
+              "item_type": "task",
+              "direction_id": "dir_release",
+              "child_ids": [
+                "todo_copy",
+                "todo_old"
+              ],
+              "folded_count": 2,
+              "needs_you_count": 0,
+              "active_count": 0,
+              "child_summary": {
+                "total": 3,
+                "open": 1,
+                "needs_you": 1,
+                "working": 0,
+                "done": 2
+              }
+            }
+          ],
+          "counts": {
+            "needs_you": 1,
+            "can_wait": 0,
+            "in_progress": 0,
+            "pending_review": 0,
+            "waiting": 0,
+            "todo": 1,
+            "someday": 0,
+            "done": 2,
+            "cancelled": 1,
+            "open_total": 2
+          }
+        }
+      },
+      "expected": {
+        "directions": [
+          {
+            "id": "dir_release",
+            "open": [
+              "todo_build",
+              "todo_plan"
+            ]
+          }
+        ],
+        "sections": [
+          {
+            "key": "needs_you",
+            "tasks": [
+              "todo_build"
+            ]
+          },
+          {
+            "key": "todo",
+            "tasks": [
+              "todo_plan"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "an_open_child_of_a_finished_task_stays",
+      "description": "The task is done, its child is not: the child is listed, the task is not.",
+      "input": {
+        "tasks": [
+          {
+            "id": "todo_plan",
+            "title": "Plan the launch",
+            "section": "done",
+            "direction_id": "dir_release"
+          },
+          {
+            "id": "todo_links",
+            "title": "Check the links",
+            "section": "todo",
+            "direction_id": "dir_release",
+            "part_of": "todo_plan"
+          }
+        ],
+        "board": {
+          "status_groups": [
+            {
+              "key": "needs_you",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "can_wait",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "in_progress",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "pending_review",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "waiting",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "todo",
+              "total_count": 1,
+              "visible_count": 1,
+              "entries": [
+                {
+                  "todo_id": "todo_links",
+                  "parent_title": "Plan the launch"
+                }
+              ]
+            },
+            {
+              "key": "someday",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "done",
+              "total_count": 1,
+              "visible_count": 1,
+              "entries": [
+                {
+                  "todo_id": "todo_plan",
+                  "child_summary": {
+                    "total": 1,
+                    "open": 1,
+                    "needs_you": 0,
+                    "working": 0,
+                    "done": 0
+                  }
+                }
+              ]
+            },
+            {
+              "key": "cancelled",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            }
+          ],
+          "direction_groups": [
+            {
+              "direction_id": "dir_release",
+              "label": "Release",
+              "counts": {
+                "needs_you": 0,
+                "in_progress": 0,
+                "pending_review": 0,
+                "waiting": 0,
+                "done": 1,
+                "total": 2
+              },
+              "todo_ids": [
+                "todo_links",
+                "todo_plan"
+              ]
+            }
+          ],
+          "sidebar_tree": [
+            {
+              "todo_id": "todo_links",
+              "section": "todo",
+              "item_type": "task",
+              "direction_id": "dir_release",
+              "folded_count": 0,
+              "needs_you_count": 0,
+              "active_count": 0,
+              "parent_title": "Plan the launch"
+            }
+          ],
+          "counts": {
+            "needs_you": 0,
+            "can_wait": 0,
+            "in_progress": 0,
+            "pending_review": 0,
+            "waiting": 0,
+            "todo": 1,
+            "someday": 0,
+            "done": 1,
+            "cancelled": 0,
+            "open_total": 1
+          }
+        }
+      },
+      "expected": {
+        "directions": [
+          {
+            "id": "dir_release",
+            "open": [
+              "todo_links"
+            ]
+          }
+        ],
+        "sections": [
+          {
+            "key": "todo",
+            "tasks": [
+              "todo_links"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "tasks_in_no_direction",
+      "description": "Two directions and a task in none: each open task is under its own.",
+      "input": {
+        "tasks": [
+          {
+            "id": "todo_plan",
+            "title": "Plan the launch",
+            "section": "in_progress",
+            "direction_id": "dir_release"
+          },
+          {
+            "id": "todo_test",
+            "title": "Test the build",
+            "section": "todo",
+            "direction_id": "dir_quality"
+          },
+          {
+            "id": "todo_loose",
+            "title": "Buy a cable",
+            "section": "todo"
+          },
+          {
+            "id": "todo_loose_done",
+            "title": "Sort the box",
+            "section": "done",
+            "part_of": "todo_loose"
+          }
+        ],
+        "board": {
+          "status_groups": [
+            {
+              "key": "needs_you",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "can_wait",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "in_progress",
+              "total_count": 1,
+              "visible_count": 1,
+              "entries": [
+                {
+                  "todo_id": "todo_plan"
+                }
+              ]
+            },
+            {
+              "key": "pending_review",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "waiting",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "todo",
+              "total_count": 2,
+              "visible_count": 2,
+              "entries": [
+                {
+                  "todo_id": "todo_loose",
+                  "folded_child_ids": [
+                    "todo_loose_done"
+                  ],
+                  "folded_count": 1,
+                  "child_summary": {
+                    "total": 1,
+                    "open": 0,
+                    "needs_you": 0,
+                    "working": 0,
+                    "done": 1
+                  }
+                },
+                {
+                  "todo_id": "todo_test"
+                }
+              ]
+            },
+            {
+              "key": "someday",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "done",
+              "total_count": 1,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "cancelled",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            }
+          ],
+          "direction_groups": [
+            {
+              "direction_id": "dir_release",
+              "label": "Release",
+              "counts": {
+                "needs_you": 0,
+                "in_progress": 1,
+                "pending_review": 0,
+                "waiting": 0,
+                "done": 0,
+                "total": 1
+              },
+              "todo_ids": [
+                "todo_plan"
+              ]
+            },
+            {
+              "direction_id": "dir_quality",
+              "label": "Quality",
+              "counts": {
+                "needs_you": 0,
+                "in_progress": 0,
+                "pending_review": 0,
+                "waiting": 0,
+                "done": 0,
+                "total": 1
+              },
+              "todo_ids": [
+                "todo_test"
+              ]
+            },
+            {
+              "direction_id": "",
+              "counts": {
+                "needs_you": 0,
+                "in_progress": 0,
+                "pending_review": 0,
+                "waiting": 0,
+                "done": 1,
+                "total": 2
+              },
+              "todo_ids": [
+                "todo_loose",
+                "todo_loose_done"
+              ]
+            }
+          ],
+          "sidebar_tree": [
+            {
+              "todo_id": "todo_plan",
+              "section": "in_progress",
+              "item_type": "task",
+              "direction_id": "dir_release",
+              "folded_count": 0,
+              "needs_you_count": 0,
+              "active_count": 1
+            },
+            {
+              "todo_id": "todo_loose",
+              "section": "todo",
+              "item_type": "task",
+              "child_ids": [
+                "todo_loose_done"
+              ],
+              "folded_count": 1,
+              "needs_you_count": 0,
+              "active_count": 0,
+              "child_summary": {
+                "total": 1,
+                "open": 0,
+                "needs_you": 0,
+                "working": 0,
+                "done": 1
+              }
+            },
+            {
+              "todo_id": "todo_test",
+              "section": "todo",
+              "item_type": "task",
+              "direction_id": "dir_quality",
+              "folded_count": 0,
+              "needs_you_count": 0,
+              "active_count": 0
+            }
+          ],
+          "counts": {
+            "needs_you": 0,
+            "can_wait": 0,
+            "in_progress": 1,
+            "pending_review": 0,
+            "waiting": 0,
+            "todo": 2,
+            "someday": 0,
+            "done": 1,
+            "cancelled": 0,
+            "open_total": 3
+          }
+        }
+      },
+      "expected": {
+        "directions": [
+          {
+            "id": "dir_release",
+            "open": [
+              "todo_plan"
+            ]
+          },
+          {
+            "id": "dir_quality",
+            "open": [
+              "todo_test"
+            ]
+          },
+          {
+            "id": "",
+            "open": [
+              "todo_loose"
+            ]
+          }
+        ],
+        "sections": [
+          {
+            "key": "in_progress",
+            "tasks": [
+              "todo_plan"
+            ]
+          },
+          {
+            "key": "todo",
+            "tasks": [
+              "todo_loose",
+              "todo_test"
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

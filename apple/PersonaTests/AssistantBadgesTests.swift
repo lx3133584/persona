@@ -38,8 +38,9 @@ struct AssistantBadgesTests {
     /// The agents waiting, with `muted` sessions (by id) and each row's own `quiet` left out.
     private func waiting(_ sessions: [Session], _ cards: [Interaction], muted: Set<String> = []) -> [String: Int] {
         AssistantBadges.waiting(roster: Self.roster, group: "", sessions: sessions, interactions: cards) { key, row in
-            row?.quiet != true && !muted.contains(key.sessionID)
-        }
+            if muted.contains(key.sessionID) { return .muted }
+            return row?.assistant == true ? .assistant : row?.quiet == true ? .quiet : .agents
+        }.mapValues(\.n)
     }
 
     // MARK: the agents waiting
@@ -87,6 +88,7 @@ struct AssistantBadgesTests {
         let main = try session("main", manager: "m-1", state: "needs_you", assistant: true)
         #expect(waiting([main], []).isEmpty, "the Agents list leaves them out")
         #expect(waiting([main], [try card("x", session: "main", manager: "m-1")]) == ["m-1": 1])
+        #expect(waiting([main], [try card("x", session: "main", manager: "m-1")], muted: ["main"]).isEmpty, "muted, as on the hub")
     }
 
     // MARK: the counts

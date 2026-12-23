@@ -688,7 +688,7 @@ items:
         note: Advertises `counts_view` in `CLIENT_FEATURES` and drives sidebar and tab counts from server `counts_view` snapshots.
       ios:
         status: shipped
-        note: "iPhone and iPad read `agents_needs_you` and `persona_cards` for primary navigation, and `todos_needs_you` for the drawer and sidebar. The Inbox keeps its existing source. The app icon and assistant switcher withhold totals that require a missing Inbox field. Agent list headings, widgets, watch, and Siri are outside this rollout."
+        note: "iPhone and iPad read `agents_needs_you` and `persona_cards` for primary navigation, and `todos_needs_you` for the drawer and sidebar. The Inbox keeps its existing source. The app icon adds the first two; the assistant switcher adds the roster's `inbox_needs_you` to them, and either counts itself what an older assistant does not send. The Agents list's Needs You section, header and filter follow each Agent's `view.counted`. Other Agent list headings, widgets, watch, and Siri are outside this rollout."
     exit_bar: Primary navigation reads authoritative snapshots for the available count IDs. The iOS fallback requires an old-hub hello, and composite counts require every input.
     evidence:
       issues: [15397, 18022]

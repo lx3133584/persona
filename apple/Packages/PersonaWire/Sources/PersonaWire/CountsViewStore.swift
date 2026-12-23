@@ -128,4 +128,59 @@ public nonisolated struct CountsViewStore: Sendable {
         }
         return .authoritative(total)
     }
+
+    /// What waits, `ids` added up over assistants of any version (spec/fixtures/counts/badges.json; the web's
+    /// `waitingCount`). Each assistant gives each count as its view has it, else as `own`, this client's own count of
+    /// it, else nothing: what one does not tell takes nothing from the others. Only with nothing known at all is there
+    /// no number.
+    /// A row two of the counts list is one thing that waits (a card on no session is an Agents row and a Persona card).
+    /// The rows a view leaves out of its lists (`more`) are taken for different ones: a cut list can count a card twice,
+    /// never leave one out.
+    /// - `own`: this client's count for an assistant of a hub; a nil assistant is a whole hub from before counts views.
+    public func waiting(_ ids: Set<CountsID>, in scopes: [String: Scope],
+                        own: (_ hub: String, _ manager: String?, _ id: CountsID) -> CountsViewCount?) -> CountsResolution {
+        guard !ids.isEmpty, !scopes.isEmpty else { return .unavailable }
+        if scopes.keys.allSatisfy(legacyHubs.contains) { return .legacyHub }
+        var total: Int?
+        for (hub, scope) in scopes {
+            for manager in assistants(of: hub, in: scope) {
+                let view = manager.flatMap { supplied(by: $0, on: hub) }
+                var seen: Set<CountsRowKey> = []
+                for id in ids {
+                    guard let count = view.flatMap({ id.count(in: $0) }) ?? own(hub, manager, id) else { continue }
+                    let again = (count.keys ?? []).count { !seen.insert($0.id).inserted }
+                    let next = (total ?? 0).addingReportingOverflow(count.n - again)
+                    guard !next.overflow else { return .unavailable }
+                    total = next.partialValue
+                }
+            }
+        }
+        return total.map(CountsResolution.authoritative) ?? .unavailable
+    }
+
+    /// Whether some assistant of `hub` will send no `id`: the hub, or that assistant, is from before it. False while a
+    /// view is only on its way.
+    public func lacks(_ id: CountsID, on hub: String) -> Bool {
+        if legacyHubs.contains(hub) { return true }
+        return snapshot[hub]?.roster?.values.contains { manager in
+            guard let view = supplied(by: manager.id, on: hub) else { return !manager.online || manager.countsView != true }
+            return id.count(in: view) == nil
+        } ?? false
+    }
+
+    /// The assistants of `hub` in `scope`; one nil for a hub from before counts views, none for a hub not heard from.
+    private func assistants(of hub: String, in scope: Scope) -> [String?] {
+        if legacyHubs.contains(hub) { return [nil] }
+        guard let roster = snapshot[hub]?.roster else { return [] }
+        return switch scope {
+        case .manager(let id): roster[id] == nil ? [] : [id]
+        case .allManagers: Array(roster.keys)
+        }
+    }
+
+    /// The view that speaks for `manager`: an online one must say it sends views.
+    private func supplied(by manager: String, on hub: String) -> CountsView? {
+        guard let state = snapshot[hub], let entry = state.roster?[manager], !entry.online || entry.countsView == true else { return nil }
+        return state.kept[manager]?.view
+    }
 }

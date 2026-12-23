@@ -85,6 +85,7 @@ enum AgentListSettings {
                      pinnedOnly: stored(pinnedOnlyKey), showEmptyWorkspaces: stored(showEmptyWorkspacesKey), hub: hubFilter(model),
                      multiHub: model.isMultiHub, kept: live.kept,
                      held: model.heldInList, heldJustFinished: model.heldJustFinished, heldSeen: heldSeen(model), preferences: preferences,
+                     uncounted: model.uncountedAgents,
                      pagedGroups: Set(model.sessionLists.lists.filter { $0.value.paged }.keys),
                      listQuery: listQuery(model, live: live), sideFold: model.sideFoldGroups, spaceOrders: model.sessionLists.spaceOrders,
                      hideAgentIntroducedUnreadGroups: model.hideAgentIntroducedUnreadGroups,

@@ -1,0 +1,394 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "a_side_chat_takes_no_place_in_recent",
+      "description": "Five chats and a side chat asked beside one of them a moment ago: Recent lists the five, newest first.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "chat-1",
+            "title": "chat-1",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:01:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat-2",
+            "title": "chat-2",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:02:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat-3",
+            "title": "chat-3",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:03:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat-4",
+            "title": "chat-4",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:04:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat-5",
+            "title": "chat-5",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:05:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "side",
+            "title": "side",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T09:00:00Z",
+            "origin": "aside",
+            "origin_ref": "chat-2",
+            "folded_under": "chat-2"
+          }
+        ]
+      },
+      "expected": {
+        "chats": [
+          "chat-5",
+          "chat-4",
+          "chat-3",
+          "chat-2",
+          "chat-1"
+        ],
+        "recent": [
+          "chat-5",
+          "chat-4",
+          "chat-3",
+          "chat-2",
+          "chat-1"
+        ],
+        "sides": {
+          "chat-2": [
+            "side"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a_side_chat_that_works_or_waits_is_not_listed_either",
+      "description": "Running, unread and waiting chats take none of Recent's places; a side chat in those states is still no chat of the sidebar.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "chat-1",
+            "title": "chat-1",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:01:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat-2",
+            "title": "chat-2",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:02:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "side-working",
+            "title": "side-working",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T09:00:00Z",
+            "origin": "aside",
+            "origin_ref": "chat-1"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "side-unread",
+            "title": "side-unread",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T09:01:00Z",
+            "origin": "aside",
+            "origin_ref": "chat-1"
+          }
+        ]
+      },
+      "expected": {
+        "chats": [
+          "chat-2",
+          "chat-1"
+        ],
+        "recent": [
+          "chat-2",
+          "chat-1"
+        ],
+        "sides": {
+          "chat-1": [
+            "side-working",
+            "side-unread"
+          ]
+        }
+      }
+    },
+    {
+      "name": "archived_chats_and_side_chats_are_not_open",
+      "description": "An archived chat is listed apart; an archived side chat is in neither list.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "chat-1",
+            "title": "chat-1",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:01:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat-old",
+            "title": "chat-old",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T07:00:00Z",
+            "archived": true
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "side-old",
+            "title": "side-old",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T07:30:00Z",
+            "origin": "aside",
+            "origin_ref": "chat-1",
+            "archived": true
+          }
+        ]
+      },
+      "expected": {
+        "chats": [
+          "chat-1"
+        ],
+        "recent": [
+          "chat-1"
+        ],
+        "sides": {
+          "chat-1": [
+            "side-old"
+          ]
+        }
+      }
+    },
+    {
+      "name": "chats_opened_elsewhere_stay",
+      "description": "Only a side chat is left out: a chat opened from Lark is one of the user's own.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "chat-1",
+            "title": "chat-1",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:01:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat-lark",
+            "title": "chat-lark",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:30:00Z",
+            "origin": "lark"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "side",
+            "title": "side",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T09:00:00Z",
+            "origin": "aside",
+            "origin_ref": "chat-lark"
+          }
+        ]
+      },
+      "expected": {
+        "chats": [
+          "chat-lark",
+          "chat-1"
+        ],
+        "recent": [
+          "chat-lark",
+          "chat-1"
+        ],
+        "sides": {
+          "chat-lark": [
+            "side"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a_chats_side_chats_are_found_in_that_chat",
+      "description": "Each side chat is listed in the chat it was asked beside, the waiting one first, then the working one, then the latest; an archived chat still has its own.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "chat-1",
+            "title": "chat-1",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:01:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat-2",
+            "title": "chat-2",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:02:00Z",
+            "archived": true
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "side-old",
+            "title": "side-old",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:03:00Z",
+            "origin": "aside",
+            "origin_ref": "chat-1",
+            "folded_under": "chat-1",
+            "folded_as": "side"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "side-new",
+            "title": "side-new",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:04:00Z",
+            "origin": "aside",
+            "origin_ref": "chat-1",
+            "folded_under": "chat-1",
+            "folded_as": "side"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "side-working",
+            "title": "side-working",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T08:02:00Z",
+            "origin": "aside",
+            "origin_ref": "chat-1",
+            "folded_under": "chat-1",
+            "folded_as": "side"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "side-waiting",
+            "title": "side-waiting",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:01:00Z",
+            "origin": "aside",
+            "origin_ref": "chat-1",
+            "folded_under": "chat-1",
+            "folded_as": "side"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "side-archived",
+            "title": "side-archived",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:09:00Z",
+            "origin": "aside",
+            "origin_ref": "chat-2",
+            "folded_under": "chat-2",
+            "folded_as": "side"
+          }
+        ]
+      },
+      "expected": {
+        "chats": [
+          "chat-1"
+        ],
+        "recent": [
+          "chat-1"
+        ],
+        "sides": {
+          "chat-1": [
+            "side-waiting",
+            "side-working",
+            "side-new",
+            "side-old"
+          ],
+          "chat-2": [
+            "side-archived"
+          ]
+        }
+      }
+    }
+  ]
+}

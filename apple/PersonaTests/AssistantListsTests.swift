@@ -36,4 +36,33 @@ struct AssistantListsTests {
         let after = [session("a", assistant: true, updated: 1), session("agent", assistant: false, updated: 3, text: "step 2")]
         #expect(AssistantLists(before, group: "") == AssistantLists(after, group: ""))
     }
+
+    /// The sidebar's chats and its Recent (spec/fixtures/sidebar-chats/README.md); the web replays the same cases.
+    @Test func theSidebarListsTheSharedChats() throws {
+        struct Fixture: Decodable {
+            struct Case: Decodable {
+                struct Input: Decodable { var sessions: [Session] }
+                struct Expected: Decodable { var chats: [String], recent: [String], sides: [String: [String]] }
+                var name: String, input: Input, expected: Expected
+            }
+            var cases: [Case]
+        }
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: repo.appending(path: "spec/fixtures/sidebar-chats/cases.json"))
+        let fixture = try JSON.decoder.decode(Fixture.self, from: data)
+        #expect(!fixture.cases.isEmpty)
+        for c in fixture.cases {
+            let lists = AssistantLists(c.input.sessions, group: ""), open = lists.open
+            let chats = AssistantSidebarGroups.ordered(open, leaders: [], main: nil, background: nil)
+            #expect(chats.map(\.sessionID) == c.expected.chats, Comment(rawValue: c.name))
+            let recent = AssistantSidebarGroups.recent(open, leaders: [], main: nil, background: nil)
+            #expect(recent.prefix(AssistantSidebarGroups.recentLimit).map(\.sessionID) == c.expected.recent, Comment(rawValue: c.name))
+            // Every side chat is in All Chats (its Archived filter for an archived one) and in search, under its own mark.
+            let sides = Set(c.expected.sides.values.joined())
+            let found = (open + lists.archived).filter { AutoConversations.source(of: $0, tasks: .none) == .aside }
+            #expect(Set(found.map(\.sessionID)) == sides, Comment(rawValue: c.name))
+            #expect(Set(AssistantSidebarSearch.filter(open + lists.archived, "side").map(\.sessionID)) == sides, Comment(rawValue: c.name))
+            #expect(AssistantSidebarSearch.filter(open, "").map(\.sessionID) == c.expected.chats, Comment(rawValue: c.name))
+        }
+    }
 }

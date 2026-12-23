@@ -1,0 +1,2722 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "agents_a_persona_card_and_open_inbox_items",
+      "description": "Two Agents wait, Persona asks one question and three inbox items need the user: the switcher adds all three, the app icon leaves the Inbox out.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 3
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 2,
+                "keys": [
+                  {
+                    "id": "agent:studio/a"
+                  },
+                  {
+                    "id": "agent:studio/b"
+                  }
+                ]
+              },
+              "persona_cards": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "card:ix-chat",
+                    "cards": [
+                      "ix-chat"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "agents_needs_you": 2,
+              "persona_cards": 1
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "b",
+            "title": "b",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat",
+            "title": "chat",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "assistant": true,
+            "manager": "assistant"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-chat",
+            "machine_id": "studio",
+            "session_id": "chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 6
+        },
+        "app_icon": 3
+      }
+    },
+    {
+      "name": "an_inbox_the_hub_has_not_told_takes_nothing_away",
+      "description": "The roster names no inbox count: what is known still shows.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 2,
+                "keys": [
+                  {
+                    "id": "agent:studio/a"
+                  },
+                  {
+                    "id": "agent:studio/b"
+                  }
+                ]
+              },
+              "persona_cards": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "card:ix-chat",
+                    "cards": [
+                      "ix-chat"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "agents_needs_you": 2,
+              "persona_cards": 1
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "b",
+            "title": "b",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat",
+            "title": "chat",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "assistant": true,
+            "manager": "assistant"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-chat",
+            "machine_id": "studio",
+            "session_id": "chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 3
+        },
+        "app_icon": 3
+      }
+    },
+    {
+      "name": "a_manager_without_the_persona_count",
+      "description": "An older assistant's view has no persona_cards and none of its conversations asks: the Agents and the inbox still show.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 1
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 2,
+                "keys": [
+                  {
+                    "id": "agent:studio/a"
+                  },
+                  {
+                    "id": "agent:studio/b"
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "agents_needs_you": 2
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "b",
+            "title": "b",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          }
+        ],
+        "interactions": []
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 3
+        },
+        "app_icon": 2
+      }
+    },
+    {
+      "name": "a_card_on_no_session_counts_once",
+      "description": "The hub lists a card on no session among the Agents and among Persona's cards: one thing waits.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "card:ix-script",
+                    "cards": [
+                      "ix-script"
+                    ]
+                  }
+                ]
+              },
+              "persona_cards": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "card:ix-script",
+                    "cards": [
+                      "ix-script"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "agents_needs_you": 1,
+              "persona_cards": 1
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [],
+        "interactions": [
+          {
+            "id": "ix-script",
+            "machine_id": "studio",
+            "session_id": "",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 1
+        },
+        "app_icon": 1
+      }
+    },
+    {
+      "name": "each_assistant_has_its_own_number",
+      "description": "The switcher counts each assistant apart; the app icon is the whole hub's.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 2
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "agent:studio/a"
+                  }
+                ]
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 1,
+              "persona_cards": 0
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "agent:studio/w"
+                  }
+                ]
+              },
+              "persona_cards": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "card:ix-work",
+                    "cards": [
+                      "ix-work"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "agents_needs_you": 1,
+              "persona_cards": 1
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "w",
+            "title": "w",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "work",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "work-chat",
+            "title": "work-chat",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "assistant": true,
+            "manager": "work"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-work",
+            "machine_id": "studio",
+            "session_id": "work-chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "work",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 1,
+          "work": 4
+        },
+        "app_icon": 3
+      }
+    },
+    {
+      "name": "only_the_inbox_has_something",
+      "description": "Open inbox items show in the switcher and never on the app icon.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 2
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [],
+        "interactions": []
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 2
+        },
+        "app_icon": 0
+      }
+    },
+    {
+      "name": "two_cards_of_one_persona_conversation",
+      "description": "Persona asks two questions in one conversation: each card is one more thing to answer, so both count.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 2,
+                "keys": [
+                  {
+                    "id": "card:ix-chat",
+                    "cards": [
+                      "ix-chat"
+                    ]
+                  },
+                  {
+                    "id": "card:ix-chat-2",
+                    "cards": [
+                      "ix-chat-2"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 2
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "chat",
+            "title": "chat",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "assistant": true,
+            "manager": "assistant"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-chat",
+            "machine_id": "studio",
+            "session_id": "chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-chat-2",
+            "machine_id": "studio",
+            "session_id": "chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:05:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which name should the demo have?",
+                "options": [
+                  {
+                    "label": "Demo"
+                  },
+                  {
+                    "label": "Example"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 2
+        },
+        "app_icon": 2
+      }
+    },
+    {
+      "name": "a_card_of_a_quiet_tasks_agent",
+      "description": "An Agent of a quiet task asks the user: the Agent is not counted, its card is.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "card:ix-quiet",
+                    "cards": [
+                      "ix-quiet"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 1
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "quiet",
+            "title": "quiet",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "quiet": true,
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "cards",
+                "n": 1
+              },
+              "rank": 11
+            }
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-quiet",
+            "machine_id": "studio",
+            "session_id": "quiet",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 1
+        },
+        "app_icon": 1
+      }
+    },
+    {
+      "name": "an_older_assistant_with_a_persona_card",
+      "description": "An older assistant's view has no persona_cards while one of its conversations asks: the client counts that conversation itself, so the number is not less than what is known.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 1
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 2,
+                "keys": [
+                  {
+                    "id": "agent:studio/a"
+                  },
+                  {
+                    "id": "agent:studio/b"
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "agents_needs_you": 2
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "b",
+            "title": "b",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat",
+            "title": "chat",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "manager": "assistant",
+            "assistant": true
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-chat",
+            "machine_id": "studio",
+            "session_id": "chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 4
+        },
+        "app_icon": 3,
+        "tabs": {
+          "agents": 2,
+          "assistant": 1
+        }
+      }
+    },
+    {
+      "name": "an_older_assistant_beside_a_newer_one",
+      "description": "Only one of two assistants sends persona_cards: its cards still count.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 2,
+                "keys": [
+                  {
+                    "id": "agent:studio/a"
+                  },
+                  {
+                    "id": "agent:studio/b"
+                  }
+                ]
+              },
+              "persona_cards": {
+                "n": 3,
+                "keys": [
+                  {
+                    "id": "card:ix-1",
+                    "cards": [
+                      "ix-1"
+                    ]
+                  },
+                  {
+                    "id": "card:ix-2",
+                    "cards": [
+                      "ix-2"
+                    ]
+                  },
+                  {
+                    "id": "card:ix-3",
+                    "cards": [
+                      "ix-3"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "agents_needs_you": 2,
+              "persona_cards": 3
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "agent:desk/w"
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "agents_needs_you": 1
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "b",
+            "title": "b",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "desk",
+            "session_id": "w",
+            "title": "w",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "work",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat-1",
+            "title": "chat-1",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "manager": "assistant",
+            "assistant": true
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat-2",
+            "title": "chat-2",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "manager": "assistant",
+            "assistant": true
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat-3",
+            "title": "chat-3",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "manager": "assistant",
+            "assistant": true
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-1",
+            "machine_id": "studio",
+            "session_id": "chat-1",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-2",
+            "machine_id": "studio",
+            "session_id": "chat-2",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-3",
+            "machine_id": "studio",
+            "session_id": "chat-3",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 5,
+          "work": 1
+        },
+        "app_icon": 6,
+        "tabs": {
+          "agents": 2,
+          "assistant": 3
+        }
+      }
+    },
+    {
+      "name": "an_online_assistant_that_sends_no_view",
+      "description": "The other assistant is online and from before counts views: what it has is counted from its sessions and cards, and takes nothing from the one that sends its counts.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "inbox_needs_you": 2
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 2,
+                "keys": [
+                  {
+                    "id": "agent:studio/a"
+                  },
+                  {
+                    "id": "agent:studio/b"
+                  }
+                ]
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 2,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "b",
+            "title": "b",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "desk",
+            "session_id": "w",
+            "title": "w",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "work"
+          },
+          {
+            "machine_id": "desk",
+            "session_id": "desk-chat",
+            "title": "desk-chat",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "manager": "work",
+            "assistant": true
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-desk",
+            "machine_id": "desk",
+            "session_id": "desk-chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "work",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 2,
+          "work": 4
+        },
+        "app_icon": 4,
+        "tabs": {
+          "agents": 2,
+          "assistant": 0
+        }
+      }
+    },
+    {
+      "name": "a_view_with_persona_cards_alone",
+      "description": "A view that gives only persona_cards, and no session read yet: the Persona cards show.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 1
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "persona_cards": {
+                "n": 2,
+                "keys": [
+                  {
+                    "id": "card:ix-1",
+                    "cards": [
+                      "ix-1"
+                    ]
+                  },
+                  {
+                    "id": "card:ix-2",
+                    "cards": [
+                      "ix-2"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "persona_cards": 2
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [],
+        "interactions": []
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 3
+        },
+        "app_icon": 2,
+        "tabs": {
+          "agents": 0,
+          "assistant": 2
+        }
+      }
+    },
+    {
+      "name": "an_offline_assistant_keeps_its_last_view",
+      "description": "An assistant that went offline counts as its last view says.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": false,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "agent:desk/w"
+                  }
+                ]
+              },
+              "persona_cards": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "card:ix-desk",
+                    "cards": [
+                      "ix-desk"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "agents_needs_you": 1,
+              "persona_cards": 1
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "desk",
+            "session_id": "desk-chat",
+            "title": "desk-chat",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "manager": "work",
+            "assistant": true
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-desk",
+            "machine_id": "desk",
+            "session_id": "desk-chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "work",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "work": 2
+        },
+        "app_icon": 2,
+        "tabs": {
+          "agents": 0,
+          "assistant": 0
+        }
+      }
+    },
+    {
+      "name": "lists_the_hub_cut_count_the_unlisted_apart",
+      "description": "The hub cut both lists (more): three cards on no session are seen in both and count once; the one each leaves out may be the same card, and counts twice. The number is the most it can be, never less than what waits.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 4,
+                "keys": [
+                  {
+                    "id": "card:ix-1",
+                    "cards": [
+                      "ix-1"
+                    ]
+                  },
+                  {
+                    "id": "card:ix-2",
+                    "cards": [
+                      "ix-2"
+                    ]
+                  },
+                  {
+                    "id": "card:ix-3",
+                    "cards": [
+                      "ix-3"
+                    ]
+                  }
+                ],
+                "more": 1
+              },
+              "persona_cards": {
+                "n": 4,
+                "keys": [
+                  {
+                    "id": "card:ix-1",
+                    "cards": [
+                      "ix-1"
+                    ]
+                  },
+                  {
+                    "id": "card:ix-2",
+                    "cards": [
+                      "ix-2"
+                    ]
+                  },
+                  {
+                    "id": "card:ix-3",
+                    "cards": [
+                      "ix-3"
+                    ]
+                  }
+                ],
+                "more": 1
+              }
+            },
+            "totals": {
+              "agents_needs_you": 4,
+              "persona_cards": 4
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [],
+        "interactions": [
+          {
+            "id": "ix-1",
+            "machine_id": "studio",
+            "session_id": "",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-2",
+            "machine_id": "studio",
+            "session_id": "",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-3",
+            "machine_id": "studio",
+            "session_id": "",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-4",
+            "machine_id": "studio",
+            "session_id": "",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 5
+        },
+        "app_icon": 5,
+        "tabs": {
+          "agents": 4,
+          "assistant": 4
+        }
+      }
+    },
+    {
+      "name": "a_hub_from_before_counts_views",
+      "description": "Nothing comes with a number: the Agents, the conversation that asks and the Inbox are counted by the client.",
+      "input": {
+        "features": [],
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "inbox_needs_you": 1
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {},
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "chat",
+            "title": "chat",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "manager": "assistant",
+            "assistant": true
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-chat",
+            "machine_id": "studio",
+            "session_id": "chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 3
+        },
+        "app_icon": 2,
+        "tabs": {
+          "agents": 1,
+          "assistant": 1
+        }
+      }
+    },
+    {
+      "name": "the_persona_card_a_view_counts_is_no_agent",
+      "description": "The view gives only persona_cards and the client holds the same card: the client counts the Agents, and a card of a Persona conversation is none of them.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 1
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "persona_cards": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "card:ix-chat",
+                    "cards": [
+                      "ix-chat"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "persona_cards": 1
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "chat",
+            "title": "chat",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "manager": "assistant",
+            "assistant": true
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-chat",
+            "machine_id": "studio",
+            "session_id": "chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 2
+        },
+        "app_icon": 1,
+        "tabs": {
+          "agents": 0,
+          "assistant": 1
+        }
+      }
+    },
+    {
+      "name": "the_persona_card_of_a_conversation_not_read_yet",
+      "description": "The same with the conversation in no list yet: the card is known by its id in the view's rows.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 1
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "persona_cards": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "card:ix-chat",
+                    "cards": [
+                      "ix-chat"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "persona_cards": 1
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [],
+        "interactions": [
+          {
+            "id": "ix-chat",
+            "machine_id": "studio",
+            "session_id": "chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 2
+        },
+        "app_icon": 1
+      }
+    },
+    {
+      "name": "agents_the_hub_marks_beside_persona_cards_alone",
+      "description": "Where the client counts the Agents itself it still goes by the hub's mark on each: one marked as not counted stays out, with a card or without, at the assistant that gives only persona_cards and at the one that sends no view.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 1
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "persona_cards": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "card:ix-chat",
+                    "cards": [
+                      "ix-chat"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "persona_cards": 1
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "chat",
+            "title": "chat",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "manager": "assistant",
+            "assistant": true
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": false,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "b",
+            "title": "b",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": false,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "desk",
+            "session_id": "w",
+            "title": "w",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "work",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": false,
+              "rank": 10
+            }
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-chat",
+            "machine_id": "studio",
+            "session_id": "chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-b",
+            "machine_id": "studio",
+            "session_id": "b",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 2
+        },
+        "app_icon": 1,
+        "tabs": {
+          "agents": 0,
+          "assistant": 1
+        }
+      }
+    },
+    {
+      "name": "agents_the_hub_counts_beside_persona_cards_alone",
+      "description": "The other way round: marked as counted, or with no mark from an older computer, an Agent counts once, whatever its cards.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 1
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "persona_cards": {
+                "n": 1,
+                "keys": [
+                  {
+                    "id": "card:ix-chat",
+                    "cards": [
+                      "ix-chat"
+                    ]
+                  }
+                ]
+              }
+            },
+            "totals": {
+              "persona_cards": 1
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "chat",
+            "title": "chat",
+            "cwd": "/home/user",
+            "status": "idle",
+            "state": "idle",
+            "manager": "assistant",
+            "assistant": true
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "b",
+            "title": "b",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "c",
+            "title": "c",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant"
+          },
+          {
+            "machine_id": "desk",
+            "session_id": "w",
+            "title": "w",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "work",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "counted": true,
+              "rank": 10
+            }
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-chat",
+            "machine_id": "studio",
+            "session_id": "chat",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-b",
+            "machine_id": "studio",
+            "session_id": "b",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-b2",
+            "machine_id": "studio",
+            "session_id": "b",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 5,
+          "work": 1
+        },
+        "app_icon": 5,
+        "tabs": {
+          "agents": 3,
+          "assistant": 1
+        }
+      }
+    },
+    {
+      "name": "a_childs_card_counts_with_its_agent",
+      "description": "A card of a child session is its parent's: the two are one Agent.",
+      "input": {
+        "roster": {
+          "default": "assistant",
+          "managers": [
+            {
+              "id": "assistant",
+              "name": "Persona",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            },
+            {
+              "id": "work",
+              "name": "Work",
+              "online": true,
+              "counts_view": true,
+              "inbox_needs_you": 0
+            }
+          ]
+        },
+        "views": {
+          "assistant": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "persona_cards": 0
+            }
+          },
+          "work": {
+            "epoch": "e1",
+            "rev": 1,
+            "as_of": 1796112000000,
+            "build": "example",
+            "counts": {
+              "agents_needs_you": {
+                "n": 0
+              },
+              "persona_cards": {
+                "n": 0
+              }
+            },
+            "totals": {
+              "agents_needs_you": 0,
+              "persona_cards": 0
+            }
+          }
+        },
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "kid",
+            "title": "kid",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "manager": "assistant",
+            "folded_under": "a"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-kid",
+            "machine_id": "studio",
+            "session_id": "kid",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "manager": "assistant",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ],
+            "folded_under": "a"
+          }
+        ]
+      },
+      "expected": {
+        "switcher": {
+          "assistant": 1
+        },
+        "app_icon": 1,
+        "tabs": {
+          "agents": 1,
+          "assistant": 0
+        }
+      }
+    }
+  ]
+}

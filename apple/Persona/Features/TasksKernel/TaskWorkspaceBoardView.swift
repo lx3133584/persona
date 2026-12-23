@@ -85,27 +85,14 @@ nonisolated enum TaskWorkspaceBoardProjection {
     static let allDirectionsFilterID = "__all_directions__"
     static let unassignedDirectionFilterID = "__no_direction__"
 
-    /// Every open task ID referenced by `board` (excluding `.done` and `.cancelled` status groups).
+    /// What the board asks the hub for: open children as entries of their own, each in its own section, as the web's.
+    static let query = TaskWorkspaceBoardQuery(includeOpenChildren: true)
+
+    /// The board's open tasks: the entries of its open status groups, as on the web (`openTaskById` in
+    /// web/src/modules/task-workspace/TaskWorkspaceBoard.tsx). A direction group's ids alone say nothing of a task's
+    /// state: finished children are among them, folded into their parent's entry.
     static func openTaskIDs(in board: TodoBoardProjection) -> Set<TaskID> {
-        let closedIDs = closedTaskIDs(in: board)
-        var open: Set<TaskID> = []
-        for group in board.directionGroups {
-            for todoID in group.todoIds {
-                let taskID = TaskID(todoID.rawValue)
-                if !closedIDs.contains(taskID) {
-                    open.insert(taskID)
-                }
-            }
-        }
-        for group in board.statusGroups where !TasksKernelFormat.isClosedBoardSection(group.key) {
-            for entry in group.entries {
-                let taskID = TaskID(entry.todoId.rawValue)
-                if !closedIDs.contains(taskID) {
-                    open.insert(taskID)
-                }
-            }
-        }
-        return open
+        Set(makeIndex(board: board).openEntries.keys)
     }
 
     /// Available move destinations in server direction order, always ending with "No Direction" so a task can be cleared.
@@ -192,8 +179,8 @@ nonisolated enum TaskWorkspaceBoardProjection {
         var placedTasks: Set<TaskID> = []
 
         func place(taskID: TaskID, serverDirection: ConversationID) {
-            guard placedTasks.insert(taskID).inserted else { return }
-            guard !isClosed(taskID: taskID, index: index, taskLookup: taskLookup) else { return }
+            guard let placed = index.openEntries[taskID], placedTasks.insert(taskID).inserted else { return }
+            if let summary = taskLookup[taskID], TasksKernelFormat.isTerminal(summary.phase) { return }
 
             let overrideDir = directionOverride(taskID)
             let effectiveDirection = overrideDir ?? serverDirection
@@ -210,7 +197,9 @@ nonisolated enum TaskWorkspaceBoardProjection {
             let card = makeCard(
                 taskID: taskID,
                 manager: manager,
-                index: index,
+                section: placed.section,
+                entry: placed.entry,
+                hasPendingDecision: index.pendingDecisionIDs.contains(taskID),
                 taskLookup: taskLookup,
                 managerLabel: managerLabel,
                 directionID: effectiveDirection,
@@ -301,24 +290,6 @@ nonisolated enum TaskWorkspaceBoardProjection {
             ))
         }
 
-        // Preserve any open cards that were not placed into status_groups.
-        let remaining = cardsInScope.filter { !placed.contains($0.id) }
-        if !remaining.isEmpty {
-            let needsYou = remaining.reduce(0) { $0 + ($1.isNeedsYou ? 1 : 0) }
-            let inProgress = remaining.reduce(0) { $0 + ($1.phase == .working || $1.sectionKey == .inProgress ? 1 : 0) }
-            columns.append(TaskWorkspaceBoardColumnModel(
-                id: "status:other",
-                directionID: nil,
-                sectionKey: .todo,
-                title: TasksKernelFormat.boardSectionTitle(.todo),
-                symbol: TasksKernelFormat.boardSectionSymbol(.todo),
-                isUnassigned: false,
-                openCount: remaining.count,
-                needsYouCount: needsYou,
-                inProgressCount: inProgress,
-                cards: remaining
-            ))
-        }
         return columns
     }
 
@@ -333,49 +304,31 @@ nonisolated enum TaskWorkspaceBoardProjection {
     }
 
     private struct BoardIndex {
-        let closedIDs: Set<TaskID>
-        let entryByID: [TaskID: (section: TodoBoardSectionKey, entry: TodoBoardEntry)]
+        /// Each open task's entry and the section it is in.
+        let openEntries: [TaskID: (section: TodoBoardSectionKey, entry: TodoBoardEntry)]
         let pendingDecisionIDs: Set<TaskID>
     }
 
-    private static func closedTaskIDs(in board: TodoBoardProjection) -> Set<TaskID> {
-        var closed: Set<TaskID> = []
-        for group in board.statusGroups where TasksKernelFormat.isClosedBoardSection(group.key) {
-            for entry in group.entries {
-                closed.insert(TaskID(entry.todoId.rawValue))
-                for child in entry.foldedChildIds ?? [] {
-                    closed.insert(TaskID(child.rawValue))
-                }
-            }
-        }
-        return closed
-    }
-
     private static func makeIndex(board: TodoBoardProjection) -> BoardIndex {
-        let closed = closedTaskIDs(in: board)
-        var entryByID: [TaskID: (section: TodoBoardSectionKey, entry: TodoBoardEntry)] = [:]
-        for group in board.statusGroups {
+        var openEntries: [TaskID: (section: TodoBoardSectionKey, entry: TodoBoardEntry)] = [:]
+        for group in board.statusGroups where !TasksKernelFormat.isClosedBoardSection(group.key) {
             for entry in group.entries {
                 let id = TaskID(entry.todoId.rawValue)
-                if entryByID[id] == nil {
-                    entryByID[id] = (group.key, entry)
+                if openEntries[id] == nil {
+                    openEntries[id] = (group.key, entry)
                 }
             }
         }
         let pending = Set((board.pendingDecisions ?? []).map { TaskID($0.todoId.rawValue) })
-        return BoardIndex(closedIDs: closed, entryByID: entryByID, pendingDecisionIDs: pending)
-    }
-
-    private static func isClosed(taskID: TaskID, index: BoardIndex, taskLookup: [TaskID: TaskSummary]) -> Bool {
-        if index.closedIDs.contains(taskID) { return true }
-        if let summary = taskLookup[taskID], TasksKernelFormat.isTerminal(summary.phase) { return true }
-        return false
+        return BoardIndex(openEntries: openEntries, pendingDecisionIDs: pending)
     }
 
     private static func makeCard(
         taskID: TaskID,
         manager: TaskManagerID,
-        index: BoardIndex,
+        section: TodoBoardSectionKey,
+        entry: TodoBoardEntry,
+        hasPendingDecision: Bool,
         taskLookup: [TaskID: TaskSummary],
         managerLabel: String?,
         directionID: ConversationID,
@@ -384,10 +337,6 @@ nonisolated enum TaskWorkspaceBoardProjection {
         isMoving: Bool
     ) -> TaskWorkspaceBoardCardModel {
         let summary = taskLookup[taskID]
-        let indexed = index.entryByID[taskID]
-        let section = indexed?.section ?? .todo
-        let entry = indexed?.entry
-
         let rawTitle = summary?.title.rawValue.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let title = rawTitle.isEmpty ? String(localized: "Untitled Task [Tasks Kernel]") : rawTitle
 
@@ -402,19 +351,19 @@ nonisolated enum TaskWorkspaceBoardProjection {
         }
 
         let waitSummary = summary.flatMap { TasksKernelFormat.waitSummary($0.wait) }
-        let rawParent = entry?.parentTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let rawParent = entry.parentTitle?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let parentTitle = rawParent.isEmpty ? nil : rawParent
 
         let childProgressText: String?
         let hasChildren: Bool
-        if let childSummary = entry?.childSummary, childSummary.total > 0 {
+        if let childSummary = entry.childSummary, childSummary.total > 0 {
             childProgressText = "\(childSummary.done)/\(childSummary.total)"
             hasChildren = true
         } else {
             childProgressText = nil
-            hasChildren = (entry?.foldedCount ?? 0) > 0
-                || !(entry?.foldedChildIds ?? []).isEmpty
-                || !(entry?.surfacedChildIds ?? []).isEmpty
+            hasChildren = (entry.foldedCount ?? 0) > 0
+                || !(entry.foldedChildIds ?? []).isEmpty
+                || !(entry.surfacedChildIds ?? []).isEmpty
         }
 
         let updatedText = summary.map { TasksKernelFormat.shortTimestamp($0.updatedAt) } ?? ""
@@ -430,7 +379,7 @@ nonisolated enum TaskWorkspaceBoardProjection {
             parentTitle: parentTitle,
             childProgressText: childProgressText,
             hasChildren: hasChildren,
-            hasPendingDecision: index.pendingDecisionIDs.contains(taskID),
+            hasPendingDecision: hasPendingDecision,
             updatedText: updatedText,
             managerLabel: managerLabel,
             directionID: directionID,

@@ -193,6 +193,56 @@ import PersonaWire
         #expect(store.resolve([.agentsNeedsYou], in: [Self.hub: .manager("second")]) == .authoritative(.max))
     }
 
+    /// What waits, over assistants of any version: a count a view has not is this client's own, else nothing; none takes
+    /// from the others. A row two counts list is one thing.
+    @Test func whatWaitsKeepsEveryNumberThatIsKnown() throws {
+        let scope = [Self.hub: CountsViewStore.Scope.manager(Self.manager)], all = [Self.hub: CountsViewStore.Scope.allManagers]
+        let ids: Set<CountsID> = [.agentsNeedsYou, .personaCards]
+        let none = { (_: String, _: String?, _: CountsID) -> CountsViewCount? in nil }
+        var store = CountsViewStore()
+        #expect(store.waiting(ids, in: scope, own: none) == .unavailable)
+        store.applyHello(features: [], for: Self.hub)
+        #expect(store.waiting(ids, in: scope, own: none) == .legacyHub)
+        #expect(store.lacks(.agentsNeedsYou, on: Self.hub))
+
+        store = supportedStore()
+        #expect(store.waiting(ids, in: scope, own: none) == .unavailable, "no view yet")
+        #expect(!store.lacks(.agentsNeedsYou, on: Self.hub), "its view is on the way")
+        store.receive(try message(count: 2), from: Self.hub)
+        #expect(store.resolve(ids, in: scope) == .unavailable)
+        #expect(store.waiting(ids, in: scope, own: none) == .authoritative(2), "an assistant from before Persona cards")
+        #expect(store.waiting(ids, in: scope) { _, _, id in .init(n: id == .personaCards ? 1 : 50) } == .authoritative(3), "its own count for that one only")
+        #expect(store.waiting([.personaCards, .inboxUnread], in: scope, own: none) == .unavailable, "none of them known")
+        #expect(store.lacks(.personaCards, on: Self.hub) && !store.lacks(.agentsNeedsYou, on: Self.hub))
+
+        func rows(_ ids: String..., more: Int = 0) -> CountsViewCount {
+            .init(n: ids.count + more, keys: ids.map { .init(id: CountsRowKey($0)) }, more: more)
+        }
+        func view(_ rev: Int, agents: CountsViewCount, cards: CountsViewCount) -> CountsView {
+            CountsView(epoch: CountsEpoch("e1"), rev: rev, asOf: 100, counts: .init(agentsNeedsYou: agents, personaCards: cards))
+        }
+        store.receive(try message(manager: Self.manager, view: view(8, agents: rows("agent:m/a", "card:c1"), cards: rows("card:c1", "card:c2"))), from: Self.hub)
+        #expect(store.waiting(ids, in: scope, own: none) == .authoritative(3))
+
+        // Another assistant with no view, then one with its own; an online one that says it sends none.
+        store.applyRoster([manager(), manager("second")], for: Self.hub)
+        #expect(store.waiting(ids, in: all, own: none) == .authoritative(3))
+        #expect(store.waiting(ids, in: all) { _, manager, _ in manager == "second" ? .init(n: 1) : nil } == .authoritative(5))
+        store.receive(try message(manager: "second", view: view(1, agents: rows("card:c1"), cards: rows("card:c1"))), from: Self.hub)
+        #expect(store.waiting(ids, in: all, own: none) == .authoritative(4), "one id at two assistants is two cards")
+
+        // The hub cut both lists: the rows it left out are taken for different ones, so the number is never too low.
+        store.receive(try message(manager: "second", view: view(2, agents: rows("card:c1", "card:c2", more: 1), cards: rows("card:c1", "card:c2", more: 1))), from: Self.hub)
+        #expect(store.waiting(ids, in: [Self.hub: .manager("second")], own: none) == .authoritative(4))
+
+        // A hub from before counts views beside this one is this client's to count, whole.
+        store.applyHello(features: [], for: "older")
+        #expect(store.waiting(ids, in: [Self.hub: .manager(Self.manager), "older": .allManagers]) { hub, manager, id in
+            hub == "older" && manager == nil && id == .agentsNeedsYou ? .init(n: 4) : nil
+        } == .authoritative(7))
+        #expect(store.waiting(ids, in: [Self.hub: .manager(Self.manager), "unheard": .allManagers], own: none) == .authoritative(3))
+    }
+
     private func read<T: Decodable>(_ name: String, as type: T.Type) throws -> T {
         try JSON.decoder.decode(type, from: Data(contentsOf: Self.fixture.appendingPathComponent(name)))
     }

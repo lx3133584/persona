@@ -47,7 +47,7 @@ struct NavigationCountsTests {
         try push(Self.frame("assistant", agents: 2, todos: 5, persona: 1), group: "", model: model)
         try push(Self.frame("work", agents: 7, todos: 9, persona: 3), group: "", model: model)
         try push(Self.frame("assistant", agents: 10, todos: 30, persona: 4), group: "other", model: model)
-        #expect(model.badges == TabBadges(), "a missing manager makes the whole tab count unavailable")
+        #expect(model.badges == TabBadges(assistant: 5, agents: 12), "a view still on its way takes nothing from the others")
         #expect(model.todoNavigationCount == 5)
 
         try push(Self.frame("work", agents: 20, todos: 40, persona: 6), group: "other", model: model)
@@ -55,8 +55,9 @@ struct NavigationCountsTests {
         model.selectAssistantManager("work")
         #expect(model.badges == TabBadges(assistant: 13, agents: 37))
         #expect(model.todoNavigationCount == 9)
-        #expect(model.assistantBadges.isEmpty && !model.othersWaiting, "the switcher must have Inbox's part")
-        #expect(model.appIconCount { Issue.record("authoritative totals cannot read the legacy Inbox"); return 8 } == 0)
+        #expect(model.assistantBadges == ["assistant": 3, "work": 10], "a roster that tells no Inbox count leaves the rest")
+        #expect(model.othersWaiting)
+        #expect(model.appIconCount() == 53, "every paired hub's Agents and Persona cards")
     }
 
     @Test func zeroIsAuthoritativeAndOnlyAnOldHelloEnablesFallback() async throws {
@@ -68,34 +69,71 @@ struct NavigationCountsTests {
         model.countsHello(HubHello(), group: "")
         #expect(model.tabCount(.agentsNeedsYou) == .legacyHub)
         #expect(model.agentsWaiting == 1)
-        #expect(model.appIconCount { 2 } == 3)
+        #expect(model.appIconCount() == 1)
 
         try await roster(["assistant"], group: "", model: model)
-        #expect(model.tabCount(.agentsNeedsYou) == .unavailable)
-        #expect(model.agentsWaiting == nil)
+        #expect(model.tabCount(.agentsNeedsYou) == .authoritative(1), "until its view is here, the app's own count")
         try push(Self.frame("assistant", agents: 0), group: "", model: model)
         #expect(model.tabCount(.agentsNeedsYou) == .authoritative(0))
         #expect(model.agentsWaiting == 0)
-        #expect(model.todoNavigationCount == nil && model.badges.assistant == nil)
+        #expect(model.todoNavigationCount == nil && model.badges.assistant == 0)
         try push(Self.frame("assistant", agents: 0, todos: 0, persona: 0, rev: 2), group: "", model: model)
         #expect(model.todoNavigationCount == 0 && model.badges.assistant == 0)
 
         // The same roster may explicitly report an online manager that lacks the capability.
         try await roster(["assistant"], group: "", model: model, capable: false)
-        #expect(model.tabCount(.agentsNeedsYou) == .unavailable)
-        #expect(model.agentsWaiting == nil)
+        #expect(model.tabCount(.agentsNeedsYou) == .authoritative(1))
+        #expect(model.agentsWaiting == 1)
     }
 
-    @Test func aMixedHubScopeDoesNotUseTheLegacyTotal() async throws {
+    /// A hub from before counts views adds what this app counts there; it takes nothing from the hub that sends them.
+    @Test func anOlderHubBesideANewOneAddsItsOwn() async throws {
         let model = try await app([try paired("home"), try paired("old", group: "old")])
+        var waiting = try JSON.decoder.decode(Session.self, from: Data(#"{"machine_id":"fixture","session_id":"agent","state":"needs_you"}"#.utf8))
+        waiting.group = "old"
+        model.applySessions([waiting.machineRef: [waiting]])
         model.countsHello(HubHello(), group: "old")
-        #expect(model.tabCount(.agentsNeedsYou) == .unavailable)
+        #expect(model.tabCount(.agentsNeedsYou) == .authoritative(1), "nothing heard from the other hub yet")
         try await roster(["assistant"], group: "", model: model)
-        try push(Self.frame("assistant", agents: 3, todos: 4), group: "", model: model)
-        #expect(model.agentsWaiting == nil)
+        try push(Self.frame("assistant", agents: 5, todos: 4), group: "", model: model)
+        #expect(model.agentsWaiting == 6)
+        #expect(model.appIconCount() == 6)
         #expect(model.todoNavigationCount == 4)
         model.countsHello(HubHello(), group: "")
         #expect(model.tabCount(.agentsNeedsYou) == .legacyHub)
+    }
+
+    /// The number beside each assistant and on the app's icon, from the views and the roster the hub sent
+    /// (spec/fixtures/counts/README.md, "badges.json"); the web replays the switcher's half.
+    @Test func theSwitcherAndTheIconShowTheSharedBadges() async throws {
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: repo.appending(path: "spec/fixtures/counts/badges.json"))
+        let file = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let cases = try #require(file["cases"] as? [[String: Any]])
+        #expect(!cases.isEmpty)
+        for one in cases {
+            let name = Comment(rawValue: one["name"] as? String ?? "")
+            let input = try #require(one["input"] as? [String: Any]), expected = try #require(one["expected"] as? [String: Any])
+            let model = try await app([try paired("home")], folder: folder.appending(path: UUID().uuidString))
+            let hub = FakeHub()
+            hub.on("GET", "/api/v1/managers", json: try Self.json(input["roster"]))
+            let link = try #require(model.link(""))
+            link.transportForTests = hub.client.transport
+            let features = input["features"] as? [String]
+            model.countsHello(features.map { HubHello(features: $0) } ?? Self.offered, group: "")
+            await model.refreshManagerRoster("")
+            let sessions = try JSON.decoder.decode([Session].self, from: Data(Self.json(input["sessions"]).utf8))
+            model.applySessions(Dictionary(grouping: sessions, by: \.machineRef))
+            model.replaceInteractions("", try JSON.decoder.decode([Interaction].self, from: Data(Self.json(input["interactions"]).utf8)))
+            for (manager, view) in try #require(input["views"] as? [String: Any]) {
+                try push(Data(Self.json(["type": "counts", "manager": manager, "view": view]).utf8), group: "", model: model)
+            }
+            if let tabs = expected["tabs"] as? [String: Int] {
+                #expect(model.badges == TabBadges(assistant: tabs["assistant"], agents: tabs["agents"]), name)
+            }
+            #expect(model.assistantBadges == expected["switcher"] as? [String: Int], name)
+            #expect(model.appIconCount() == expected["app_icon"] as? Int, name)
+        }
     }
 
     @Test func relaunchKeepsTheLastViewThroughReconnect() async throws {
@@ -167,10 +205,14 @@ struct NavigationCountsTests {
         #expect(StateCache.load(NavigationCounts.cacheName, as: CountsViewStore.Snapshot.self, in: folder) == nil)
     }
 
-    private func app(_ pairings: [PairedHub]) async throws -> AppModel {
+    private static func json(_ value: Any?) throws -> String {
+        try String(decoding: JSONSerialization.data(withJSONObject: #require(value)), as: UTF8.self)
+    }
+
+    private func app(_ pairings: [PairedHub], folder: URL? = nil) async throws -> AppModel {
         let registry = HubRegistry(hubs: pairings)
         let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
-        let model = AppModel(stateFolder: folder, readHubRegistry: { .registry(registry) }, hubSelectionDefaults: defaults)
+        let model = AppModel(stateFolder: folder ?? self.folder, readHubRegistry: { .registry(registry) }, hubSelectionDefaults: defaults)
         model.saveRegistryForTests = { _ in }
         await model.navigationCounts.restore()
         model.countBadges()

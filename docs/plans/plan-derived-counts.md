@@ -185,7 +185,8 @@ individually. Each client names the ids it draws (D5).
    kept. A surface uses it while any manager in its scope is absent (D10), so one number never mixes two rules.
 7. **The switcher's Persona part (D9).** The server part of step 12 supplies `persona_cards` beside
    `agents_needs_you`. Clients adopt it in their step 12 changes. The existing local rule covers this part until
-   adoption and during rollout when a manager omits the field.
+   adoption and during rollout when a manager omits the field. *2026-12-23:* the web and iOS adopted it; the client counts
+   this part itself for a manager that omits the field (`docs/protocol/counts.md`, "Managers of different versions").
 
 ### 3.4 Old clients and old hubs
 
@@ -539,7 +540,8 @@ Section 6.2 says what the decisions change in the steps, and 6.3 which docs chan
   and the owner kept Fleet unchanged (`docs/design/DECISIONS.md`, 11-18); it is reopened only on a reported need, with
   the merge done in a manager. The icon adds one value per assistant, `persona_cards + agents_needs_you + inbox_unread`,
   which D1, D7 and D9 make that assistant's tab badges added up and its switcher count; never AppModel's
-  `assistantWaiting`, which mixes three units.
+  `assistantWaiting`, which mixes three units. *2026-12-23, the owner:* the icon is `persona_cards + agents_needs_you`,
+  without the Inbox, and a part no view supplies is counted by the client, or left out, instead of clearing the icon.
 - **D3** Persona Link's muted agents. *Decided 2026-11-22:* listed but not counted in `needs_you`. Cards on no
   session are counted (D1) and listed with an empty route, so a consumer opens the app; counted items come first, so
   `more` is counted overflow. Nothing draws Link's number today (`desktop/src/link-contract.cts` passes on neither
@@ -560,13 +562,16 @@ Section 6.2 says what the decisions change in the steps, and 6.3 which docs chan
   say; today the fixture's own case draws "Needs you 2" over five rows (principle 4). The rows the count leaves out stay
   listed inside the Needs you section, open by default, in uncounted groups named for why, in words the apps already
   use: **Muted**, and **Assistant is looking** for quiet tasks' agents and held cards (D11). Not "Can wait", which
-  To-dos uses for what the owner can answer later.
+  To-dos uses for what the owner can answer later. *2026-12-23, iOS:* the section, its header and the filter hold the
+  counted rows only, by `view.counted`; the uncounted groups are not built there yet, and those rows stay in the list
+  below the section.
 - **D7** The Inbox unit. *Decided 2026-11-22:* unread action items for the iOS face dot and every switcher's
   Inbox part (web, iOS, Android), so an assistant's switcher count is its tab badges added up. The face dot says
   "Something in the Inbox needs you" and opens a sidebar whose Inbox row counts unread, so after reading, the dot stays
   while the row is empty. The Inbox widget keeps Need You (open action items, read or not): its label, dots and empty
   text say that unit (`docs/apple/home-widgets.md`, "What each number counts"), as the Inbox page's Needs you section
-  does. The roster keeps `inbox_needs_you` for old apps.
+  does. The roster keeps `inbox_needs_you` for old apps. *2026-12-23, the owner:* the switchers' Inbox part stays the
+  open action items, read or not (`inbox_needs_you`), on iOS as on the web; the face dot follows the switcher.
 - **D8** The To-dos badge. *Decided 2026-11-22:* N, the owner's decision 4 (a) in
   `docs/design/proposals/todos-redesign.md`: open to-dos whose phase is needs_you, each once, per manager
   (`todos_needs_you`, from the list's Counts()), the number of the composer's To-dos group, the To-dos Needs you section
@@ -651,7 +656,7 @@ Section 6.2 says what the decisions change in the steps, and 6.3 which docs chan
   confidence:* the Electron Dock and taskbar badge, the browser tab's title and the favicon keep one number between them
   (today `useCounts().badge`, the Agents count, in `web/src/lib/attention-signals.ts`), and it becomes the app icon's
   sum from `docs/design/DESIGN_SYSTEM.md` 3.8 and 11-12: `persona_cards + agents_needs_you + inbox_unread`, for the
-  whole hub (D2). Once step 10 applies D1, a quiet task's question, a Persona question and unread Inbox items would
+  whole hub (D2; since 2026-12-23 the icon leaves the Inbox out). Once step 10 applies D1, a quiet task's question, a Persona question and unread Inbox items would
   otherwise reach no desktop number outside the window while the iPhone's icon shows all three, and the Electron app
   replaces the native Mac app whose Dock 3.8 defines. The alternative stays on record: only the Dock and taskbar take
   the sum, the title and favicon stay Agents-only, and 3.8 gets a sentence saying so. Reopened, in favour of the

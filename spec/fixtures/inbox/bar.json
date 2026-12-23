@@ -2244,6 +2244,153 @@
       }
     },
     {
+      "name": "a_card_its_tasks_supervisor_holds_is_not_the_users",
+      "description": "没有待处理事项，只有一张权限卡正由任务的主管代为处理：不进需要你，也不算数。",
+      "source": [
+        "docs/assistant/inbox.md: Section bar (#9053)"
+      ],
+      "derived": true,
+      "input": {
+        "items": [],
+        "interactions": [
+          {
+            "id": "p1",
+            "machine_id": "machine-a",
+            "session_id": "p1",
+            "kind": "permission",
+            "created_at": "2026-01-01T00:10:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 要用工具",
+            "delegating": true
+          }
+        ],
+        "sessions": [],
+        "mutes": {
+          "spaces": [],
+          "sessions": [],
+          "allowed": []
+        },
+        "settings": {
+          "source": "",
+          "kind": "",
+          "query": "",
+          "chosen": "action"
+        }
+      },
+      "expected": {
+        "bar": [
+          {
+            "id": "action",
+            "count": 0,
+            "tone": "needs"
+          },
+          {
+            "id": "all",
+            "count": null,
+            "tone": null
+          }
+        ],
+        "shown_sections": [],
+        "empty": "caught_up"
+      }
+    },
+    {
+      "name": "only_the_users_own_cards_are_counted",
+      "description": "主管代管的权限卡和终端提问不算；用户自己的提问算，助手还在判断能不能代答的提问也算。",
+      "source": [
+        "docs/assistant/inbox.md: Section bar (#9053)"
+      ],
+      "derived": true,
+      "input": {
+        "items": [
+          {
+            "id": "a1",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "p1",
+            "machine_id": "machine-a",
+            "session_id": "p1",
+            "kind": "permission",
+            "created_at": "2026-01-01T00:10:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 要用工具",
+            "delegating": true
+          },
+          {
+            "id": "s1",
+            "machine_id": "machine-a",
+            "session_id": "s1",
+            "kind": "screen",
+            "created_at": "2026-01-01T00:11:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 要用工具",
+            "delegating": true
+          },
+          {
+            "id": "q1",
+            "machine_id": "machine-a",
+            "session_id": "q1",
+            "kind": "question",
+            "created_at": "2026-01-01T00:12:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 在问你"
+          },
+          {
+            "id": "q2",
+            "machine_id": "machine-a",
+            "session_id": "q2",
+            "kind": "question",
+            "created_at": "2026-01-01T00:13:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 在问你",
+            "delegating": true
+          }
+        ],
+        "sessions": [],
+        "mutes": {
+          "spaces": [],
+          "sessions": [],
+          "allowed": []
+        },
+        "settings": {
+          "source": "",
+          "kind": "",
+          "query": "",
+          "chosen": "action"
+        }
+      },
+      "expected": {
+        "bar": [
+          {
+            "id": "action",
+            "count": 3,
+            "tone": "needs"
+          },
+          {
+            "id": "all",
+            "count": null,
+            "tone": null
+          }
+        ],
+        "shown_sections": [
+          "action"
+        ],
+        "empty": null
+      }
+    },
+    {
       "name": "unknown_status_falls_back_to_tier",
       "description": "status 不认识按 tier；tier 也没有按需要你。",
       "source": [

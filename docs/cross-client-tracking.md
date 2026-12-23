@@ -465,7 +465,7 @@
 4. **Client status**:
    - **Server** (`shipped`): Managers publish authoritative `counts_view` snapshots and the hub relays per-manager `counts` frames ahead of list payloads.
    - **Web** (`shipped`): Advertises `counts_view` in `CLIENT_FEATURES` and drives sidebar and tab counts from server `counts_view` snapshots.
-   - **iOS** (`shipped`): iPhone and iPad read `agents_needs_you` and `persona_cards` for primary navigation, and `todos_needs_you` for the drawer and sidebar. The Inbox keeps its existing source. The app icon and assistant switcher withhold totals that require a missing Inbox field. Agent list headings, widgets, watch, and Siri are outside this rollout.
+   - **iOS** (`shipped`): iPhone and iPad read `agents_needs_you` and `persona_cards` for primary navigation, and `todos_needs_you` for the drawer and sidebar. The Inbox keeps its existing source. The app icon adds the first two; the assistant switcher adds the roster's `inbox_needs_you` to them, and either counts itself what an older assistant does not send. The Agents list's Needs You section, header and filter follow each Agent's `view.counted`. Other Agent list headings, widgets, watch, and Siri are outside this rollout.
 5. **Exit bar**: Primary navigation reads authoritative snapshots for the available count IDs. The iOS fallback requires an old-hub hello, and composite counts require every input.
 6. **Evidence**:
    - Issues: [#15397](https://github.com/nwverse/persona/issues/15397), [#18022](https://github.com/nwverse/persona/issues/18022)

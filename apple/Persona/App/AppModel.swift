@@ -3736,8 +3736,12 @@ final class AppModel {
     /// move with every change of an inbox, and only the switcher shows them.
     var inboxNeedsYou: [String: [String: Int]] = [:]
     /// The agents waiting for the user at each assistant of the hub-level group's hub, by manager id
-    /// (`AssistantBadges.waiting`): counted with the tab badges, set only when a number changes.
-    private(set) var assistantWaiting: [String: Int] = [:]
+    /// (`AssistantBadges.waiting`), as this app counts them where a hub or an assistant is from before counts views
+    /// (`ownWaiting`): counted with the tab badges, set only when a number changes.
+    private(set) var assistantWaiting: [String: AssistantBadges.Own] = [:]
+    /// The waiting Agents Needs You leaves out on a hub that sends no views (`uncountedWaitingAgents`): the Needs You
+    /// filter's, set with the tab badges and only when it changes.
+    private(set) var uncountedAgents: Set<SessionKey> = []
     /// The hub-level hub's sessions in Needs You, every assistant's, as last read from a hub with bounded lists
     /// (`readNeedsYou`); nil until read, or where the app's own lists are whole.
     @ObservationIgnored private(set) var needsYou: (group: String, rows: [Session])?
@@ -7706,8 +7710,10 @@ final class AppModel {
     func countBadges() {
         let b = resolvedTabBadges()
         if b != badges { badges = b }
-        let waiting = legacyWaitingAgents()
+        let waiting = ownWaiting()
         if waiting != assistantWaiting { assistantWaiting = waiting }
+        let uncounted = uncountedWaitingAgents()
+        if uncounted != uncountedAgents { uncountedAgents = uncounted }
         if !watchingMutes { watchingMutes = true; watchMutes() }
     }
 
@@ -7736,7 +7742,7 @@ final class AppModel {
     /// manager filter) has every assistant's sessions already, kept current: nothing is read for it. Nor by a roster
     /// the last launch kept, before the hub answers its own (`rostersKept`).
     func followNeedsYou() {
-        guard let group = hub?.group, usesLegacySwitcherCounts(in: group), managerRosters[group]?.isMulti == true, !rostersKept.contains(group),
+        guard let group = hub?.group, countsAgentsItself(in: group), managerRosters[group]?.isMulti == true, !rostersKept.contains(group),
               features(group).contains("sessions_list"), sessionLists.lists[group]?.paged == true else {
             if needsYou != nil {
                 needsYou = nil
@@ -7760,9 +7766,9 @@ final class AppModel {
 
     /// One read of the hub-level hub's sessions in Needs You; a failed one keeps the last.
     func readNeedsYou() async {
-        guard let group = hub?.group, usesLegacySwitcherCounts(in: group),
+        guard let group = hub?.group, countsAgentsItself(in: group),
               let api = api(group), let rows = try? await api.sessionsNeedingYou() else { return }
-        guard group == hub?.group, usesLegacySwitcherCounts(in: group) else { return }
+        guard group == hub?.group, countsAgentsItself(in: group) else { return }
         needsYou = (group, rows)
         countBadges()
     }

@@ -244,7 +244,8 @@ of the plan.
 
 Each client keeps today's rule in one frozen fallback, used only while a manager in a surface's scope is absent (an old
 hub, a manager without the capability, or one that never sent a view this client kept), so one number never mixes two
-rules. The fallbacks are deleted at step 13 on conditions, not a date (D14):
+rules. What waits for the owner is the exception since 2026-12-23: there each manager is counted by itself ("Managers of
+different versions" below), so an older one takes nothing from the rest. The fallbacks are deleted at step 13 on conditions, not a date (D14):
 
 - **The floor** is the first stable release with steps 7a and 7b, recorded here when it ships (not yet).
   `proto.Protocol` is not bumped.
@@ -255,8 +256,8 @@ rules. The fallbacks are deleted at step 13 on conditions, not a date (D14):
 - After step 13, iOS and Android tell a hub without `counts_view` by a compatibility notice of its own, with its own
   dismiss key and words (for example "Update the hub to see counts"), never `hubTooOld`, whose notice is dismissed for
   good (`docs/operations/hub-update.md`).
-- A manager absent from a surface's scope leaves that surface without a number, and the switcher marks the manager as
-  needing an update or offline: never a sum that silently leaves it out.
+- With the client's own counts gone, a manager absent from a surface's scope adds nothing, and the switcher marks it as
+  needing an update or offline: the sum never leaves it out silently.
 - `count_skew` stays for good; `counts_shadow` and `count_fallback` go with the fallbacks.
 
 ## Apple projection foundation
@@ -268,16 +269,36 @@ read sets the installed managers in scope and removes views that D10 and D13 dis
 through the app's background state cache and clear it on sign-out or credential replacement. Discard frames and
 roster responses from superseded connections.
 
-A surface passes its count IDs and manager scope per hub to `resolve`. For this Apple rollout, `number(legacy:)`
-calls the existing whole-surface fallback only when every hub in scope has sent a hello without `counts_view`.
-On a hub that advertises the feature, an absent manager or count ID leaves its surface unknown. A combined
-number needs every requested ID, including Inbox IDs once the manager publishes them. Counts outside the current
-view, such as the Inbox's own number, keep their existing carrier.
+The To-dos number passes its count ID and manager scope per hub to `resolve`: on a hub that advertises the feature, an
+absent manager or count ID leaves it unknown. What waits for the owner (the Agents and Persona badges, the app icon and
+the switcher) goes through `waiting`, described under "Managers of different versions" below. For both, `number(legacy:)` calls
+the existing whole-surface fallback only when every hub in scope has sent a hello without `counts_view`. Counts outside
+the current view, such as the Inbox's own number, keep their existing carrier.
 
 On iPhone and iPad, the Agents and Persona navigation badges follow the current assistant and include the other
-paired groups, as the app's shell does. The To-dos drawer and sidebar follow the current hub and assistant. The
-app icon needs the three IDs across its paired hubs. The assistant switcher needs the same three IDs for each
-assistant it shows. Both hide the total on a counts-capable hub until the Inbox ID is available.
+paired groups, as the app's shell does. The To-dos drawer and sidebar follow the current hub and assistant.
+
+Two places add counts up. The app icon adds `agents_needs_you` and `persona_cards` across the paired hubs. The
+assistant switcher, on the phone and the web, adds the same two for each assistant and the roster's `inbox_needs_you`.
+
+### Managers of different versions
+
+One rule on every client (`CountsViewStore.waiting` in PersonaWire, `waitingCount` in `web/src/lib/counts-view.ts`; the
+cases are in `spec/fixtures/counts/badges.json`):
+
+- **Each manager gives each count by itself**: the number of its view; else the client's own count of that manager, from
+  the sessions and cards it holds (the count it makes for a hub from before counts views); else nothing. What one manager
+  does not send never clears, or takes from, what is known of the others. There is no number only when nothing is known.
+- **The client's own Agents** beside the manager's `persona_cards` are not the cards that count has: a Persona
+  conversation's card is no Agent, known by its conversation or, before that is read, by its `card:<id>` in the view's
+  rows. Where the hub sent a session's view, its `counted` says whether that Agent counts, never its state or its cards.
+- **A card on no session** is a row of both counts under one `card:<id>`, and counts once.
+- **Lists the hub cut** (`more` above 0) cannot say whether the rows they leave out are the same cards. The client takes
+  off only the repeats it can see in both, so the sum can be too high by the repeats missing from either list, never too
+  low.
+  Accepted on 2026-12-23: a list is cut at 200 rows (or by the view's 16 KB), far from the handful that waits in
+  practice. The exact number would need one optional field from the manager, on `persona_cards`: how many of its cards
+  `agents_needs_you` counts too. A client would then add the two `n` and take that field off, and need no list.
 
 ## Checks
 

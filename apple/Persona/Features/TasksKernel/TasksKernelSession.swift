@@ -194,7 +194,7 @@ final class TasksKernelSession {
                 await workspaceStore?.send(.reset)
                 workspaceTaskSummaries = [:]
                 let wClient = TaskWorkspaceClient(transport: transport, manager: manager)
-                workspaceStore = TaskWorkspaceStore(client: wClient, discovery: nextDiscovery)
+                workspaceStore = TaskWorkspaceStore(client: wClient, discovery: nextDiscovery, query: TaskWorkspaceBoardProjection.query)
             }
         } else if workspaceStore != nil {
             await workspaceStore?.send(.reset)

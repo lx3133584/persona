@@ -181,12 +181,15 @@ import PersonaWire
         #expect(SessionSource.desktop.label == "桌面端")
     }
 
-    /// Muted agents sit under Muted: Unread and Working neither count nor list them; Needs You still does.
+    /// Muted agents sit under Muted: no quick filter counts or lists them. Without the hub's view, Needs You leaves them
+    /// out as the section and the badge do (spec/fixtures/needs-you-counted).
     @Test func mutedAgentsAreNotUnreadOrWorking() {
         let unread = session("b", state: "unread"), working = session("d", state: "working"), needs = session("a", state: "needs_you")
         #expect(!AgentFilter.unread.matches(unread, muted: true))
         #expect(!AgentFilter.working.matches(working, muted: true))
-        #expect(AgentFilter.needsYou.matches(needs, muted: true))
+        #expect(!AgentFilter.needsYou.matches(needs, muted: true))
+        #expect(AgentFilter.needsYou.matches(needs))
+        #expect(!AgentFilter.needsYou.matches(needs, uncounted: true))
         #expect(AgentFilter.all.matches(unread, muted: true))
         #expect(AgentFilter.unread.matches(unread, muted: false))
     }

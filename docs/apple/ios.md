@@ -59,6 +59,10 @@ rows).
   (`SideSessionsChip`: `Theme.Icon.sideSessions`, the count, the needs-you dot while one waits), drawn like the row's
   activity pill; ⋯ has "Side Sessions (N)". Neither shows without sides, and nothing opens by itself. A hosted chat (a
   task's sheet, a side's own page) has neither.
+- **Persona's side chats** (`Session.isAside`, asked beside a Persona conversation) are none of the sidebar's chats. They
+  are found in All Chats, under its Side Sessions filter too, in its Archived filter once archived, and in search, each
+  with the Side Sessions mark (`AutoConversationSource.aside`); a tap opens one as a conversation. The web opens them from
+  their conversation's Side sessions button instead.
 - **The sheet** (`SideSessionsSheet`, `.medium` / `.large`): the sides flat, sides of sides too, the ones that need you
   first, then the working ones, then the newest, the stopped ones last; each row its state mark, title and state word.
   A tap closes it, then the side's own chat (`SideSessionPage`, a `ChatView` hosted as `TaskDetailSheet` hosts a task's
@@ -1412,10 +1416,10 @@ Long-press the Persona icon: the last conversation opened on this device, then "
 
 ## App icon badge (#5824)
 
-The iPhone and iPad use the complete `counts_view` total of Persona's waiting cards, Agents that need the owner
-and unread Inbox items across the paired hubs. The icon clears when any of those inputs is unavailable, when
-the total is zero, and on sign-out. Older hubs use the previous sum of the tab badges, as does the Vision Pro
-app. See [counts](../protocol/counts.md) for the scopes and the old-hub rule.
+The iPhone and iPad add up the Agents that need the owner and Persona's waiting cards from `counts_view`, across the
+paired hubs. The Inbox is not in the number: its own badge says it. What an older assistant or hub does not send, the app counts
+itself; the icon clears when nothing is known, when the total is zero, and on sign-out. Older hubs use the sum of the Agents and Persona
+tab badges, as does the Vision Pro app. See [counts](../protocol/counts.md) for the scopes and the old-hub rule.
 
 - **Set by the app**: `AppIconBadgeWatcher` observes the numbers while the app runs and sets the icon only when the sum
   moves, 0.25 s after the first change of a burst (P7). iOS calls `UNUserNotificationCenter.setBadgeCount` on a serial
@@ -3934,12 +3938,13 @@ is listed), and a hub that answers it has no roster filters nothing (`AppModel.m
   or Don't Start, a briefing question's Handled) name the conversation's own manager (`AppModel.feedManager`), whichever
   assistant is current: some of those routes name no conversation, so the hub would take them to the default. The
   default's conversations name none, and with one installed manager or no roster nothing is named.
-- **Counts**: the tab badges, the app icon's number (their sum), the sidebar's Inbox and To-dos counts, the home page's
+- **Counts**: the tab badges, the sidebar's Inbox and To-dos counts, the home page's
   Needs You and the main conversation's dock count the current assistant's (`AppModel.countBadges`,
   `InboxStore.unreadCount` for the Inbox's badge and row, `TodoStore.badgeCount`). The
-  switcher shows beside every other assistant what waits there (`AssistantBadges`, `AppModel.assistantBadges`): its agents
-  waiting (a session with a pending card or in Needs You once, quiet and muted ones left out, a card on no session by
-  itself; Persona's own conversations by their cards only) plus `inbox_needs_you`. The header's face carries a mark while
+  switcher shows beside every other assistant what waits there (`AssistantBadges`, `AppModel.assistantBadges`): its Agents
+  that need the user and its Persona cards, each from its counts view, plus the roster's `inbox_needs_you`; what an older
+  hub or assistant does not send, the app counts itself (a session with a pending card or in Needs You once, quiet and muted ones left
+  out, a card on no session by itself). The app icon's number is every assistant's ("App icon badge (#5824)"). The header's face carries a mark while
   another assistant has something waiting (`AssistantWaitingDot`; beside the name where the face isn't drawn), and VoiceOver
   says both. With several assistants the name beside the Persona face elsewhere (the sidebar's foot, the Mac's status
   line) is the current assistant's, and a voice call's captions name the assistant of the conversation they are said in

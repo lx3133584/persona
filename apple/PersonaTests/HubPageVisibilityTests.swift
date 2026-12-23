@@ -102,7 +102,7 @@ import Testing
         #expect(router.request?.page == .inbox)
     }
 
-    @Test func omittedInboxKeepsActivePageNotificationTargetAndUnreadBadge() async throws {
+    @Test func omittedInboxKeepsActivePageAndNotificationTarget() async throws {
         let hub = FakeHub()
         hub.on("GET", Self.path, json: #"{"pages":{"hidden":["todos"]},"sidebar_omitted":["inbox","routines"]}"#)
         let registry = HubRegistry(hubs: [paired(hub, group: "")])
@@ -118,7 +118,6 @@ import Testing
         #expect(!app.returnToStartIfHidden(.inbox))
         #expect(app.inboxToOpen?.id == "sample")
         #expect(!app.returnToStartIfHidden(.routines))
-        #expect(app.appIconCount { 4 } == 4)
 
         let inbox = try #require(URL(string: "persona://open/inbox"))
         #expect(app.openOwnLink(inbox) == .opened)
@@ -129,7 +128,6 @@ import Testing
 
         hub.on("GET", Self.path, json: #"{"pages":{"hidden":["inbox"]},"sidebar_omitted":["inbox"]}"#)
         await app.refreshPageVisibility()?.value
-        #expect(app.appIconCount { 4 } == 0)
         #expect(app.returnToStartIfHidden(.inbox))
         #expect(router.request?.page == .conversation)
     }

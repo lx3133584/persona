@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { agentsNeedsYouCount, currentCountsHub, parseCountsView, readCountsViews, reduceCountsViews, writeCountsViews, type CountsViewEvent, type KeptCountsViews } from "./counts-view";
+import { agentsNeedsYouCountState, currentCountsHub, parseCountsView, readCountsViews, reduceCountsViews, writeCountsViews, type CountsViewEvent, type KeptCountsViews } from "./counts-view";
 import { countsEpoch, type CountsView } from "./counts-wire";
 
 interface KeptRow { hub: string; manager: string; view: CountsView }
@@ -61,20 +61,20 @@ describe("the shared kept counts views", () => {
 
 describe("Agents badge scope and fallback", () => {
   it("adds every manager for the unscoped badge and one manager for a scoped badge", () => {
-    expect(agentsNeedsYouCount(views, hub, ["counts_view"], { managers })).toBe(9);
-    expect(agentsNeedsYouCount(views, hub, ["counts_view"], { managers }, "m-two")).toBe(3);
-    expect(agentsNeedsYouCount(views, hub, ["counts_view"], { managers }, "m-offline")).toBe(4);
+    expect(agentsNeedsYouCountState(views, hub, ["counts_view"], { managers })).toBe(9);
+    expect(agentsNeedsYouCountState(views, hub, ["counts_view"], { managers }, "m-two")).toBe(3);
+    expect(agentsNeedsYouCountState(views, hub, ["counts_view"], { managers }, "m-offline")).toBe(4);
   });
 
   it("uses the fallback for an old hub, an old manager, an unknown roster, or a missing view", () => {
-    expect(agentsNeedsYouCount(views, hub, [], { managers })).toBeUndefined();
-    expect(agentsNeedsYouCount(views, hub, ["counts_view"], null)).toBeUndefined();
+    expect(agentsNeedsYouCountState(views, hub, [], { managers })).toBeUndefined();
+    expect(agentsNeedsYouCountState(views, hub, ["counts_view"], null)).toBe("pending");
     const old = managers.map((m) => m.id === "m-two" ? { ...m, counts_view: undefined } : m);
-    expect(agentsNeedsYouCount(views, hub, ["counts_view"], { managers: old })).toBeUndefined();
-    expect(agentsNeedsYouCount(views, hub, ["counts_view"], { managers: old }, "m-two")).toBeUndefined();
-    expect(agentsNeedsYouCount(views, hub, ["counts_view"], { managers: old }, "assistant")).toBe(2);
-    expect(agentsNeedsYouCount(kept({ assistant: view(2) }), hub, ["counts_view"], { managers })).toBeUndefined();
-    expect(agentsNeedsYouCount(kept({ assistant: view(2) }), hub, ["counts_view"], { managers }, "assistant")).toBe(2);
+    expect(agentsNeedsYouCountState(views, hub, ["counts_view"], { managers: old })).toBeUndefined();
+    expect(agentsNeedsYouCountState(views, hub, ["counts_view"], { managers: old }, "m-two")).toBeUndefined();
+    expect(agentsNeedsYouCountState(views, hub, ["counts_view"], { managers: old }, "assistant")).toBe(2);
+    expect(agentsNeedsYouCountState(kept({ assistant: view(2) }), hub, ["counts_view"], { managers })).toBeUndefined();
+    expect(agentsNeedsYouCountState(kept({ assistant: view(2) }), hub, ["counts_view"], { managers }, "assistant")).toBe(2);
   });
 });
 
@@ -101,5 +101,6 @@ describe("browser persistence", () => {
     expect(parseCountsView(null)).toBeUndefined();
     expect(parseCountsView({ ...view(1), rev: -1 })).toBeUndefined();
     expect(parseCountsView({ ...view(1), counts: { agents_needs_you: { n: -1 } } })).toBeUndefined();
+    expect(parseCountsView({ ...view(1), counts: { persona_cards: { n: "2" } } })).toBeUndefined();
   });
 });

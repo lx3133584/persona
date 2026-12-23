@@ -16,7 +16,10 @@ import type { Interaction, Session } from "./types";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const view = (n: number): CountsView => ({ epoch: countsEpoch("run"), rev: 1, as_of: 1, build: "test", counts: { agents_needs_you: { n, more: n } } });
+const view = (n: number, cards?: number): CountsView => ({
+  epoch: countsEpoch("run"), rev: 1, as_of: 1, build: "test",
+  counts: { agents_needs_you: { n, more: n }, ...(cards === undefined ? {} : { persona_cards: { n: cards, more: cards } }) },
+});
 const agent = (id: string, manager: string): Session => ({ machine_id: "mac", session_id: id, manager, title: id, cwd: "/work", status: "idle", state: "needs_you", updated_at: "2026-01-01T00:00:00Z" });
 const typedAgent = (id: string, counted: boolean): Session => ({ ...agent(id, "assistant"), view: { phase: "needs_you", rank: 10, counted } });
 const personaCard = (id: string): Interaction => ({ id, machine_id: "mac", session_id: "chat", manager: "m-two", kind: "question", created_at: "2026-01-01T00:00:00Z" });
@@ -124,19 +127,24 @@ describe("canonical counts view consumption", () => {
 
   it("keeps a Persona conversation card in the switcher count and avatar waiting dot", async () => {
     setRoster({ ...roster, managers: roster.managers.map((m) => m.id === "m-two" ? { ...m, inbox_needs_you: 0 } : m) });
-    getState().countsViews = { [currentCountsHub()]: { assistant: view(7), "m-two": view(0) } };
-    getState().sessions = { mac: [{ ...agent("chat", "m-two"), assistant: true, state: "idle" }] };
-    getState().interactions = [personaCard("owner-question")];
+    getState().countsViews = { [currentCountsHub()]: { assistant: view(7), "m-two": view(0, 1) } };
     await render();
     expect(badges).toEqual({ assistant: 8, "m-two": 1 });
     expect(othersWaiting).toBe(true);
   });
 
-  it("adds only the local Persona conversation part to the canonical Agents count", async () => {
+  it("adds the hub's Persona cards to its Agents count, not the rows on this page", async () => {
     addPersonaWaiting();
     getState().interactions.push(personaCard("second-owner-question"));
+    getState().countsViews = { [currentCountsHub()]: { assistant: view(7), "m-two": view(3, 2) } };
     await render();
-    // m-two: 3 canonical Agents + 1 Persona conversation (two cards count once) + 2 Inbox, not the local Agent again.
+    // m-two: 3 Agents + 2 Persona cards + 2 Inbox
+    expect(badges).toEqual({ assistant: 8, "m-two": 7 });
+  });
+
+  it("counts Persona's conversations itself where an older manager sends no Persona cards", async () => {
+    addPersonaWaiting();
+    await render();
     expect(badges).toEqual({ assistant: 8, "m-two": 6 });
   });
 

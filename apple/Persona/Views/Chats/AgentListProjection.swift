@@ -249,6 +249,8 @@ nonisolated struct AgentListProjection: Sendable {
         /// `SeenRows.leave`.
         var heldSeen: [SessionKey: AgentListOrder.Held] = [:]
         var preferences: [String: Preferences] = [:]
+        /// The waiting Agents the Needs You badge leaves out on a hub without views (`AppModel.uncountedAgents`).
+        var uncounted = Set<SessionKey>()
         var pagedGroups = Set<String>()
         var listQuery = SessionListQuery()
         /// The hubs that fold side sessions into their parent's chat (`SideFold`, #7944).
@@ -462,16 +464,17 @@ nonisolated struct AgentListProjection: Sendable {
         var counts = Dictionary(uniqueKeysWithValues: AgentFilter.allCases.filter { $0 != .all }.map { ($0, 0) })
         result.filtered.reserveCapacity(result.base.count)
         for session in result.base {
-            let muted = settings.muted(session), hides = settings.hidesAgentIntroducedUnread(session)
+            let muted = settings.muted(session), uncounted = settings.uncounted.contains(session.key)
+            let hides = settings.hidesAgentIntroducedUnread(session)
             if !session.isNestedSubtask {
                 if session.isAgentIntroduced && AgentFilter.unread.matches(session, muted: muted) {
                     result.agentIntroducedUnreadCount += 1
                     if settings.hideAgentIntroducedUnreadGroups.contains(session.group) { result.hiddenAgentIntroducedUnreadCount += 1 }
                 }
-                for f in AgentFilter.allCases where f != .all && f.matches(session, muted: muted, hideAgentIntroducedUnread: hides) { counts[f, default: 0] += 1 }
+                for f in AgentFilter.allCases where f != .all && f.matches(session, muted: muted, uncounted: uncounted, hideAgentIntroducedUnread: hides) { counts[f, default: 0] += 1 }
             }
             if settings.filter == .all { result.filtered.append(session) } else {
-                let matched = settings.filter.matches(session, muted: muted, hideAgentIntroducedUnread: hides)
+                let matched = settings.filter.matches(session, muted: muted, uncounted: uncounted, hideAgentIntroducedUnread: hides)
                 if matched { result.matching.insert(session.key) }
                 if matched || settings.kept.contains(session.key) { result.filtered.append(session) }
             }

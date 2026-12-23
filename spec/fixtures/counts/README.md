@@ -25,8 +25,8 @@ count (`docs/design/PRINCIPLES.md`, "Consistency first" and "Rules are checkable
 | `surface` | The place, the same name on every client that has it (`agents_tab`, `agents_section`, `switcher`, …) |
 | `label` | What people read the number as. `matches` rows with one label draw one count |
 | `shown_on` | Where it is drawn |
-| `count` | The count ids it draws, added up (the app icon draws three) |
-| `local` | A part the client still counts by today's rule, apart from the view (the switchers' Persona conversations until D9: the plan's section 3.3, item 7) |
+| `count` | The count ids it draws, added up (a switcher draws three) |
+| `local` | A part the client still counts by today's rule, apart from the view; no row has one today |
 | `scope` | Whose things it counts: `assistant` (the current one), `unscoped` (every assistant's), `default_manager`, `manager` (each manager its own), `each_assistant` (one number per assistant), `all_hubs` (every paired hub) or `list` (what the list holds) |
 | `code` | The functions that compute it, `{file, symbol}`; a dotted symbol is a member of a type |
 | `tests` | The tests that hold it, `{file, symbol}`; empty where none does today |
@@ -44,6 +44,27 @@ are held, so each names D11 (the web's switcher, which matched before, by it alo
 
 - `replays`: for each fixture that clients replay with the report switch, the `lanes` that report on it and, per
   surface, the keys of a case's `expected` that hold its number (`value`; a list counts its rows) and its rows (`keys`).
+
+## badges.json
+
+The number beside each assistant in the switcher, and on the phone's app icon, from what the hub sends: the roster
+(`inbox_needs_you`) and each manager's counts view. Two rules:
+
+- A switcher's number is the assistant's Agents that need you, its Persona cards and its open Inbox items. The app icon
+  is the Agents and the Persona cards of every assistant, without the Inbox.
+- A card on no session is a row of both counts under one id, and counts once.
+- A count an assistant's view does not have (an older assistant or hub) is the client's own count of that assistant, and
+  takes nothing from the others.
+- Where the hub cut its lists (`more`), only the repeats that both lists show come off. The expected number is that upper
+  bound, by decision (`docs/protocol/counts.md`, "Managers of different versions").
+
+`{"version": 1, "cases": [...]}`. `input` has the `roster` (`GET /api/v1/managers`), the `views` by manager id, and the
+`sessions` and `interactions` the client holds at the time; where a view has a count they say the same thing and must not
+change it. `input.features` is the hub's hello, `["counts_view"]` when absent. `expected.switcher` has the assistants with
+a number above 0; `expected.app_icon` is the icon's, and `expected.tabs`, on some cases, the phone's Agents and Persona
+badges with the default assistant shown. Replayed by
+`apple/PersonaTests/NavigationCountsTests.swift` (all) and `web/src/lib/counts-badges-fixture.test.tsx` (the switcher:
+the web has no app icon, and its title counts Agents only).
 
 ## The guard
 

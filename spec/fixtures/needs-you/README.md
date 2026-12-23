@@ -6,7 +6,8 @@ badge. These cases pin what that number counts, so the places and the clients ag
 ("Counts") gives an assistant's waiting agents. The section lists every waiting row; the three places count the rows
 the badge counts (D6 of `docs/plans/plan-derived-counts.md`, "6. Decisions"). The rows the count leaves out stay listed
 in the section, in uncounted groups named for why: Muted, and Assistant is looking for quiet tasks' agents and held
-questions (`docs/protocol/agent-states.md`, "Needs you that is not counted", says how such a row reads). A card its
+questions (`docs/protocol/agent-states.md`, "Needs you that is not counted", says how such a row reads). iOS has not
+built those groups yet: its section lists the counted rows only, and the others keep their rows in the list below. A card its
 task's supervisor holds is the supervisor's, not the user's: it is neither listed nor counted.
 
 | Rule | Cases |
@@ -85,8 +86,6 @@ removes the mark. A decision that changes the count's own rule also goes into `a
 
 | Case | Client | Decision | Today |
 | --- | --- | --- | --- |
-| `muted_and_quiet_agents_are_rows_but_not_on_the_badge` | iOS | D6 | The header and the filter count every row of the section, muted agents and a quiet task's agent included (5, not 2) |
-| `a_quiet_tasks_card_is_a_row_but_not_on_the_badge` | iOS | D6 | The header and the filter count the quiet task's agent's row (2, not 1) |
 | `a_held_card_is_listed_but_counts_nowhere` | iOS | D11 | Every pending card's session counts, held or not: the badge, the header and the filter count it (1, not 0) |
 | `a_routed_terminal_question_is_held` | Android | D11 | Android lists the supervisor's terminal question under its session; since the manager's view (#15397) it no longer counts it |
 | `a_supervisor_held_card_beside_an_open_one_leaves_the_row` | Android | D11 | Android reads no `delegating`: the supervisor's permission is listed in the session's row beside the question (the count is 1 either way) |

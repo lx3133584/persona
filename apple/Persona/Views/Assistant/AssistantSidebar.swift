@@ -3634,7 +3634,7 @@ nonisolated enum AssistantSidebarGroups {
         sections(sessions, leaders: leaders, pinned: pinned, main: main, background: background, tasks: tasks, withTasks: withTasks, order: order).recent
     }
 
-    /// Recent's list before any limit: standard conversations only (excluding main, leaders, pinned, scheduled, inbox, and background supervisor).
+    /// Recent's list before any limit: standard conversations only (excluding main, leaders, pinned, side chats, scheduled, inbox, and background supervisor).
     static func ordered(_ sessions: [Session], leaders: [String], pinned: [String] = [], main: SessionKey?, background: String?, tasks: AssistantTaskChats = .none,
                         withTasks: Bool = false, order: [String] = []) -> [Session] {
         _ = withTasks
@@ -3645,7 +3645,7 @@ nonisolated enum AssistantSidebarGroups {
             $0.key != main && !lead.contains($0.sessionID) && !pin.contains($0.sessionID)
                 && !ConversationListBucket.isHidden($0, context: ctx)
         }
-        return ConversationOrder.sorted(newestFirst(rest), by: order)
+        return ConversationOrder.sorted(newestFirst(rest.filter { !$0.isAside }), by: order)
     }
 
     /// The sidebar's Persona chats as it lists them (#28723, #31269): Directions, then Pinned, then Waiting for You
@@ -3717,7 +3717,7 @@ nonisolated enum AssistantSidebarSearch {
     /// `names`: the directions' names by session id; a direction is found by its name too.
     static func filter(_ sessions: [Session], _ query: String, names: [String: String] = [:]) -> [Session] {
         let q = query.trimmingCharacters(in: .whitespaces)
-        guard !q.isEmpty else { return sessions }
+        guard !q.isEmpty else { return sessions.filter { !$0.isAside } } // with no words it is Recent (`ordered`)
         let opts: String.CompareOptions = [.caseInsensitive, .widthInsensitive, .diacriticInsensitive]
         return sessions.filter {
             $0.title.range(of: q, options: opts) != nil || ($0.lastText ?? "").range(of: q, options: opts) != nil

@@ -123,7 +123,7 @@ These three files are the contract of `docs/assistant/inbox.md` ("Section bar") 
 
 Rules the expected values follow:
 
-- **Rows** are `inbox_list`'s: an item's section is its known `status`, else `tier` (fyi, noise), else Needs you; `done_at` wins. Waiting Agents count in Needs you when no source is chosen and the kind is all or Agent, muted ones never. Source, kind and search narrow every count.
+- **Rows** are `inbox_list`'s: an item's section is its known `status`, else `tier` (fyi, noise), else Needs you; `done_at` wins. Waiting Agents count in Needs you when no source is chosen and the kind is all or Agent, muted ones never and never for a card its task's supervisor holds (`delegating`, any kind but `question`). Source, kind and search narrow every count.
 - **Choices** `action` and `all` always appear. `working`, `fyi` and `noise` appear while they have rows or are chosen.
   Collapsed (`noise`, #21821, Android #21822) sits between `fyi` and `done`. Selecting it limits the list to Collapsed.
   `done` appears while it has rows, while the hub's day counts are above zero with no filter or search, or while chosen.

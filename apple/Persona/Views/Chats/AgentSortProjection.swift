@@ -160,7 +160,8 @@ nonisolated struct AgentSortComparable: Equatable, Sendable {
         unread = projection.unread.map(\.path)
         filterCounts = ["needsYou", "unread", "working", "backgroundWaiting"].reduce(into: [String: Int]()) { result, name in
             result[name] = projection.base.filter { session in
-                !session.isNestedSubtask && (name == "needsYou" && session.countedState == .needsYou ||
+                !session.isNestedSubtask && (name == "needsYou" && AgentFilter.needsYou.matches(session, muted: input.settings.muted(session),
+                                                                                                uncounted: input.settings.uncounted.contains(session.key)) ||
                     name == "unread" && session.countedState == .unread ||
                     name == "working" && session.countedState == .working ||
                     name == "backgroundWaiting" && session.waitsInBackground && !input.settings.muted(session))

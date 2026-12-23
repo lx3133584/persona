@@ -103,7 +103,7 @@ struct SupervisorHeldCardTests {
         let roster = ManagerRoster(managers: [HubManager(id: "assistant", name: "助手", online: true, isDefault: true, builtin: true)],
                                    defaultID: "assistant")
         func waiting(_ sessions: [Session], _ cards: [Interaction]) -> [String: Int] {
-            AssistantBadges.waiting(roster: roster, group: "", sessions: sessions, interactions: cards) { _, _ in true }
+            AssistantBadges.waiting(roster: roster, group: "", sessions: sessions, interactions: cards) { _, _ in .agents }.mapValues(\.n)
         }
         let t = try session("t", manager: "assistant")
         #expect(waiting([t], [try card("ix", session: "t", kind: "screen", delegating: true, manager: "assistant")]).isEmpty)

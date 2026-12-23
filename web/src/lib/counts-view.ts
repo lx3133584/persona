@@ -72,10 +72,25 @@ export function agentsNeedsYouCountState(
   return pending ? "pending" : total;
 }
 
-/** The canonical number when ready, for callers that already have rows for their local fallback. */
-export function agentsNeedsYouCount(...args: Parameters<typeof agentsNeedsYouCountState>): number | undefined {
-  const count = agentsNeedsYouCountState(...args);
-  return typeof count === "number" ? count : undefined;
+/** A count as a view gives it, or as this client counts it: its number and the ids of the rows it lists. */
+export type WaitingPart = { n: number; keys?: readonly { id: string }[] };
+
+/** The Agents and Persona counts one assistant's view gives; a count it does not give (an older assistant, a view not
+ *  here yet) is absent, never 0. */
+export function servedCounts(kept: KeptCountsViews, hub: string, features: readonly string[], roster: { managers: readonly CountsManager[] }, manager: string): { agents?: WaitingPart; cards?: WaitingPart } {
+  const m = roster.managers.find(({ id }) => id === manager);
+  if (!features.includes("counts_view") || !m || (m.online && m.counts_view !== true)) return {};
+  const counts = kept[hub]?.[manager]?.counts;
+  return { agents: counts?.agents_needs_you, cards: counts?.persona_cards };
+}
+
+/** What waits at one assistant of any version, its Agents and Persona's cards as one number (spec/fixtures/counts/badges.json;
+ *  the iPhone's `CountsViewStore.waiting`): each count as the view has it, else as this client counts it. A row both list
+ *  is one thing (a card on no session). The rows a view leaves out of its lists are taken for different ones, so a cut
+ *  list can count a card twice and never leaves one out. */
+export function waitingCount(agents: WaitingPart, cards: WaitingPart): number {
+  const both = cards.keys?.filter((row) => agents.keys?.some(({ id }) => id === row.id));
+  return agents.n + cards.n - (both?.length ?? 0);
 }
 
 export function currentCountsHub(): string {
@@ -86,8 +101,9 @@ export function currentCountsHub(): string {
 export function parseCountsView(value: unknown): CountsView | undefined {
   if (!object(value) || typeof value.epoch !== "string" || !value.epoch || !Number.isSafeInteger(value.rev) || (value.rev as number) < 0
     || typeof value.as_of !== "number" || typeof value.build !== "string" || !object(value.counts)) return undefined;
-  const agents = value.counts.agents_needs_you;
-  if (agents !== undefined && (!object(agents) || !Number.isSafeInteger(agents.n) || (agents.n as number) < 0)) return undefined;
+  for (const count of [value.counts.agents_needs_you, value.counts.persona_cards]) {
+    if (count !== undefined && (!object(count) || !Number.isSafeInteger(count.n) || (count.n as number) < 0)) return undefined;
+  }
   return value as unknown as CountsView;
 }
 

@@ -1,0 +1,602 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "an_agent_the_hub_does_not_count_is_in_no_number",
+      "description": "Two Agents stopped to confirm something; the hub counts one and marks the other uncounted, for a reason the client cannot see.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "counted",
+            "title": "counted",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "rank": 10,
+              "counted": true
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "left-out",
+            "title": "left-out",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "rank": 11
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "working",
+            "title": "working",
+            "cwd": "/home/user/project",
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "view": {
+              "phase": "working",
+              "reason": {
+                "kind": "turn"
+              },
+              "rank": 30
+            }
+          }
+        ],
+        "interactions": [],
+        "mutes": {
+          "sessions": [],
+          "spaces": [],
+          "allowed": []
+        }
+      },
+      "expected": {
+        "needs_you": 1,
+        "agents": [
+          "studio/counted"
+        ]
+      }
+    },
+    {
+      "name": "an_uncounted_agents_card_does_not_bring_it_back",
+      "description": "The uncounted Agent has a pending card: its card gives it no row in Needs you either.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "counted",
+            "title": "counted",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "cards",
+                "n": 1
+              },
+              "rank": 10,
+              "counted": true
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "left-out",
+            "title": "left-out",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "cards",
+                "n": 1
+              },
+              "rank": 11
+            }
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-1",
+            "machine_id": "studio",
+            "session_id": "counted",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "session_title": "counted",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-2",
+            "machine_id": "studio",
+            "session_id": "left-out",
+            "kind": "question",
+            "created_at": "2026-12-01T08:01:00Z",
+            "session_title": "left-out",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mutes": {
+          "sessions": [],
+          "spaces": [],
+          "allowed": []
+        }
+      },
+      "expected": {
+        "needs_you": 1,
+        "agents": [
+          "studio/counted"
+        ]
+      }
+    },
+    {
+      "name": "a_muted_agent_the_hub_does_not_count",
+      "description": "The owner muted an Agent that waits: the hub's word has the mute in it already.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "counted",
+            "title": "counted",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "rank": 10,
+              "counted": true
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "muted",
+            "title": "muted",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "rank": 11
+            }
+          }
+        ],
+        "interactions": [],
+        "mutes": {
+          "sessions": [
+            "studio/muted"
+          ],
+          "spaces": [],
+          "allowed": []
+        }
+      },
+      "expected": {
+        "needs_you": 1,
+        "agents": [
+          "studio/counted"
+        ]
+      }
+    },
+    {
+      "name": "a_held_question_is_not_counted",
+      "description": "Persona is still deciding whether it may answer the question for the user.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "held",
+            "title": "held",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "cards",
+                "n": 1,
+                "held": true
+              },
+              "rank": 11
+            }
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-held",
+            "machine_id": "studio",
+            "session_id": "held",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "session_title": "held",
+            "delegating": true,
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mutes": {
+          "sessions": [],
+          "spaces": [],
+          "allowed": []
+        }
+      },
+      "expected": {
+        "needs_you": 0,
+        "agents": []
+      }
+    },
+    {
+      "name": "every_counted_agent_is_listed",
+      "description": "Nothing is left out: the number is every waiting Agent.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "one",
+            "title": "one",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "terminal_dialog"
+              },
+              "rank": 10,
+              "counted": true
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "two",
+            "title": "two",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "cards",
+                "n": 2
+              },
+              "rank": 10,
+              "counted": true
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "working",
+            "title": "working",
+            "cwd": "/home/user/project",
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "view": {
+              "phase": "working",
+              "reason": {
+                "kind": "turn"
+              },
+              "rank": 30
+            }
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-1",
+            "machine_id": "studio",
+            "session_id": "two",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "session_title": "two",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-2",
+            "machine_id": "studio",
+            "session_id": "two",
+            "kind": "question",
+            "created_at": "2026-12-01T08:01:00Z",
+            "session_title": "two",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mutes": {
+          "sessions": [],
+          "spaces": [],
+          "allowed": []
+        }
+      },
+      "expected": {
+        "needs_you": 2,
+        "agents": [
+          "studio/one",
+          "studio/two"
+        ]
+      }
+    },
+    {
+      "name": "an_older_hub_and_a_muted_agent",
+      "description": "The hub sends no view. The owner muted one of two waiting Agents: it is in no number, and keeps its row in the list.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "muted",
+            "title": "muted",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "waiting",
+            "title": "waiting",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "mutes": {
+          "sessions": [
+            "studio/muted"
+          ],
+          "spaces": [],
+          "allowed": []
+        }
+      },
+      "expected": {
+        "needs_you": 1,
+        "agents": [
+          "studio/waiting"
+        ]
+      },
+      "known_differences": {
+        "web": {
+          "filter": 2,
+          "why": "the web's Needs you filter goes by the state alone where the hub sends no view; its badge and switcher leave the Agent out"
+        }
+      }
+    },
+    {
+      "name": "an_older_hub_and_a_muted_space",
+      "description": "The hub sends no view. The Agent's space is muted; its card does not bring it back.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "inside",
+            "title": "inside",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z",
+            "space_name": "quiet corner"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "waiting",
+            "title": "waiting",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-1",
+            "machine_id": "studio",
+            "session_id": "inside",
+            "kind": "question",
+            "created_at": "2026-12-01T08:00:00Z",
+            "session_title": "inside",
+            "questions": [
+              {
+                "question": "Which port should the demo use?",
+                "options": [
+                  {
+                    "label": "8080"
+                  },
+                  {
+                    "label": "9090"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "mutes": {
+          "sessions": [],
+          "spaces": [
+            "studio/quiet corner"
+          ],
+          "allowed": []
+        }
+      },
+      "expected": {
+        "needs_you": 1,
+        "agents": [
+          "studio/waiting"
+        ]
+      },
+      "known_differences": {
+        "web": {
+          "filter": 2,
+          "why": "the web's Needs you filter goes by the state alone where the hub sends no view; its badge and switcher leave the Agent out"
+        }
+      }
+    },
+    {
+      "name": "an_older_hub_and_a_quiet_task",
+      "description": "The hub sends no view. The Agent works on a quiet to-do, which the main conversation tells about.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "quiet",
+            "title": "quiet",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z",
+            "quiet": true
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "waiting",
+            "title": "waiting",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "mutes": {
+          "sessions": [],
+          "spaces": [],
+          "allowed": []
+        }
+      },
+      "expected": {
+        "needs_you": 1,
+        "agents": [
+          "studio/waiting"
+        ]
+      },
+      "known_differences": {
+        "web": {
+          "filter": 2,
+          "why": "the web's Needs you filter goes by the state alone where the hub sends no view; its badge and switcher leave the Agent out"
+        }
+      }
+    },
+    {
+      "name": "an_older_hub_and_no_mutes_read",
+      "description": "The hub sends no view and its mutes are not known here: nothing says to leave the Agent out, so it counts.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "one",
+            "title": "one",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:00:00Z",
+            "state_since": "2026-12-01T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "mutes": null
+      },
+      "expected": {
+        "needs_you": 1,
+        "agents": [
+          "studio/one"
+        ]
+      }
+    }
+  ]
+}

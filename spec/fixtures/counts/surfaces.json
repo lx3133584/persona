@@ -66,14 +66,17 @@
       "client": "ios",
       "surface": "agents_section",
       "label": "Agents that need you",
-      "shown_on": "the Agents list's Needs you section header and filter",
+      "shown_on": "the Agents list's Needs you section, its header and filter",
       "count": ["agents_needs_you"],
       "scope": "assistant",
-      "code": [{"file": "apple/Persona/Views/Chats/AgentsNeedsYouRows.swift", "symbol": "AgentsNeedsYou.rows"}],
+      "code": [
+        {"file": "apple/Persona/Views/Chats/AgentsNeedsYouRows.swift", "symbol": "AgentsNeedsYou.rows"},
+        {"file": "apple/Persona/Views/Chats/AgentsNeedsYouRows.swift", "symbol": "AgentsNeedsYou.counts"}
+      ],
       "tests": [{"file": "apple/PersonaTests/AgentsNeedsYouFixtureTests.swift", "symbol": "AgentsNeedsYouFixtureTests"}],
       "status": "differs",
-      "decisions": ["D6", "D11"],
-      "why": "Its header and filter count every row, muted agents and quiet tasks' agents included, which the count leaves out (D6), and a session whose only card is held (D11): the needs-you fixture's iOS marks."
+      "decisions": ["D11"],
+      "why": "The section, its header and the filter hold the Agents whose view the hub counts (spec/fixtures/needs-you-counted). On a hub without agent_view the same places leave out muted agents and a quiet task's, and a session whose only card is held still counts (D11): the needs-you fixture's iOS mark."
     },
     {
       "client": "ios",
@@ -180,33 +183,39 @@
       "surface": "switcher",
       "label": "Assistant switcher",
       "shown_on": "the assistant switcher and the avatar's dot, with several assistants",
-      "count": ["agents_needs_you", "persona_cards", "inbox_unread"],
+      "count": ["agents_needs_you", "persona_cards", "inbox_action"],
       "scope": "each_assistant",
       "code": [
         {"file": "apple/Persona/App/AssistantScope.swift", "symbol": "AppModel.assistantBadges"},
         {"file": "apple/Persona/App/AssistantScope.swift", "symbol": "AssistantBadges.counts"}
       ],
       "tests": [
+        {"file": "apple/PersonaTests/NavigationCountsTests.swift", "symbol": "theSwitcherAndTheIconShowTheSharedBadges"},
         {"file": "apple/PersonaTests/NavigationCountsTests.swift", "symbol": "tabsIncludeOtherHubsAndTodosFollowTheCurrentAssistant"},
         {"file": "apple/PersonaTests/AssistantBadgesTests.swift", "symbol": "AssistantBadgesTests"}
       ],
       "status": "differs",
-      "decisions": ["D1", "D7", "D9", "D11"],
-      "why": "The iPhone and iPad suppress the total until the view includes Inbox unread. The older-hub fallback adds waiting sessions and Inbox action items, with a waiting child counted apart from its parent."
+      "decisions": ["D1", "D9", "D11"],
+      "why": "The Agents and Persona parts come from the assistant's view, the Inbox part from the roster's inbox_needs_you. For an older hub or assistant the app adds waiting sessions, with a waiting child counted apart from its parent and a Persona conversation once however many cards it has."
     },
     {
       "client": "web",
       "surface": "switcher",
       "label": "Assistant switcher",
       "shown_on": "the assistant switcher, with several assistants",
-      "count": ["agents_needs_you", "inbox_action"],
-      "local": "Persona conversations with a pending card, by today's rule until D9 (the plan's section 3.3, item 7)",
+      "count": ["agents_needs_you", "persona_cards", "inbox_action"],
       "scope": "each_assistant",
-      "code": [{"file": "web/src/lib/manager-attention.ts", "symbol": "waitingAgents"}],
-      "tests": [{"file": "web/src/lib/current-assistant.test.tsx", "symbol": "waitingAgents"}],
+      "code": [
+        {"file": "web/src/lib/counts-view.ts", "symbol": "waitingCount"},
+        {"file": "web/src/lib/manager-attention.ts", "symbol": "waitingAgents"}
+      ],
+      "tests": [
+        {"file": "web/src/lib/counts-badges-fixture.test.tsx", "symbol": "useManagerBadges"},
+        {"file": "web/src/lib/current-assistant.test.tsx", "symbol": "waitingAgents"}
+      ],
       "status": "differs",
-      "decisions": ["D11"],
-      "why": "Sessions once from the complete list, children folded, a card on no session 1, quiet, muted and directory-hidden ones out, as the count's rule has it (the plan's step 10); but a session whose only cards are held still counts (D11)."
+      "decisions": ["D9", "D11"],
+      "why": "The Agents and Persona parts come from the assistant's view, the Inbox part from the roster's inbox_needs_you. A count the view does not have comes from the page's complete list, children folded: a Persona conversation once however many cards it has (D9), and a session whose only cards are held (D11)."
     },
     {
       "client": "server",
@@ -349,16 +358,17 @@
       "surface": "app_icon",
       "label": "App icon",
       "shown_on": "the app icon on the Home Screen",
-      "count": ["persona_cards", "agents_needs_you", "inbox_unread"],
+      "count": ["persona_cards", "agents_needs_you"],
       "scope": "unscoped",
       "code": [{"file": "apple/Persona/App/NavigationCounts.swift", "symbol": "AppModel.appIconCount"}],
       "tests": [
+        {"file": "apple/PersonaTests/NavigationCountsTests.swift", "symbol": "theSwitcherAndTheIconShowTheSharedBadges"},
         {"file": "apple/PersonaTests/NavigationCountsTests.swift", "symbol": "tabsIncludeOtherHubsAndTodosFollowTheCurrentAssistant"},
         {"file": "apple/PersonaTests/AppIconBadgeTests.swift", "symbol": "AppIconBadgeTests"}
       ],
       "status": "differs",
       "decisions": ["D9", "D1", "D12", "D11"],
-      "why": "On iPhone and iPad the total needs all three fields across the paired hubs. It is hidden on hubs that offer the view until the Inbox field is published. The older-hub fallback adds the tab badges."
+      "why": "On iPhone and iPad the Agents and Persona parts of the views, across the paired hubs; for an older hub or assistant, what the Agents and Persona tab badges count there. The Inbox is not in it."
     }
   ]
 }

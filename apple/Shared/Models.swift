@@ -2178,6 +2178,9 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     var inSpace: Bool { assistantSpace != nil }
     /// A conversation of a domain space other than health's (#13500, docs/apple/ios.md "Domain spaces").
     var isDomainSpace: Bool { inSpace && !isHealth }
+    /// A side chat asked beside a Persona conversation (`isAside` in web/src/lib/conversation-origins.ts): it is not one of
+    /// the sidebar's chats, on the web and in the hub's count of them either.
+    var isAside: Bool { assistant && origin == "aside" }
 
     var hasSource: Bool { !(sourceKind ?? "").isEmpty }
     var canRead: Bool { !hasSource || capabilities?.read == true }

@@ -2,11 +2,11 @@ import XCTest
 @testable import Persona
 import PersonaWire
 
-/// Replays the shared fixture spec/fixtures/needs-you/cases.json as the app reads it: the Agents tab's Needs You is one
-/// row per session that waits for the user (its cards under it), the section and the filter list those rows, and the
-/// badge counts the rows `expected.badge_rows` names, which leave out the muted agents, quiet tasks' agents,
-/// directory-hidden sessions and sessions whose only cards are held; the section's header and the filter count
-/// `expected.header`. A case marked as iOS's known difference (`known_differences.ios`) is asserted at today's value; a
+/// Replays the shared fixture spec/fixtures/needs-you/cases.json as the app reads it on a hub without `agent_view`: the
+/// Agents tab's Needs You is one row per session that waits for the user (its cards under it), and the badge, the
+/// section, its header and the filter are the rows `expected.badge_rows` names, which leave out the muted agents, quiet
+/// tasks' agents, directory-hidden sessions and sessions whose only cards are held. spec/fixtures/needs-you-counted has
+/// the same places on a hub that says which Agents count. A case marked as iOS's known difference (`known_differences.ios`) is asserted at today's value; a
 /// mark on any client must name a decision and change what that client is asserted at. With the counts report switch
 /// on (spec/fixtures/counts/README.md, "Lane reports"), each case's badge and header, with their rows, also go to the
 /// iOS lane's report.
@@ -148,11 +148,8 @@ final class AgentsNeedsYouFixtureTests: XCTestCase {
             XCTAssertEqual(waiting.map(\.key), shown.filter { !$0.assistant && AgentFilter.needsYou.matches($0) }.map(\.key),
                            "\(c.name): the Needs You filter's sessions")
             let rows = AgentsNeedsYou.rows(cards: AgentsNeedsYou.cards(pending, session: { byKey[$0] }), waiting: waiting)
-            let sectionRows = rows.map { Row(id: $0.id, cards: $0.cards.map(\.id)) }
-            XCTAssertEqual(sectionRows, want.rows, c.name)
-            // The section's header and the Needs You filter count these rows (`ChatsView.agentList`, `lookup.needsYou`).
-            let header = rows.count
-            XCTAssertEqual(header, want.header, "\(c.name): header")
+            let waitingRows = rows.map { Row(id: $0.id, cards: $0.cards.map(\.id)) }
+            XCTAssertEqual(waitingRows, want.rows, c.name)
             // As countBadges counts it: every pending card but a directory-hidden session's (`directoryVisibleInteractions`;
             // the Persona tab's cards are its own place), every waiting session.
             func place(_ key: SessionKey) -> TabBadges.Place {
@@ -165,9 +162,57 @@ final class AgentsNeedsYouFixtureTests: XCTestCase {
             let badge = AgentsNeedsYou.badge(counted, place: place)
             XCTAssertEqual(badgeRows, want.badgeRows, "\(c.name): badge rows")
             XCTAssertEqual(badge, want.badge, "\(c.name): badge")
+            // The section lists the rows that count, and its header says how many (`ChatsView.agentList`).
+            let listedRows = rows.filter { AgentsNeedsYou.counts($0, session: { byKey[$0] }, place: place) }
+                .map { Row(id: $0.id, cards: $0.cards.map(\.id)) }
+            XCTAssertEqual(listedRows, want.badgeRows, "\(c.name): section")
+            let header = listedRows.count
+            XCTAssertEqual(header, want.header, "\(c.name): header")
             lines.append(ReportLine(name: c.name, surface: "agents_tab", value: badge, keys: badgeRows))
-            lines.append(ReportLine(name: c.name, surface: "agents_section", value: header, keys: sectionRows))
+            lines.append(ReportLine(name: c.name, surface: "agents_section", value: header, keys: waitingRows))
         }
         try Self.report(lines)
+    }
+
+    /// On a hub that says which Agents count (`AgentView.counted`), the section, the filter with its number and the badge
+    /// are those Agents, whatever this app would have worked out itself (spec/fixtures/needs-you-counted).
+    func testEveryPlaceReadsTheHubsCount() throws {
+        struct Counted: Decodable {
+            struct Case: Decodable {
+                struct Input: Decodable { var sessions: [Session], interactions: [Interaction], mutes: Pins? }
+                struct Expected: Decodable {
+                    var needsYou: Int, agents: [String]
+                    enum CodingKeys: String, CodingKey { case needsYou = "needs_you", agents }
+                }
+                var name: String, input: Input, expected: Expected
+            }
+            var cases: [Case]
+        }
+        let data = try Data(contentsOf: Self.repo.appending(path: "spec/fixtures/needs-you-counted/cases.json"))
+        let fixture = try JSON.decoder.decode(Counted.self, from: data)
+        XCTAssertFalse(fixture.cases.isEmpty)
+        for c in fixture.cases {
+            let sessions = c.input.sessions
+            let byKey = Dictionary(sessions.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
+            func place(_ key: SessionKey) -> TabBadges.Place {
+                TabBadges.place(key, session: byKey[key], quiet: byKey[key]?.quiet == true, mutes: c.input.mutes)
+            }
+            func id(_ key: SessionKey) -> String { "\(key.machineID)/\(key.sessionID)" }
+
+            var settings = AgentListProjection.Settings()
+            settings.preferences[""] = c.input.mutes.map { .init(mutes: $0) }
+            let list = AgentListProjection.build(.init(sessions: sessions, machines: [], settings: settings))
+            XCTAssertEqual(Set(list.filtered.map(\.key)), Set(sessions.map(\.key)), "\(c.name): every Agent keeps its row in the list")
+            settings.filter = .needsYou
+            let filtered = AgentListProjection.build(.init(sessions: sessions, machines: [], settings: settings)).filtered.map { id($0.key) }
+            XCTAssertEqual(filtered.sorted(), c.expected.agents.sorted(), "\(c.name): the filter's list")
+            XCTAssertEqual(list.filterCounts[.needsYou] ?? 0, c.expected.needsYou, "\(c.name): the filter's number")
+
+            let rows = AgentsNeedsYou.rows(cards: AgentsNeedsYou.cards(c.input.interactions, session: { byKey[$0] }),
+                                           waiting: AgentsNeedsYou.waiting(sessions))
+            let section = rows.filter { AgentsNeedsYou.counts($0, session: { byKey[$0] }, place: place) }
+            XCTAssertEqual(section.map { id($0.key) }.sorted(), c.expected.agents.sorted(), "\(c.name): the section")
+            XCTAssertEqual(AgentsNeedsYou.badge(rows, session: { byKey[$0] }, place: place), c.expected.needsYou, "\(c.name): the badge")
+        }
     }
 }

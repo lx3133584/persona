@@ -4,16 +4,17 @@ import Testing
 @testable import Persona
 import PersonaWire
 
-/// The number on the app's icon (#5824, `AppIconBadge`): the tab badges added up, the same rule on the iPhone and the
-/// Mac's Dock (this file runs in both test targets); nothing while signed out; the system told only when the number
-/// moved, once for a burst of changes. Made-up values.
+/// The number on the app's icon (#5824, `AppIconBadge`): the Persona and Agents badges added up, the same rule on the
+/// iPhone and the Mac's Dock (this file runs in both test targets); nothing while signed out; the system told only when
+/// the number moved, once for a burst of changes. Made-up values.
 @MainActor
 struct AppIconBadgeTests {
     @Test func theIconAddsUpTheTabs() {
         let tabs = TabBadges(assistant: 1, agents: 2)
-        #expect(AppIconBadge.count(tabs, inboxUnread: 3, paired: true) == 6)
-        #expect(AppIconBadge.count(TabBadges(), inboxUnread: 0, paired: true) == 0)
-        #expect(AppIconBadge.count(tabs, inboxUnread: 3, paired: false) == 0, "signed out: no number from the hub it left")
+        #expect(AppIconBadge.count(tabs, paired: true) == 3)
+        #expect(AppIconBadge.count(TabBadges(), paired: true) == 0)
+        #expect(AppIconBadge.count(TabBadges(agents: 2), paired: true) == 2, "a tab with no number takes nothing away")
+        #expect(AppIconBadge.count(tabs, paired: false) == 0, "signed out: no number from the hub it left")
     }
 
     @Test func theDockSaysNothingAtZero() {
@@ -34,7 +35,7 @@ struct AppIconBadgeTests {
         model.applySessions(Dictionary(grouping: sessions, by: \.machineRef))
         model.replaceInteractions("", try [card("x1", session: "b"), card("x2", session: "b"), card("x3", session: "main")])
         #expect(model.badges == TabBadges(assistant: 1, agents: 2))
-        #expect(AppIconBadge.count(model.badges, inboxUnread: 4, paired: true) == 7)
+        #expect(AppIconBadge.count(model.badges, paired: true) == 3)
     }
 
     /// A burst of changes is one call with where it ended; a burst that ends where it started is none.

@@ -59,8 +59,9 @@ struct ArchivedConversationRow: View {
                 } else {
                     Text(title).font(Theme.Font.body).foregroundStyle(Color.primary).lineLimit(1)
                 }
-                if let at = s.updatedAt {
-                    Text(WhenText.text(of: at)).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
+                let detail = [s.isAside ? AutoConversationSource.aside.name : nil, s.updatedAt.map { WhenText.text(of: $0) }].compactMap { $0 }
+                if !detail.isEmpty {
+                    Text(detail.joined(separator: " · ")).font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
                 }
             }
             .padding(.vertical, Theme.Space.xs)

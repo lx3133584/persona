@@ -276,7 +276,10 @@ struct AssistantFullSearch: View {
                     .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Size.tapTarget)
                     .background(RoundedRectangle(cornerRadius: Theme.Radius.control, style: .continuous).fill(Theme.Fill.well))
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                    Text(title).font(Theme.Font.body).foregroundStyle(Color.primary).lineLimit(1)
+                    HStack(spacing: Theme.Space.xs) {
+                        Text(title).font(Theme.Font.body).foregroundStyle(Color.primary).lineLimit(1)
+                        if s.isAside { AutoSourceMark(source: .aside, opener: nil) } // found here and in All Chats only
+                    }
                     if let said {
                         SearchSaidLine(hit: said)
                     } else if !preview.isEmpty {

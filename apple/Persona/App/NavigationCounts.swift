@@ -107,6 +107,25 @@ import PersonaWire
         return store.resolve(ids, in: paired)
     }
 
+    /// What waits over the groups of `scopes`, whatever version their assistants are (`CountsViewStore.waiting`).
+    /// `own`: the app's own count for a group's assistant. A group with no pairing yet adds nothing.
+    func waiting(_ ids: Set<CountsID>, in scopes: [String: CountsViewStore.Scope], demo: Bool,
+                 own: (_ group: String, _ manager: String?, _ id: CountsID) -> CountsViewCount?) -> CountsResolution {
+        if demo, let scope = scopes[""] { return demoStore.waiting(ids, in: [Self.demo: scope]) { own("", $1, $2) } }
+        var paired: [String: CountsViewStore.Scope] = [:], groups: [String: String] = [:]
+        for (group, scope) in scopes {
+            guard let key = active[group] else { continue }
+            paired[key] = scope
+            groups[key] = group
+        }
+        return store.waiting(ids, in: paired) { key, manager, id in groups[key].flatMap { own($0, manager, id) } }
+    }
+
+    /// `CountsViewStore.lacks` of a group's hub.
+    func lacks(_ id: CountsID, group: String, demo: Bool) -> Bool {
+        demo && group.isEmpty ? demoStore.lacks(id, on: Self.demo) : active[group].map { store.lacks(id, on: $0) } ?? false
+    }
+
     private func save() {
         guard restored else { return }
         let snapshot = store.snapshot
@@ -163,9 +182,9 @@ extension AppModel {
 
     /// The shell includes every other group and follows the selected assistant within the current group.
     func tabCount(_ id: CountsID) -> CountsResolution {
-        resolveNavigationCounts([id], in: Dictionary(uniqueKeysWithValues: groupIDs.map { group in
+        waitingNavigationCounts([id], in: Dictionary(uniqueKeysWithValues: groupIDs.map { group in
             (group, group == hub?.group ? currentCountsScope : .allManagers)
-        }))
+        }), own: ownTabCount)
     }
 
     private var currentCountsScope: CountsViewStore.Scope {
@@ -181,6 +200,15 @@ extension AppModel {
         #endif
     }
 
+    private func waitingNavigationCounts(_ ids: Set<CountsID>, in scopes: [String: CountsViewStore.Scope],
+                                         own: (_ group: String, _ manager: String?, _ id: CountsID) -> CountsViewCount?) -> CountsResolution {
+        #if os(iOS)
+        navigationCounts.waiting(ids, in: scopes, demo: isDemo, own: own)
+        #else
+        .legacyHub
+        #endif
+    }
+
     /// The To-dos drawer follows the current hub and assistant, like its page.
     var todoNavigationCount: Int? {
         guard let group = hub?.group else { return nil }
@@ -188,22 +216,38 @@ extension AppModel {
             .number { TodoStore.shared.legacySidebarCount }
     }
 
-    func appIconCount(inboxUnread: () -> Int) -> Int {
+    /// What waits for an answer, on every paired hub: the Agents and Persona's cards. The Inbox has its own badge.
+    func appIconCount() -> Int {
         guard isPaired else { return 0 }
         let scopes = Dictionary(uniqueKeysWithValues: groupIDs.map { ($0, CountsViewStore.Scope.allManagers) })
-        return resolveNavigationCounts([.agentsNeedsYou, .personaCards, .inboxUnread], in: scopes)
-            .number {
-                #if os(iOS)
-                let unread = hiddenNavigationPages.contains(.inbox) ? 0 : inboxUnread()
-                #else
-                let unread = inboxUnread()
-                #endif
-                return AppIconBadge.count(badges, inboxUnread: unread, paired: true)
-            } ?? 0
+        return waitingNavigationCounts([.agentsNeedsYou, .personaCards], in: scopes, own: ownTabCount)
+            .number { AppIconBadge.count(badges, paired: true) } ?? 0
+    }
+
+    /// What waits at each installed assistant of `roster` besides its Inbox, by manager id: its Agents and Persona's
+    /// cards, as its counts view has them or, where it has not, as `assistantWaiting` does.
+    func waitingFromViews(_ roster: ManagerRoster, group: String) -> [String: Int] {
+        var waiting: [String: Int] = [:]
+        for manager in roster.installed {
+            waiting[manager.id] = waitingNavigationCounts([.agentsNeedsYou, .personaCards], in: [group: .manager(manager.id)]) { _, _, id in
+                assistantWaiting[manager.id]?.count(id)
+            }.number { nil }
+        }
+        return waiting
     }
 
     func usesLegacySwitcherCounts(in group: String) -> Bool {
         resolveNavigationCounts([.agentsNeedsYou], in: [group: .allManagers]) == .legacyHub
+    }
+
+    /// Whether the switcher counts some assistant's Agents of `group` itself, from sessions its lists may not hold
+    /// (`readNeedsYou`): the hub or the assistant is from before counts views.
+    func countsAgentsItself(in group: String) -> Bool {
+        #if os(iOS)
+        navigationCounts.lacks(.agentsNeedsYou, group: group, demo: isDemo)
+        #else
+        true
+        #endif
     }
 
     func resolvedTabBadges() -> TabBadges {
@@ -213,40 +257,90 @@ extension AppModel {
         return TabBadges(assistant: persona.number { legacy.assistant }, agents: agents.number { legacy.agents })
     }
 
+    /// Whose the agent `key` is for what counts it, the badge and the Agents list's Needs You alike (`TabBadges.place`).
+    func agentPlace(_ key: SessionKey) -> TabBadges.Place {
+        TabBadges.place(key, session: latest(key), quiet: isQuiet(key), mutes: pinsStore(key.group)?.mutes)
+    }
+
+    /// `agentPlace` for what the app counts itself, with the session the count read (a card's lookup and `readNeedsYou`
+    /// have ones the lists do not). A muted one counts nowhere, Persona's conversations and quiet tasks' agents too, as
+    /// on the hub (fleetcount `Agent.Counts`).
+    private func countedPlace(_ key: SessionKey, _ session: Session?) -> TabBadges.Place {
+        let muted = if let session { isMuted(session) } else { isMuted(key) }
+        return muted ? .muted : TabBadges.place(key, session: session, quiet: session?.quiet == true || isQuiet(key), mutes: nil)
+    }
+
     private func legacyTabBadges() -> TabBadges {
         let scope = assistantScope
-        func place(_ key: SessionKey) -> TabBadges.Place {
-            TabBadges.place(key, session: latest(key), quiet: isQuiet(key), mutes: pinsStore(key.group)?.mutes)
+        return TabBadges(assistant: ownPersonaCards { scope.has($0, group: $1) }.n,
+                         agents: ownAgentsNeedsYou(allSessions) { scope.has($0, group: $1) }.n)
+    }
+
+    /// The tabs' own count of one assistant, for what its counts view does not say; a nil `manager` is a whole hub from
+    /// before counts views. The rule is the one a tab uses with every hub that old (`legacyTabBadges`).
+    private func ownTabCount(group: String, manager: String?, id: CountsID) -> CountsViewCount? {
+        let roster = managerRosters[group]
+        func has(_ owner: String?, _ other: String) -> Bool {
+            other == group && (manager == nil || roster == nil || roster?.owner(owner) == manager)
         }
+        switch id {
+        case .agentsNeedsYou: return ownAgentsNeedsYou(needsYouRows(group), has)
+        case .personaCards: return ownPersonaCards(has)
+        default: return nil
+        }
+    }
+
+    /// Persona's cards that `has` takes, by the manager and group they are of: one each.
+    private func ownPersonaCards(_ has: (String?, String) -> Bool) -> CountsViewCount {
         let session = cardSessionResolver()
-        var assistant = 0
+        var n = 0
         for ix in interactions.values where !ix.isDisplayMirror && session(ix.sessionKey)?.hiddenByDirectory != true && !ix.supervisorHeld {
-            guard scope.has(ix.manager ?? session(ix.sessionKey)?.manager, group: ix.group) else { continue }
-            switch place(ix.sessionKey) {
-            case .assistant, .quiet: assistant += 1
+            guard has(ix.manager ?? session(ix.sessionKey)?.manager, ix.group) else { continue }
+            switch countedPlace(ix.sessionKey, session(ix.sessionKey)) {
+            case .assistant, .quiet: n += 1
             case .agents, .muted: break
             }
         }
-        let waitingNow = waitingRows(scoped(allSessions), reading: session)
-        let agents = AgentsNeedsYou.badge(AgentsNeedsYou.rows(cards: scopedInteractions, waiting: AgentsNeedsYou.waiting(waitingNow)),
-                                         session: latest, place: place)
-        return TabBadges(assistant: assistant, agents: agents)
+        return CountsViewCount(n: n)
     }
 
-    func legacyWaitingAgents() -> [String: Int] {
-        guard let group = hub?.group, let roster = managerRosters[group], roster.isMulti,
-              usesLegacySwitcherCounts(in: group) else { return [:] }
-        let rows = needsYou.flatMap { $0.group == group ? $0.rows : nil } ?? allSessions
+    /// The Agents of `sessions` that `has` takes and that wait for the user, with a row for each card on no session.
+    private func ownAgentsNeedsYou(_ sessions: [Session], _ has: (String?, String) -> Bool) -> CountsViewCount {
+        let session = cardSessionResolver()
+        let cards = directoryVisibleInteractions(reading: session).filter { has($0.manager ?? session($0.sessionKey)?.manager, $0.group) }
+        let waiting = AgentsNeedsYou.waiting(waitingRows(sessions.filter { has($0.manager, $0.group) }, reading: session))
+        let read = Dictionary(waiting.map { ($0.key, $0) }) { first, _ in first }
+        func row(_ key: SessionKey) -> Session? { read[key] ?? session(key) }
+        return AgentsNeedsYou.count(AgentsNeedsYou.rows(cards: cards, waiting: waiting), session: row) { countedPlace($0, row($0)) }
+    }
+
+    /// The sessions of `group` the app counts by itself: every assistant's in Needs You where they were read
+    /// (`readNeedsYou`), else the ones its lists hold.
+    private func needsYouRows(_ group: String) -> [Session] {
+        needsYou.flatMap { $0.group == group ? $0.rows : nil } ?? allSessions
+    }
+
+    /// The Agents that wait and are not in Needs You's number, among those the hub sends no view for: muted, a quiet
+    /// to-do's, or with no card but ones their supervisor holds. The badge's own judgement (`AgentsNeedsYou`), for the
+    /// Needs You filter to go by. Empty with a hub that sends views.
+    func uncountedWaitingAgents() -> Set<SessionKey> {
+        let waiting = AgentsNeedsYou.waiting(allSessions.filter { $0.view == nil && $0.countedState == .needsYou })
+        guard !waiting.isEmpty else { return [] }
+        let counted = AgentsNeedsYou.rows(cards: aggregatePendingInteractions, waiting: waiting)
+            .filter { AgentsNeedsYou.counts($0, session: latest, place: agentPlace) }
+        return Set(waiting.map(\.key)).subtracting(counted.map(\.key))
+    }
+
+    /// What this app counts itself at each assistant of the hub-level group's hub, by manager id: only while the hub or
+    /// one of them sends less than both counts.
+    func ownWaiting() -> [String: AssistantBadges.Own] {
+        guard let group = hub?.group, let roster = managerRosters[group], roster.isMulti else { return [:] }
+        if case .authoritative = resolveNavigationCounts([.agentsNeedsYou, .personaCards], in: [group: .allManagers]) { return [:] }
+        let rows = needsYouRows(group)
         let resolve = cardSessionResolver()
         return AssistantBadges.waiting(roster: roster, group: group, sessions: waitingRows(rows, reading: resolve),
                                        interactions: directoryVisibleInteractions(reading: resolve),
-                                       known: resolve) { key, session in
-            if session?.hiddenByDirectory == true || resolve(key)?.hiddenByDirectory == true { return false }
-            switch TabBadges.place(key, session: session, quiet: session?.quiet == true || isQuiet(key), mutes: pinsStore(key.group)?.mutes) {
-            case .assistant, .agents: return true
-            case .quiet, .muted: return false
-            }
-        }
+                                       known: resolve, place: countedPlace)
     }
 }
 

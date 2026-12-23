@@ -74,10 +74,13 @@ nonisolated struct AutoConversationSource: Hashable, Identifiable, Sendable {
                                                   brand: Theme.Brand.lark)
     static let spawned = AutoConversationSource(id: "spawned", name: String(localized: "Spawned from Chats"), symbol: Theme.Icon.conversation)
     static let extensionSource = AutoConversationSource(id: "extension", name: String(localized: "Extensions"), symbol: Theme.Icon.plugins)
+    /// A side chat asked beside another conversation (`Session.isAside`): in no sidebar, so its mark says what it is where
+    /// it is found, in All Chats and search.
+    static let aside = AutoConversationSource(id: "aside", name: String(localized: "Side Sessions"), symbol: Theme.Icon.sideSessions)
     static let other = AutoConversationSource(id: "other", name: String(localized: "Other"), symbol: Theme.Icon.ai)
 
     /// All of them, in the order the sidebar lists them.
-    static let all: [AutoConversationSource] = [inbox, task, larkAgent, spawned, extensionSource, other]
+    static let all: [AutoConversationSource] = [inbox, task, larkAgent, spawned, extensionSource, aside, other]
 
     /// The source an origin is listed under; one this app does not know is Other.
     static func of(_ origin: String) -> AutoConversationSource {

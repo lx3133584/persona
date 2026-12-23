@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 
 // What the pages list once a hub has several assistants (docs/assistant/managers.md "Clients"): the current one's
 // computers, agents, cards, inbox items and to-dos, with no manager headings. The hub's lists and pushes stay whole, each
@@ -62,49 +63,51 @@ nonisolated extension Optional where Wrapped == AssistantScope {
     func has(_ manager: String?, group: String) -> Bool { self?.has(manager, group: group) ?? true }
 }
 
+nonisolated extension CountsRow {
+    /// A card on no session, under the id the hub gives its row (docs/protocol/counts.md).
+    init(card ix: Interaction) { self.init(id: CountsRowKey("card:" + ix.id)) }
+}
+
 /// What waits for the user at each assistant (docs/assistant/managers.md "Counts", the same rule on every client).
 nonisolated enum AssistantBadges {
-    /// The agents waiting, by manager id: a session of the manager that is not a quiet task's and not muted, with a
-    /// pending card or in Needs You, once however many cards it has; a pending card on no session by itself.
-    /// - `sessions`: the hub's sessions the app knows to be in Needs You or not (`AppModel.countBadges`). Persona's own
-    ///   conversations count by their cards only, as the Agents list leaves them out.
-    /// - `known`: a card's session when `sessions` doesn't have it (they may be only the ones in Needs You): whose the
-    ///   card is when it names no manager, and whether it counts.
-    /// - `counts`: whether an agent counts at all (not quiet, not muted), by its key and its row when there is one.
-    static func waiting(roster: ManagerRoster, group: String, sessions: [Session], interactions: some Sequence<Interaction>,
-                        known: (SessionKey) -> Session? = { _ in nil }, counts: (SessionKey, Session?) -> Bool) -> [String: Int] {
-        var bySession: [SessionKey: Session] = [:]
-        for s in sessions where s.group == group && bySession[s.key] == nil { bySession[s.key] = s }
-        var agents: [String: Set<SessionKey>] = [:]
-        var tally: [String: Int] = [:]
-        // A card its task's supervisor holds is the supervisor's (`Interaction.supervisorHeld`): it counts nowhere, and
-        // neither does a session in Needs You whose cards are all held (`AgentsNeedsYou.rows`).
-        var held: Set<SessionKey> = []
-        for ix in interactions where ix.group == group {
-            if ix.supervisorHeld {
-                if !ix.isSessionless { held.insert(ix.sessionKey) }
-                continue
+    /// What this app counts itself for one assistant, in the shape its counts view has: the Agents, with a row for each
+    /// card on no session, and Persona's own conversations with a pending card, once each.
+    struct Own: Equatable {
+        var agents = CountsViewCount()
+        var persona = CountsViewCount()
+        var n: Int { agents.n + persona.n }
+
+        func count(_ id: CountsID) -> CountsViewCount? {
+            switch id {
+            case .agentsNeedsYou: agents
+            case .personaCards: persona
+            default: nil
             }
-            if ix.isSessionless {
-                tally[roster.owner(ix.manager), default: 0] += 1
-                continue
-            }
-            let key = ix.sessionKey
-            let session = bySession[key] ?? known(key)
-            guard counts(key, session) else { continue }
-            agents[roster.owner(ix.manager ?? session?.manager), default: []].insert(key)
         }
-        let open = Set(agents.values.joined())
-        for s in bySession.values where !s.assistant && s.countedState == .needsYou && counts(s.key, s)
-            && (!held.contains(s.key) || open.contains(s.key)) {
-            agents[roster.owner(s.manager), default: []].insert(s.key)
-        }
-        for (manager, keys) in agents { tally[manager, default: 0] += keys.count }
-        return tally
     }
 
-    /// Each installed assistant's count: its agents waiting plus its inbox's Needs You as the roster told it
-    /// (`inbox_needs_you`; none told counts as none). Only the ones with something waiting are in it.
+    /// What waits, by manager id: the rows of the Agents tab's Needs You (`AgentsNeedsYou.rows`) that count, by the same
+    /// judgement as its badge (`AgentsNeedsYou.count`: the hub's `view.counted` where it sent a view), and Persona's own
+    /// conversations with a pending card.
+    /// - `sessions`: the hub's sessions the app knows to be in Needs You or not (`AppModel.countBadges`).
+    /// - `known`: a card's session when `sessions` doesn't have it (they may be only the ones in Needs You): whose the
+    ///   card is when it names no manager, and whether it counts.
+    /// - `place`: whose an agent is, by its key and its row when there is one (`TabBadges.place`).
+    static func waiting(roster: ManagerRoster, group: String, sessions: [Session], interactions: some Sequence<Interaction>,
+                        known: (SessionKey) -> Session? = { _ in nil }, place: (SessionKey, Session?) -> TabBadges.Place) -> [String: Own] {
+        let own = sessions.filter { $0.group == group }
+        let bySession = Dictionary(own.map { ($0.key, $0) }) { first, _ in first }
+        func session(_ key: SessionKey) -> Session? { bySession[key] ?? known(key) }
+        let rows = AgentsNeedsYou.rows(cards: interactions.filter { $0.group == group }, waiting: AgentsNeedsYou.waiting(Array(bySession.values)))
+        return Dictionary(grouping: rows) { roster.owner($0.cards.first?.manager ?? session($0.key)?.manager) }.compactMapValues { rows in
+            let waiting = Own(agents: AgentsNeedsYou.count(rows, session: session) { place($0, session($0)) },
+                              persona: CountsViewCount(n: rows.count { place($0.key, session($0.key)) == .assistant }))
+            return waiting.n == 0 ? nil : waiting
+        }
+    }
+
+    /// Each installed assistant's count: what waits there (its Agents and Persona's cards) plus its inbox's Needs You as
+    /// the roster told it (`inbox_needs_you`; none told counts as none). Only the ones with something waiting are in it.
     static func counts(roster: ManagerRoster, waiting: [String: Int], inbox: [String: Int]) -> [String: Int] {
         var out: [String: Int] = [:]
         for m in roster.installed {
@@ -180,18 +183,12 @@ extension AppModel {
         return sessions.filter { scope.has($0.manager, group: $0.group) }
     }
 
-    /// Each installed assistant's complete switcher count, by manager id.
+    /// Each installed assistant's switcher count, by manager id: what waits there as its counts view has it (a part an
+    /// older assistant or hub does not send counted here) plus its inbox's Needs You as the roster told it, as on the web.
     var assistantBadges: [String: Int] {
         guard let group = hub?.group, let roster = managerRosters[group], roster.isMulti else { return [:] }
-        let legacy = usesLegacySwitcherCounts(in: group)
-            ? AssistantBadges.counts(roster: roster, waiting: assistantWaiting, inbox: inboxNeedsYou[group] ?? [:])
-            : [:]
-        var badges: [String: Int] = [:]
-        for manager in roster.installed {
-            let resolution = resolveNavigationCounts([.agentsNeedsYou, .personaCards, .inboxUnread], in: [group: .manager(manager.id)])
-            if let number = resolution.number(legacy: { legacy[manager.id] }), number > 0 { badges[manager.id] = number }
-        }
-        return badges
+        let waiting = usesLegacySwitcherCounts(in: group) ? assistantWaiting.mapValues(\.n) : waitingFromViews(roster, group: group)
+        return AssistantBadges.counts(roster: roster, waiting: waiting, inbox: inboxNeedsYou[group] ?? [:])
     }
 
     /// Whether an assistant other than the current one has something waiting: the mark on the sidebar's head.

@@ -4,6 +4,19 @@ The history of the rules in `docs/design/DESIGN_SYSTEM.md`: what was decided, wh
 
 ## 2026-12
 
+- **12-23 The app icon counts Agents and Persona's cards, without the Inbox; a missing part no longer hides a number**
+  (the owner's call after the phone's icon stayed at 0 and its switcher showed no numbers): the icon is
+  `agents_needs_you + persona_cards` for every paired hub. Each switcher adds the roster's open Inbox items to its
+  assistant's two counts, on the phone as on the web, read or not. A part an older assistant does not send is counted by
+  the app itself, and one nobody can tell is left out: neither takes anything from the rest. The web's switcher reads `persona_cards` too, so two cards in one Persona conversation count 2 (1 before)
+  and a quiet task's card counts 1 (0 before); a card on no session, in both counts, counts once. Replaces the Inbox part
+  of 11-12 (#5824) and, for the switchers, of 11-22 (counts D7). Where: 3.8; the counts plan's D2, D7 and D9.
+
+- **12-23 On the phone a side chat is found in All Chats and search, with its mark** (the owner's call once side chats left
+  the sidebar's Recent): both list it as Side Sessions, and All Chats has a filter of them. The web's way, a button in the
+  conversation it was asked beside, was the first choice; on the phone it is a new header action, which has to be an
+  arrangeable placement on the hub, in the web's settings and in the app. Where: `docs/apple/ios.md`, "Side sessions".
+
 - **12-18 An Agent's plan is a chip in its work summary's header, not a card among the steps** (#35032, option A of
   the mockup review, with its recommended counting, narrow-width and stopped-turn rules): the exchange's plan shows as a
   ring, step / total and the current step after the outermost header's chevron, rides the sticky header while the

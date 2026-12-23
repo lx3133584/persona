@@ -309,14 +309,20 @@ nonisolated enum AgentFilter: String, CaseIterable, Identifiable, Sendable {
         }
     }
     /// A muted agent that is working or finished unread is not counted or listed under Unread / Working (it sits under
-    /// Muted); one that needs you still is, the same as the list's order (`AgentListOrder.rank`).
-    func matches(_ s: Session, muted: Bool = false, hideAgentIntroducedUnread: Bool = false) -> Bool {
+    /// Muted). Needs You is the section's and the badge's rows (`AgentsNeedsYou.counts`): a waiting Agent they leave out
+    /// (muted, a quiet task's, held) is not in it, and keeps its row in the list under All. `uncounted`: the badge
+    /// leaves it out for more than its row says (`AppModel.uncountedAgents`).
+    func matches(_ s: Session, muted: Bool = false, uncounted: Bool = false, hideAgentIntroducedUnread: Bool = false) -> Bool {
         if let source { return s.source == source }
+        if self == .needsYou {
+            guard s.view != nil || (s.countedState == .needsYou && !uncounted) else { return false }
+            return AgentsNeedsYou.counts(s.view, place: muted ? .muted : s.quiet ? .quiet : .agents)
+        }
         if self == .backgroundWaiting { return s.waitsInBackground && !muted }
         guard let state else { return true }
         if self == .unread && hideAgentIntroducedUnread && s.isAgentIntroduced { return false }
         // One that only waits in the background is not Working (#6045).
-        return s.countedState == state && (state == .needsYou || !muted)
+        return s.countedState == state && !muted
     }
 }
 
@@ -1340,13 +1346,15 @@ private struct AgentsList: View {
         let quiet = projection.quiet.map(withAggregate)
         let _ = shadowSubmit(active: active, quiet: quiet)
         let pinnedAgents = projection.pinnedAgents
-        // One row per session that waits for the user, its cards under it (`AgentsNeedsYou`): the section, the Needs
-        // You filter and the tab's badge count these rows.
+        // One row per session that waits for the user, its cards under it (`AgentsNeedsYou`): the section lists the rows
+        // the tab's badge counts, and its header and the Needs You filter say how many. A waiting Agent the count leaves
+        // out keeps its row in the list below, as on the web.
         let cardSession = model.cardSessionResolver() // the same row for a card here as in the counts
         let waiting = AgentsNeedsYou.rows(
             cards: AgentsNeedsYou.cards(feed.following ? feed.interactions : model.scopedInteractions, session: { cardSession($0) ?? session($0) },
                                         machine: machineFilter, hub: model.isMultiHub ? hubFilter : nil),
             waiting: AgentsNeedsYou.waiting(base)) // a folded child's card sits under its parent; a subtask the hub did not fold stays its own row
+            .filter { AgentsNeedsYou.counts($0, session: { cardSession($0) ?? session($0) }, place: model.agentPlace) }
         let _ = (lookup.needsYou = waiting.count)
         let needsYou = quick == .all || quick == .needsYou ? waiting : []
         let interactions = needsYou.flatMap(\.cards)
@@ -1956,6 +1964,7 @@ private struct AgentsList: View {
         quick = f
         if f != .unread { showHiddenAgentIntroduced = false }
         kept = Set(base.filter { f != .all && f.matches($0, muted: model.isMuted($0), hideAgentIntroducedUnread: f == .unread && !showHiddenAgentIntroduced && model.hidesAgentIntroducedUnread(for: $0)) }.map(\.key))
+        if f == .needsYou { kept.subtract(model.uncountedAgents) }
         releaseSeenRows()
     }
 
@@ -3227,9 +3236,8 @@ private struct AgentsList: View {
     private func sectionIDs(_ sessions: [Session]) -> [String] { order.sectionIDs(sessions, byMachine: grouping == .machine) }
 
     private func stateSectionCount(_ key: String, loaded: Int) -> Int {
-        let filters: [String: AgentFilter] = ["needs": .needsYou, "working": .working]
-        guard model.sessionLists.paged, let filter = filters[key] else { return loaded }
-        return model.sessionLists.stateCounts?[filter] ?? 0
+        guard model.sessionLists.paged, key == AgentPhaseSection.working.key else { return loaded }
+        return model.sessionLists.stateCounts?[.working] ?? 0
     }
 
     /// The Needs You section: one row per session that waits for the user, its cards under it (`AgentsNeedsYou`), the
@@ -3265,8 +3273,12 @@ private struct AgentsList: View {
             let rows = order.ordered(b.rows)
             let id = "state/" + b.key
             let seen = stay ? rows.filter { order.isHeldSeen($0) && $0.key != open }.map(\.key) : []
-            // As the quick filters count: not a subtask that is a row only because its parent is not drawn.
-            let counted = rows.filter { !$0.isNestedSubtask && !(stay && order.isHeldSeen($0)) }.count
+            // As the quick filters count: not a subtask that is a row only because its parent is not drawn, nor under
+            // Needs You an Agent the hub lists without counting.
+            let needs = b.key == AgentPhaseSection.needsYou.key
+            let counted = rows.filter {
+                !$0.isNestedSubtask && !(stay && order.isHeldSeen($0)) && (!needs || AgentFilter.needsYou.matches($0, muted: model.isMuted($0), uncounted: model.uncountedAgents.contains($0.key)))
+            }.count
             if !rows.isEmpty {
                 listSection(foldable: true) {
                     if isFolded(id) {

@@ -15,3 +15,19 @@ Timestamps, identifiers and repository names are synthetic and fixed.
 
 The wire definitions are in [todo-board.schema.json](../../../schema/wire/todo-board.schema.json) and
 [todo-wait.schema.json](../../../schema/wire/todo-wait.schema.json).
+
+## workspace.json
+
+Where the task board puts each open task, by direction and by status, from the board the hub answers with
+`include_open_children=true`. An open child is an entry of its own in its own section; a finished or cancelled child is
+only among its direction's `todo_ids` and its parent's `folded_child_ids`, and is no open task.
+
+- `input.tasks` are the tasks (`section` is the board's section key); `input.board` is what the hub answers for them,
+  held to the projection by `TestProjectWritesTheSharedWorkspaceBoards`
+  (`server/internal/assistant/task/workspace/shared_board_test.go`), which prints the board when it differs.
+- `expected.directions` lists each direction with an open task and its open tasks in the hub's order (`id` is empty for
+  tasks in no direction); `expected.sections` the same by status. Compare the directions by id: the clients order them
+  differently.
+- Run: `theBoardShowsTheSharedCases` in `apple/PersonaTests/TaskWorkspaceBoardTests.swift` and
+  `web/src/modules/task-workspace/workspace-board-fixture.test.tsx`. Both answer the case's board only to a request that
+  asks for open children.

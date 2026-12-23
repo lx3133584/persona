@@ -574,20 +574,6 @@
         "badge": 2,
         "header": 2
       },
-      "known_differences": {
-        "ios": {
-          "decision": "D6",
-          "why": "iOS's Needs you header and filter count every row of the section, muted agents and a quiet task's agent included: 5, not 2.",
-          "source": [
-            "apple/Persona/Views/Chats/AgentsNeedsYouRows.swift AgentsNeedsYou.rows",
-            "apple/Persona/Views/Chats/ChatsView.swift ChatsView.agentList",
-            "docs/plans/plan-derived-counts.md 6.1, D6"
-          ],
-          "replace": {
-            "header": 5
-          }
-        }
-      },
       "source": [
         "apple/Persona/Views/Chats/AgentsNeedsYouRows.swift AgentsNeedsYou.rows",
         "issue #3580"
@@ -920,20 +906,6 @@
         ],
         "badge": 1,
         "header": 1
-      },
-      "known_differences": {
-        "ios": {
-          "decision": "D6",
-          "why": "iOS's Needs you header and filter count the quiet task's agent's row too: 2, not 1.",
-          "source": [
-            "apple/Persona/Views/Chats/AgentsNeedsYouRows.swift AgentsNeedsYou.rows",
-            "apple/Persona/Views/Chats/ChatsView.swift ChatsView.agentList",
-            "docs/plans/plan-derived-counts.md 6.1, D6"
-          ],
-          "replace": {
-            "header": 2
-          }
-        }
       },
       "source": [
         "apple/Persona/Views/Chats/AgentsNeedsYouRows.swift AgentsNeedsYou.rows",

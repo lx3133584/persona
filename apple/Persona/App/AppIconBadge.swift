@@ -3,17 +3,18 @@ import Observation
 import UIKit
 import UserNotifications
 
-/// The number on the app's icon on the home screen (#5824; Apple Vision Pro runs the same).
-/// The combined Persona, Agents and Inbox unread count. The system clears the icon when that number is unavailable.
+/// The number on the app's icon on the home screen (#5824; Apple Vision Pro runs the same): the Agents that wait for the
+/// user and Persona's cards. The Inbox's unread items are not in it. The system clears the icon at zero, and when neither
+/// part is known.
 nonisolated enum AppIconBadge {
     /// How long a change waits for the ones after it before the icon is set: pushes land in bursts, and a number on
     /// the icon is not watched tick by tick (docs/apple/performance.md P7).
     static let coalesce: TimeInterval = 0.25
 
-    /// The whole legacy sum, used only for a hub that lacks counts.
-    static func count(_ tabs: TabBadges, inboxUnread: Int, paired: Bool) -> Int {
-        guard paired, let assistant = tabs.assistant, let agents = tabs.agents else { return 0 }
-        return max(0, assistant) + max(0, agents) + max(0, inboxUnread)
+    /// The tabs' sum, used only for a hub that lacks counts.
+    static func count(_ tabs: TabBadges, paired: Bool) -> Int {
+        guard paired else { return 0 }
+        return max(0, tabs.assistant ?? 0) + max(0, tabs.agents ?? 0)
     }
 
     /// The Dock's label: none at zero.
@@ -46,9 +47,7 @@ nonisolated enum AppIconBadge {
     }
 
     func start(_ model: AppModel) {
-        start {
-            model.appIconCount { InboxStore.shared.unreadCount }
-        }
+        start { model.appIconCount() }
     }
 
     /// Reads the total again after a burst of changes and tells the system only when the number moves.

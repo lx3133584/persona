@@ -1938,9 +1938,9 @@ Apple counts and row marks (#4538): `CountBadge` takes the web's three looks by 
 
 **Persona's signature** (#9468, `PersonaBrandLockup`): wherever the app signs a picture it makes, the assistant's face (`PersonaAvatar`), its name (`AppModel.assistantShownName`, label semibold, secondary) and "(Persona)" (label, tertiary; left out when the name is Persona). One component for every such place: `.mark` at the foot of an exported picture, `.banner` over a screenshot (the brand lockup above, with GitHub's mark and the repository in place of "(Persona)", #10172; its name is the top bar's, `AppModel.assistantTitleName`, #12243). Never a lookalike of it assembled in a page.
 
-App icon badge (#5824): the iPhone's home screen badge requires the complete Persona, Agents and Inbox total from
-`counts_view`. Older hubs use the tab counts, as does the Mac Dock. The sum covers what waits for the user and
-unread Inbox items. See `docs/apple/ios.md` "App icon badge (#5824)".
+App icon badge (#5824): the iPhone's home screen badge is the Agents that need the user plus Persona's cards, from
+`counts_view`; the Inbox is not in it (2026-12-23). Older hubs use the two tab counts, as does the Mac Dock. What an
+older assistant does not send, the app counts itself, and nothing known is lost to what is not. See `docs/apple/ios.md` "App icon badge (#5824)".
 
 "On another computer" (web, #5421, cindy's `RemoteSignalOverlay`): `AgentMark` `remote` adds one arc and a dot off the mark's upper right, in the mark's text color, overhanging its box without taking room (a 16-unit canvas whose lower-left 12.5 units are the mark). The web chat's top bar draws every Agent's mark with it, since an Agent always runs on one of the user's computers: the mark's hover and accessible name say "Agent runs on {computer}", and while that computer is offline the mark is at 75 % opacity and says it continues once the computer is back.
 

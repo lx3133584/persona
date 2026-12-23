@@ -451,6 +451,67 @@ struct TaskWorkspaceBoardTests {
         #expect(session.workspaceTaskSummaries[TaskID("task_2")]?.title == TaskTitle("Verify dark mode contrast"))
     }
 
+    /// Where the board puts each open task, by direction and by status, from the board the hub answers this app's request
+    /// with (spec/fixtures/todo-board/README.md, "workspace.json"); the web replays the same cases. The hub gives open
+    /// children their own entries only when asked, so the case's board answers only that request.
+    @Test func theBoardShowsTheSharedCases() async throws {
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: repo.appending(path: "spec/fixtures/todo-board/workspace.json"))
+        let file = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let cases = try #require(file["cases"] as? [[String: Any]])
+        #expect(!cases.isEmpty)
+        let phases = ["in_progress": "working"]
+        for one in cases {
+            let name = Comment(rawValue: one["name"] as? String ?? "")
+            let input = try #require(one["input"] as? [String: Any]), expected = try #require(one["expected"] as? [String: Any])
+            let board = try JSONSerialization.data(withJSONObject: #require(input["board"]))
+            let tasks = try #require(input["tasks"] as? [[String: Any]]).map { task in
+                let section = task["section"] as? String ?? ""
+                return ["id": task["id"] ?? "", "manager": "assistant", "title": task["title"] ?? "",
+                        "phase": phases[section] ?? section, "updated_at": "2026-12-01T10:00:00Z"]
+            }
+            let list = try JSONSerialization.data(withJSONObject: ["tasks": tasks])
+
+            let mock = MockHTTP()
+            await mock.on("GET", "/api/v1/managers", json: Self.mixedRosterJSON)
+            await mock.on("GET", "/api/v1/tasks", headers: ["X-Persona-Tasks-Revision": "rev-1"], json: String(decoding: list, as: UTF8.self))
+            await mock.on("GET", "/api/v1/modules/personal-todos/items", json: #"{"items":[]}"#)
+            await mock.on("GET", "/api/v1/modules/task-workspace/board") { request in
+                let asked = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+                let whole = asked.contains(URLQueryItem(name: "include_open_children", value: "true"))
+                return (200, ["Content-Type": "application/json"],
+                        whole ? board : Data(#"{"status_groups":[],"direction_groups":[],"sidebar_tree":[],"counts":{}}"#.utf8))
+            }
+            let session = TasksKernelSession()
+            session.configure(.init(makeTransport: { _ in mock.makeTransport() }, toast: { _ in }))
+            await session.activate(
+                scopeKey: TasksKernelScopeKey(group: "", hubURL: "https://hub.example", tokenFingerprint: "tok-1",
+                                              scope: .manager(TaskManagerID("assistant"))),
+                helloFeatures: ["tasks_contracts_v1", "tasks_write_routes_v1", "modules", "module.task-workspace"]
+            )
+            let store = try #require(session.workspaceStore)
+            await store.send(.refresh)
+            let answered = try #require(store.board.value, name)
+            let lookup = try JSONDecoder().decode(TaskList.self, from: list).tasks.map { ($0.id, $0) }
+
+            let directions = TaskWorkspaceBoardProjection.buildDirectionColumns(
+                board: answered, manager: TaskManagerID("assistant"), taskLookup: Dictionary(uniqueKeysWithValues: lookup),
+                managerLabel: nil, directionOverride: { _ in nil }, isReorganizing: false
+            )
+            let wantDirections = try #require(expected["directions"] as? [[String: Any]])
+            #expect(Dictionary(uniqueKeysWithValues: directions.map { ($0.directionID?.rawValue ?? "", $0.cards.map(\.id.rawValue)) })
+                == Dictionary(uniqueKeysWithValues: wantDirections.map { ($0["id"] as? String ?? "", $0["open"] as? [String] ?? []) }), name)
+            #expect(directions.allSatisfy { $0.openCount == $0.cards.count }, name)
+            #expect(TaskWorkspaceBoardProjection.openTaskIDs(in: answered).count == directions.reduce(0) { $0 + $1.cards.count }, name)
+
+            let sections = TaskWorkspaceBoardProjection.buildStatusColumns(board: answered, from: directions).filter { !$0.cards.isEmpty }
+            let wantSections = try #require(expected["sections"] as? [[String: Any]])
+            #expect(sections.map { $0.sectionKey?.rawValue } == wantSections.map { $0["key"] as? String }, name)
+            #expect(sections.map { $0.cards.map(\.id.rawValue) } == wantSections.map { $0["tasks"] as? [String] ?? [] }, name)
+            await session.teardown()
+        }
+    }
+
     private final class MutableBoardState: @unchecked Sendable {
         private let lock = NSLock()
         private var value: String

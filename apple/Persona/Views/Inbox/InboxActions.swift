@@ -96,6 +96,8 @@ struct InboxDraftSheet: View {
     /// The inbox detail presents this sheet and pops itself on send success (#4258); the list leaves it nil.
     var onSent: (() -> Void)?
     @State private var text = ""
+    /// The drafts the box has held, whose blanks are to be filled in (`ReplyDraftText`).
+    @State private var drafts: [String] = []
     @State private var instruction = ""
     @State private var loading = false
     @State private var error: String?
@@ -103,6 +105,7 @@ struct InboxDraftSheet: View {
     /// The AI twin's proposed status moves the user keeps (all of them to start with).
     @State private var kept: Set<InboxItem.DocChange>?
     @State private var senderState = OutboundSenderSelectionState()
+    private var reply: ReplyDraftText { .of(draft: item.agentDraft, edited: text, earlier: drafts) }
     private var proposed: [InboxItem.DocChange] { item.agentDraft == nil ? [] : item.agent?.changes ?? [] }
     private var eligibleSenders: Bool { keptChanges.isEmpty && OutboundSenderRules.isEligibleInboxItem(item) }
     private var senderTaskKey: String { "\(item.key)|\(eligibleSenders)|\(OutboundSendersCache.shared.revision)" }
@@ -137,6 +140,10 @@ struct InboxDraftSheet: View {
                         .padding(Theme.Space.xl)
                     }
                 }
+                if let notice = reply.notice, !loading {
+                    Text(notice).font(Theme.Font.caption).foregroundStyle(Theme.danger)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.Space.l).padding(.bottom, Theme.Space.sm)
+                }
                 if let error {
                     Label(error, systemImage: Theme.Icon.error).font(Theme.Font.caption).foregroundStyle(Theme.danger)
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, Theme.Space.l).padding(.bottom, Theme.Space.sm)
@@ -166,7 +173,7 @@ struct InboxDraftSheet: View {
                     Button { Task { await send() } } label: {
                         Text("Send").lineLimit(1)
                     }
-                    .disabled(loading || (eligibleSenders && !senderState.canSend) || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && keptChanges.isEmpty)
+                    .disabled(loading || reply.notice != nil || (eligibleSenders && !senderState.canSend) || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && keptChanges.isEmpty)
                 }
             }
             .task(id: senderTaskKey) {
@@ -174,7 +181,7 @@ struct InboxDraftSheet: View {
             }
             .task {
                 guard text.isEmpty else { return }
-                if let u = InboxStore.shared.unsentReplies[item.key] { text = u } else if let d = item.agentDraft { text = d } else { await load() }
+                if let u = InboxStore.shared.unsentReplies[item.key] { (text, drafts) = u } else if let d = item.agentDraft { (text, drafts) = (d, [d]) } else { await load() }
             }
         }
         .presentationDetents([.medium, .large])
@@ -249,6 +256,7 @@ struct InboxDraftSheet: View {
         defer { loading = false }
         do {
             text = try await api.inboxDraft(item.id, instruction: instruction)
+            drafts.append(text)
             instruction = ""
             error = nil
         } catch {
@@ -278,13 +286,13 @@ struct InboxDraftSheet: View {
     }
 
     private func send() async {
-        guard !eligibleSenders || senderState.canSend else { return }
+        guard reply.notice == nil, !eligibleSenders || senderState.canSend else { return }
         let body = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let it = item, changes = keptChanges
+        let it = item, drafts = drafts, changes = keptChanges
         let selected = eligibleSenders ? senderState.effectiveSelected : nil
         let onSent = onSent
         Task {
-            if await InboxStore.shared.send(it, text: body, changes: changes, selectedSender: selected) { onSent?() }
+            if await InboxStore.shared.send(it, text: body, drafts: drafts, changes: changes, selectedSender: selected) { onSent?() }
         }
         dismiss()
     }

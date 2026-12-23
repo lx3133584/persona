@@ -974,6 +974,10 @@ final class AppModel {
     @ObservationIgnored private(set) var chats: [SessionKey: ChatStore] = [:]
     /// The groups whose outbox is going out now (`flushOutbox`): one group sending does not hold back another.
     @ObservationIgnored var flushingOutbox = Set<String>()
+    /// One line of sends per conversation, so they reach the hub in the order they were written.
+    @ObservationIgnored let sendTurns = SendTurns()
+    /// Conversations with a Stop on its way (`interrupt`).
+    @ObservationIgnored var interrupting = Set<SessionKey>()
     /// Kept messages (#10194) a Retry or Delete is on its way for: a second tap does nothing.
     @ObservationIgnored var undeliveredActions: [SessionKey: Set<String>] = [:]
     /// Conversations whose owner explicitly triggered "Stop background tasks and send" and the request is in flight (#25101).
@@ -4423,12 +4427,39 @@ final class AppModel {
     /// False when no page came (nothing older, already loading, or an error).
     @discardableResult
     func loadOlder(_ key: SessionKey, turns: Int = 2) async -> Bool {
+        await readOlder(key, turns: turns) == .came
+    }
+
+    /// `loadOlder` for the list's far end, while the caller's task runs (the end is on screen): a page a short failure kept
+    /// away is asked for again after 3 s, then twice as long each time up to 30 s. It goes on for `olderPageLimit` from the
+    /// first request, the time the requests take included. Its failure is said once. A refusal is final.
+    func keepLoadingOlder(_ key: SessionKey) async {
+        let spent = clock.stopwatch(), left = { Self.olderPageLimit - spent() }
+        var wait = Duration.seconds(3), said = false
+        while !Task.isCancelled, left() > .zero {
+            let page = await readOlder(key, quiet: said, within: left())
+            guard page == .busy || page == .failed(passing: true) else { return }
+            if page != .busy { said = true }
+            let next = page == .busy ? .seconds(3) : wait
+            guard next < left() else { return }
+            if page != .busy { wait = min(wait * 2, .seconds(30)) }
+            try? await clock.sleep(for: next)
+        }
+    }
+
+    static let olderPageLimit = Duration.seconds(300)
+
+    /// busy: another read of it is under way. passing: the hub was away or overloaded, not a refusal.
+    private enum OlderPage: Equatable { case came, none, busy, failed(passing: Bool) }
+
+    private func readOlder(_ key: SessionKey, turns: Int = 2, quiet: Bool = false, within limit: Duration = olderPageLimit) async -> OlderPage {
         let store = chat(key)
         if !store.hasMore, store.showingEarlierHistory {
-            return await loadEarlierDirectionHistory(key, turns: turns)
+            return await loadEarlierDirectionHistory(key, turns: turns) ? .came : .none
         }
-        guard let api = api(key.group), store.hasMore, !store.isLoadingOlder,
-              let first = store.items.first(where: { $0.seq > (store.clearFloorSeq ?? -1) }) else { return false }
+        guard !store.isLoadingOlder else { return .busy }
+        guard let api = api(key.group), store.hasMore,
+              let first = store.items.first(where: { $0.seq > (store.clearFloorSeq ?? -1) }) else { return .none }
         let requestedHistory = store.history
         let revision = store.subscriptionRevision
         store.isLoadingOlder = true
@@ -4437,30 +4468,30 @@ final class AppModel {
         #endif
         defer { if store.subscriptionRevision == revision { store.isLoadingOlder = false } }
         do {
-            let res = try await api.items(key, beforeSeq: first.seq, turns: turns)
+            let res = try await OpRetry.within(limit, clock: clock) { try await api.items(key, beforeSeq: first.seq, turns: turns) }
             guard !Task.isCancelled, existingChat(key) === store, store.subscriptionRevision == revision,
                   store.items.first(where: { $0.seq > (store.clearFloorSeq ?? -1) })?.seq == first.seq,
-                  store.history == requestedHistory, store.acceptsClearBoundary(res.span) else { return false }
+                  store.history == requestedHistory, store.acceptsClearBoundary(res.span) else { return .none }
             if store.adoptableClearChange(res.span) {
                 applyClearBoundary(res.span, to: store)
                 await reload(key)
-                return false
+                return .none
             }
-            guard requestedHistory == nil || res.history == nil || requestedHistory == res.history else { return false }
+            guard requestedHistory == nil || res.history == nil || requestedHistory == res.history else { return .none }
             prependBatch(store, items: res.items, hasMore: res.hasMore)
             if isSubscribed(key) {
                 TasksStore.shared.olderFeed(key.sessionID, through: res.hasMore ? ChatLines.loadedFrom(store.items) : nil)
             }
-            return true
+            return .came
         } catch {
-            guard existingChat(key) === store, store.subscriptionRevision == revision else { return false }
+            guard existingChat(key) === store, store.subscriptionRevision == revision else { return .none }
             let missing = error.isHistoryNotFound
             #if DEBUG && os(iOS)
             if !missing { ProductionContinuityShadow.shared.failed(.olderFailed, in: store) }
             #endif
             if missing, store.history == requestedHistory { prependBatch(store, items: [], hasMore: false) }
-            if !error.isOffline { show(error) } // scrolling up while offline: the title says why nothing comes
-            return false
+            if !error.isOffline, !quiet { show(error) } // scrolling up while offline: the title says why nothing comes
+            return missing ? .none : .failed(passing: error.isPassing)
         }
     }
 
@@ -6263,6 +6294,8 @@ final class AppModel {
         #if canImport(PersonaAgentSwitch)
         _ = applySwitchPlan(to: &msg, key: key, isOwnerComposer: isOwnerComposer)
         #endif
+        // One written before it still waits in the outbox: it goes after that (`flushOutbox`).
+        if store.pending.contains(where: { $0.state == .waiting }) { msg.state = .waiting }
         store.pending.append(msg)
         saveOutbox()
         Haptics.tap()
@@ -6374,17 +6407,26 @@ final class AppModel {
 
     private func deliver(_ key: SessionKey, _ msg: PendingMessage, clearDraft: String? = nil) {
         chat(key).beginSendFeedback(msg)
+        let turn = sendTurns.take(key)
         Task {
-            // The hub is out of reach: the message waits (clock, Sends when connected) instead of failing after a timeout.
-            let socket = socket(key.group)
-            // A socket that dropped a moment ago (a hub restart) is coming back: send, it keeps trying through the gap.
-            // An in-place edit Phase-2 retry (`editGroupID != nil`) also attempts HTTP delivery directly so it never
-            // requires a socket handshake to retry an already-rewound message.
-            let outcome: SendOutcome = (socket?.takesWrites == true || msg.editGroupID != nil)
-                ? await sendPending(key, msg, clearDraft: clearDraft) : .waiting
-            settleSend(key, msg.id, outcome)
-            if outcome == .sent, msg.editGroupID != nil {
-                Task { await refreshBranchOverlay(key) }
+            await sendTurns.run(turn) {
+                guard !isDeletedConversation(key) else { return }
+                if msg.editGroupID == nil, waitsBehindAnother(key, msg.id) {
+                    holdBehind(key, msg.id)
+                    if outboxRetry[key.group] == nil { flushOutbox() } // both, in order, unless a retry is due anyway
+                    return
+                }
+                // The hub is out of reach: the message waits (clock, Sends when connected) instead of failing after a timeout.
+                let socket = socket(key.group)
+                // A socket that dropped a moment ago (a hub restart) is coming back: send, it keeps trying through the gap.
+                // An in-place edit Phase-2 retry (`editGroupID != nil`) also attempts HTTP delivery directly so it never
+                // requires a socket handshake to retry an already-rewound message.
+                let outcome: SendOutcome = (socket?.takesWrites == true || msg.editGroupID != nil)
+                    ? await sendPending(key, msg, clearDraft: clearDraft) : .waiting
+                settleSend(key, msg.id, outcome)
+                if outcome == .sent, msg.editGroupID != nil {
+                    Task { await refreshBranchOverlay(key) }
+                }
             }
         }
     }
@@ -6413,9 +6455,11 @@ final class AppModel {
         directSendRetries[retryKey] = op
         let socket = socket(key.group)
         do {
-            try await OpRetry.untilDelivered(keepTrying: { socket?.takesWrites == true }) {
-                try await api.send(key, text: text, images: images, launcher: op.delivery.launcher, model: op.delivery.model,
-                                   clientMsgID: op.id.uuidString, opID: op.id, steer: op.delivery.steer)
+            try await sendTurns.run(sendTurns.take(key)) {
+                try await OpRetry.untilDelivered(keepTrying: { socket?.takesWrites == true }) {
+                    try await api.send(key, text: text, images: images, launcher: op.delivery.launcher, model: op.delivery.model,
+                                       clientMsgID: op.id.uuidString, opID: op.id, steer: op.delivery.steer)
+                }
             }
         } catch {
             if Self.directSendDidNotDeliver(error) { directSendRetries[retryKey] = nil }
@@ -6651,11 +6695,6 @@ final class AppModel {
     /// The same tabs, as far as the views about one session show them (`Session.sameForItsPage`).
     private static func sameForTheirPages(_ a: [Session], _ b: [Session]) -> Bool {
         a.count == b.count && zip(a, b).allSatisfy { $0.key == $1.key && Session.sameForItsPage($0, $1) }
-    }
-
-    func interrupt(_ key: SessionKey) async {
-        guard session(key)?.canInterrupt == true else { return }
-        do { try await api(key.group)?.interrupt(key); Haptics.tap() } catch { show(error) }
     }
 
     func attach(_ key: SessionKey) async {
@@ -7011,8 +7050,10 @@ final class AppModel {
         store.pending.append(msg)
         store.beginSendFeedback(msg)
         saveOutbox()
-        let outcome = await sendPending(key, msg, clearDraft: clearDraft)
-        let settled = settleSend(key, msg.id, outcome) ?? outcome
+        let settled = await sendTurns.run(sendTurns.take(key)) {
+            let outcome = await sendPending(key, msg, clearDraft: clearDraft)
+            return settleSend(key, msg.id, outcome) ?? outcome
+        }
         if settled == .sent {
             Haptics.success()
             Task { await refreshBranchOverlay(key) }

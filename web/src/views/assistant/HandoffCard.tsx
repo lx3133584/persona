@@ -1,5 +1,6 @@
 import { memo, useEffect, useId, useRef, useState } from "react";
 import { handOffToMain, itemRoute, itemKey, getInbox, loadRoutedItem, sameItem, suggestionAct, uncertainReplyKey, useInbox, type InboxItem } from "../../lib/inbox";
+import { draftBlank } from "../../lib/draft-blank";
 import { chainTime, suggestionButtons } from "../../lib/inbox-events";
 import { handoffCardBody, handoffCardState, wrapUpWait, type HandoffCardBody, type HandoffCardState } from "../../lib/handoff-card";
 import { later, useFeed, type FeedItem } from "../../lib/feed";
@@ -118,13 +119,14 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
   if (!card || !id || !st) return null;
   const attempt = "attempt" in st ? st.attempt : undefined;
   const draft = text ?? card.text;
+  const blank = live && reply && !attempt ? draftBlank(draft, card.text) : undefined;
   const bodyText = st.state === "sent" ? st.text : attempt?.text ?? card.text;
   const mentions = attempt?.mentions ?? (live ? item?.suggestion?.mentions : undefined) ?? card.mentions;
   const onSendError = (code?: string) => {
     if (item && isSenderInvalidationCode(code)) invalidateInboxSenders(item.id, item.manager);
   };
   const confirm = async () => {
-    if (!item || (reply && (!sender.canSend || toneAdapt.converting))) return;
+    if (!item || blank || (reply && (!sender.canSend || toneAdapt.converting))) return;
     const body = reply && draft !== card.text ? draft : undefined;
     const sel = reply ? sender.effectiveSelected : undefined;
     if (sel || showSenderPicker) await suggestionAct(item, "confirm", body, undefined, card.version, sel, onSendError);
@@ -240,9 +242,10 @@ export const HandoffCard = memo(function HandoffCard({ item: feed }: { item: Fee
           <Button className="min-h-11 self-start" onClick={() => navigate(itemRoute(item))} testId="handoff-card-review">{t("assistant-handoffcard.open_in_inbox")}</Button>
         </>
       )}
+      {blank && <p className="text-label text-red">{t("lib-feed.draft_blank", { blank })}</p>}
       {live && !targetStale && (
         <div className="flex items-center gap-2">
-          <Button tone="accent" busy={sending} disabled={reply && (!draft.trim() || !sender.canSend || toneAdapt.converting)} onClick={() => void confirm()} className="min-h-11 max-sm:flex-1 sm:ml-auto" testId="handoff-card-confirm">
+          <Button tone="accent" busy={sending} disabled={reply && (!draft.trim() || !!blank || !sender.canSend || toneAdapt.converting)} onClick={() => void confirm()} className="min-h-11 max-sm:flex-1 sm:ml-auto" testId="handoff-card-confirm">
             {suggestionButtons({ version: card.version, kind: card.kind, text: card.text }).confirm}
           </Button>
           {/* Later is in ⋯, as on a decision and a draft (#23314), where the hub offers it (#24222) */}

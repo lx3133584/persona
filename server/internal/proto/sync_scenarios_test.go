@@ -87,11 +87,17 @@ type syncHubChange struct {
 	} `json:"end,omitempty"`
 	Raise   *Interaction `json:"raise,omitempty"`
 	Session *syncSession `json:"session,omitempty"`
+	Learns  *struct {    // what became of a send whose outcome the hub did not know
+		ID     string          `json:"id"`
+		Status int             `json:"status"`
+		Body   json.RawMessage `json:"body"`
+	} `json:"learns,omitempty"`
 }
 
 type syncSocket struct {
 	Device string `json:"device"`
 	Drop   bool   `json:"drop,omitempty"`
+	Away   bool   `json:"away,omitempty"` // with drop: until the next open no request reaches the hub either
 	Open   *struct {
 		Resumed bool `json:"resumed"`
 	} `json:"open,omitempty"`
@@ -112,6 +118,7 @@ type syncUser struct {
 		Resolution Resolution `json:"resolution"`
 	} `json:"answer,omitempty"`
 	Retry      string `json:"retry,omitempty"`
+	Check      string `json:"check,omitempty"`
 	Discard    string `json:"discard,omitempty"`
 	Open       bool   `json:"open,omitempty"`
 	Close      bool   `json:"close,omitempty"`
@@ -144,6 +151,7 @@ type syncView struct {
 	Status   *string            `json:"status,omitempty"`
 	Live     syncLive           `json:"live"`
 	Requests []syncRequest      `json:"requests,omitempty"`
+	Unsent   []string           `json:"unsent,omitempty"`
 }
 
 type syncMessage struct {
@@ -360,6 +368,7 @@ type syncSend struct {
 	outcome   string // inflight | accepted | refused
 	status    int    // the last answer's status
 	receipt   bool   // a retry gets the hub's receipt
+	posted    bool   // the hub has answered a request for it
 	discarded bool
 	start     bool // the first message of a new conversation (user.start)
 }
@@ -440,10 +449,24 @@ func checkSyncCase(t *testing.T, c syncCase) {
 		switch {
 		case st.Hub != nil:
 			applyHubChange(t, where, c, h, st.Hub)
+			if l := st.Hub.Learns; l != nil {
+				learnt := false
+				for _, d := range devs {
+					if s := d.send(l.ID); s != nil && s.outcome == "unsure" && l.Status != 0 && len(l.Body) > 0 {
+						s.status, s.outcome, learnt = l.Status, outcomeOf(l.Status, l.Status < 300), true
+					}
+				}
+				if !learnt {
+					t.Fatalf("%s: the hub learns what became of a send it answered with delivered unknown, not of %s", where, l.ID)
+				}
+			}
 		case st.Socket != nil:
 			d := dev(where, st.Socket.Device)
 			if st.Socket.Drop == opening {
 				t.Fatalf("%s: a socket step either drops or opens", where)
+			}
+			if st.Socket.Away && !st.Socket.Drop {
+				t.Fatalf("%s: away goes with a drop", where)
 			}
 			if st.Socket.Drop {
 				d.online = false
@@ -535,6 +558,10 @@ func checkSyncCase(t *testing.T, c syncCase) {
 					t.Fatalf("%s: retry of %s, which did not fail", where, u.Retry)
 				}
 				s.outcome, s.receipt = "inflight", false
+			case u.Check != "":
+				if s := d.send(u.Check); s == nil || s.outcome != "unsure" {
+					t.Fatalf("%s: check of %s, whose outcome is known", where, u.Check)
+				}
 			case u.Discard != "":
 				s := d.send(u.Discard)
 				if s == nil || s.outcome == "inflight" {
@@ -759,6 +786,7 @@ func applyReply(t *testing.T, where string, c syncCase, h *syncTruth, d *syncDev
 		if s.outcome != "inflight" || s.receipt {
 			t.Fatalf("%s: reply to %s, which is not in flight", where, r.Write)
 		}
+		s.posted = true
 		if s.start && done {
 			startChat(t, where, c, h, r)
 		}
@@ -980,7 +1008,12 @@ func checkView(t *testing.T, where string, d *syncDeviceState, v syncView, end b
 			t.Errorf("%s: request %s", where, jsonString(r))
 		}
 	}
-	if end && len(v.Requests) > 0 {
+	for _, id := range v.Unsent {
+		if s := d.send(id); s == nil || s.posted {
+			t.Errorf("%s: %s was never written, or the hub has answered it", where, id)
+		}
+	}
+	if end && len(v.Requests)+len(v.Unsent) > 0 {
 		t.Errorf("%s: end lists no requests", where)
 	}
 }

@@ -190,6 +190,7 @@ class Device:
         self.name = name
         self.socket = None  # the open Conn
         self.accepting = True  # False from a `drop` until its `open`: new sockets wait
+        self.away = False  # True from a `drop` with `away` until its `open`: every request is cut
         self.next_open = None  # what the next socket gets: {"resumed", "frames"}; None: a first connection
         self.connections = 0
         self.subscribes = 0
@@ -262,6 +263,12 @@ class CaseHub:
                 lines.append(line)
             change = {**change, "append": lines}
         self.truth.apply(change)
+        learns = change.get("learns")
+        if learns:
+            for d in self.devices.values():
+                for s in d.seen:
+                    if s.get("post") and s["key"] == learns["id"]:
+                        self.receipts[s["op"]] = {"status": learns["status"], "body": learns["body"]}
 
     # ── the socket ──
 
@@ -340,6 +347,8 @@ class CaseHub:
         op = (headers.get("X-Persona-Op-Id") or "").lower()
         q = {k: v[0] for k, v in query.items()}
         if method == "GET":
+            if self.devices[device].away:
+                return CUT
             if path == "/api/v1/sessions":
                 return self.read(device, "/sessions", lambda: {"sessions": self.rows()})
             if path == "/api/v1/assistant":
@@ -374,10 +383,15 @@ class CaseHub:
                     key = next((s["key"] for s in seen if str(s.get("op") or "").lower() == asked), asked)
                     seen.append({"get": "/ops", "key": key})
                 r = self.receipts.get(asked)
+                record = {"id": path[len("/api/v1/ops/"):], "kind": "message", "target": {"path": self.base + "/messages"}}
+                if not r and any(w["op"] == asked for w in self.writes):
+                    return 200, {**record, "state": "pending"}
                 if not r:
-                    return 404, {"error": "no such operation"}
+                    return 404, {"error": "no such operation", "code": "not_found"}
                 encoded = base64.b64encode(json.dumps(r["body"]).encode()).decode()
-                return 200, {"id": path[len("/api/v1/ops/"):], "state": "done" if 200 <= r["status"] < 300 else "failed",
+                unknown = isinstance(r["body"], dict) and r["body"].get("delivered") == "unknown"
+                state = "unknown" if unknown else "done" if 200 <= r["status"] < 300 else "failed"
+                return 200, {**record, "state": state,
                              "result": {"status": r["status"], "body": encoded, "content_type": "application/json"}}
             return None
         if method == "POST" and path == self.base + "/messages":
@@ -412,6 +426,8 @@ class CaseHub:
     def write(self, device, kind, key, op):
         with self.changed:
             self.devices[device].seen.append({"post": kind, "key": key, "op": op})
+            if self.devices[device].away:
+                return CUT
             receipt = self.receipts.get(op) if op else None
             if receipt:
                 return receipt["status"], copy.deepcopy(receipt["body"])
@@ -434,7 +450,7 @@ class CaseHub:
                 self.apply_hub_change(s["hub"])
         sock = s.get("socket")
         if sock and sock.get("drop"):
-            self.drop(sock["device"])
+            self.drop(sock["device"], sock.get("away", False))
         elif sock and sock.get("open") is not None:
             self.open(sock["device"], sock["open"].get("resumed", False), (s.get("frames") or {}).get(sock["device"], []))
         for device, frames in (s.get("frames") or {}).items():
@@ -469,10 +485,10 @@ class CaseHub:
                 raise CaseError("frames for %s, whose socket is not open" % device)
             d.socket.write(self.tie(frame))
 
-    def drop(self, device):
+    def drop(self, device, away=False):
         d = self.devices[device]
         with self.changed:
-            s, d.socket, d.accepting = d.socket, None, False
+            s, d.socket, d.accepting, d.away = d.socket, None, False, away
             self.changed.notify_all()
         if s is not None:
             s.close()
@@ -482,7 +498,7 @@ class CaseHub:
         d = self.devices[device]
         with self.changed:
             d.next_open = {"resumed": resumed, "frames": copy.deepcopy(frames), "first": False}
-            d.accepting = True
+            d.accepting, d.away = True, False
             self.changed.notify_all()
             end = self.now() + timeout
             while d.next_open is not None or d.socket is None:

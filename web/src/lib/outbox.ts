@@ -25,6 +25,15 @@ export interface OutboxImage {
   data: string;
 }
 
+/** What a message's own request asked for beside its words, as it was sent. Its next try is the same request, never a
+ *  plainer one: the agent would take it another way, and the hub knows one id by one request. */
+export interface SendRequest {
+  readonly steer?: boolean;
+  readonly clear_draft?: string;
+  /** Carry out the switch to another launcher first. It names none: the computer takes the one waiting when it comes. */
+  readonly apply_switch?: boolean;
+}
+
 export interface OutboxEntry {
   /** The client_msg_id: a retry sends the same one, so the hub takes it once. */
   id: string;
@@ -72,6 +81,11 @@ export interface OutboxEntry {
   editGroupId?: string;
   /** Reuses original images from the edited item when replacing text in place (#18238). */
   reuseImagesFromItemId?: string;
+  /** Set once its request is made. A message a reload cut off before that never goes by itself: nobody knows any more
+   *  what it was to be sent with. */
+  request?: SendRequest;
+  /** It went again by itself (goAgain), which a message does once, reloads and other tabs included: Retry is the owner's. */
+  wentAgain?: true;
   /** Phase-2 send after a committed rewind: Retry only retries POST /messages, never re-runs rewind (#18238). */
   afterRewind?: boolean;
 }
@@ -327,7 +341,7 @@ function failedWith(err: unknown): FailureDetails & Pick<OutboxEntry, "state" | 
 
 /** A message this conversation's own composer sent that did not go (ChatView): from now on a failed bubble here, with
  *  why, "Retry" and "Delete", where it was sent; the box stays empty (#1122). */
-export function keepFailed(mid: string, sid: string, sent: Pick<OutboxEntry, "id" | "text" | "images" | "at" | "launcher" | "model" | "editGroupId" | "reuseImagesFromItemId" | "afterRewind">, err: unknown) {
+export function keepFailed(mid: string, sid: string, sent: Pick<OutboxEntry, "id" | "text" | "images" | "at" | "launcher" | "model" | "editGroupId" | "reuseImagesFromItemId" | "afterRewind" | "request">, err: unknown) {
   const key = outboxKey(mid, sid);
   write(key, [...list(key).filter((e) => e.id !== sent.id), { ...sent, ...failedWith(err) }]);
 }
@@ -364,6 +378,15 @@ const keptImages = new Map<string, OutboxImage[]>();
 const keptImageOnly = new Map<string, Outgoing>();
 const cloneImages = (images: OutboxImage[]): OutboxImage[] => images.map(({ mime, data }) => ({ mime, data }));
 
+/** By this browser's copy of it: another tab may have sent it again. */
+function hasGoneAgain(storageKey: string): true | undefined {
+  try {
+    return JSON.parse(storedValue(storageKey) ?? "null")?.wentAgain;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Keeps one message's words until its transcript copy arrives (pictures stay in memory for same-tab navigation,
  *  never in localStorage where they would fill the quota). Storage can be full or refused; the message then lasts
  *  only as long as the page. */
@@ -385,6 +408,7 @@ export function keepOutgoing(key: string, e: Outgoing) {
       error: e.error, code: e.code, dialog: e.dialog, dialogMachine: e.dialogMachine, dialogSession: e.dialogSession,
       relay: e.relay, state: e.state, acceptedAt: e.acceptedAt, wordsOnly: e.wordsOnly, clearable: e.clearable, images: e.images.length,
       editGroupId: e.editGroupId, reuseImagesFromItemId: e.reuseImagesFromItemId, afterRewind: e.afterRewind, inboxItemId: e.inboxItemId,
+      request: e.request, wentAgain: e.wentAgain || hasGoneAgain(storageKey),
     }));
     if (hasImages) keptImages.set(storageKey, cloneImages(e.images));
     else keptImages.delete(storageKey);
@@ -552,7 +576,7 @@ export function relayNotice(reply?: DeliveryReply): string | undefined {
   return undefined;
 }
 
-async function deliver(mid: string, sid: string, e: OutboxEntry, clearDraft?: string, flight = beginMessageSend(mid, sid, e.id, e.text)): Promise<boolean> {
+async function deliver(mid: string, sid: string, e: OutboxEntry, flight = beginMessageSend(mid, sid, e.id, e.text)): Promise<boolean> {
   const key = outboxKey(mid, sid);
   try {
     // stays sending through a gap (a hub restart); the client_msg_id is the op id
@@ -566,7 +590,7 @@ async function deliver(mid: string, sid: string, e: OutboxEntry, clearDraft?: st
         client_msg_id: e.id,
         launcher: e.launcher || undefined,
         model: e.model || undefined,
-        clear_draft: clearDraft,
+        ...e.request,
         edit_group_id: e.editGroupId || undefined,
         reuse_images_from_item_id: e.reuseImagesFromItemId || undefined,
       },
@@ -612,11 +636,11 @@ export function sendToSession(mid: string, sid: string, out: { text: string; ima
 /** sendToSession, also naming the entry it made: for a place that offers its own retry of it (the overview's Continue). */
 export function queueToSession(mid: string, sid: string, out: { text: string; images?: OutboxImage[] }, opts: { launcher?: string; model?: string } = {}): { id: string; sent: Promise<boolean> } {
   const key = outboxKey(mid, sid);
-  const e: OutboxEntry = { id: uuid(), text: out.text, images: out.images ?? [], at: Date.now(), state: "sending", launcher: opts.launcher, model: opts.model };
+  const e: OutboxEntry = { id: uuid(), text: out.text, images: out.images ?? [], at: Date.now(), state: "sending", launcher: opts.launcher, model: opts.model, request: {} };
   const flight = beginMessageSend(mid, sid, e.id, e.text);
   noteWritten(e.id, e.at);
   write(key, [...list(key), e]);
-  return { id: e.id, sent: deliver(mid, sid, e, undefined, flight) };
+  return { id: e.id, sent: deliver(mid, sid, e, flight) };
 }
 
 /** One entry of a conversation's outbox, as it stands. */
@@ -768,7 +792,9 @@ const unsettled = (e: OutboxEntry) => e.unsure ? e.state !== "sent" : e.state ==
 
 const RECHECK_DELAY_MS = 250;
 
-/** Coalesce recovery signals across conversations, including ones whose bubbles are off screen. */
+/** Coalesce recovery signals across conversations, including ones whose bubbles are off screen. Uncertain sends and
+ *  those the hub never answered are read again; one of the latter the hub has no record of goes again by itself, the
+ *  same request with its own id, in the order they were written. */
 export function startOutboxRechecks(): () => void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let scanAll = false;
@@ -787,22 +813,29 @@ export function startOutboxRechecks(): () => void {
         const split = key.indexOf("/");
         if (split <= 0) continue;
         const mid = key.slice(0, split), sid = key.slice(split + 1);
-        const jobs = entries
-          .filter((entry) => unsettled(entry) && (includeChecked || !entry.checkFailed) && !checks.has(entry))
-          .map(async ({ id }) => {
-            const check = () => readDelivery(mid, sid, id, false);
-            const result = await check();
-            // Not known yet: the hub is asked again by itself until it is, so nobody has to press Check.
-            if (result === "unknown" || result === "unavailable") void import("./send-delivery").then((m) => m.followDelivery(`${key}/${id}`, async () => {
-              const next = await check();
-              if (next === "applied" || next === "not_applied") refreshOutboxTranscript(key);
-              return next;
-            }, () => stopped || credentialOwner() !== owner));
-            return result;
-          });
+        const asked = entries.filter((entry) => unsettled(entry) && (includeChecked || !entry.checkFailed) && !checks.has(entry));
+        // One the hub never answered may go again (goAgain) once the hub is back or after a reload; not while sends just fail.
+        const unheard = asked.filter((e) => !e.inDoubt && (includeChecked || e.restored)).sort((a, b) => a.at - b.at).map((e) => e.id);
+        const again = (id: string) => {
+          if (unheard.includes(id) && credentialOwner() === owner) goAgain(mid, sid, id);
+        };
+        const jobs = asked.map(async ({ id }) => {
+          const check = () => readDelivery(mid, sid, id, false);
+          const result = await check();
+          // Not known yet: the hub is asked again by itself until it is, so nobody has to press Check.
+          if (result === "unknown" || result === "unavailable") void import("./send-delivery").then((m) => m.followDelivery(`${key}/${id}`, async () => {
+            const next = await check();
+            if (next === "applied" || next === "not_applied") refreshOutboxTranscript(key);
+            if (next === "not_applied") again(id);
+            return next;
+          }, () => stopped || credentialOwner() !== owner));
+          return { id, result };
+        });
         // A burst can include several messages from the same chat. Read its open transcript once.
-        if (jobs.length) void Promise.all(jobs).then((results) => {
-          if (credentialOwner() === owner && results.some((result) => result !== "stale")) refreshOutboxTranscript(key);
+        if (jobs.length) void Promise.all(jobs).then((done) => {
+          if (credentialOwner() !== owner) return;
+          if (done.some((d) => d.result !== "stale")) refreshOutboxTranscript(key);
+          for (const id of unheard) if (done.some((d) => d.id === id && d.result === "not_applied")) again(id);
         });
       }
     }, RECHECK_DELAY_MS);
@@ -872,6 +905,17 @@ export function retryCompactionWaiters(mid: string, sid: string): void {
   for (const e of list(outboxKey(mid, sid))) if (waitsForCompaction(e)) void retryOutbox(mid, sid, e.id);
 }
 
+/** Sends a message the hub has just said it has no record of, once in all, whatever brings the page back. It stays with its
+ *  Retry after that, when its request is not known whole, and when it was to carry out a switch first: by now that could
+ *  be another switch than the owner sent it with. */
+function goAgain(mid: string, sid: string, id: string) {
+  const e = outboxEntry(mid, sid, id), key = outboxKey(mid, sid);
+  if (e?.request && !e.wentAgain && !hasGoneAgain(keptKey(key, id)) && !e.request.apply_switch && e.state === "failed" && !e.newId && !e.unsure && !e.inDoubt && !e.lostImages && !e.inboxItemId) {
+    update(key, id, { wentAgain: true });
+    void retryOutbox(mid, sid, id);
+  }
+}
+
 export function retryOutbox(mid: string, sid: string, id: string, clearDraft?: string): Promise<boolean> {
   return retryOutboxEntry(mid, sid, id, clearDraft).sent;
 }
@@ -883,12 +927,14 @@ export function retryOutboxEntry(mid: string, sid: string, id: string, clearDraf
   if (!e || e.state !== "failed") return { id, sent: Promise.resolve(false) };
   // Every entry point is held to the same rule: an uncertain send is checked, never posted again.
   if (e.inDoubt) return { id, sent: checkOutbox(mid, sid, id).then((result) => result === "applied") };
-  // It keeps its id: the hub runs one that went in nowhere again, and answers any other from its receipt.
-  const next: OutboxEntry = { ...e, ...clearFailure, newId: false, state: "sending", acceptedAt: undefined, at: Date.now() };
+  // It keeps its id: the hub runs one that went in nowhere again, and answers any other from its receipt. One it never
+  // answered goes as the same request; one it refused may clear the draft in the way.
+  const next: OutboxEntry = { ...e, ...clearFailure, newId: false, state: "sending", acceptedAt: undefined, at: Date.now(),
+    request: e.newId ? { ...e.request, clear_draft: clearDraft } : e.request };
   const flight = beginMessageSend(mid, sid, id, next.text);
   noteWritten(id, next.at);
   write(key, list(key).map((x) => (x.id === id ? next : x)));
-  return { id, sent: deliver(mid, sid, next, clearDraft, flight) };
+  return { id, sent: deliver(mid, sid, next, flight) };
 }
 
 /** Drops one message from the conversation's outbox, and its copy kept for reloads; nothing is sent. A failed one is

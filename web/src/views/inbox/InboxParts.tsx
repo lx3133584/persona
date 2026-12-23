@@ -18,6 +18,7 @@ import { Icon, type IconName } from "../../ui/icons";
 import { useClamped } from "../../ui/use-clamped";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { PHONE, useMedia } from "../../lib/viewport";
+import { replyBlank } from "./draft-cache";
 import { useItemReadOnly } from "./item-write-gate";
 import { INBOX_DETAIL_STATUS, projectInboxDetailToolbar } from "./inbox-detail-toolbar-placements";
 import larkMark from "./lark.svg";
@@ -281,6 +282,7 @@ export function DraftCard({ it, onEdit, onSend }: { it: InboxItem; onEdit: () =>
   // the four lines may cut it: "Show all" shows the rest in place, so it is read before "Send" (#4742)
   const [open, setOpen] = useState(false);
   const text = kept ?? draft ?? "";
+  const blank = replyBlank(key, text, draft);
   const { ref: textRef, cut: long } = useClamped<HTMLParagraphElement>(open, "y", text);
   if (!draft) return null;
   const changes = keptChanges(it, dropped);
@@ -315,12 +317,13 @@ export function DraftCard({ it, onEdit, onSend }: { it: InboxItem; onEdit: () =>
           <span className="truncate">{docChangeLine(c, it.doc)}</span>
         </p>
       ))}
+      {blank && <p className="mt-1.5 text-submeta text-red">{t("assistant-task-actions.draft_blank", { blank })}</p>}
       <div className="mt-2.5 flex justify-end gap-2" data-ui-protected="true">
         {/* opens the draft reply editor before sending */}
         <Button tone="secondary" onClick={onEdit}>{t("inbox-inboxparts.edit")}</Button>
         {!readOnly &&
           // host-protected draft reply send path (core/inbox.reply-delivery)
-          <Button tone="accent" icon="send" busy={sending} disabled={!text.trim() && !changes.length} onClick={() => { if (!readOnly) onSend(text.trim(), changes); }} title={t("inbox-inboxparts.send_draft")}>{t("inbox-inboxparts.send")}</Button>}
+          <Button tone="accent" icon="send" busy={sending} disabled={!!blank || !text.trim() && !changes.length} onClick={() => { if (!readOnly) onSend(text.trim(), changes); }} title={t("inbox-inboxparts.send_draft")}>{t("inbox-inboxparts.send")}</Button>}
       </div>
     </div>
   );

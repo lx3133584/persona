@@ -2,7 +2,7 @@ import XCTest
 
 /// A message card about a task (docs/assistant/unified-entry.md「Message cards link to tasks」) once its message was answered (#4797): handled
 /// elsewhere it has no Send and says the draft was not sent; sent from the card it says it was replied. Against
-/// scripts/mock/mock_hub.py with MOCK_TASKS=1 MOCK_TASKS_NO_ASKS=1 MOCK_TASKS_AT=11 (the card at the bottom) and
+/// scripts/mock/mock_hub.py with MOCK_TASKS=1 MOCK_TASKS_NO_ASKS=1 MOCK_TASKS_AT=11 (an answered card at the bottom, an open one in Needs you) and
 /// MOCK_TASKS_MESSAGE=filed / sent / unset (PERSONA_MOCK_HUB, PERSONA_MOCK_MESSAGE says which). With PERSONA_SHOTS set it
 /// writes the card there (PERSONA_SHOTS_APPEARANCE names the appearance).
 final class MessageCardStateUITests: XCTestCase {
@@ -46,6 +46,8 @@ final class MessageCardStateUITests: XCTestCase {
         if allow.waitForExistence(timeout: 3) { allow.tap() }
         #endif
 
+        // An open draft waits in Needs you alone; only an answered one is part of the conversation.
+        if message.isEmpty { openNeedsYou(app) }
         let reply = app.descendants(matching: .any)["messageCard.reply"].firstMatch
         XCTAssertTrue(reply.waitForExistence(timeout: 20), "no message card:\n\(app.debugDescription)")
         let send = app.buttons["messageCard.send"] // The composer has its own send button.
@@ -68,6 +70,36 @@ final class MessageCardStateUITests: XCTestCase {
         try shot(app, message.isEmpty ? "open" : message)
     }
 
+    /// Send goes off with the words, and with a blank left to fill in, which the card names (spec/fixtures/reply-draft).
+    @MainActor func testSendIsOffWithNoWordsOrABlank() throws {
+        try XCTSkipUnless(message.isEmpty, "the card is answered")
+        let app = launchDraft()
+        let tray = openNeedsYou(app)
+        let send = tray.buttons["messageCard.send"].firstMatch, edit = tray.buttons["messageCard.edit"].firstMatch
+        let blank = app.descendants(matching: .any)["messageCard.blank"].firstMatch
+        XCTAssertTrue(send.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(send.isEnabled, "the draft as written cannot be sent")
+        reveal(edit, in: tray)
+        edit.tap()
+        let field = tray.textFields.firstMatch.exists ? tray.textFields.firstMatch : tray.textViews.firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 5), app.debugDescription)
+        let draft = field.value as? String ?? ""
+        XCTAssertFalse(draft.isEmpty, "the editor opened without the draft")
+        field.coordinate(withNormalizedOffset: CGVector(dx: 0.98, dy: 0.95)).tap() // behind its last word
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: draft.count + 2))
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: false, timeout: 5), "an emptied draft can still be sent: \(field.value ?? "")")
+        XCTAssertFalse(blank.exists)
+        try shot(app, "emptied")
+        field.typeText("It ships {{when}}.")
+        XCTAssertTrue(blank.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(blank.label.contains("{{when}}"), "the card does not say which blank: \(blank.label)")
+        XCTAssertFalse(send.isEnabled, "a draft with a blank can still be sent")
+        try shot(app, "blank")
+        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: "{{when}}.".count) + "tonight.")
+        XCTAssertTrue(send.wait(for: \.isEnabled, toEqual: true, timeout: 5), "a finished draft cannot be sent")
+        XCTAssertFalse(blank.exists)
+    }
+
     @MainActor private func fixture(_ action: String, method: String = "POST") async throws -> [String: Any] {
         var request = URLRequest(url: URL(string: hub + "/mock/draft/" + action)!)
         request.httpMethod = method
@@ -87,6 +119,19 @@ final class MessageCardStateUITests: XCTestCase {
         if allow.waitForExistence(timeout: 3) { allow.tap() }
         #endif
         return app
+    }
+
+    /// Opens the Needs you tray with its rows unfolded, and returns it. An unsent draft is drawn there and nowhere else.
+    @discardableResult
+    @MainActor private func openNeedsYou(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) -> XCUIElement {
+        let needs = app.buttons["action-bar.needs-you"]
+        XCTAssertTrue(needs.waitForExistence(timeout: 20), app.debugDescription, file: file, line: line)
+        XCTAssertFalse(app.buttons["messageCard.more"].exists, "an unsent draft is also drawn in the conversation", file: file, line: line)
+        needs.tap()
+        let tray = app.otherElements["action-tray.needs-you"].firstMatch
+        XCTAssertTrue(tray.waitForExistence(timeout: 5), app.debugDescription, file: file, line: line)
+        app.expandTrayRows() // the reply draft's row is folded to a line (#5569)
+        return tray
     }
 
     @MainActor private func reveal(_ element: XCUIElement, in tray: XCUIElement) {
@@ -179,8 +224,10 @@ final class MessageCardStateUITests: XCTestCase {
         _ = try await fixture("reset")
         _ = try await fixture("fail-next")
         let app = launchDraft()
-        let dismiss = app.buttons["messageCard.more"].firstMatch
+        let tray = openNeedsYou(app)
+        let dismiss = tray.buttons["messageCard.more"].firstMatch
         XCTAssertTrue(dismiss.waitForExistence(timeout: 20), app.debugDescription)
+        reveal(dismiss, in: tray)
         dismissDraft(app, more: dismiss)
         let toast = app.descendants(matching: .any).matching(
             NSPredicate(format: "identifier == %@ AND label CONTAINS %@", "toast", "无法忽略草稿")

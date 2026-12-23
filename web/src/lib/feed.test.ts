@@ -27,7 +27,8 @@ import {
   type FeedItem,
   type TaskPlan,
 } from "./feed";
-import { dismissPlan, draftPlaceholder, removeTask, retryKey, retryTask, sendMessage } from "./feed-actions";
+import { draftBlank } from "./draft-blank";
+import { dismissPlan, removeTask, retryKey, retryTask, sendMessage } from "./feed-actions";
 import { conversationCards } from "./assistant-views";
 import { BUILTIN_MANAGER, MANAGER_HEADER, noteConversation, resetManagerChoice } from "./manager-choice";
 import { loadRoster, resetRoster, setRoster, type Manager } from "./managers";
@@ -791,9 +792,10 @@ describe("a message card's 发送 (#1519)", () => {
   });
 
   it("finds a blank left to fill in", () => {
-    expect(draftPlaceholder("确实是 bug，【预计今晚 / 几点前】修好")).toBe("【预计今晚 / 几点前】");
-    expect(draftPlaceholder("MR 在 {{链接}}")).toBe("{{链接}}");
-    expect(draftPlaceholder("确实是 bug，修好了告诉你")).toBeUndefined();
+    const left = (draft: string) => draftBlank(draft, draft);
+    expect(left("确实是 bug，【预计今晚 / 几点前】修好")).toBe("【预计今晚 / 几点前】");
+    expect(left("MR 在 {{链接}}")).toBe("{{链接}}");
+    expect(left("确实是 bug，修好了告诉你")).toBeUndefined();
   });
 
   it("sends once however many taps, with the card, and draws it sent", async () => {
@@ -835,7 +837,7 @@ describe("a message card's 发送 (#1519)", () => {
     const fetcher = vi.fn().mockResolvedValue({ ok: false, status: 502, text: async () => JSON.stringify({ error: "github: rate limited" }) });
     vi.stubGlobal("localStorage", { getItem: () => "jd_test" });
     vi.stubGlobal("fetch", fetcher);
-    await expect(sendMessage(card("m2"), "【预计今晚 / 几点前】修好")).rejects.toThrow("【预计今晚 / 几点前】");
+    await expect(sendMessage(card("m2", { draft: "【预计今晚 / 几点前】修好" }), "【预计今晚 / 几点前】修好")).rejects.toThrow("【预计今晚 / 几点前】");
     expect(fetcher).not.toHaveBeenCalled();
     await expect(sendMessage(card("m2"), "今晚修好")).rejects.toThrow("rate limited");
     expect(getFeedState().busy.m2).toBe(false);

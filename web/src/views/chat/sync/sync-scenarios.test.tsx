@@ -52,7 +52,7 @@ const { t } = await import("../../../i18n");
 const { ChatView } = await import("../../shell/chat/ChatView");
 const { PersonaAssistant } = await import("../../shell/overlays/PersonaAssistant");
 const { navigate, useRoute } = await import("../../../lib/router");
-const { resetOutboxClaimsForTests } = await import("../../../lib/outbox");
+const { resetOutboxClaimsForTests, startOutboxRechecks } = await import("../../../lib/outbox");
 const { resetStalePullsForTests } = await import("../useTranscript");
 const { loadPages } = await import("../../../lib/lazy-page");
 await loadPages();
@@ -71,6 +71,7 @@ const KNOWN: Record<string, { issue: string; because: RegExp }> = {};
 let host: HTMLDivElement;
 let root: Root;
 let hub: SyncHub;
+let stopRechecks: (() => void) | undefined;
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date", "requestAnimationFrame", "cancelAnimationFrame"] });
@@ -83,6 +84,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   await act(async () => root?.unmount());
+  stopRechecks?.();
   host.remove();
   store.disconnect();
   store.reset();
@@ -121,8 +123,8 @@ function typeAndSend(words: string) {
   box.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 }
 
-/** Taps a failed bubble's Retry or Delete for the message with these words. */
-function onFailed(words: string, button: "retry" | "delete") {
+/** Taps a failed bubble's Retry, Check or Delete for the message with these words. */
+function onFailed(words: string, button: "retry" | "check" | "delete") {
   const label = t(`chat-outboxbubbles.${button}`);
   const entry = [...host.querySelectorAll<HTMLElement>("[data-outbox]")].find(
     (el) => el.querySelector('[data-user-bubble][data-send-state="failed"] [data-bubble-text]')?.textContent?.trim() === words,
@@ -192,6 +194,7 @@ async function run(c: SyncCase, device: string): Promise<string[]> {
   vi.stubGlobal("fetch", hub.fetch);
   const { machine_id: mid, session_id: sid, assistant } = c.chat;
   store.connect();
+  stopRechecks = startOutboxRechecks(); // as App does once signed in
   await settle();
   root = createRoot(host);
   if (c.chat.new) navigate({ name: "persona-new" }, true);
@@ -212,6 +215,7 @@ async function run(c: SyncCase, device: string): Promise<string[]> {
       const n = v.messages.filter((m) => m.from === "user" && m.text === s.text).length;
       if (n !== 1) failures.push(`${where}: sent message ${s.id} shows ${n} times`);
     }
+    for (const id of hub.resent.splice(0)) failures.push(`${where}: sent message ${id} went out again under another id`);
     for (const [id, state] of Object.entries(v.cards)) {
       if (state === "open" && (ended.has(id) || answering.has(id))) failures.push(`${where}: card ${id} is answerable again`);
     }
@@ -219,13 +223,19 @@ async function run(c: SyncCase, device: string): Promise<string[]> {
 
   for (const [i, st] of c.steps.entries()) {
     const where = `step ${i + 1} (${Object.keys(st).filter((k) => k !== "expect").join("+")})`;
-    await step(st, device, { sent, ended, answering });
+    try {
+      await step(st, device, { sent, ended, answering });
+    } catch (e) {
+      failures.push(`${where}: ${e instanceof Error ? e.message : String(e)}`);
+      return failures;
+    }
     await settle();
     invariants(where);
     const want = st.expect?.[device];
     if (want) {
       const got = look();
       for (const d of differences(got, want)) failures.push(`${where}: ${d}`);
+      for (const id of want.unsent ?? []) if (hub.opsOf(id).size) failures.push(`${where}: sent message ${id} went to the hub before its turn`);
       if (want.requests) {
         const before = new Set(hub.seen.slice(0, checked).flatMap((s) => (s.op ? [s.op] : [])));
         const miss = matchRequests(want.requests, hub.seen.slice(checked), (k) => hub.opsOf(k), before);
@@ -250,7 +260,7 @@ async function run(c: SyncCase, device: string): Promise<string[]> {
 async function step(st: Step, device: string, t: { sent: { id: string; text: string; discarded?: boolean; start?: boolean }[]; ended: Set<string>; answering: Set<string> }) {
   if (st.hub) hub.apply(st.hub);
   if (st.socket && st.socket.device === device) {
-    if (st.socket.drop) await act(async () => hub.drop());
+    if (st.socket.drop) await act(async () => hub.drop(st.socket!.away));
     if (st.socket.open) {
       // the page reconnects on its own clock: wait for its next socket
       for (let i = 0; i < 120 && !hub.waiting.length; i++) await settle(500);
@@ -283,6 +293,8 @@ async function step(st: Step, device: string, t: { sent: { id: string; text: str
       await act(async () => answer(u.answer!.id, u.answer!.resolution));
     } else if (u.retry) {
       await act(async () => onFailed(t.sent.find((s) => s.id === u.retry)!.text, "retry"));
+    } else if (u.check) {
+      await act(async () => onFailed(t.sent.find((s) => s.id === u.check)!.text, "check"));
     } else if (u.discard) {
       const s = t.sent.find((x) => x.id === u.discard)!;
       s.discarded = true;

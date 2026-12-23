@@ -4,12 +4,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { sessionAgent } from "../../lib/agent-kind";
-import { errorText, pastHub, sessionPath } from "../../lib/api";
-import { apiOp } from "../../lib/ops";
+import { errorText } from "../../lib/api";
 import { useBackgroundChat, type BackgroundChat } from "../../lib/background-panel";
 import { sessionCan, sessionTitle } from "../../lib/format";
 import { openFromPage } from "../../lib/handoff";
-import { stopMessageFeedback } from "../../lib/message-send";
+import { interruptAgent } from "../../lib/interrupt-agent";
 import { useSidePanelBack, useSidePanelHeader } from "../../lib/panel";
 import { getSession, useStore } from "../../lib/store";
 import { splitSubagentLink } from "../../lib/subagent-link";
@@ -73,7 +72,7 @@ export interface SubagentPanelProps {
   onOpenAsPage?: ((target: { mid: string; sid: string }) => void) | null;
   /** Explicit Stop availability override (still hidden when `onStop === null`). */
   canStop?: boolean;
-  /** Controlled Stop handler (`null` hides Stop); replaces default `apiOp(".../interrupt")` and `stopMessageFeedback`. */
+  /** Controlled Stop handler (`null` hides Stop); replaces the default `interruptAgent`. */
   onStop?: ((target: { mid: string; sid: string }) => Promise<void> | void) | null;
   /** Controlled notification handler replacing default `toast`. */
   onNotify?: (message: string, tone?: "ok" | "error") => void;
@@ -346,14 +345,9 @@ function SubagentPanelView({
         if (!mounted.current || stopInFlight.current !== token) return;
         notify(t("chat-chatview.interrupted"));
       } else {
-        const r = await apiOp<{ state?: string }>(`${sessionPath(targetMid, targetSid)}/interrupt`, {
-          method: "POST",
-          timeout: pastHub(90_000),
-        });
+        await interruptAgent(targetMid, targetSid);
         if (!mounted.current || stopInFlight.current !== token) return;
-        if (r.state === "unknown") throw new Error(t("lib-new-agent.outcome_unknown"));
         notify(t("chat-chatview.interrupted"));
-        stopMessageFeedback(targetMid, targetSid);
       }
     } catch (e) {
       if (!mounted.current || stopInFlight.current !== token) return;

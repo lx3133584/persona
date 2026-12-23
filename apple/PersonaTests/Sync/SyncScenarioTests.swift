@@ -5,8 +5,8 @@ import PersonaWire
 
 /// The shared chat sync scenarios (spec/fixtures/sync, #1073), replayed against the real AppModel (#1112): the case's
 /// frames reach it through the demo config's socket, its requests through the demo config's transport, and after every
-/// step its chat page is projected onto the README's view and checked against the step's `expect` and the three rules
-/// (never missing, never twice, no revived cards); at the end, against `end`.
+/// step its chat page is projected onto the README's view and checked against the step's `expect` and the README's rules
+/// (never missing, never twice, no revived cards, never sent anew); at the end, against `end`.
 @MainActor
 @Suite(.serialized)
 struct SyncScenarioTests {
@@ -240,12 +240,19 @@ final class SyncRun {
     // MARK: Steps
 
     private func run(_ step: JSONValue) async throws {
-        if let h = step["hub"] { hub.apply(h) }
+        if let h = step["hub"] {
+            hub.apply(h)
+            if let learns = h["learns"], let id = learns["id"]?.string {
+                for d in devices.values { if let op = d.lastOp[id] { receipts[op.uuidString] = SyncReply(receipt: learns) } }
+            }
+        }
         if let socket = step["socket"] {
             let d = try device(socket["device"])
             if socket["drop"]?.bool == true {
+                d.away = socket["away"]?.bool == true
                 d.socket?.drop?()
             } else if let open = socket["open"] {
+                d.away = false
                 let s = try await nextSocket(d, after: greeted[d.name] ?? 0)
                 greeted[d.name] = d.made
                 s.send(hub.hello(resumed: open["resumed"]?.bool ?? false))
@@ -275,6 +282,10 @@ final class SyncRun {
             }
             if let answer = user["answer"] { try d.answer(answer["id"]?.string ?? "", answer["resolution"] ?? .object([:])) }
             if let id = user["retry"]?.string { d.retry(id) }
+            if let id = user["check"]?.string {
+                guard d.pending(id)?.mayHaveArrived == true else { throw SyncUnplayable(description: "\(d.name): \(id) offers no Check") }
+                d.retry(id)
+            }
             if let id = user["discard"]?.string { d.discard(id) }
             if user["relaunch"] != nil { await relaunch(d) }
             for what in ["open", "close", "background", "foreground"] where user[what] != nil {
@@ -332,6 +343,7 @@ final class SyncRun {
         held.removeAll { $0.device == d.name && $0.write == write }
         for w in mine {
             if done, let receipt = step["receipt"], let op = w.op { receipts[op] = SyncReply(receipt: receipt) }
+            if !done, r.refuses, let op = w.op.flatMap({ UUID(uuidString: $0) }) { d.refusedOps.insert(op) }
             w.continuation.resume(with: r.result())
         }
         // A card this device answered, or one the hub says is over: never open again here.
@@ -356,12 +368,13 @@ final class SyncRun {
     private func serve(_ req: LocalRequest, from device: String) async throws -> Data {
         guard let d = devices[device] else { throw URLError(.cancelled) }
         let write = d.note(req)
+        if d.away { throw URLError(.cannotConnectToHost) }
         if req.method == "GET" {
             if req.path.hasPrefix("/api/v1/ops/") {
                 let op = req.path.components(separatedBy: "/").last?.uppercased() ?? ""
-                if receipts[op] != nil { return SyncHub.json(["state": .string("done")]) }
+                if let r = receipts[op] { return r.record(op) }
                 if held.contains(where: { $0.op == op }) { return SyncHub.json(["state": .string("pending")]) }
-                throw APIError(status: 404, message: "no such op")
+                throw APIError(status: 404, message: "no such operation", fields: ["code": "not_found"])
             }
             guard let raw = hub.read(req) else { throw APIError(status: 404, message: "not in the scenario") }
             let data = (try? JSONDecoder().decode(JSONValue.self, from: raw)).flatMap { try? JSONEncoder().encode(d.translated($0)) } ?? raw
@@ -403,6 +416,9 @@ final class SyncRun {
             if let live = e["live"] {
                 let want = live.string
                 if want != v.live { failures.append("\(at): \(d.name) live want \(want ?? "nil") got \(v.live ?? "nil")") }
+            }
+            for id in e["unsent"]?.array?.compactMap(\.string) ?? [] where d.posted.contains(id) {
+                failures.append("\(at): \(d.name) \(id) went out already")
             }
             if let want = e["requests"]?.array {
                 var from = d.requestsChecked

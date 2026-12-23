@@ -46,10 +46,16 @@ final class InboxSuggestionModel {
                                     apply: { InboxStore.shared.put($0, manager: manager) })
     }
 
-    /// send / start / got it / confirm, with `text` when the user changed the words (edit).
+    /// send / start / got it / confirm, with `text` when the user changed the words (edit). A reply cleared of its words, or with a
+    /// blank of the suggestion left to fill in, is not sent (`ReplyDraftText`; the hub refuses the blank too).
     @discardableResult
     func confirm(_ s: InboxItem.Suggestion, text: String? = nil, due: String? = nil, selectedSender: String? = nil) async -> InboxSuggestionOutcome? {
         let t = text?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let reply = ReplyDraftText.of(draft: s.text, edited: t)
+        if s.kind == "reply", !s.isHandback, t?.isEmpty == true || reply.notice != nil {
+            error = reply.notice
+            return nil
+        }
         return await run("confirm", s, text: t == nil || t == s.text ? nil : t, due: due, selectedSender: selectedSender)
     }
 

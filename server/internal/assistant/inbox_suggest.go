@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
 	"github.com/nwverse/persona/server/internal/assistant/outboundcomposeadapt"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
@@ -98,7 +99,7 @@ func (in *suggestIn) check() error {
 	kind, text, outcome, machine, session, due, tier, model, rText, rBy, err := inboxreconcile.CheckSuggestCore(
 		in.Kind, in.Text, in.Outcome, in.Machine, in.Session, in.Item, in.Due, in.Recap, in.Tier, in.Model,
 		in.Handback, in.Readonly, in.Follow != nil, in.TaskLink != nil, len(in.Changes) > 0, len(in.Mentions) > 0,
-		in.Reported != nil, repText, repBy, validateLink, draftPlaceholder,
+		in.Reported != nil, repText, repBy, validateLink, inboxsend.Blank,
 	)
 	if err != nil {
 		return errSuggestion{err.Error()}

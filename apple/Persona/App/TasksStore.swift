@@ -1466,10 +1466,16 @@ final class TasksStore {
         cardItem(itemID, conversation: conversation)
     }
 
-    /// Send and dismiss admit only one operation per displayed card, before their first suspension.
+    /// Send and dismiss admit only one operation per displayed card, before their first suspension. No words, or a blank
+    /// left to fill in, sends nothing (the hub refuses the blank too).
     func sendMessage(_ card: FeedItem, itemID: String, text: String, selectedSender: String? = nil, api injected: APIClient? = nil) async {
         guard messageState(card, itemID: itemID) == .open, !busyMessages.contains(card.id),
               let api = injected ?? feedAPIs[card.conversation] else { return }
+        let reply = ReplyDraftText.of(draft: card.draft, edited: text)
+        guard reply.isReady else {
+            if let notice = reply.notice { showToast(Toast(notice, style: .error)) }
+            return
+        }
         let ticket = beginMessage(card.id), window = feedWindows[card.conversation]
         defer { endMessage(card.id, generation: ticket) }
         // Keep the Inbox's optimistic filing, saved failed reply and item-wide Send lock on the existing path.

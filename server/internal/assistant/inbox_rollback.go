@@ -160,6 +160,7 @@ func beginWrite(it *InboxItem) *inboxWrite {
 	if w.agent = it.Agent; w.agent != nil {
 		w.told = w.agent.told
 	}
+	it.HandedDrafts = it.HandedDrafts.KeepBlanks(replyTexts(it)...) // the change may put a draft out of reach
 	return w
 }
 

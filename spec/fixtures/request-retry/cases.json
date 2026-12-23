@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "read_waits_ms": [300, 1000],
+  "stop_limit_s": 60,
+  "older_page_limit_s": 300,
+  "read": [
+    { "name": "answered_at_once", "meets": [{"status": 200, "body": {}}], "tries": 1, "ok": true },
+    { "name": "hub_restarting_then_back", "meets": ["unreachable", "unreachable", {"status": 200, "body": {}}], "tries": 3, "ok": true },
+    { "name": "gateway_while_restarting", "meets": [{"status": 502, "body": "Bad Gateway"}, {"status": 200, "body": {}}], "tries": 2, "ok": true },
+    { "name": "still_away_after_three", "meets": ["unreachable", {"status": 503, "body": ""}, "unreachable"], "tries": 3, "ok": false },
+    { "name": "the_hub_s_own_answer_is_final", "meets": [{"status": 502, "body": {"error": "The computer is offline", "code": "node_unreachable"}}], "tries": 1, "ok": false },
+    { "name": "not_found_is_final", "meets": [{"status": 404, "body": {"error": "no such session", "code": "not_found"}}], "tries": 1, "ok": false }
+  ],
+  "stop": [
+    { "name": "stopped", "meet": {"status": 200, "body": {"ok": true}}, "end": "stopped" },
+    { "name": "stopped_after_a_while", "meet": {"status": 200, "body": {"ok": true}}, "after_s": 50, "end": "stopped" },
+    { "name": "nothing_to_stop", "meet": {"status": 409, "body": {"error": "Nothing is running", "code": "not_running"}}, "end": "failed" },
+    { "name": "hub_out_of_reach", "meet": "unreachable", "end": "failed" },
+    { "name": "gateway_while_restarting", "meet": {"status": 502, "body": "Bad Gateway"}, "end": "failed" },
+    { "name": "the_computer_did_not_answer", "meet": {"status": 502, "body": {"error": "context deadline exceeded", "code": "timeout"}}, "after_s": 55, "end": "failed" },
+    { "name": "no_answer_at_all", "meet": "silence", "end": "failed" }
+  ],
+  "older_page": [
+    { "name": "away_for_a_while_then_back", "meets": [{"status": 503, "body": ""}, "unreachable", {"status": 504, "body": "Gateway Timeout"}, {"status": 429, "body": {"error": "Slow down", "code": "rate_limited"}}, "page"], "asked_after_s": [0, 3, 6, 12, 24], "comes": true },
+    { "name": "not_allowed", "meets": [{"status": 403, "body": {"error": "Not allowed", "code": "forbidden"}}], "asked_after_s": [0], "comes": false },
+    { "name": "refused_for_good", "meets": [{"status": 400, "body": {"error": "Bad cursor", "code": "bad_request"}}], "asked_after_s": [0], "comes": false },
+    { "name": "refused_on_the_way_back", "meets": [{"status": 503, "body": ""}, {"status": 403, "body": {"error": "Not allowed", "code": "forbidden"}}], "asked_after_s": [0, 3], "comes": false },
+    { "name": "away_for_good", "meets": ["unreachable", "unreachable", "unreachable", "unreachable", "unreachable", "unreachable", "unreachable", "unreachable", "unreachable", "unreachable", "unreachable", "unreachable", "unreachable", "unreachable"], "asked_after_s": [0, 3, 6, 12, 24, 30, 30, 30, 30, 30, 30, 30, 30], "comes": false },
+    { "name": "every_request_takes_30_s", "meets": [{"status": 504, "body": "Gateway Timeout"}, {"status": 504, "body": "Gateway Timeout"}, {"status": 504, "body": "Gateway Timeout"}, {"status": 504, "body": "Gateway Timeout"}, {"status": 504, "body": "Gateway Timeout"}, {"status": 504, "body": "Gateway Timeout"}, {"status": 504, "body": "Gateway Timeout"}], "takes_s": 30, "asked_after_s": [0, 3, 6, 12, 24, 30, 30], "comes": false }
+  ]
+}

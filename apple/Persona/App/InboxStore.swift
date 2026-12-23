@@ -761,15 +761,16 @@ final class InboxStore {
     /// Items whose reply is being sent from the list, by `InboxItem.key` (the row shows a spinner, a second tap does nothing).
     private(set) var sending: Set<String> = []
 
-    /// Replies that did not go out, by `InboxItem.key`: the reply sheet opens with that text again.
-    var unsentReplies: [String: String] = [:]
+    /// Replies that did not go out, by `InboxItem.key`: the reply sheet opens with that text again, and the drafts its box
+    /// held, whose blanks it may still have (`ReplyDraftText`).
+    var unsentReplies: [String: (text: String, drafts: [String])] = [:]
 
     /// Send on the AI Twin's draft: the hub replies in the chat / by mail / in the document (moving the rows' status
     /// in `changes` first) and files the item as done. Filed at once (the reply takes Feishu / the mail server a few
-    /// seconds); a failure puts the item back and keeps the text for the reply sheet. `card`: sent from that message card,
-    /// whose `refused` answers true to a refusal it says itself.
+    /// seconds); a failure puts the item back and keeps the text for the reply sheet. `drafts`: those its box held.
+    /// `card`: sent from that message card, whose `refused` answers true to a refusal it says itself.
     @discardableResult
-    func send(_ item: InboxItem, text: String, changes: [InboxItem.DocChange] = [], card: String? = nil,
+    func send(_ item: InboxItem, text: String, drafts: [String] = [], changes: [InboxItem.DocChange] = [], card: String? = nil,
               selectedSender: String? = nil, api injected: APIClient? = nil,
               refused: ((any Error) -> Bool)? = nil) async -> Bool {
         let key = item.key
@@ -799,7 +800,7 @@ final class InboxStore {
                 items[i].doneAt = before.doneAt
                 items[i].doneBy = before.doneBy
             }
-            if !text.isEmpty { unsentReplies[key] = text }
+            if !text.isEmpty { unsentReplies[key] = (text, drafts) }
             if refused?(error) == true { return false }
             if OutboundSenderError.isSenderInvalidationError(error) {
                 OutboundSendersCache.shared.invalidateInbox(scope: api.outboundSenderScope, itemID: item.id)

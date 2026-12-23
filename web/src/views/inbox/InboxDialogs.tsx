@@ -9,7 +9,7 @@ import { api, ApiError, errorText } from "../../lib/api";
 import { adoptConversation, sendToSession } from "../../lib/outbox";
 import { baseName, stateOf } from "../../lib/format";
 import { agentDraft, connectorReference, draftWithAgent, isLark, itemKey, itemPath, itemRequest, keepDropped, sendReply, useDroppedChanges, setDone, unsentReplies, type InboxHandoff, type InboxItem } from "../../lib/inbox";
-import { generatedReplies } from "./draft-cache";
+import { generatedReplies, heldDrafts, holdDraft, replyBlank } from "./draft-cache";
 import { sessionTargetPath, storedHandOffTarget, type HandOffTarget } from "../../lib/inbox-handoff";
 import { docChangeKey, docChangeLine, HANDOFF_PRESETS, handOffContext, handOffMessage, keptChanges, openInboxConversation, recordHandOff } from "../../lib/inbox-page";
 import { useComposition } from "../../lib/ime";
@@ -86,6 +86,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
   const agentText = agentDraft(item);
   const [draftMode, setDraftMode] = useState<"quick" | "agent">("quick");
   const [text, setText] = useState(() => unsentReplies.get(key) ?? agentText ?? generatedReplies.get(key) ?? "");
+  const blank = replyBlank(key, text, agentText);
   const [instruction, setInstruction] = useState("");
   // with nothing to show yet it drafts as it opens (below): busy from the first frame, so the text is not offered before it
   const [loading, setLoading] = useState(() => !unsentReplies.has(key) && !agentText && !generatedReplies.has(key));
@@ -225,6 +226,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
   // clearing/restoring on send.
   const keepText = (value: string) => {
     generatedReplies.delete(key);
+    holdDraft(key, agentText);
     unsentReplies.set(key, value);
     setText(value);
   };
@@ -247,6 +249,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
       if (request !== generation.current) return;
       tone.reset();
       const value = r.text ?? "";
+      holdDraft(key, value);
       if (automatic) {
         generatedReplies.set(key, value);
         setText(value);
@@ -334,7 +337,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
   };
 
   const send = () => {
-    if (readOnly || tone.converting || !sender.canSend) return;
+    if (readOnly || blank || tone.converting || !sender.canSend) return;
     const selectedSender = sender.effectiveSelected;
     const onSendError = eligibleSenders
       ? (code?: string) => {
@@ -342,10 +345,10 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
         }
       : undefined;
     generatedReplies.delete(key);
-    void sendReply(item, text.trim(), kept, undefined, selectedSender, onSendError);
+    void sendReply(item, text.trim(), kept, undefined, selectedSender, onSendError).then((sent) => sent && heldDrafts.delete(key));
     onClose();
   };
-  const canSend = !readOnly && !loading && !tone.converting && sender.canSend && (text.trim().length > 0 || kept.length > 0);
+  const canSend = !readOnly && !blank && !loading && !tone.converting && sender.canSend && (text.trim().length > 0 || kept.length > 0);
   const replyNote = sender.hasOptions
     ? ""
     : larkCLI
@@ -547,6 +550,7 @@ function DraftEditor({ item, onClose }: { item: InboxItem; onClose: () => void }
               </div>
             )}
           </div>
+          {blank && !loading && <p className={ERROR}>{t("assistant-task-actions.draft_blank", { blank })}</p>}
           {error && <p className={ERROR}>{error}</p>}
           <form
             className="mt-3 flex items-end gap-2"

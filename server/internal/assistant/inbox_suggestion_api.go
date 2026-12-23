@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -96,9 +97,9 @@ func (s *Service) inboxSuggestionRoutes() {
 			apierr.WriteJSON(w, it)
 			return
 		}
-		if inboxreconcile.WriteSuggestionRouteError(w, err, it, it.ID != "", errNoInboxItem,
-			errSuggestionStale, errInboxItemDone, errInboxInvalidSender, errInboxSenderChanged, errAnswerOnly,
-			errInboxTodoSection, errMailReplyTargetChanged, errReplyPolicyBlocked, errors.As(err, new(errSuggestion))) {
+		if inboxsend.WriteBlank(w, err) || inboxreconcile.WriteSuggestionRouteError(w, err, it, it.ID != "", errNoInboxItem,
+			errSuggestionStale, errInboxItemDone, errInboxInvalidSender, errInboxSenderChanged, errAnswerOnly, errInboxTodoSection,
+			errMailReplyTargetChanged, errReplyPolicyBlocked, errors.As(err, new(errSuggestion))) {
 			return
 		}
 		if !s.writeInboxSendError(w, r, "suggestion", r.PathValue("id"), err, it) {
@@ -299,13 +300,8 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 	if inboxVisibilityWithMembersExcludedLocked(b, it, inboxCfg.Visibility) && in.Action != suggestReject {
 		return unlockListed(errCannotReply)
 	}
-	text := ""
-	if g != nil {
-		text = g.Text
-	}
-	if in.Text != nil && strings.TrimSpace(*in.Text) != "" {
-		text = strings.TrimSpace(*in.Text)
-	}
+	typed := strings.TrimSpace(*cmp.Or(in.Text, new(string)))
+	text := cmp.Or(typed, cmp.Or(g, new(InboxSuggestion)).Text)
 	if !full && (g == nil || in.Action != suggestConfirm || g.Kind == SuggestAgent || g.Kind == SuggestTodo || g.Kind == SuggestHandoff || g.Handback || len(g.Changes) > 0 || !haveFreshCfg || inboxCfg.AgentPrefixesUnreadable || assistantwire.AsksAgentWith(text, inboxCfg.AgentPrefixes)) {
 		b.mu.Unlock()
 		return InboxItem{}, errAnswerOnly
@@ -316,6 +312,9 @@ func (s *Service) actOnSuggestion(ctx context.Context, id string, in suggestionR
 		}
 	}
 	if g != nil && g.Kind == SuggestReply && in.Action == suggestConfirm && !g.Handback {
+		if err := inboxsend.CheckBlank(text, replyTexts(it)...); err != nil && suggestionAttempt(it, g.Version) == nil {
+			return unlockListed(err)
+		}
 		if it.Agent != nil && it.Agent.AutoAgentNotify != nil && it.Agent.AutoAgentNotify.AgentStopped {
 			it.Agent.AutoAgentNotify = nil
 		}

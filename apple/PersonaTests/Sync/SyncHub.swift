@@ -186,7 +186,7 @@ final class SyncHub {
         return path
     }
 
-    static func json(_ object: [String: JSONValue]) -> Data {
+    nonisolated static func json(_ object: [String: JSONValue]) -> Data {
         (try? JSONEncoder().encode(JSONValue.object(object))) ?? Data("{}".utf8)
     }
 }
@@ -227,6 +227,17 @@ struct SyncReply {
     }
 
     var ok: Bool { !cut && (200..<300).contains(status) }
+
+    /// The hub said this write did not go in: only then may its message go under another op id (the README's rule 4).
+    var refuses: Bool { !cut && !ok && body["delivered"]?.string != "unknown" }
+
+    /// The hub's record of an op it answered this way (`GET /ops/{id}`, server/internal/hub/clientop/receipt.go).
+    func record(_ op: String) -> Data {
+        let state = body["delivered"]?.string == "unknown" ? "unknown" : ok ? "done" : "failed"
+        let answer = (try? JSONEncoder().encode(body)) ?? Data("{}".utf8)
+        return SyncHub.json(["id": .string(op), "kind": .string("message"), "state": .string(state),
+                             "result": .object(["status": .number(Double(status)), "body": .string(answer.base64EncodedString())])])
+    }
 
     /// As the app's transport gets it: the body, or the error a real response with that status makes.
     func result() -> Result<Data, Error> {

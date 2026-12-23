@@ -119,7 +119,7 @@ extension InboxStoreCacheTests {
         b.onAsync("GET", "/api/v1/inbox") { _ in try await oldB.hold() }
         let first = store.reload(from: a.client)
         try await oldA.waitUntilRequested()
-        store.unsentReplies["same"] = "A draft"
+        store.unsentReplies["same"] = ("A draft", [])
 
         store.forget()
         #expect(!store.loading && !store.listed && store.unsentReplies.isEmpty)

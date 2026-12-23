@@ -1472,7 +1472,7 @@ struct InboxPage: View {
 
     @ViewBuilder private func row(_ it: InboxItem) -> some View {
         let content = InboxRow(item: it, showAccount: accounts.count > 1, activeFolder: foldersShown ? activeFolder : nil, sending: store.sending.contains(it.key),
-                               send: { text in Task { await store.send(it, text: text, changes: it.agent?.changes ?? []) } }, edit: { editingDraft = it })
+                               send: { text in Task { await store.send(it, text: text, drafts: [text], changes: it.agent?.changes ?? []) } }, edit: { editingDraft = it })
         if let picked {
             // Selecting (#2059): a tap anywhere on the row picks it (its draft's buttons too); a done item can't be picked.
             let on = picked.contains(it.key)
@@ -1943,6 +1943,8 @@ struct InboxDraftCard: View {
     var sending: Bool
     var send: () -> Void
     var edit: (() -> Void)?
+    /// Said over a Send that is off: the draft goes as it is, and it leaves a blank to fill in.
+    private var notice: String? { ReplyDraftText.of(draft: draft, edited: nil).notice }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
@@ -1955,6 +1957,7 @@ struct InboxDraftCard: View {
                 .foregroundStyle(.primary)
                 .lineLimit(4)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            if let notice { Text(notice).font(Theme.Font.caption).foregroundStyle(Theme.danger) }
             ForEach(changes, id: \.self) { c in
                 Label(c, systemImage: Theme.Icon.inProgress)
                     .font(Theme.Font.captionMedium).foregroundStyle(.secondary).lineLimit(1)
@@ -1979,7 +1982,7 @@ struct InboxDraftCard: View {
                 }
             }
             .buttonStyle(.bui(.accent))
-            .disabled(sending)
+            .disabled(sending || notice != nil)
             .accessibilityLabel("Send the AI twin's draft reply")
         }
     }
@@ -2007,7 +2010,7 @@ struct InboxDraftCard: View {
                 .background(Theme.accent, in: .capsule)
             }
             .buttonStyle(.borderless)
-            .disabled(sending)
+            .disabled(sending || notice != nil)
             .accessibilityLabel("Send the AI twin's draft reply")
         }
     }

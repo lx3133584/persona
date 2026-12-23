@@ -62,7 +62,7 @@ import { handOffPresets } from "../../lib/inbox-handoff";
 import { FolderBar, FolderLine, FolderSettingsDialog, openFolderDialog, useFoldersShown } from "./InboxFolders";
 import { folderCrumbs, UNFILED } from "../../lib/inbox-folders";
 import { AgentWorking, DraftCard, Glyph, ItemAvatar, KindMark, Spark, StatusMenu, type GlyphName } from "./InboxParts";
-import { generatedReplies } from "./draft-cache";
+import { generatedReplies, heldDrafts } from "./draft-cache";
 import { useItemReadOnly } from "./item-write-gate";
 import { CheckMark } from "../settings/ProviderFields";
 import { InboxBar } from "./InboxBar";
@@ -1411,7 +1411,7 @@ const ItemRow = memo(function ItemRow({ it, stack, selected, showAccount, folder
             {draft && <DraftCard it={it} onEdit={() => onEdit(it)} onSend={(text, changes) => {
               if (readOnly) return;
               generatedReplies.delete(itemKey(it));
-              void sendReply(it, text, changes);
+              void sendReply(it, text, changes).then((sent) => sent && heldDrafts.delete(itemKey(it)));
             }} />}
             {working && <AgentWorking it={it} />}
             {mark}

@@ -206,14 +206,13 @@ type InboxItem struct {
 	// ReplyInstruction preserves an outstanding owner rewrite instruction even when merge resequences and trims the
 	// display chain. RejectedReplyDraft is the legacy last-rejected value; RejectedReplyDrafts retains every exact
 	// rejected on-demand text so rejecting a replacement cannot make an older card sendable. HandedDrafts are the last
-	// drafts POST /draft handed the composer outside reply-policy scope since the item's last send (HandDraft, noteSent):
-	// the next "Send" of one, as it was or edited, is kept in the sent-as-user ledger as the model's (#28305), with the
-	// tone card it was written with (HandedCards, #28985). Not listed.
-	ReplyInstruction     *InboxChainEntry          `json:"reply_instruction,omitempty"`
-	RejectedReplyDraft   string                    `json:"rejected_reply_draft,omitempty"`
-	RejectedReplyDrafts  []string                  `json:"rejected_reply_drafts,omitempty"`
-	HandedDrafts         []string                  `json:"handed_drafts,omitempty"`
-	HandedCards          outboundvoice.HandedCards `json:"handed_cards,omitempty"`
+	// POST /draft handed the composer outside reply-policy scope since the item's last send (noteSent), which the ledger
+	// takes the next "Send" for (#28305), with their tone cards (HandedCards, #28985), after older drafts' blanks. Not listed.
+	ReplyInstruction     *InboxChainEntry           `json:"reply_instruction,omitempty"`
+	RejectedReplyDraft   string                     `json:"rejected_reply_draft,omitempty"`
+	RejectedReplyDrafts  []string                   `json:"rejected_reply_drafts,omitempty"`
+	HandedDrafts         outboundvoice.HandedDrafts `json:"handed_drafts,omitempty"`
+	HandedCards          outboundvoice.HandedCards  `json:"handed_cards,omitempty"`
 	replyClassifySerial  uint64
 	receivedInCollection bool
 	// RuleOf is Last when a rule tier stands while later passes retry the model (inbox_triage.go, #8298).

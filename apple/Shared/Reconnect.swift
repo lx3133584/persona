@@ -110,6 +110,9 @@ nonisolated enum OpRetry {
     static let header = "X-Persona-Op-Id"
     /// How long a write keeps trying through a gap before it fails.
     static let limit: TimeInterval = 60
+    /// How long a Stop may take from the tap, finding the way to the hub included, before it says it failed. Past the hub's
+    /// own limit for the computer's answer.
+    static let stopLimit: TimeInterval = 60
 
     /// The wait before attempt `n` (1-based): 0.5 s, 1 s, 2 s, then every 4 s.
     static func delay(_ n: Int) -> TimeInterval { min(4, 0.5 * pow(2, Double(max(0, n - 1)))) }
@@ -138,6 +141,27 @@ nonisolated enum OpRetry {
         fatalError("unreachable")
     }
 
+    /// Runs `work` for `limit` at most, then fails as timed out at once: a request's own timeout starts over with every byte
+    /// and counts neither the search for a route to the hub nor the tries before it. Work that does not answer its
+    /// cancellation is left behind.
+    static func within<T: Sendable>(_ limit: Duration, clock: any Clock<Duration> = ContinuousClock(),
+                                    _ work: @escaping @Sendable () async throws -> T) async throws -> T {
+        let (answers, answer) = AsyncThrowingStream<T, Error>.makeStream()
+        let working = Task {
+            do { answer.yield(try await work()) } catch { answer.finish(throwing: error) }
+        }
+        let timing = Task {
+            try await clock.sleep(for: limit)
+            answer.finish(throwing: URLError(.timedOut))
+        }
+        defer {
+            working.cancel()
+            timing.cancel()
+        }
+        for try await value in answers { return value }
+        throw CancellationError() // the caller's own task was cancelled
+    }
+
     /// Sleeps `seconds` in short steps, waking early once `keepTrying` says stop.
     static func sleep(_ seconds: TimeInterval, while keepTrying: @escaping () -> Bool) async {
         let end = Date.now.addingTimeInterval(seconds)
@@ -158,8 +182,18 @@ nonisolated extension Error {
         if let u = self as? URLError, u.code == .timedOut { return true }
         let ns = self as NSError
         if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorTimedOut { return true }
+        return (self as? APIError)?.code == OpReceipt.pendingCode || isBareGateway
+    }
+
+    /// A gap a read is worth asking through at once: no answer at all, or a gateway's. Not a timeout, which has used up
+    /// the read's own time.
+    var isReadGap: Bool { isOffline || isBareGateway }
+
+    /// A failure that passes by itself: a gap, or the hub asking for a pause (429). Its other answers are refusals.
+    var isPassing: Bool { isReadGap || isTimeout || (self as? APIError)?.status == 429 }
+
+    private var isBareGateway: Bool {
         guard let api = self as? APIError else { return false }
-        if api.code == OpReceipt.pendingCode { return true }
         return [502, 503, 504].contains(api.status) && api.code == nil && api.fields["delivered"] == nil
     }
 }
@@ -178,4 +212,12 @@ nonisolated struct ReconnectPlan: Equatable, Sendable {
     var resumed: Bool
     /// Pull the interactions, inbox, todos, tasks, Feishu, the agent lists, and say Updating… meanwhile.
     var refetch: Bool { !resumed }
+}
+
+nonisolated extension Clock where Duration == Swift.Duration {
+    /// Says how long ago this was called.
+    func stopwatch() -> @Sendable () -> Duration {
+        let start = now
+        return { start.duration(to: now) }
+    }
 }

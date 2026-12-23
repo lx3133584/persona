@@ -140,7 +140,7 @@ class Device:
     def write(self, key, kind, method, path, body, op):
         """A write in its own thread (it waits for the case's reply); its result once answered: (status, body) or "cut"."""
         self.kinds[key], self.ops[key] = kind, op
-        w = {"result": None}
+        w = {"result": None, "again": lambda: self.write(key, kind, method, path, body, op)}
 
         def run():
             try:
@@ -251,6 +251,9 @@ class SyncCaseMockTests(unittest.TestCase):
                 where = "%s step %d (%s)" % (case["name"], i, ", ".join(k for k in s if k != "expect"))
                 if os.environ.get("SYNC_CASE_TRACE"):
                     print(where, flush=True)
+                r = s.get("reply")
+                if r and devices[r["device"]].writes[r["write"]]["result"] == "cut":  # not answered yet: it goes again
+                    devices[r["device"]].writes[r["write"]]["again"]()
                 status, out = self.post("/mock/case/step")  # the hub's side first, then what the user does
                 self.assertEqual(status, 200, "%s: %s" % (where, out))
                 self.assertEqual(out["index"], i, where)
@@ -316,6 +319,9 @@ class SyncCaseMockTests(unittest.TestCase):
                 d.write(key, "conversations", "POST", "/api/v1/assistant/conversations", {"text": ""}, d.ops[key] + "-again")
             else:
                 d.write(key, d.kinds.get(key, "messages"), "POST", base + "/messages", {"client_msg_id": key}, d.ops.get(key, key))
+        elif user.get("check"):
+            status, record = d.request("GET", "/api/v1/ops/" + user["check"])
+            self.assertEqual((status, record["state"], record["kind"]), (200, "unknown", "message"))
         elif user.get("relaunch"):
             d.close()
             d.reconnect()

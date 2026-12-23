@@ -52,11 +52,12 @@ struct TasksTests {
     }
 
     /// The chat draws a task's card once, when it is handed out (#8237): its receipts, its Agent's reports and its reviews
-    /// stay in the feed for the trays and are not drawn; everything else is, in order.
+    /// stay in the feed for the trays and are not drawn; everything else is, in order. A reply draft waiting for Send is in
+    /// Needs You only (`ReplyDraftTests`).
     @Test func theChatLeavesOutHowATaskGoesOn() throws {
         let kinds: [FeedItem.Kind] = [.plan, .task, .receipt, .answered, .report, .routed, .review, .message, .today]
         let feed = kinds.enumerated().map { FeedItem(id: "f\($0.offset)", conversation: "c", at: .distantPast, kind: $0.element) }
-        #expect(ChatLines.drawnFeed(feed).map(\.kind) == [.plan, .task, .answered, .routed, .message, .today])
+        #expect(ChatLines.drawnFeed(feed).map(\.kind) == [.plan, .task, .answered, .routed, .today])
     }
 
     /// An answered record has every question with its answer in full (#1231); one from before it shows its line.

@@ -17,6 +17,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxrun"
+	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -229,8 +230,12 @@ func (s *Service) inboxRoutes() {
 			}
 			ctx = withInboxSelectedSender(ctx, in.SelectedSender, surface)
 		}
-		ctx = context.WithValue(ctx, sentDraftKey{}, s.sentDraft(ctx, r.PathValue("id"), in.Card, strings.TrimSpace(in.Text))) // to the ledger (#28305)
+		draft, blank := s.sentDraft(ctx, r.PathValue("id"), in.Card, strings.TrimSpace(in.Text))
+		ctx = context.WithValue(ctx, sentDraftKey{}, draft) // to the ledger (#28305)
 		send := func() (InboxItem, error) {
+			if blank != nil {
+				return InboxItem{}, blank
+			}
 			return s.replyInboxCheckedRole(ctx, r.PathValue("id"), strings.TrimSpace(in.Text), in.ClientID, in.Card != "", fullRole(r), in.ExpectedUID, in.ExpectedVersion, in.Changes...)
 		}
 		var it InboxItem
@@ -240,9 +245,8 @@ func (s *Service) inboxRoutes() {
 		} else {
 			it, err = send()
 		}
-		if inboxcontext.WriteReplyCodedError(w, errors.Is(err, errInboxInvalidSender),
-			errors.Is(err, errInboxSenderChanged), errors.Is(err, errMailReplyTargetChanged),
-			errors.Is(err, replydraft.ErrDismissed), errors.Is(err, errInboxItemDone)) {
+		if inboxsend.WriteBlank(w, err) || inboxcontext.WriteReplyCodedError(w, errors.Is(err, errInboxInvalidSender),
+			errors.Is(err, errInboxSenderChanged), errors.Is(err, errMailReplyTargetChanged), errors.Is(err, replydraft.ErrDismissed), errors.Is(err, errInboxItemDone)) {
 			return
 		}
 		switch {

@@ -401,6 +401,216 @@
           }
         }
       }
+    },
+    {
+      "name": "away_past_the_wait_then_goes_by_itself",
+      "description": "A message written while the hub is out of reach for longer than a write keeps trying goes by itself once the connection is back, under the id it was written with, with nothing for the user to tap.",
+      "source": {
+        "rule": "A message the hub never answered goes again with its own id once the connection is back",
+        "docs": "docs/protocol/protocol.md \"Operation receipts (client_ops)\"",
+        "code": {
+          "web": "web/src/lib/outbox.ts startOutboxRechecks",
+          "ios": "apple/Persona/App/Outbox.swift flushOutbox"
+        }
+      },
+      "chat": {
+        "machine_id": "m1",
+        "session_id": "s1",
+        "assistant": true
+      },
+      "devices": [
+        "a"
+      ],
+      "start": {
+        "hub": {
+          "history": "h1",
+          "lines": [
+            {
+              "id": "l1#0",
+              "seq": 1,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "user",
+              "kind": "text",
+              "text": "Plan a weekend trip."
+            },
+            {
+              "id": "l2#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "text",
+              "text": "Saturday hike, Sunday museum."
+            }
+          ],
+          "to_seq": 3,
+          "interactions": [],
+          "session": {
+            "state": "idle"
+          },
+          "event_stream": "ev1",
+          "event_seq": 10
+        }
+      },
+      "steps": [
+        {
+          "socket": {
+            "device": "a",
+            "drop": true,
+            "away": true
+          }
+        },
+        {
+          "user": {
+            "device": "a",
+            "send": {
+              "id": "m1",
+              "text": "Check the train times."
+            }
+          }
+        },
+        {
+          "wait": 400000,
+          "expect": {
+            "a": {
+              "requests": [
+                {
+                  "post": "messages",
+                  "id": "m1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "socket": {
+            "device": "a",
+            "open": {
+              "resumed": true
+            }
+          }
+        },
+        {
+          "wait": 3000,
+          "expect": {
+            "a": {
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "Check the train times.",
+                  "state": "pending"
+                }
+              ],
+              "requests": [
+                {
+                  "post": "messages",
+                  "id": "m1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "reply": {
+            "device": "a",
+            "write": "m1",
+            "status": 200,
+            "body": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l4#0",
+                "seq": 4,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "Check the train times.",
+                "client_msg_id": "m1"
+              },
+              {
+                "id": "l5#0",
+                "seq": 5,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Trains leave at 8:10 and 9:40."
+              }
+            ],
+            "to_seq": 6
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "items",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "history": "h1",
+                "items": [
+                  {
+                    "id": "l4#0",
+                    "seq": 4,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "Check the train times.",
+                    "client_msg_id": "m1"
+                  },
+                  {
+                    "id": "l5#0",
+                    "seq": 5,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "text",
+                    "text": "Trains leave at 8:10 and 9:40."
+                  }
+                ],
+                "to_seq": 6,
+                "from_seq": 3
+              }
+            ]
+          }
+        }
+      ],
+      "end": {
+        "a": {
+          "messages": [
+            {
+              "from": "user",
+              "text": "Plan a weekend trip.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Saturday hike, Sunday museum."
+            },
+            {
+              "from": "user",
+              "text": "Check the train times.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Trains leave at 8:10 and 9:40."
+            }
+          ],
+          "cards": {}
+        }
+      }
     }
   ]
 }

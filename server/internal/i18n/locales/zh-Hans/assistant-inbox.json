@@ -11,6 +11,8 @@
   "entity_chat": "聊天",
   "entity_email_thread": "邮件会话",
   "mail_target_changed": "邮件回复对象已变化，请查看最新邮件后确认发送",
+  "draft_blank": "草稿中还有未填写的「{blank}」，没有发送。",
+  "draft_unread": "读不到这条回复的草稿原文，「{blank}」可能还没填，没有发送。请重新打开草稿再试。",
   "item_done": "这件事已经处理过了，回复没有发出去。要回复的话，先把它移回收件箱。",
   "suggestion_stale": "建议已更新",
   "by_policy": "按你的规则：{name}",

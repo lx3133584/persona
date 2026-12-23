@@ -238,7 +238,8 @@ The shared client approach (done on web and Android; for iOS / Mac see the issue
 - **Queued writes, idempotent replay**: sending messages and answers / approvals carry `X-Persona-Op-Id` (one UUID per logical operation, equal to `client_msg_id` when sending a message; the hub also honors this header for interrupt, close, rename,
   mode switch and new session, so clients can adopt it step by step).
   On network errors or a 502 / 503 / 504 not issued by the hub itself, stay "sending" and resend with the **same id** once the connection is back, for up to 60 s; when the WebSocket is down as well (the hub is redeploying), the web keeps waiting up to the 5-minute limit of "Hub is updating" and sends as soon as the hub returns (#4174); the hub returns the first result for an op id and never executes it twice.
-  Real errors from the hub (with a `code`) still fail immediately.
+  Real errors from the hub (with a `code`) still fail immediately. iOS sends a message left waiting from its outbox, with the same id, once connected. A Stop, on the web and iOS, is never asked again by itself: another turn may run by the time the hub is back, so it says within a minute that it failed and the owner presses again (`spec/fixtures/request-retry`).
+- **Reads**: asked again after 0.3 s and 1 s, inside the read's own time limit, on the same gaps (`spec/fixtures/request-retry`).
 
 ### Nodes and extensions
 

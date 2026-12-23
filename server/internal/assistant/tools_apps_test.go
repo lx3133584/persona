@@ -432,9 +432,6 @@ func TestInboxDraftRules(t *testing.T) {
 	if doc.Agent.State != AgentRunning || doc.Agent.Draft != "" {
 		t.Fatalf("a refused draft went to the inbox: %+v", doc.Agent)
 	}
-	if draftPlaceholder("【通知】 不算吗") == "" || draftPlaceholder("周五前给你") != "" {
-		t.Fatal("draftPlaceholder")
-	}
 
 	note := strings.Repeat("查", 700)
 	out, err := runTool(s, "s1", "inbox_draft", map[string]any{"text": " 合了，MR 已经进主干 ", "note": " " + note + " ",

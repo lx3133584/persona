@@ -34,10 +34,12 @@ export interface Step {
     end?: { id: string; status: string; by: string };
     raise?: Interaction;
     session?: { state?: string; queued?: string[] };
+    /** What became of a write whose outcome the hub did not know. */
+    learns?: { id: string; status: number; body: unknown };
   };
   frames?: Record<string, Record<string, unknown>[]>;
-  socket?: { device: string; drop?: boolean; open?: { resumed: boolean } };
-  user?: { device: string; send?: { id: string; text: string }; start?: { id: string; text: string }; answer?: { id: string; resolution: Record<string, unknown> }; retry?: string; discard?: string };
+  socket?: { device: string; drop?: boolean; away?: boolean; open?: { resumed: boolean } };
+  user?: { device: string; send?: { id: string; text: string }; start?: { id: string; text: string }; answer?: { id: string; resolution: Record<string, unknown> }; retry?: string; check?: string; discard?: string };
   reply?: { device: string; write: string; status?: number; body?: unknown; cut?: boolean; done?: boolean; receipt?: { status: number; body: unknown } };
   wait?: number;
   hold?: { device: string; get: string };
@@ -57,6 +59,8 @@ export interface View {
   status?: string;
   live?: string | null;
   requests?: Request[];
+  /** Messages the page wrote and must not have posted yet, by the case's ids. */
+  unsent?: string[];
 }
 
 export interface Request {
@@ -213,6 +217,12 @@ function json(v: unknown, status = 200) {
   return new Response(JSON.stringify(v), { status, headers: { "Content-Type": "application/json" } });
 }
 
+/** The state the hub keeps an operation in (server/internal/hub/clientop/receipt.go). */
+function opState(r: { status: number; body: unknown }): "done" | "failed" | "unknown" {
+  if ((r.body as { delivered?: string } | undefined)?.delivered === "unknown") return "unknown";
+  return r.status >= 200 && r.status < 300 ? "done" : "failed";
+}
+
 export class SyncHub {
   readonly c: SyncCase;
   readonly device: string;
@@ -230,6 +240,11 @@ export class SyncHub {
   private lastCmid = new Map<string, string>(); // the case's message id → the client_msg_id its latest write had
   private texts = new Map<string, string>(); // the case's message id → its words
   private ops = new Map<string, Set<string>>(); // the case's id → the op ids its writes had
+  private refused = new Set<string>(); // op ids the hub said it did not carry out
+  /** Until the next open every request of the page fails to connect: nothing reaches the hub. */
+  private away = false;
+  /** Messages that went out under another op id while the hub had not refused the one before (README rule 4). */
+  resent: string[] = [];
   /** A `new` chat: whether the hub has carried out its start (until then it has no session, README "The story"). */
   started: boolean;
   private startId = ""; // the case's id for the start
@@ -287,6 +302,7 @@ export class SyncHub {
    *  follow only on the first connection; later ones get the case's frames for them. */
   open(s: FakeSocket, resumed: boolean, first = false) {
     this.waiting = this.waiting.filter((w) => w !== s);
+    this.away = false;
     this.socket = s;
     s.readyState = 1;
     s.onopen?.();
@@ -300,8 +316,9 @@ export class SyncHub {
     if (first) for (const ix of this.truth.pending) this.push({ type: "interaction", interaction: ix });
   }
 
-  drop() {
+  drop(away = false) {
     const s = this.socket;
+    this.away = away;
     this.socket = null;
     this.accepting = false;
     if (!s) return;
@@ -349,6 +366,10 @@ export class SyncHub {
     const headers = new Headers(init.headers);
     const op = headers.get("X-Persona-Op-Id") ?? "";
     const q = url.searchParams;
+    if (this.away) {
+      if (method === "POST" && path === `${this.base}/messages`) this.seen.push({ post: "messages", key: this.messageKey(init, op), op: op.toLowerCase() });
+      throw new TypeError("Failed to fetch");
+    }
     if (method === "GET") {
       if (path === "/api/v1/sessions") return this.read("/sessions", () => ({ sessions: this.rows() }));
       // the assistant's page reads where its conversations run; a started chat is the one it opens
@@ -372,23 +393,18 @@ export class SyncHub {
         // the case's id for the write that op went with ({"get": "/ops", "id"})
         this.seen.push({ get: "/ops", key: this.seen.find((s) => s.op?.toLowerCase() === asked)?.key ?? asked });
         const r = this.receipts.get(asked);
-        if (!r) return json({ error: "no such operation" }, 404);
+        const op = { id: opPath[1], kind: "message", target: { path: `${this.base}/messages` } };
+        if (!r && this.writes.some((w) => w.op === asked)) return json({ ...op, state: "pending" });
+        if (!r) return json({ error: "no such operation", code: "not_found" }, 404);
         const body = btoa(JSON.stringify(r.body));
-        return json({ id: opPath[1], state: r.status >= 200 && r.status < 300 ? "done" : "failed", result: { status: r.status, body, content_type: "application/json" } });
+        return json({ ...op, state: opState(r), result: { status: r.status, body, content_type: "application/json" } });
       }
       this.unknown.push(`GET ${path}`);
       return json({});
     }
     if (method === "POST" && path === `${this.base}/messages`) {
-      const body = JSON.parse(String(init.body ?? "{}")) as { text?: string; client_msg_id?: string };
-      const cmid = body.client_msg_id ?? op;
-      let key = this.keyOf.get(cmid);
-      if (!key) {
-        key = [...this.texts].find(([, text]) => text === body.text)?.[0] ?? cmid;
-        this.keyOf.set(cmid, key);
-      }
-      this.lastCmid.set(key, cmid);
-      return this.write("messages", key, (op || cmid).toLowerCase());
+      const key = this.messageKey(init, op);
+      return this.write("messages", key, (op || this.lastCmid.get(key) || "").toLowerCase());
     }
     const resolve = path.match(/^\/api\/v1\/interactions\/([^/]+)\/resolve$/);
     if (method === "POST" && resolve) return this.write("resolve", decodeURIComponent(resolve[1]), op.toLowerCase());
@@ -397,6 +413,19 @@ export class SyncHub {
     this.unknown.push(`${method} ${path}`);
     return json({});
   };
+
+  /** The case's id for the message a request posts. */
+  private messageKey(init: RequestInit, op: string): string {
+    const body = JSON.parse(String(init.body ?? "{}")) as { text?: string; client_msg_id?: string };
+    const cmid = body.client_msg_id ?? op;
+    let key = this.keyOf.get(cmid);
+    if (!key) {
+      key = [...this.texts].find(([, text]) => text === body.text)?.[0] ?? cmid;
+      this.keyOf.set(cmid, key);
+    }
+    this.lastCmid.set(key, cmid);
+    return key;
+  }
 
   private read(path: string, answer: () => unknown): Promise<Response> {
     const held = this.holds.get(path);
@@ -412,6 +441,7 @@ export class SyncHub {
   private write(kind: WriteKind, key: string, op: string): Promise<Response> {
     this.seen.push({ post: kind, key, op });
     const ops = this.ops.get(key) ?? new Set<string>();
+    if (kind === "messages" && !ops.has(op) && [...ops].some((o) => !this.refused.has(o))) this.resent.push(key);
     ops.add(op);
     this.ops.set(key, ops);
     const receipt = op ? this.receipts.get(op) : undefined;
@@ -442,6 +472,7 @@ export class SyncHub {
       this.started = true;
       if (!this.truth.state) this.truth.state = "working";
     }
+    if (!r.cut && !done && (r.body as { delivered?: string } | undefined)?.delivered !== "unknown") for (const w of answering) this.refused.add(w.op);
     for (const w of answering) {
       if (r.cut) w.reject(new TypeError("Failed to fetch"));
       else w.resolve(json(r.body ?? {}, r.status ?? 200));
@@ -450,5 +481,6 @@ export class SyncHub {
 
   apply(c: NonNullable<Step["hub"]>) {
     this.truth.apply(c);
+    if (c.learns) for (const op of this.opsOf(c.learns.id)) this.receipts.set(op, { status: c.learns.status, body: c.learns.body });
   }
 }

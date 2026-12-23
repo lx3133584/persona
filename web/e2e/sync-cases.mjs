@@ -274,6 +274,8 @@ async function playOn(browser, c, devices) {
           await d.page.locator(`[data-card="${u.answer.id}"]`).getByRole("button", { name: label, exact: true }).first().click();
         } else if (u.retry) {
           await onFailed(d.page, d.sent.find((s) => s.id === u.retry).text, outboxText.retry);
+        } else if (u.check) {
+          await onFailed(d.page, d.sent.find((s) => s.id === u.check).text, outboxText.check);
         } else if (u.discard) {
           const s = d.sent.find((x) => x.id === u.discard);
           s.discarded = true;
@@ -311,6 +313,8 @@ async function playOn(browser, c, devices) {
     for (const [name, want] of Object.entries(st.expect ?? {})) {
       const d = devices[name];
       for (const diff of differences(await look(d), want)) failures.push(`${where}: ${name}: ${diff}`);
+      const posted = new Set(state.devices[name].seen.filter((s) => s.post).map((s) => s.key));
+      for (const id of want.unsent ?? []) if (posted.has(id)) failures.push(`${where}: ${name}: ${id} went out already`);
       if (want.requests) {
         const seen = state.devices[name].seen;
         const before = new Set(seen.slice(0, d.checked).flatMap((s) => (s.op ? [s.op] : [])));

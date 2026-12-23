@@ -18,8 +18,7 @@ const mocks = vi.hoisted(() => {
     useSidePanelBack: vi.fn(),
     useSharedTranscript: vi.fn(),
     useBackgroundChat: vi.fn(),
-    apiOp: vi.fn(),
-    stopMessageFeedback: vi.fn(),
+    interruptAgent: vi.fn(),
     openExpanded: vi.fn(),
     openFromPage: vi.fn(),
     toast: vi.fn(),
@@ -32,8 +31,7 @@ vi.mock("../../lib/store", () => ({ useStore: mocks.useStore, getSession: mocks.
 vi.mock("../../lib/panel", () => ({ useSidePanelBack: mocks.useSidePanelBack, useSidePanelHeader: () => ({}) }));
 vi.mock("./transcript-share", () => ({ useSharedTranscript: mocks.useSharedTranscript }));
 vi.mock("../../lib/background-panel", () => ({ useBackgroundChat: mocks.useBackgroundChat }));
-vi.mock("../../lib/ops", () => ({ apiOp: mocks.apiOp }));
-vi.mock("../../lib/message-send", () => ({ stopMessageFeedback: mocks.stopMessageFeedback }));
+vi.mock("../../lib/interrupt-agent", () => ({ interruptAgent: mocks.interruptAgent }));
 vi.mock("./expanded", () => ({ openExpanded: mocks.openExpanded }));
 vi.mock("../../lib/handoff", () => ({ openFromPage: mocks.openFromPage }));
 vi.mock("../../ui/atoms", async (orig) => {
@@ -116,8 +114,7 @@ const expectNoDefaultSingletons = () => {
   expect(mocks.useSidePanelBack).not.toHaveBeenCalled();
   expect(mocks.useSharedTranscript).not.toHaveBeenCalled();
   expect(mocks.useBackgroundChat).not.toHaveBeenCalled();
-  expect(mocks.apiOp).not.toHaveBeenCalled();
-  expect(mocks.stopMessageFeedback).not.toHaveBeenCalled();
+  expect(mocks.interruptAgent).not.toHaveBeenCalled();
   expect(mocks.openExpanded).not.toHaveBeenCalled();
   expect(mocks.openFromPage).not.toHaveBeenCalled();
   expect(mocks.toast).not.toHaveBeenCalled();
@@ -360,7 +357,7 @@ describe("SubagentPanel with controlled props", () => {
 });
 
 describe("SubagentPanel default compatibility", () => {
-  it("falls back to store, transcript, side-panel back, background chat, apiOp, openFromPage and ChatView when controlled props are omitted", async () => {
+  it("falls back to store, transcript, side-panel back, background chat, interruptAgent, openFromPage and ChatView when controlled props are omitted", async () => {
     const child = makeChild("host-b", "child-1", "Default stored child");
     const backFn = vi.fn();
     const jumpToCall = vi.fn();
@@ -375,7 +372,7 @@ describe("SubagentPanel default compatibility", () => {
     mocks.useSidePanelBack.mockReturnValue(backFn);
     mocks.useSharedTranscript.mockReturnValue({ items: [] });
     mocks.useBackgroundChat.mockReturnValue({ stopLoop: vi.fn(), jumpToCall, hasCall: () => true });
-    mocks.apiOp.mockResolvedValue({ state: "ok" });
+    mocks.interruptAgent.mockResolvedValue({ state: "ok" });
 
     await mount({ call: "call-1", from: "card", onClose });
 
@@ -396,9 +393,8 @@ describe("SubagentPanel default compatibility", () => {
       stopButton()!.click();
       await Promise.resolve();
     });
-    expect(mocks.apiOp).toHaveBeenCalledWith(expect.stringContaining("/sessions/host-b/child-1/interrupt"), expect.objectContaining({ method: "POST" }));
+    expect(mocks.interruptAgent.mock.calls).toEqual([["host-b", "child-1"]]);
     expect(mocks.toast).toHaveBeenCalledWith(t("chat-chatview.interrupted"), undefined);
-    expect(mocks.stopMessageFeedback).toHaveBeenCalledWith("host-b", "child-1");
 
     act(() => moreButton()!.click());
     const menuItems = [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')];

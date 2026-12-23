@@ -22,6 +22,8 @@ spec/
     comments/         comment blocks a message leads with (web and iOS)
     sync/             chat sync scenarios: hub state, frames with faults, what each device shows
     sync-driver/      one hub group's reconnect, event cursor and lifecycle decisions
+    request-retry/    how often a read is asked again while the hub restarts, and how a Stop ends, checked by the web and iOS
+    reply-draft/      what a reply draft's Send sends, which blanks keep it back and where its card is, checked by the hub, the web and iOS
     fold-changes/     the files a run of work changed, counted by the hub and the web alike
     fold-sources/     the web pages a run of work used, read by the hub and the web alike
     reply-language/   the language of a reply the hub sends (text_lang) and whether each app offers Translate under it
@@ -88,6 +90,8 @@ spec/
 | injected | 见各自 [README](fixtures/injected/README.md)：hub 注入给模型的消息（任务通知、定时任务……）怎么认 |
 | review | [README](fixtures/review/README.md): the node's real `git.review` answers, empty `header` and base `hash` left out, written by the node's test and decoded by iOS (#8733) |
 | comments | [README](fixtures/comments/README.md): the `> Comment N` / `Code comment N` / `Element comment N` blocks a message leads with, written and read back by the web app and the iOS app (#151) |
+| request-retry | [README](fixtures/request-retry/README.md): a read asked again through a gap, a Stop that is asked once, and how long either may take, checked by the web and iOS |
+| reply-draft | [README](fixtures/reply-draft/README.md): a reply draft's Send (its words, an empty text, a blank left to fill in, the owner's own brackets) and where its card is drawn, checked by the hub, the web and iOS |
 | attention | [README](fixtures/attention/README.md): Persona Link's "Needs you" summary counts what the web app's badge counts, checked by Go and the web app |
 | counts | [README](fixtures/counts/README.md): the surface table, every place a count is drawn on each client, the count it draws and whether drawing the manager's view would show today's number, held to the code by `scripts/test/test_counts_surfaces.py`; and the agreement report, which compares what the iOS and Android needs-you replays count (`scripts/test/counts_agreement.py`, #11900) |
 | session-search | [README](fixtures/session-search/README.md): ranked runtime-Agent search, explicit query operators and shared local/server matching (#7624) |

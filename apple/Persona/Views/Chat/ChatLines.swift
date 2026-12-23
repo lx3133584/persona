@@ -1133,9 +1133,16 @@ extension ChatLines {
     /// The feed items an assistant conversation draws (#8237, docs/assistant/unified-entry.md "Receipts"): a task's card
     /// comes once, when it is handed out, and updates in place; how it goes on (a receipt for each stretch of work, its
     /// Agent's reports, its reviews) is its row in Needs You / In Progress, never another card. The hub keeps writing
-    /// them all: the tray reads them, and a hub-side reader (the "Today" card) still does.
+    /// them all: the tray reads them, and a hub-side reader (the "Today" card) still does. A reply draft still waiting for
+    /// Send is in Needs You only (`AssistantEntries.messageWaits`), as on the web; sent or handled, its card is here.
     static func drawnFeed(_ feed: [FeedItem]) -> [FeedItem] {
-        feed.filter { $0.kind != .receipt && $0.kind != .report && $0.kind != .review }
+        feed.filter { item in
+            switch item.kind {
+            case .receipt, .report, .review: false
+            case .message: item.sentAt != nil || item.filedAt != nil
+            default: true
+            }
+        }
     }
 
     /// When the oldest loaded transcript item happened (mirrors Web `loadedFrom` in `web/src/lib/feed.ts`); nil when

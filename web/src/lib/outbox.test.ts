@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const storeEvents = vi.hoisted(() => ({
+  open: true,
+  sessions: {} as Record<string, import("./types").Session>,
   changes: new Set<() => void>(),
   hub: new Map<string, Set<() => void>>(),
 }));
@@ -30,6 +32,8 @@ vi.mock("./store", () => {
       storeEvents.hub.set(event, listeners);
       return () => listeners.delete(listener);
     },
+    isOpen: () => storeEvents.open,
+    getSession: (mid: string, sid: string) => storeEvents.sessions[`${mid}/${sid}`],
     refreshAssistant: vi.fn(async () => {}),
   };
 });
@@ -40,11 +44,12 @@ import { acceptOutgoing, arrived, checkOutbox, conversationSwitching, entryReaso
 import { askPersona as askPersonaLoaded, askPersonaOfWithContext } from "./ask-persona";
 import { messageFeedback, resetMessageFeedback } from "./message-send";
 import type { ChatLine } from "./turns";
+import type { Session } from "./types";
 import { ApiError, credentialOwner, setPairedToken, setToken } from "./api";
 import { pickedLauncher, pickedModel, pickLauncher, pickModel } from "./assistant-chat";
 import { chooseManager, resetManagerChoice } from "./manager-choice";
 import { navigate } from "./router";
-import { getState } from "./store";
+import { getState, setOutbox } from "./store";
 import { toast } from "../ui/atoms";
 import { t } from "../i18n";
 import { skillContext, skillDraft, splitSkillDraft } from "./skill-mentions";
@@ -680,6 +685,7 @@ describe("automatic delivery checks", () => {
     keepFailed("m", sid, { id, text: "An uncertain message", images: [], at: 1000 }, new ApiError(502, "Delivery unknown", { delivered: "unknown" }));
   const receipt = (sid: string, id: string, state: string) =>
     response({ id, kind: "message", target: { path: `/api/v1/sessions/m/${sid}/messages` }, state });
+  const noSuchOperation = () => response({ error: "no such operation", code: "not_found" }, 404);
   let stop: () => void;
 
   beforeEach(async () => {
@@ -694,6 +700,8 @@ describe("automatic delivery checks", () => {
 
   afterEach(() => {
     stop();
+    storeEvents.open = true;
+    storeEvents.sessions = {};
     vi.useRealTimers();
   });
 
@@ -768,6 +776,232 @@ describe("automatic delivery checks", () => {
     await vi.advanceTimersByTimeAsync(250);
     expect(outbox()["m/a"][0]).toMatchObject({ state: "sent", inDoubt: undefined, checkFailed: undefined });
     expect(fetcher.mock.calls.map(([, init]) => init.method ?? "GET")).toEqual(["GET", "GET"]);
+  });
+
+  const away = new TypeError("Failed to fetch");
+  const uuidOf = (n: number) => `123e4567-e89b-42d3-a456-42661417400${n}`;
+  const posts = (fetcher: ReturnType<typeof vi.fn>) => fetcher.mock.calls
+    .filter(([, init]) => init?.method === "POST").map(([path, init]) => [path, JSON.parse(init.body).client_msg_id, new Headers(init.headers).get("X-Persona-Op-Id")]);
+  const bodies = (fetcher: ReturnType<typeof vi.fn>) => fetcher.mock.calls.filter(([, init]) => init?.method === "POST").map(([, init]) => JSON.parse(init.body));
+
+  it("sends what the hub never answered again once the socket is back, in the order it was written, each with its own id", async () => {
+    keepFailed("m", "a", { id: uuidOf(2), text: "second", images: [], at: Date.now() - 1000, request: {} }, away);
+    keepFailed("m", "a", { id: uuidOf(1), text: "first", images: [], at: Date.now() - 2000, request: {} }, new ApiError(503, "restarting", {}));
+    const fetcher = vi.fn((_input: string, init: RequestInit) => Promise.resolve(init.method === "POST" ? response({ ok: true }) : noSuchOperation()));
+    vi.stubGlobal("fetch", fetcher);
+    hubHello();
+    await vi.advanceTimersByTimeAsync(250);
+    const path = "/api/v1/sessions/m/a/messages";
+    expect(posts(fetcher)).toEqual([[path, uuidOf(1), uuidOf(1)], [path, uuidOf(2), uuidOf(2)]]);
+    expect(outbox()["m/a"].map((e) => [e.id, e.state])).toEqual([[uuidOf(2), "sent"], [uuidOf(1), "sent"]]);
+    hubHello();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(posts(fetcher)).toHaveLength(2);
+  });
+
+  it("never sends by itself what the hub refused, may have taken, or cannot go whole", async () => {
+    const at = Date.now();
+    keepFailed("m", "a", { id: uuidOf(1), text: "refused", images: [], at }, new ApiError(409, "a draft is there", { delivered: "none", code: "input_draft" }));
+    keepFailed("m", "a", { id: uuidOf(2), text: "in doubt", images: [], at }, new ApiError(502, "x", { delivered: "unknown" }));
+    keepFailed("m", "a", { id: uuidOf(3), text: "written yesterday", images: [], at: at - 25 * 60 * 60 * 1000 }, away);
+    keepFailed("m", "a", { id: "not-an-op-id", text: "from before op ids", images: [], at }, away);
+    const kept = outbox()["m/a"];
+    kept.push({ id: uuidOf(4), text: "its picture is gone", images: [], at, state: "failed", lostImages: true });
+    kept.push({ id: uuidOf(5), text: "an inbox hand-off", images: [], at, state: "failed", inboxItemId: "item" });
+    const fetcher = vi.fn((_input: string, _init: RequestInit) => Promise.resolve(response({ error: "no such operation", code: "not_found" }, 500)));
+    vi.stubGlobal("fetch", fetcher);
+    hubHello();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(posts(fetcher)).toEqual([]);
+    expect(fetcher.mock.calls.map(([path]) => path)).toContain(`/api/v1/ops/${uuidOf(2)}`);
+    expect(outbox()["m/a"].map((e) => e.state)).toEqual(Array(6).fill("failed"));
+  });
+
+  it("asks after a message the hub answers with 'unknown' and sends it no more than once again", async () => {
+    keepFailed("m", "a", { id: uuidOf(1), text: "typed as the hub went", images: [], at: Date.now(), request: {} }, away);
+    let posted = false;
+    const fetcher = vi.fn((_input: string, init: RequestInit) => {
+      if (init.method === "POST") posted = true;
+      return Promise.resolve(init.method === "POST" ? response({ state: "unknown" }, 202) : posted ? receipt("a", uuidOf(1), "unknown") : noSuchOperation());
+    });
+    vi.stubGlobal("fetch", fetcher);
+    page.visibilityState = "visible";
+    hubHello();
+    await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(250);
+    hubHello();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(posts(fetcher)).toHaveLength(1);
+    expect(fetcher.mock.calls.filter(([, init]) => init.method !== "POST").length).toBeGreaterThanOrEqual(2);
+    expect(outbox()["m/a"]).toMatchObject([{ id: uuidOf(1), state: "failed", inDoubt: true }]);
+  });
+
+  it("asks the hub before anything goes again: what it took is shown as sent, what it refused or cannot say stays", async () => {
+    const at = Date.now();
+    for (const n of [1, 2, 3, 4]) keepFailed("m", "a", { id: uuidOf(n), text: `message ${n}`, images: [], at: at + n, request: {} }, away);
+    const fetcher = vi.fn((input: string, init: RequestInit) => {
+      if (init.method === "POST") return Promise.resolve(response({ ok: true }));
+      if (input.endsWith(uuidOf(1))) return Promise.resolve(receipt("a", uuidOf(1), "done"));
+      if (input.endsWith(uuidOf(2))) return Promise.resolve(receipt("a", uuidOf(2), "failed"));
+      return Promise.resolve(input.endsWith(uuidOf(3)) ? receipt("a", uuidOf(3), "pending") : response({ error: "bad gateway" }, 502));
+    });
+    vi.stubGlobal("fetch", fetcher);
+    hubHello();
+    await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(posts(fetcher)).toEqual([]);
+    expect(outbox()["m/a"].map((e) => e.state)).toEqual(["sent", "failed", "sending", "failed"]); // the third is still being sent
+  });
+
+  it("shows what the assistant keeps to send later as neither sent nor failed, and never sends it again", async () => {
+    keepFailed("m", "a", { id: uuidOf(1), text: "for when it is back", images: [], at: Date.now(), request: {} }, away);
+    const kept = { id: uuidOf(1), kind: "message", target: { path: "/api/v1/sessions/m/a/messages" }, state: "done", delivered: "later" };
+    const fetcher = vi.fn((_input: string, _init: RequestInit) => Promise.resolve(response(kept)));
+    vi.stubGlobal("fetch", fetcher);
+    hubHello();
+    await vi.advanceTimersByTimeAsync(250);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(posts(fetcher)).toEqual([]);
+    expect(outbox()["m/a"] ?? []).toEqual([]); // the conversation's row draws it, as kept
+  });
+
+  it("goes again as the same request: on the same model, into the running turn, clearing the same draft", async () => {
+    const request = { steer: true, clear_draft: "half a thought" };
+    keepFailed("m", "a", { id: uuidOf(1), text: "stop that and do this", images: [], at: Date.now(), launcher: "work", model: "opus", request }, away);
+    const fetcher = vi.fn((_input: string, init: RequestInit) => Promise.resolve(init.method === "POST" ? response({ ok: true }) : noSuchOperation()));
+    vi.stubGlobal("fetch", fetcher);
+    hubHello();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(bodies(fetcher)).toEqual([{ text: "stop that and do this", client_msg_id: uuidOf(1), launcher: "work", model: "opus", steer: true, clear_draft: "half a thought" }]);
+  });
+
+  it("stays with its Retry when its request cannot be made again as it was", async () => {
+    const at = Date.now();
+    // even while the same switch waits: the request names none, so another picked before it arrives would be carried out
+    storeEvents.sessions["m/a"] = { machine_id: "m", session_id: "a", pending_switch: { launcher: "work", at: "2026-01-02T03:04:05Z" } } as Session;
+    keepFailed("m", "a", { id: uuidOf(1), text: "cut off before its request was made", images: [], at }, away);
+    keepFailed("m", "a", { id: uuidOf(2), text: "to go with a switch", images: [], at, request: { apply_switch: true } }, away);
+    const fetcher = vi.fn((_input: string, init: RequestInit) => Promise.resolve(init.method === "POST" ? response({ ok: true }) : noSuchOperation()));
+    vi.stubGlobal("fetch", fetcher);
+    hubHello();
+    await vi.advanceTimersByTimeAsync(250);
+    expect(bodies(fetcher)).toEqual([]);
+    expect(outbox()["m/a"]).toMatchObject([{ id: uuidOf(1), state: "failed" }, { id: uuidOf(2), state: "failed" }]);
+    expect(outbox()["m/a"].every((e) => e.error && !e.inDoubt)).toBe(true);
+    await retryOutbox("m", "a", uuidOf(1));
+    await retryOutbox("m", "a", uuidOf(2));
+    expect(bodies(fetcher)).toEqual([
+      { text: "cut off before its request was made", client_msg_id: uuidOf(1) },
+      { text: "to go with a switch", client_msg_id: uuidOf(2), apply_switch: true }, // the owner's own Retry: never without it
+    ]);
+  });
+
+  const keepsStorage = () => {
+    const saved = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      get length() { return saved.size; },
+      key: (i: number) => [...saved.keys()][i] ?? null,
+      getItem: (k: string) => saved.get(k) ?? (k.startsWith("outbox-msg:") ? null : "test"),
+      setItem: (k: string, v: string) => void saved.set(k, v),
+      removeItem: (k: string) => void saved.delete(k),
+    });
+  };
+
+  it("keeps how a message was to be sent across a reload", async () => {
+    keepsStorage();
+    resetRestoredForTests();
+    keepOutgoing("m/a", { id: uuidOf(1), text: "steer this", images: [], at: Date.now(), state: "sending", request: { steer: true } });
+    const fetcher = vi.fn((_input: string, init: RequestInit) => Promise.resolve(init.method === "POST" ? response({ ok: true }) : noSuchOperation()));
+    vi.stubGlobal("fetch", fetcher);
+    page.visibilityState = "visible";
+    restoreOutbox("m", "a");
+    await vi.advanceTimersByTimeAsync(250);
+    expect(bodies(fetcher)).toEqual([{ text: "steer this", client_msg_id: uuidOf(1), steer: true }]);
+  });
+
+  it("sends a message a reload cut off by itself once it is restored, and once only when it fails again", async () => {
+    const e = { ...entry({ id: uuidOf(1), text: "sent as the page closed", at: Date.now(), state: "failed", unsure: true, request: {} }), restored: true };
+    const fetcher = vi.fn((_input: string, init: RequestInit) => Promise.resolve(init.method === "POST" ? response({ error: "bad gateway" }, 502) : noSuchOperation()));
+    vi.stubGlobal("fetch", fetcher);
+    page.visibilityState = "visible";
+    setOutbox("m/a", [e]); // restoreOutbox, once the transcript is in
+    await vi.advanceTimersByTimeAsync(250);
+    expect(new Set(posts(fetcher).map((p) => p[2]))).toEqual(new Set([uuidOf(1)]));
+    await vi.advanceTimersByTimeAsync(65_000);
+    const tried = posts(fetcher).length;
+    expect(outbox()["m/a"][0]).toMatchObject({ state: "failed" });
+    await vi.advanceTimersByTimeAsync(65_000);
+    expect(posts(fetcher)).toHaveLength(tried);
+  });
+
+  describe("a message that went again by itself, and met a gateway's error to the end", () => {
+    const id = uuidOf(1);
+    const reloaded = () => { page.visibilityState = "visible"; setOutbox("m/a", [{ ...entry({ id, at: Date.now(), state: "failed", unsure: true, request: {} }), restored: true }]); };
+    const cutOff = () => { keepFailed("m", "a", { id, text: "你好", images: [], at: Date.now(), request: {} }, away); hubHello(); };
+    const triggers = {
+      hello: hubHello,
+      online: () => browser.dispatchEvent(new Event("online")),
+      focus: () => browser.dispatchEvent(new Event("focus")),
+      visible: () => page.dispatchEvent(new Event("visibilitychange")),
+    };
+    const starts = { "after a reload": reloaded, "after a long gap": cutOff };
+    let answer: { op: () => ReturnType<typeof response>; post: () => ReturnType<typeof response> };
+    let fetcher: ReturnType<typeof vi.fn>;
+    const asked = () => fetcher.mock.calls.filter(([path]) => String(path).includes("/ops/")).length;
+    /** Its one round is over, and the hub's receipts are out of reach since. */
+    const spent = async (start: () => void) => {
+      answer = { op: noSuchOperation, post: () => { answer.op = () => response({ error: "unavailable" }, 503); return response({ error: "bad gateway" }, 502); } };
+      fetcher = vi.fn((_path: string, init: RequestInit) => Promise.resolve(init.method === "POST" ? answer.post() : answer.op()));
+      vi.stubGlobal("fetch", fetcher);
+      start();
+      await vi.advanceTimersByTimeAsync(65_250);
+      page.visibilityState = "visible";
+      expect(posts(fetcher).length).toBeGreaterThan(0);
+      expect(outbox()["m/a"][0]).toMatchObject({ state: "failed", unsure: true });
+      return posts(fetcher).length;
+    };
+
+    describe.each(Object.keys(starts) as (keyof typeof starts)[])("%s", (start) => {
+      it.each(Object.keys(triggers) as (keyof typeof triggers)[])("is asked after on %s, and goes no second time", async (trigger) => {
+        const count = await spent(starts[start]), before = asked();
+        answer.op = noSuchOperation;
+        triggers[trigger]();
+        await vi.advanceTimersByTimeAsync(65_250);
+        expect(asked()).toBeGreaterThan(before);
+        expect(posts(fetcher)).toHaveLength(count);
+        expect(outbox()["m/a"][0]).toMatchObject({ id, state: "failed" });
+        expect(outbox()["m/a"][0].unsure).toBeUndefined(); // known not to have gone in: Retry, the owner's
+        answer.post = () => response({ ok: true });
+        expect(await retryOutbox("m", "a", id)).toBe(true);
+        expect(posts(fetcher).slice(count).map((p) => p[2])).toEqual([id]);
+      });
+
+      it("shows as sent once the hub says it went in", async () => {
+        const count = await spent(starts[start]);
+        answer.op = () => receipt("a", id, "done");
+        triggers.focus();
+        await vi.advanceTimersByTimeAsync(250);
+        expect(outbox()["m/a"][0]).toMatchObject({ id, state: "sent" });
+        expect(posts(fetcher)).toHaveLength(count);
+      });
+
+      it("goes no second time after another reload, or from another tab", async () => {
+        keepsStorage();
+        const count = await spent(starts[start]);
+        answer.op = noSuchOperation;
+        const elsewhere = { ...outbox()["m/a"][0], wentAgain: undefined }; // as a tab that had it before
+        resetRestoredForTests();
+        setOutbox("m/a", []);
+        restoreOutbox("m", "a");
+        await vi.advanceTimersByTimeAsync(65_250);
+        expect(outbox()["m/a"][0]).toMatchObject({ id, state: "failed" });
+        expect(posts(fetcher)).toHaveLength(count);
+        setOutbox("m/a", [{ ...elsewhere, unsure: true }]);
+        triggers.focus();
+        await vi.advanceTimersByTimeAsync(65_250);
+        expect(posts(fetcher)).toHaveLength(count);
+      });
+    });
   });
 });
 

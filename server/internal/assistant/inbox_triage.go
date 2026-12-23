@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -632,22 +633,25 @@ func (s *Service) draftReplyVersionMode(ctx context.Context, id, instruction str
 	}
 }
 
-// sentDraft is the model's draft a reply sends: its message card's, else one POST /draft handed (ReplyDraft, #28305),
-// with the tone card it was written with: a card's draft is the item's reply suggestion's while it is the same text.
-func (s *Service) sentDraft(ctx context.Context, id, card, text string) *outboundvoice.SentDraft {
+// sentDraft is the model's draft a reply sends, with its tone card: its message card's, else one POST /draft handed
+// (ReplyDraft, #28305). The error refuses the reply: a blank of its drafts is still in text, or may be, the card unread.
+func (s *Service) sentDraft(ctx context.Context, id, card, text string) (*outboundvoice.SentDraft, error) {
 	var body MessageCard
 	if card != "" {
 		if c, err := s.feedItem(ctx, card); err != nil || c == nil || c.Ref != id || json.Unmarshal(c.Body, &body) != nil {
-			return nil
+			return nil, inboxsend.CheckUnread(text)
 		}
 	}
-	var drafts []outboundvoice.ModelDraft
 	s.inbox.mu.Lock()
-	if it := s.inbox.items[id]; it != nil {
-		drafts = replyModelDrafts(it)
-	}
-	s.inbox.mu.Unlock()
-	return outboundvoice.ReplyDraft(card != "", body.Draft, drafts, text)
+	defer s.inbox.mu.Unlock()
+	it := cmp.Or(s.inbox.items[id], new(InboxItem))
+	return outboundvoice.ReplyDraft(card != "", body.Draft, replyModelDrafts(it), text), inboxsend.CheckBlank(text, append(replyTexts(it), body.Draft)...)
+}
+
+// replyTexts are the drafts whose blanks a reply to it may still have (inboxsend.CheckBlank). Under b.mu.
+func replyTexts(it *InboxItem) []string {
+	g := cmp.Or(currentSuggestion(it), new(InboxSuggestion))
+	return outboundvoice.ReplyTexts(it.HandedDrafts, g.Kind == SuggestReply, g.Text)
 }
 
 // replyModelDrafts are the model's texts a plain reply to it may send (#28305): its reply suggestion as the reply box

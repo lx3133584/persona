@@ -2,6 +2,7 @@
 // A message that did not go stays in the chat as a failed bubble with why, Retry and Delete, the box empty (#1122). A
 // refused send in a Persona conversation also gets a card above the composer (docs/assistant/onboarding.md 4.6); the next
 // send that goes through takes it away, so it does not linger over a later setup step.
+import { conversationKey, pickLauncher, pickModel } from "../../lib/assistant-chat";
 import { openAgentMore } from "../../test/agent-menu";
 import { act, useEffect, useReducer } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -674,6 +675,39 @@ describe("the working chat's outgoing queue", () => {
     expect(getState().outbox["hub/c1"]).toMatchObject([{ images: [photos[0]], state: "failed" }]);
   });
 
+  const pending_switch = { launcher: "work", at: "2026-01-02T03:04:05Z" };
+  it.each([
+    ["into the running turn", {}, { steer: true }, { steer: true }],
+    ["with the switch it carries out", { pending_switch }, { apply_switch: true }, { apply_switch: true }],
+  ])("keeps how a message was to be sent, for its next try and across a reload: %s", async (_name, row, body, request) => {
+    await open({ ...working, agent: "codex", space_kind: "codex_app", capabilities: { send: true, queue_send_now: true }, ...row });
+    const sent = sendFromBox({ text: "Do this once", images: [], followUpOverride: "immediate" });
+    await flush();
+    expect(bodies[0]).toMatchObject(body);
+    expect(JSON.parse(localStorage.getItem(`outbox-msg:hub/c1/${bodies[0].client_msg_id}`)!)).toMatchObject({ request });
+    await finish(0, sent, json({ delivered: "none", error: "Computer offline" }, 503));
+    expect(getState().outbox["hub/c1"]).toMatchObject([{ state: "failed", request }]);
+  });
+
+  it("keeps the model a message was sent on, whatever is picked before it fails", async () => {
+    const key = conversationKey("hub", "c1");
+    pickLauncher(key, "work");
+    pickModel(key, "opus");
+    try {
+      await open({ ...working, assistant: true }, true);
+      const sent = sendFromBox({ text: "Do this on Opus", images: [] });
+      await flush();
+      expect(bodies[0]).toMatchObject({ launcher: "work", model: "opus" });
+      pickLauncher(key, "home");
+      pickModel(key, "haiku");
+      await finish(0, sent, json({ delivered: "none", error: "Computer offline" }, 503));
+      expect(getState().outbox["hub/c1"]).toMatchObject([{ state: "failed", launcher: "work", model: "opus" }]);
+    } finally {
+      pickLauncher(key, undefined);
+      pickModel(key, undefined);
+    }
+  });
+
   it("hands a kept follow-up to the session's undelivered copy", async () => {
     await open({ ...working, assistant: true }, true);
     const text = "Try this when it comes back";
@@ -1338,6 +1372,33 @@ describe("accepted messages waiting for their transcript copy (#2792)", () => {
     expect(host.querySelectorAll("[data-user-bubble]")).toHaveLength(1);
     expect(host.querySelector("[data-user-bubble]")?.hasAttribute("data-send-state")).toBe(false);
     expect(localStorage.getItem(key)).toBeNull();
+    expect(bodies).toHaveLength(1);
+  });
+
+  it("asks the hub what became of a message a reload cut off before its answer, and does not send it again", async () => {
+    localStorage.setItem("persona.token", "fixture-token");
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/messages")) {
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Promise<Response>(() => {});
+      }
+      asked.push(String(input));
+      return Promise.resolve(json({}));
+    }));
+    act(() => root.render(<ChatView mid="hub" sid="c1" />));
+    await flush();
+    act(() => { void captured.onSend!({ text: "Please check the visiting hours", images: [] }); });
+    await flush();
+    const id = bodies[0].client_msg_id as string;
+
+    act(() => root.render(null)); // a new page: nothing but what the browser kept
+    resetRestoredForTests();
+    setOutbox("hub/c1", []);
+    const stop = startOutboxRechecks();
+    act(() => root.render(<ChatView mid="hub" sid="c1" />));
+    await act(async () => void (await vi.waitFor(() => expect(asked.some((path) => path.includes(id))).toBe(true))));
+    stop();
     expect(bodies).toHaveLength(1);
   });
 

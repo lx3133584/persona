@@ -2,6 +2,7 @@ package outboundvoice
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -95,6 +96,26 @@ func TestStampSentAuthorshipAndInboxDraft(t *testing.T) {
 	}
 	if EditedDraft("Draft.", "Draft.\n") != "" || EditedDraft("Draft.", "Changed.") != "Draft." || EditedDraft("", "Typed.") != "" {
 		t.Fatal("EditedDraft")
+	}
+}
+
+// A draft the item keeps no longer leaves its blanks, each once, and nothing else; they are nobody's draft in the ledger.
+func TestHandedDraftsLeaveTheirBlanks(t *testing.T) {
+	var drafts []string
+	for _, text := range []string{"Ship on 【date】.", "Ship at {{ time }}, or 【date】.", "One.", "Two.", "Three.", "Four."} {
+		drafts = HandDraft(drafts, text)
+	}
+	if want := []string{"【date】 {{ time }}", "Two.", "Three.", "Four."}; !slices.Equal(drafts, want) {
+		t.Fatalf("kept %q, want %q", drafts, want)
+	}
+	if kept := HandedDrafts(drafts[:0]).KeepBlanks(drafts...); !slices.Equal(kept, drafts[:1]) {
+		t.Fatalf("after a send: %q", kept)
+	}
+	if kept := HandedDrafts(nil).KeepBlanks("No blank."); kept != nil {
+		t.Fatalf("with none left: %q", kept)
+	}
+	if box := ReplyBoxDrafts("", nil, proto.ToneCardRef{}, drafts, nil); len(box) != 3 || box[0].Text() != "Two." {
+		t.Fatalf("the reply box was handed %+v", box)
 	}
 }
 

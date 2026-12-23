@@ -4,9 +4,11 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
 	"strings"
 	"unicode"
 
+	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -154,8 +156,12 @@ func InboxDraftSent(surface assistantwire.InboxDraftSurface, draft, sent string,
 // HandedDraftsMost is how many of the drafts POST /draft handed an Inbox item's composer the item keeps (HandDraft).
 const HandedDraftsMost = 3
 
+// HandedDrafts are the drafts an Inbox item keeps of those POST /draft handed its composer (HandDraft), the latest last,
+// after the blanks of drafts it keeps no longer (KeepBlanks).
+type HandedDrafts []string
+
 // HandDraft is drafts with text, a draft POST /draft handed the composer, kept as the latest: once, at most
-// HandedDraftsMost of them, the oldest dropped (#28305).
+// HandedDraftsMost of them (#28305). Of the oldest, dropped, only the blanks they left to fill in stay (KeepBlanks).
 func HandDraft(drafts []string, text string) []string {
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -168,7 +174,39 @@ func HandDraft(drafts []string, text string) []string {
 		}
 	}
 	out = append(out, text)
-	return out[max(0, len(out)-HandedDraftsMost):]
+	dropped := max(0, len(out)-HandedDraftsMost)
+	return HandedDrafts(out[dropped:]).KeepBlanks(out[:dropped]...)
+}
+
+// KeepBlanks is handed with the blanks that gone, drafts the item may keep no longer, left to fill in: one entry before
+// the drafts, of those brackets alone. A reply still made from one of them, in a box opened before or on another device,
+// is refused for its blank by them (inboxsend.CheckBlank). Nothing else of those drafts is kept.
+func (handed HandedDrafts) KeepBlanks(gone ...string) HandedDrafts {
+	var left, drafts []string
+	for i, d := range slices.Concat(gone, handed) {
+		if i >= len(gone) && !inboxsend.OnlyBlanks(d) {
+			drafts = append(drafts, d)
+			continue
+		}
+		for _, blank := range inboxsend.Blanks(d) {
+			if !slices.Contains(left, blank) {
+				left = append(left, blank)
+			}
+		}
+	}
+	if len(left) == 0 {
+		return drafts
+	}
+	return slices.Insert(drafts, 0, strings.Join(left, " "))
+}
+
+// ReplyTexts are the model's texts a reply may be made from: those handed its box, and its reply suggestion's when it has
+// one (suggested).
+func ReplyTexts(handed []string, suggested bool, suggestion string) []string {
+	if !suggested {
+		return handed
+	}
+	return append(slices.Clone(handed), suggestion)
 }
 
 // HandedCards are the tone cards the drafts POST /draft handed an Inbox item's composer were written with, each by a
@@ -248,7 +286,9 @@ func ReplyBoxDrafts(suggestion string, author *assistantwire.SessionRef, card pr
 		out = append(out, ModelDraft{surface: assistantwire.InboxDraftSuggestion, text: suggestion, author: author, card: card})
 	}
 	for _, d := range handed {
-		out = append(out, ModelDraft{surface: assistantwire.InboxDraftOnDemand, text: d, card: cards.of(d)})
+		if !inboxsend.OnlyBlanks(d) { // what drafts since dropped left to fill in (KeepBlanks)
+			out = append(out, ModelDraft{surface: assistantwire.InboxDraftOnDemand, text: d, card: cards.of(d)})
+		}
 	}
 	return out
 }

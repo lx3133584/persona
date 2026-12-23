@@ -285,6 +285,11 @@ nonisolated struct APIClient: Sendable {
     var redirects: HubRedirects { sameOriginOnly ? HubOriginRedirects.strict : .shared }
     /// Answers every request in place of the network: unit tests' `FakeHub`. The demo config uses `local`.
     var transport: Transport?
+    /// The waits before a read's second and third try: a dropped connection or a proxy's 502 usually clears within
+    /// seconds (the web app's `readRetryMs`). nil: `readRetryWaits` over the network; none for a transport that answers
+    /// in its place, whose failures are meant.
+    var readRetries: [TimeInterval]?
+    static let readRetryWaits: [TimeInterval] = [0.3, 1]
     /// A live hub link's route attempt, when one is in progress. Standalone clients and the direct health probes
     /// have no such wait. Returning a config updates the request's destination before its URL is constructed.
     var requestRoute: (@Sendable () async throws -> ServerConfig?)?
@@ -561,20 +566,39 @@ nonisolated struct APIClient: Sendable {
                  timeout: TimeInterval = 30, opID: UUID? = nil, extraHeaders: [String: String] = [:],
                  followRedirects: Bool = true, maxResponseBytes: Int? = nil) async throws -> Data {
         // Keep the non-Sendable Encodable body in this request's task instead of sending it to a concurrent local function.
-        nonisolated(nonsending) func send() async throws -> Data {
+        nonisolated(nonsending) func send(timeout: TimeInterval) async throws -> Data {
             let routed = try await preparedForRequest()
             return try await routed.sendRequest(method, path, query: query, repeated: repeated, body: body, timeout: timeout,
                                                 opID: opID, extraHeaders: extraHeaders, followRedirects: followRedirects,
                                                 maxResponseBytes: maxResponseBytes)
         }
+        if method == "GET" { return try await readThroughGap(timeout: timeout) { try await send(timeout: $0) } }
         do {
-            return try await send()
+            return try await send(timeout: timeout)
         } catch let e as APIError where e.status == 409 && e.code == Self.pushRegistrationRequired && path.hasPrefix("/api/v1/devices/") {
             // The hub retired this device's push registration (#9611): register again, then this write once more. A
             // registration that didn't reach the hub (or one the hub just took and refuses again) leaves the 409.
             guard let register = registerPush ?? Self.onPushRegistrationRequired, await register(group) else { throw e }
-            return try await send()
+            return try await send(timeout: timeout)
         }
+    }
+
+    /// Runs a read again through a gap (a hub restart, a dropped connection): asking twice changes nothing. All its tries
+    /// together stay within the read's own `timeout`, which each gets what is left of.
+    private nonisolated(nonsending) func readThroughGap<T>(timeout: TimeInterval, _ read: (TimeInterval) async throws -> T) async throws -> T {
+        let waits = readRetries ?? (transport == nil && !config.isDemo ? Self.readRetryWaits : [])
+        let end = Date.now.addingTimeInterval(timeout)
+        var left = timeout
+        for wait in waits {
+            do {
+                return try await read(left)
+            } catch where error.isReadGap {
+                left = end.timeIntervalSinceNow - wait
+                guard left > 0 else { throw error }
+                try await Task.sleep(for: .seconds(wait))
+            }
+        }
+        return try await read(left)
     }
 
     private func sendRequest(_ method: String, _ path: String, query: [String: String], repeated: [URLQueryItem], body: (any Encodable)?,
@@ -766,7 +790,12 @@ nonisolated struct APIClient: Sendable {
             if let etag { q["If-None-Match"] = etag }
             do { return (try await request("GET", path, query: q), nil, [:]) } catch let e as APIError where e.status == 304 { return (nil, etag, [:]) }
         }
-        var req = makeRequest(url: url(path, query: query), timeoutInterval: 30)
+        return try await readThroughGap(timeout: 30) { try await conditionalRead(path, query: query, etag: etag, headers: headers, timeout: $0) }
+    }
+
+    private func conditionalRead(_ path: String, query: [String: String], etag: String?, headers: [String],
+                                 timeout: TimeInterval) async throws -> (data: Data?, etag: String?, headers: [String: String]) {
+        var req = makeRequest(url: url(path, query: query), timeoutInterval: timeout)
         req.setValue(LanguageStore.shared.launched, forHTTPHeaderField: "Accept-Language")
         let requestID = String(UUID().uuidString.prefix(8)).lowercased()
         req.setValue(requestID, forHTTPHeaderField: "X-Client-Request-Id")
@@ -1879,7 +1908,12 @@ nonisolated struct APIClient: Sendable {
     private nonisolated static func pathPart(_ s: String) -> String {
         s.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed.subtracting(CharacterSet(charactersIn: "/"))) ?? s
     }
-    func interrupt(_ k: SessionKey) async throws { try await post(sp(k) + "/interrupt") }
+    /// One Stop, answered or failed within `OpRetry.stopLimit`. Its op id has the hub carry it out though the app is gone.
+    func interrupt(_ k: SessionKey, clock: any Clock<Duration> = ContinuousClock()) async throws {
+        try await OpRetry.within(.seconds(OpRetry.stopLimit), clock: clock) {
+            try await post(sp(k) + "/interrupt", timeout: OpRetry.stopLimit, opID: UUID())
+        }
+    }
     func attach(_ k: SessionKey) async throws { try await post(sp(k) + "/attach") }
 
     // MARK: Device credentials (DeviceCredentials.swift)

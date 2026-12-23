@@ -135,7 +135,7 @@ struct HandoffCardView: View {
                 .lineLimit(1).fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity)
         }
         .draftDecisionButton(prominent: true)
-        .disabled(showSenders && !senderState.canSend)
+        .disabled(showSenders && !senderState.canSend || editing && text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         .accessibilityIdentifier("handoffCard.confirm")
         if card.isReply {
             Button {
@@ -194,7 +194,7 @@ struct HandoffCardView: View {
     private func confirm(_ it: InboxItem, _ s: InboxItem.Suggestion, selectedSender: String?) async {
         let m = model ?? InboxSuggestionModel.live(itemID, manager: it.manager)
         model = m
-        let edited = editing && !text.isEmpty && text != card.text ? text : nil
+        let edited = editing && text != card.text ? text : nil // cleared too: nothing goes then, never the words as they were
         if case .done? = await m.confirm(s, text: edited, selectedSender: selectedSender) { editing = false }
     }
 

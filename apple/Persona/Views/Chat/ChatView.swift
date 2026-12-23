@@ -4496,7 +4496,7 @@ struct ChatView: View {
                     .task(id: "\(rows.first?.id ?? "")|\(store.earlierBefore ?? 0)|\(earlierLegTaskKey)|\(userScrolled)|\(store.hasMore ? "" : feedCursor)") {
                         guard userScrolled else { return }
                         if store.hasMore || (store.showingEarlierHistory && store.earlierBefore != nil) {
-                            await model.loadOlder(shownKey)
+                            await model.keepLoadingOlder(shownKey)
                         } else if hasOlderFeed {
                             await TasksStore.shared.olderFeed(shownKey.sessionID, through: nil)?.value
                         } else {

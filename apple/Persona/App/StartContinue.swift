@@ -49,8 +49,11 @@ extension AppModel {
             saveOutbox()
             let message = chat(key).pending[index]
             chat(key).beginSendFeedback(message)
-            let outcome = await sendPending(key, message)
-            settleSend(key, message.id, outcome)
+            let outcome = await sendTurns.run(sendTurns.take(key)) {
+                let outcome = await sendPending(key, message)
+                settleSend(key, message.id, outcome)
+                return outcome
+            }
             guard outcome == .sent || outcome == .kept else { return }
         }
     }

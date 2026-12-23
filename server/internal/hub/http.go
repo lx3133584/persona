@@ -1089,7 +1089,7 @@ func (h *Hub) proxyBodyFor(method string, timeout time.Duration, mutate ...func(
 	})
 }
 
-// interruptSession also retires pending follow-ups through the manager; this is the apps' Stop, so the node may answer first.
+// interruptSession also retires pending follow-ups through the manager; this is the apps' Stop, which they give 60 s in all: the node may answer first, and its time ends before theirs.
 func (h *Hub) interruptSession(w http.ResponseWriter, r *http.Request, m *Machine) {
 	p, ok := optionalObject(w, r, 32<<20)
 	if !ok {
@@ -1098,7 +1098,7 @@ func (h *Hub) interruptSession(w http.ResponseWriter, r *http.Request, m *Machin
 	sid := r.PathValue("sid")
 	p["session_id"], p["interactive"] = sid, true
 	r = h.captureHumanSubmission(r, "")
-	out, ok := h.callNode(w, r, m, "session.interrupt", p, 90*time.Second, "", nil)
+	out, ok := h.callNode(w, r, m, "session.interrupt", p, 55*time.Second, "", nil)
 	if !ok {
 		return
 	}

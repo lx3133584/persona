@@ -1104,10 +1104,10 @@ func (s *Service) finishSuggestionReply(ctx context.Context, it *InboxItem, a *I
 			}
 		} else {
 			resetInboxFollowChecks(it)
-			it.Suggestion = nil
 			it.ReplyInstruction = nil
 			b.chainAdd(it, confirmedEntry(b.userLang(), a.Text, a.Text != a.Proposal.Text, now))
 			b.noteSent(it, now)
+			it.Suggestion = nil
 			if a.Conversation == nil {
 				if it.Agent == nil {
 					it.Agent = &InboxAgent{State: AgentSkipped}

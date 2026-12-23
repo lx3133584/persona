@@ -8,6 +8,7 @@ import {
   later, loadFeed, routeTodoId, setFeedActionBusy, setRoute, type FeedItem, type PlanStartOptions, type PlanTask, type TaskPlan,
 } from "./feed";
 import { messageWaits } from "./assistant-entries";
+import { draftBlank } from "./draft-blank";
 import { getInbox, itemPath, loadRoutedItem } from "./inbox";
 import { MANAGER_HEADER, managerHeaderFor, sameManager, stampedHeaders } from "./manager-choice";
 import { closePanel, getPanel } from "./panel";
@@ -158,11 +159,6 @@ export async function handledLater(id: string, conversation: string): Promise<"m
   return "marked";
 }
 
-/** A blank a draft leaves to fill in (a phrase in full-width lenticular brackets, {{link}}): it would go out as it is. */
-export function draftPlaceholder(text: string): string | undefined {
-  return /【[^】\n]*】|\{\{[^}\n]*\}\}/.exec(text)?.[0];
-}
-
 /** Returns the route's delivery marker, or undefined when the route was unavailable or retired. */
 export async function sendRoutedAnswer(conversation: string, text: string, decision: { todoId: string; askedAt: string; manager?: string; verification?: boolean } | undefined,
   route: string | { todoId: string; askedAt: string }, owner: string, token: string): Promise<string | undefined> {
@@ -195,7 +191,7 @@ export async function sendMessage(card: FeedItem, text: string, selectedSender?:
   const latest = () => currentCard(card);
   // Handled elsewhere (#5095): the hub would refuse it, so nothing goes out.
   if (!itemId || getFeedState().busy[card.id] || cardSent(latest()) || cardFiled(latest()) || cardDismissed(latest())) return;
-  const blank = draftPlaceholder(text);
+  const blank = draftBlank(text, field(card, "draft"));
   if (blank) throw new Error(t("lib-feed.draft_blank", { blank }));
   setFeedActionBusy(card.id, true);
   try {

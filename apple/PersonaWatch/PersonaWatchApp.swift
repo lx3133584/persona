@@ -483,6 +483,7 @@ final class WatchModel {
             WKInterfaceDevice.current().play(.stop)
         } catch {
             handleActionError(error, group: key.group)
+            if error.isTimeout { self.error = String(localized: "Couldn't interrupt. If it's still working, try again.") }
         }
     }
 
@@ -1269,6 +1270,11 @@ struct WatchInboxItemView: View {
                         .padding(Theme.Watch.bubblePadding)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(Theme.accent.opacity(0.25), in: .rect(cornerRadius: Theme.Radius.control))
+                    let reply = ReplyDraftText.of(draft: draft, edited: nil)
+                    if let notice = reply.notice {
+                        Text(notice).font(.footnote).foregroundStyle(Theme.danger)
+                        Text("Reply on Your iPhone").font(.footnote).foregroundStyle(.tertiary)
+                    }
                     Button {
                         sending = true
                         Task {
@@ -1279,7 +1285,7 @@ struct WatchInboxItemView: View {
                         if sending { ProgressView() } else { Text("Send").lineLimit(1) }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(sending)
+                    .disabled(sending || !reply.isReady)
                 } else {
                     Button {
                         drafting = true

@@ -49,6 +49,7 @@ KNOWN = {}
 ALLOW, DENY = ("Allow", "允许"), ("Deny", "拒绝")
 # A failed bubble's menu items (its accessibility actions), and the alert a refusal for a draft on the computer raises.
 RESEND, DELETE, NOT_NOW = ("Resend", "重发"), ("Delete", "删除"), ("Not Now", "先不发")
+CHECK = ("Check", "核对")
 
 
 def mock(hub, path, body=None, timeout=90):
@@ -239,6 +240,8 @@ def scripted(d, user, base):
     elif user.get("retry"):
         k = user["retry"]
         d.write(k, d.kinds.get(k, "messages"), "POST", base + "/messages", {"client_msg_id": k}, d.ops.get(k, k))
+    elif user.get("check"):
+        d.request("GET", "/api/v1/ops/" + user["check"])
     elif user.get("relaunch"):
         d.close()
         d.reconnect()
@@ -370,6 +373,8 @@ def play(c, hub, file, case, me, out):
                         app.send(m["text"])
                     elif u.get("retry"):
                         app.on_failed(next(s["text"] for s in app.sent if s["id"] == u["retry"]), RESEND)
+                    elif u.get("check"):
+                        app.on_failed(next(s["text"] for s in app.sent if s["id"] == u["check"]), CHECK)
                     elif u.get("discard"):
                         s = next(s for s in app.sent if s["id"] == u["discard"])
                         s["discarded"] = True
@@ -397,6 +402,9 @@ def play(c, hub, file, case, me, out):
             want = (st.get("expect") or {}).get(me)
             if want:
                 failures += ["%s: %s" % (where, d) for d in differences(v, want)]
+                if want.get("unsent"):
+                    posted = {s["key"] for s in mock(hub, "/mock/case")[1]["devices"][me]["seen"] if s.get("post")}
+                    failures += ["%s: %s went out already" % (where, i) for i in want["unsent"] if i in posted]
                 if want.get("requests"):
                     seen = mock(hub, "/mock/case")[1]["devices"][me]["seen"]
                     before = {s["op"] for s in seen[:checked] if s.get("op")}

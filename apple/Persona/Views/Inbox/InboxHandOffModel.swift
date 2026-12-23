@@ -679,8 +679,11 @@ extension AppModel {
         }
         chat(key).pending.append(msg)
         saveOutbox()
-        let outcome = await sendPending(key, msg)
-        settleSend(key, msg.id, outcome)
+        let outcome = await sendTurns.run(sendTurns.take(key)) {
+            let outcome = await sendPending(key, msg)
+            settleSend(key, msg.id, outcome)
+            return outcome
+        }
         if outcome == .sent { return handOffSent(key, msg) }
         // Not delivered yet; the assistant sends it by itself (#10194): the sheet closes, the item stays where it is.
         if outcome == .kept { return InboxHandOffModel.AgentSendResult(delivered: true, error: nil, filed: false, kept: true) }

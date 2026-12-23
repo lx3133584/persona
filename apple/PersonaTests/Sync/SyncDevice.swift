@@ -71,7 +71,15 @@ final class SyncDevice {
     private(set) var firstOp: [String: UUID] = [:]
     /// The op id each sent message went with last: what the hub ties its transcript line to (`client_msg_id`).
     private(set) var lastOp: [String: UUID] = [:]
+    /// Until the next `open` nothing it asks reaches the hub.
+    var away = false
+    /// Op ids the hub said did not go in.
+    var refusedOps: Set<UUID> = []
+    /// Messages that went out under another op id while the hub had not refused the one before (the README's rule 4).
+    private(set) var sentAnew: Set<String> = []
     private(set) var discarded: Set<String> = []
+    /// The case's messages that were posted at least once.
+    private(set) var posted: Set<String> = []
     /// Cards this device must never show open again: its answer went through, or the hub said they ended.
     var settledCards: Set<String> = []
     /// Interactions as last seen here, to answer by id.
@@ -145,7 +153,11 @@ final class SyncDevice {
             let op = req.headers["X-Persona-Op-Id"].flatMap { UUID(uuidString: $0) }
             let text = (try? JSONDecoder().decode(JSONValue.self, from: req.body ?? Data()))?["text"]?.string ?? ""
             let id = sends.last { $0.text == text }?.id ?? "?"
-            if let op { lastOp[id] = op }
+            if let op {
+                if let last = lastOp[id], last != op, posted.contains(id), !refusedOps.contains(last) { sentAnew.insert(id) }
+                lastOp[id] = op
+            }
+            posted.insert(id)
             if op == firstOp[id] {
                 requests.append(["post": .string("messages"), "id": .string(id)])
             } else {
@@ -265,7 +277,7 @@ final class SyncDevice {
         return v
     }
 
-    /// The README's three rules on what is drawn now; each broken one, said.
+    /// The README's rules on what is drawn and was sent now; each broken one, said.
     func invariants(_ v: SyncView) -> [String] {
         var out: [String] = []
         for s in sends where !discarded.contains(s.id) {
@@ -273,6 +285,7 @@ final class SyncDevice {
             if n == 0 { out.append("\(name): \(s.id) (\"\(s.text)\") is missing") }
             if n > 1 { out.append("\(name): \(s.id) (\"\(s.text)\") shows \(n) times") }
         }
+        for id in sentAnew.sorted() { out.append("\(name): \(id) went out under a new op id though the hub had not refused it") }
         for id in settledCards where v.cards[id] == "open" { out.append("\(name): card \(id) is open again") }
         return out
     }

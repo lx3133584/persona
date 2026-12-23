@@ -2702,6 +2702,565 @@
           "status": "idle"
         }
       }
+    },
+    {
+      "name": "two_sends_go_in_order",
+      "description": "Two messages written one right after the other: the second goes to the hub only once the first has its answer, also when the first answer is lost and the first goes again, so they never change places.",
+      "source": {
+        "rule": "One conversation's sends go in the order they were written, one at a time",
+        "docs": "docs/protocol/protocol.md \"Sending messages\" (client_msg_id)",
+        "code": {
+          "web": "web/src/lib/outbox.ts inSendOrder",
+          "ios": "apple/Persona/App/SendTurns.swift"
+        }
+      },
+      "chat": {
+        "machine_id": "m1",
+        "session_id": "s1",
+        "assistant": true
+      },
+      "devices": [
+        "a"
+      ],
+      "start": {
+        "hub": {
+          "history": "h1",
+          "lines": [
+            {
+              "id": "l1#0",
+              "seq": 1,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "user",
+              "kind": "text",
+              "text": "Plan a weekend trip."
+            },
+            {
+              "id": "l2#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "text",
+              "text": "Saturday hike, Sunday museum."
+            }
+          ],
+          "to_seq": 3,
+          "interactions": [],
+          "session": {
+            "state": "idle"
+          },
+          "event_stream": "ev1",
+          "event_seq": 10
+        }
+      },
+      "steps": [
+        {
+          "user": {
+            "device": "a",
+            "send": {
+              "id": "m1",
+              "text": "Book the museum tickets."
+            }
+          }
+        },
+        {
+          "user": {
+            "device": "a",
+            "send": {
+              "id": "m2",
+              "text": "And a table for lunch."
+            }
+          },
+          "expect": {
+            "a": {
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "Book the museum tickets.",
+                  "state": "pending"
+                },
+                {
+                  "from": "user",
+                  "text": "And a table for lunch.",
+                  "state": "pending"
+                }
+              ],
+              "requests": [
+                {
+                  "post": "messages",
+                  "id": "m1"
+                }
+              ],
+              "unsent": [
+                "m2"
+              ]
+            }
+          }
+        },
+        {
+          "reply": {
+            "device": "a",
+            "write": "m1",
+            "cut": true,
+            "done": false
+          },
+          "expect": {
+            "a": {
+              "unsent": [
+                "m2"
+              ]
+            }
+          }
+        },
+        {
+          "wait": 2000,
+          "expect": {
+            "a": {
+              "requests": [
+                {
+                  "post": "messages",
+                  "id": "m1"
+                }
+              ],
+              "unsent": [
+                "m2"
+              ]
+            }
+          }
+        },
+        {
+          "reply": {
+            "device": "a",
+            "write": "m1",
+            "status": 200,
+            "body": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "wait": 1000,
+          "expect": {
+            "a": {
+              "requests": [
+                {
+                  "post": "messages",
+                  "id": "m2"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "reply": {
+            "device": "a",
+            "write": "m2",
+            "status": 200,
+            "body": {
+              "ok": true
+            }
+          }
+        },
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l4#0",
+                "seq": 4,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "Book the museum tickets.",
+                "client_msg_id": "m1"
+              },
+              {
+                "id": "l5#0",
+                "seq": 5,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "And a table for lunch.",
+                "client_msg_id": "m2"
+              },
+              {
+                "id": "l6#0",
+                "seq": 6,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Both are booked."
+              }
+            ],
+            "to_seq": 7
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "items",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "history": "h1",
+                "items": [
+                  {
+                    "id": "l4#0",
+                    "seq": 4,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "Book the museum tickets.",
+                    "client_msg_id": "m1"
+                  },
+                  {
+                    "id": "l5#0",
+                    "seq": 5,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "And a table for lunch.",
+                    "client_msg_id": "m2"
+                  },
+                  {
+                    "id": "l6#0",
+                    "seq": 6,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "text",
+                    "text": "Both are booked."
+                  }
+                ],
+                "to_seq": 7,
+                "from_seq": 3
+              }
+            ]
+          }
+        }
+      ],
+      "end": {
+        "a": {
+          "messages": [
+            {
+              "from": "user",
+              "text": "Plan a weekend trip.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Saturday hike, Sunday museum."
+            },
+            {
+              "from": "user",
+              "text": "Book the museum tickets.",
+              "state": "shown"
+            },
+            {
+              "from": "user",
+              "text": "And a table for lunch.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Both are booked."
+            }
+          ],
+          "cards": {}
+        }
+      }
+    },
+    {
+      "name": "send_unknown_is_asked_after_never_resent",
+      "description": "The hub cannot say whether a message went in. The app asks what became of it by itself, and again when the user taps, but never sends it again, not under a new id either. Once the hub knows, the next reconnect settles it.",
+      "source": {
+        "rule": "delivered unknown: the original operation is read, never another message POST",
+        "docs": "docs/protocol/protocol.md \"Operation receipts (client_ops)\"",
+        "code": {
+          "web": "web/src/lib/outbox.ts checkOutbox, startOutboxRechecks",
+          "ios": "apple/Persona/App/SendCheck.swift"
+        }
+      },
+      "chat": {
+        "machine_id": "m1",
+        "session_id": "s1",
+        "assistant": true
+      },
+      "devices": [
+        "a"
+      ],
+      "start": {
+        "hub": {
+          "history": "h1",
+          "lines": [
+            {
+              "id": "l1#0",
+              "seq": 1,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "user",
+              "kind": "text",
+              "text": "Plan a weekend trip."
+            },
+            {
+              "id": "l2#0",
+              "seq": 2,
+              "ts": "2026-01-02T03:04:05Z",
+              "role": "assistant",
+              "kind": "text",
+              "text": "Saturday hike, Sunday museum."
+            }
+          ],
+          "to_seq": 3,
+          "interactions": [],
+          "session": {
+            "state": "idle"
+          },
+          "event_stream": "ev1",
+          "event_seq": 10
+        }
+      },
+      "steps": [
+        {
+          "user": {
+            "device": "a",
+            "send": {
+              "id": "m1",
+              "text": "Reserve two bikes."
+            }
+          }
+        },
+        {
+          "reply": {
+            "device": "a",
+            "write": "m1",
+            "status": 502,
+            "body": {
+              "error": "The connection to the computer broke while typing",
+              "code": "rpc_error",
+              "delivered": "unknown"
+            },
+            "done": true,
+            "receipt": {
+              "status": 502,
+              "body": {
+                "error": "The connection to the computer broke while typing",
+                "code": "rpc_error",
+                "delivered": "unknown"
+              }
+            }
+          }
+        },
+        {
+          "wait": 3000,
+          "expect": {
+            "a": {
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "Reserve two bikes.",
+                  "state": "failed"
+                }
+              ],
+              "requests": [
+                {
+                  "post": "messages",
+                  "id": "m1"
+                },
+                {
+                  "get": "/ops",
+                  "id": "m1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "user": {
+            "device": "a",
+            "check": "m1"
+          }
+        },
+        {
+          "wait": 1000,
+          "expect": {
+            "a": {
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "Reserve two bikes.",
+                  "state": "failed"
+                }
+              ],
+              "requests": [
+                {
+                  "get": "/ops",
+                  "id": "m1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "hub": {
+            "learns": {
+              "id": "m1",
+              "status": 200,
+              "body": {
+                "ok": true
+              }
+            }
+          }
+        },
+        {
+          "socket": {
+            "device": "a",
+            "drop": true
+          }
+        },
+        {
+          "socket": {
+            "device": "a",
+            "open": {
+              "resumed": true
+            }
+          }
+        },
+        {
+          "wait": 3000,
+          "expect": {
+            "a": {
+              "messages": [
+                {
+                  "from": "user",
+                  "text": "Plan a weekend trip.",
+                  "state": "shown"
+                },
+                {
+                  "from": "agent",
+                  "text": "Saturday hike, Sunday museum."
+                },
+                {
+                  "from": "user",
+                  "text": "Reserve two bikes.",
+                  "state": "pending"
+                }
+              ],
+              "requests": [
+                {
+                  "get": "/ops",
+                  "id": "m1"
+                }
+              ]
+            }
+          }
+        },
+        {
+          "hub": {
+            "append": [
+              {
+                "id": "l4#0",
+                "seq": 4,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "user",
+                "kind": "text",
+                "text": "Reserve two bikes.",
+                "client_msg_id": "m1"
+              },
+              {
+                "id": "l5#0",
+                "seq": 5,
+                "ts": "2026-01-02T03:04:05Z",
+                "role": "assistant",
+                "kind": "text",
+                "text": "Two bikes reserved."
+              }
+            ],
+            "to_seq": 6
+          }
+        },
+        {
+          "frames": {
+            "a": [
+              {
+                "type": "items",
+                "machine_id": "m1",
+                "session_id": "s1",
+                "history": "h1",
+                "items": [
+                  {
+                    "id": "l4#0",
+                    "seq": 4,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "user",
+                    "kind": "text",
+                    "text": "Reserve two bikes.",
+                    "client_msg_id": "m1"
+                  },
+                  {
+                    "id": "l5#0",
+                    "seq": 5,
+                    "ts": "2026-01-02T03:04:05Z",
+                    "role": "assistant",
+                    "kind": "text",
+                    "text": "Two bikes reserved."
+                  }
+                ],
+                "to_seq": 6,
+                "from_seq": 3
+              }
+            ]
+          }
+        }
+      ],
+      "end": {
+        "a": {
+          "messages": [
+            {
+              "from": "user",
+              "text": "Plan a weekend trip.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Saturday hike, Sunday museum."
+            },
+            {
+              "from": "user",
+              "text": "Reserve two bikes.",
+              "state": "shown"
+            },
+            {
+              "from": "agent",
+              "text": "Two bikes reserved."
+            }
+          ],
+          "cards": {}
+        }
+      }
     }
   ]
 }

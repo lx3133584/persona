@@ -11,6 +11,8 @@
   "entity_chat": "Chat",
   "entity_email_thread": "Email thread",
   "mail_target_changed": "The email you’re replying to has changed. Check the latest message, then confirm sending.",
+  "draft_blank": "The draft still has a blank to fill in: {blank}. Nothing was sent.",
+  "draft_unread": "The draft this reply was made from cannot be read, so {blank} may still have to be filled in. Nothing was sent. Open the draft again and retry.",
   "item_done": "This was already dealt with, so the reply wasn’t sent. To reply, move it back to the inbox first.",
   "suggestion_stale": "The suggestion was updated",
   "by_policy": "Your rule: {name}",

@@ -9,6 +9,7 @@ import {
 } from "../../lib/inbox-events";
 import { getInbox, handOffToMain, isDone, itemKey, itemPath, itemRequest, itemRoute, reloadInbox, replaceItem, sameItem, suggestionAct, uncertainReplyKey, useInbox, type InboxItem } from "../../lib/inbox";
 import { conversationRoute } from "../../lib/conversation-page";
+import { draftBlank } from "../../lib/draft-blank";
 import { api, ApiError, errorText } from "../../lib/api";
 import { markdownBody, markdownInSummary, withoutMarks } from "../../lib/inbox-markdown";
 import { docChangeLine, handOffMessage, inboxSessionRoute, openInboxConversation } from "../../lib/inbox-page";
@@ -828,6 +829,8 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
   });
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(s.text);
+  // a blank of the suggestion's left to fill in keeps Confirm off; a failed one goes again as it was frozen
+  const blank = s.kind === "reply" && !s.handback && !attempt ? draftBlank(editing ? text : s.text, s.text) : undefined;
   const [say, setSay] = useState("");
   const [acting, setActing] = useState<"" | "confirm" | "reject" | "instruct" | "redraft">("");
   const isAgentSuggestion = s.kind === "agent" && !s.handback;
@@ -881,7 +884,7 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
   const act = async (action: "confirm" | "reject" | "instruct", body?: string) => {
     if ((replyReadOnly && action !== "reject") || busy || inFlightRef.current) return;
     if (action === "instruct" && !body?.trim()) return;
-    if (action === "confirm" && (targetStale || (isReplySuggestion && (!sender.canSend || tone.converting)))) return;
+    if (action === "confirm" && (blank || targetStale || (isReplySuggestion && (!sender.canSend || tone.converting)))) return;
     inFlightRef.current = true;
     setActing(action);
     try {
@@ -970,6 +973,7 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
         </p>
       )}
       {targetStale && <p role="status" className="mt-2 text-meta text-ink-2">{t("inbox-inboxevent.reply_target_changed")}</p>}
+      {blank && <p className="mt-1.5 text-submeta text-red">{t("assistant-task-actions.draft_blank", { blank })}</p>}
       {editing ? (
         <div className="mt-2 flex flex-col gap-2">
           <ReplyDraftEditor
@@ -1036,7 +1040,7 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
                 <Button tone={say.trim() ? "accent" : "secondary"} icon="spark" disabled={!say.trim() || (busy && acting !== "instruct")} busy={acting === "instruct"} onClick={() => void act("instruct", say.trim())}>
                   {t("inbox-inboxevent.say")}
                 </Button>
-                <Button tone={say.trim() ? "secondary" : "accent"} icon={s.kind === "reply" && !s.handback ? "send" : "check"} disabled={!text.trim() || !sender.canSend || tone.converting || (busy && acting !== "confirm")} busy={acting === "confirm"} onClick={() => void act("confirm", edited)}>
+                <Button tone={say.trim() ? "secondary" : "accent"} icon={s.kind === "reply" && !s.handback ? "send" : "check"} disabled={!text.trim() || !!blank || !sender.canSend || tone.converting || (busy && acting !== "confirm")} busy={acting === "confirm"} onClick={() => void act("confirm", edited)}>
                   {confirmLabel}
                 </Button>
               </>
@@ -1060,7 +1064,7 @@ function TextSuggestion({ item, suggestion: s, onSource }: SuggestionCardProps) 
             <Button tone="quiet" disabled={busy && acting !== "reject"} busy={acting === "reject"} onClick={() => void act("reject")}>{t("inbox-inboxevent.reject")}</Button>
             {!replyReadOnly && b.edit && <Button tone="secondary" icon="pencil" disabled={busy} onClick={() => { if (inFlightRef.current) return; setText(s.text); setEditing(true); }}>{t("inbox-inboxevent.edit")}</Button>}
             {!replyReadOnly && (
-              <Button tone="accent" icon={s.kind === "reply" && !s.handback ? "send" : "check"} disabled={!sender.canSend || tone.converting || (busy && acting !== "confirm")} busy={acting === "confirm"} onClick={() => void act("confirm")}>
+              <Button tone="accent" icon={s.kind === "reply" && !s.handback ? "send" : "check"} disabled={!!blank || !sender.canSend || tone.converting || (busy && acting !== "confirm")} busy={acting === "confirm"} onClick={() => void act("confirm")}>
                 {confirmLabel}
               </Button>
             )}

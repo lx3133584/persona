@@ -918,7 +918,8 @@ struct MessageCard: View {
     /// Asking about the draft opened a chat (the Needs You tray closes).
     var openedChat: (() -> Void)? = nil
     @State private var editing = false
-    @State private var text = ""
+    /// The reply as edited here; nil while it is the AI's.
+    @State private var text: String?
     /// Reject with a reason is open in place of the buttons.
     @State private var rejecting = false
     @State private var reason = ""
@@ -986,11 +987,11 @@ struct MessageCard: View {
                     .foregroundStyle(tint(state))
                     .lineLimit(1)
                 if editing && state == .open {
-                    TextField(String(localized: "Reply"), text: $text, axis: .vertical)
+                    TextField(String(localized: "Reply"), text: Binding(get: { text ?? card.draft ?? "" }, set: { text = $0 }), axis: .vertical)
                         .font(Theme.Font.body)
                         .lineLimit(2...8)
                 } else {
-                    let draft = text.isEmpty ? card.draft : text
+                    let draft = text ?? card.draft
                     if let displayed = state == .sent ? card.sent : draft, !displayed.isEmpty {
                         Text(displayed)
                             .font(Theme.Font.body)
@@ -1002,6 +1003,12 @@ struct MessageCard: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(filed ? Theme.Fill.well : tint(state).opacity(0.12), in: .rect(cornerRadius: Theme.Radius.control, style: .continuous))
             .accessibilityIdentifier("messageCard.reply")
+            if state == .open, let notice = reply(card).notice {
+                Text(notice)
+                    .font(Theme.Font.caption).foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("messageCard.blank")
+            }
             if filed {
                 Text(rejected.map { String(localized: "Your reason: \($0)") } ?? String(localized: "Already dealt with, so this reply wasn't sent."))
                     .font(Theme.Font.caption).foregroundStyle(.secondary)
@@ -1060,24 +1067,25 @@ struct MessageCard: View {
         senderState.update(scopeKey: scope, options: response.options, defaultSender: response.defaultSender, loading: false)
     }
 
+    private func reply(_ card: FeedItem) -> ReplyDraftText { .of(draft: card.draft, edited: text) }
+
     private func sendButton(_ card: FeedItem, eligibleSenders: Bool) -> some View {
         Button {
             let selected = eligibleSenders ? senderState.effectiveSelected : nil
             Task {
-                await store.sendMessage(card, itemID: itemID, text: text.isEmpty ? (card.draft ?? "") : text, selectedSender: selected)
+                await store.sendMessage(card, itemID: itemID, text: text ?? card.draft ?? "", selectedSender: selected)
                 editing = false
             }
         } label: {
             Text("Send").lineLimit(1).fixedSize(horizontal: true, vertical: false).frame(maxWidth: .infinity)
         }
         .draftDecisionButton(prominent: true)
-        .disabled(eligibleSenders && !senderState.canSend)
+        .disabled(!reply(card).isReady || eligibleSenders && !senderState.canSend)
         .accessibilityIdentifier("messageCard.send")
     }
 
     private func editButton(_ card: FeedItem) -> some View {
         Button {
-            if text.isEmpty { text = card.draft ?? "" }
             toggleInPlace(pin, pinKey, animation: Theme.Motion.state, closing: editing) { editing.toggle() }
         } label: {
             Text(editing ? String(localized: "Done [Task Views 9b8ee8]") : String(localized: "Edit [Task Views 928324]"))
@@ -1137,7 +1145,7 @@ struct MessageCard: View {
     }
 
     private func ask(_ card: FeedItem, direction: String? = nil) {
-        let draft = text.isEmpty ? (card.draft ?? "") : text
+        let draft = text ?? card.draft ?? ""
         if AskAboutDraft.open(card, draft: draft, todo: card.todoID.flatMap { store.todo($0) }, direction: direction) { openedChat?() }
     }
 

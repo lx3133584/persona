@@ -45152,6 +45152,29 @@
         }
       }
     },
+    "Couldn't interrupt. If it's still working, try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't interrupt. If it's still working, try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中断できませんでした。まだ作業中なら、もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "中断失败，如果还在运行，请再试一次"
+          }
+        }
+      }
+    },
     "Couldn't load in-progress tasks": {
       "extractionState": "manual",
       "localizations": {
@@ -325818,6 +325841,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "盯事规则"
+          }
+        }
+      }
+    },
+    "The draft still has a blank “%@”. Fill it in or delete it before sending.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The draft still has a blank “%@”. Fill it in or delete it before sending."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下書きに未入力の「%@」があります。書き換えるか削除してから送信してください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "草稿中仍有未填写的「%@」，请补充或删除后再发送。"
           }
         }
       }

@@ -134,6 +134,30 @@ extension AppModel {
         return socket(group).map { $0.state == .connected && !$0.stalled } == true
     }
 
+    /// One written before it in the conversation went to the outbox while it stood in line: it goes after that one.
+    func waitsBehindAnother(_ key: SessionKey, _ id: UUID) -> Bool {
+        let pending = chat(key).pending
+        guard let i = pending.firstIndex(where: { $0.id == id }) else { return false }
+        return pending[..<i].contains { $0.state == .waiting }
+    }
+
+    /// Back to the outbox untried, so it starts no run of waits of its own (`OutboxWait`).
+    @discardableResult
+    func holdBehind(_ key: SessionKey, _ id: UUID) -> SendOutcome {
+        let store = chat(key)
+        store.settleSendFeedback(id, state: .waiting)
+        if let i = store.pending.firstIndex(where: { $0.id == id }) { store.pending[i].state = .waiting }
+        saveOutbox()
+        return .waiting
+    }
+
+    private func sendInTurn(_ key: SessionKey, _ msg: PendingMessage) async -> SendOutcome? {
+        await sendTurns.run(sendTurns.take(key)) {
+            guard !waitsBehindAnother(key, msg.id) else { return holdBehind(key, msg.id) }
+            return settleSend(key, msg.id, await sendPending(key, msg))
+        }
+    }
+
     /// The group's waiting messages go again in 10 seconds: one retry per group, however many came back waiting.
     func retryOutboxSoon(_ group: String) {
         guard outboxRetry[group] == nil else { return }
@@ -206,7 +230,7 @@ extension AppModel {
                         store.pending[i].state = .sending
                         let msg = store.pending[i]
                         store.beginSendFeedback(msg)
-                        let settled = settleSend(key, msg.id, await sendPending(key, msg))
+                        let settled = await sendInTurn(key, msg)
                         if settled == .waiting || settled == .effortWaiting { break }
                     }
                 }

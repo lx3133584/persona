@@ -1,4 +1,6 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { registerTestMailbox } from "../../test/mailbox-fixture";
 import { act, StrictMode, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -26,6 +28,9 @@ import { DraftCard } from "./InboxParts";
 import { resetInboxSendersCacheForTests } from "./outbound-senders";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+const { send: cases } = JSON.parse(readFileSync(resolve(__dirname, "../../../../spec/fixtures/reply-draft/cases.json"), "utf8")) as {
+  send: { name: string; earlier?: string[]; draft?: string; edits?: string[]; sends?: string; blank?: string }[];
+};
 
 const item = (patch: Partial<InboxItem> = {}): InboxItem => ({
   id: "mail:demo:thread:1", manager: "owner-a", source: "mail", kind: "mail", account: "demo", account_name: "Example mail",
@@ -315,5 +320,55 @@ describe("AI reply drafts", () => {
     await click("Open draft");
     expect(area().value).toBe(success ? "Generated reply" : "Edited reply to send");
     expect(request).toHaveBeenCalledOnce();
+  });
+
+  // the shared cases of a reply draft's Send, edit by edit (spec/fixtures/reply-draft)
+  it.each(cases)("sends or keeps back: $name", async (c) => {
+    const [first, ...later] = [...c.earlier ?? [], ...c.draft ? [c.draft] : []];
+    const it = item({ agent: first ? { state: "drafted", draft: first } : undefined });
+    request.mockImplementation(async (path) => path.endsWith("/draft") ? { text: later.shift() ?? "" } : it);
+    await open(it);
+    while (later.length) await click(t("inbox-inboxdialogs.rewrite"));
+    for (const text of c.edits ?? []) type(text);
+    // the same after the dialog was closed on it
+    await dismiss();
+    await click("Open draft");
+    expect((button(t("inbox-inboxdialogs.send")) as HTMLButtonElement).disabled).toBe(c.sends === undefined);
+    if (c.blank) expect(document.querySelector("[role=dialog]")!.textContent).toContain(t("assistant-task-actions.draft_blank", { blank: c.blank }));
+    await click(t("inbox-inboxdialogs.send"));
+    expect(request.mock.calls.filter(([path]) => path.endsWith("/reply")).map(([, init]) => (init as { json: unknown }).json)).toEqual(c.sends === undefined ? [] : [{ text: c.sends }]);
+  });
+
+  it("judges a kept reply by the draft it was written over, also once the AI wrote another", async () => {
+    await open(item({ agent: { state: "drafted", draft: "It ships on 【date】." } }));
+    type("Hi, it ships on 【date】.");
+    await dismiss();
+    await open(item({ agent: { state: "drafted", draft: "It ships soon." } }));
+    await click("Open draft");
+    expect(area().value).toBe("Hi, it ships on 【date】.");
+    expect((button(t("inbox-inboxdialogs.send")) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("offers a reply that failed to go out again as it was", async () => {
+    const it = item({ agent: { state: "drafted", draft: "It ships on 【date】." } });
+    await open(it);
+    type("It ships on 【Friday】.");
+    request.mockRejectedValueOnce(new Error("Synthetic delivery failure")).mockResolvedValueOnce(it);
+    for (const attempt of [1, 2]) {
+      await click(t("inbox-inboxdialogs.send"));
+      expect(request).toHaveBeenCalledTimes(attempt);
+      expect(request).toHaveBeenLastCalledWith(`${itemPath(it.id)}/reply`, expect.objectContaining({ json: { text: "It ships on 【Friday】." } }));
+      if (attempt === 1) await click("Open draft");
+    }
+  });
+
+  it("sends no draft with a blank from its card", async () => {
+    const onSend = vi.fn(), card = async (draft: string) => {
+      await act(async () => root.render(<DraftCard it={item({ agent: { state: "drafted", draft } })} onEdit={() => {}} onSend={onSend} />));
+      return button(t("inbox-inboxparts.send")) as HTMLButtonElement;
+    };
+    expect((await card("It ships on 【date】.")).disabled).toBe(true);
+    expect(host.textContent).toContain(t("assistant-task-actions.draft_blank", { blank: "【date】" }));
+    expect((await card("It ships on Friday.")).disabled).toBe(false);
   });
 });

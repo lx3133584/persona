@@ -1,8 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { ApiError } from "../../lib/api";
+import { draftBlank } from "../../lib/draft-blank";
 import { cardDismissed, cardFiled, cardSent, currentCard, draftHeaders, feedItemManager, field, later, useFeed, type FeedItem } from "../../lib/feed";
-import { dismissMessage, draftPlaceholder, followFiledDrafts, putAwayGoneDraft, rejectMessage, sendMessage, undoDismissMessage } from "../../lib/feed-actions";
-import { loadRoutedItem, useInbox } from "../../lib/inbox";
+import { dismissMessage, followFiledDrafts, putAwayGoneDraft, rejectMessage, sendMessage, undoDismissMessage } from "../../lib/feed-actions";
+import { loadRoutedItem, unsentReplies, useInbox } from "../../lib/inbox";
 import { MANAGER_HEADER, sameManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { statusWord, type WaitReason } from "../../lib/todo-wait-reason";
@@ -54,7 +55,8 @@ export default function MessageDraft({ item, tasks, onOpenChat }: { item: FeedIt
     }
     return undefined;
   });
-  const [text, setText] = useState<string | null>(null);
+  // edited here; the words of a Send that failed are kept, by card, for when it is opened again
+  const [text, setText] = useState<string | null>(() => unsentReplies.get(item.id) ?? null);
   // the owner's words while they turn the draft down; null while they do not
   const [reason, setReason] = useState<string | null>(null);
   const attemptRef = useRef<{ cardId: string; draft: string; clientId: string } | null>(null);
@@ -106,7 +108,7 @@ export default function MessageDraft({ item, tasks, onOpenChat }: { item: FeedIt
     disabled: busy,
   });
   const displayed = sent?.text ?? draft;
-  const blank = resolved ? undefined : draftPlaceholder(draft);
+  const blank = resolved ? undefined : draftBlank(draft, field(item, "draft"));
   const dismiss = async () => {
     try {
       const receipt = await dismissMessage(item);
@@ -152,9 +154,11 @@ export default function MessageDraft({ item, tasks, onOpenChat }: { item: FeedIt
     try {
       if (await sendMessage(item, draft, selectedSender, clientId)) {
         attemptRef.current = null;
+        unsentReplies.delete(item.id);
         toast(t("assistant-task-actions.sent_done"), "ok");
       }
     } catch (e) {
+      if (text !== null) unsentReplies.set(item.id, text);
       if (e instanceof ApiError) {
         if (e.body?.delivered === "none") attemptRef.current = null;
         const code = typeof e.body?.code === "string" ? e.body.code : undefined;

@@ -2578,10 +2578,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       const key = outboxKey(mid, sid);
       const launcher = assistant ? pickedLauncher(conversationKey(mid, sid)) : undefined;
       const model = assistant ? pickedModel(conversationKey(mid, sid)) : undefined;
-      keepOutgoing(key, {
+      const kept: Parameters<typeof keepFailed>[2] = {
         id, text: out.text, images: out.images, at: p.at, launcher, model,
         editGroupId: meta?.editGroupId, reuseImagesFromItemId: meta?.reuseImagesFromItemId, afterRewind: meta?.afterRewind,
-      });
+      };
+      keepOutgoing(key, { ...kept, state: "sending" }); // still on its way: a reload asks the hub what became of it
       if (queueing) cancelBeforePost.current.set(id, () => {
         cancelBeforePost.current.delete(id);
         flight.finish("failed");
@@ -2602,22 +2603,22 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           const queued = latest?.queued ?? [];
           const before = latest?.queued_relayed ? queued.slice(0, -latest.queued_relayed) : queued;
           setPending((ps) => ps.map((x) => x.id === id ? { ...x, before } : x));
+          // a switch to another launcher the user picked for this Agent goes with their own message from here, and only
+          // with it (#5035): the agent restarts there first
+          kept.request = { steer: sendPlan.steer, clear_draft: clearDraft, apply_switch: !assistant && row?.pending_switch ? true : undefined };
+          keepOutgoing(key, { ...kept, state: "sending" });
           // the id is the op id too, including while a hub restart is waited out
           return settledReply(id, await apiOp<({ session?: Session; waits_on_computer?: boolean } & DeliveryReply & KeptReply) | undefined>(`${sessionPath(mid, sid)}/messages`, {
             ...flight.request,
             method: "POST",
             opId: id,
-            // a switch to another launcher the user picked for this Agent goes with their own message from here, and only
-            // with it (#5035): the agent restarts there first
             json: {
               text: out.text,
               images: out.images.length ? out.images : undefined,
               client_msg_id: id,
-              clear_draft: clearDraft,
               launcher,
               model,
-              apply_switch: !assistant && row?.pending_switch ? true : undefined,
-              steer: sendPlan.steer,
+              ...kept.request,
               edit_group_id: meta?.editGroupId || undefined,
               reuse_images_from_item_id: meta?.reuseImagesFromItemId || undefined,
             },
@@ -2676,7 +2677,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
             if (through) {
               forgetOutgoing(key, id);
               void deliver(out, id, clearDraft, attempt + 1, false, meta);
-            } else failed(e, out, p, meta);
+            } else failed(e, kept);
           });
           return true;
         }
@@ -2690,7 +2691,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           toast(errorText(e), "error");
           return false;
         }
-        failed(e, out, p, meta);
+        failed(e, kept);
         return true;
       } finally {
         flight.finish(); // release the request even if an early echo made its late HTTP error irrelevant
@@ -2704,22 +2705,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
    *  (lib/outbox.ts keepFailed; as in the apps, #1122). The bubble says why (lib/outbox.ts failureText), so no toast
    *  repeats it; what needs you more gets more: the computer's draft (a dialog that can clear it), the main
    *  conversation's setup (a card above the composer with what to do). */
-  function failed(e: unknown, out: Outgoing, p: Pending, meta?: { editGroupId?: string; reuseImagesFromItemId?: string; afterRewind?: boolean }) {
-    keepFailed(mid, sid, {
-      id: p.id, text: out.text, images: out.images, at: p.at,
-      launcher: assistant ? pickedLauncher(conversationKey(mid, sid)) : undefined,
-      model: assistant ? pickedModel(conversationKey(mid, sid)) : undefined,
-      editGroupId: meta?.editGroupId,
-      reuseImagesFromItemId: meta?.reuseImagesFromItemId,
-      afterRewind: meta?.afterRewind,
-    }, e);
+  function failed(e: unknown, sent: Parameters<typeof keepFailed>[2]) {
+    keepFailed(mid, sid, sent, e);
     if (e instanceof ApiError && e.code === "input_draft") {
-      setDraftRefusal({ id: p.id, draft: String(e.body.draft ?? ""), clearable: typeof e.body.clearable === "string" ? e.body.clearable : undefined });
+      setDraftRefusal({ id: sent.id, draft: String(e.body.draft ?? ""), clearable: typeof e.body.clearable === "string" ? e.body.clearable : undefined });
     } else if (assistant && !(e instanceof ApiError && (e.code === "dialog_open" || e.body.delivered === "unknown"))) {
       // the card is for a refusal with something to set up first (a code or an action, with its button); a failure with
       // nothing more to it (the hub away, a server error) is the bubble's alone, said once with its one Retry
       const failure = codedFailure(e);
-      if (failure.code || knownAction(failure.action)) setSendFailure({ chat: `${mid}/${sid}`, failure, entry: p.id });
+      if (failure.code || knownAction(failure.action)) setSendFailure({ chat: `${mid}/${sid}`, failure, entry: sent.id });
       void refreshReadiness({ force: true });
     }
   }

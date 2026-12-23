@@ -437,7 +437,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				heldReason:           autopullQuietHeldReason,
 				deliverySuppressWake: true,
 			})
-			return "Quiet hours are active for this internal autopull turn: non-P0 notifications are suppressed and nothing was sent to the user or chat channels. Finish silently with supervision_finish(visibility=\"silent\", ...) or use a native approval card only if an owner decision is required.", nil
+			return "Quiet hours are active for this internal autopull turn: non-P0 notifications are suppressed and nothing was sent to the user or chat channels. Finish silently with supervision_finish(visibility=\"silent\", ...) or use a native approval card only if an owner decision is required." + assistantwire.NotifyHeldMark, nil
 		}
 		// Asked for explicitly: every device, the Feishu bot too, and no separate push when this turn ends. pushResult holds
 		// it to its track's push_cap (track_attention.go), and the track tells immersive mode where it is from.

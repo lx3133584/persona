@@ -21804,6 +21804,29 @@
         }
       }
     },
+    "Answered for you [Background Report]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answered for you"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助手代答"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "代理回答"
+          }
+        }
+      }
+    },
     "Anyone with the link can add entries here and read them. Only you can delete them. [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -38094,6 +38117,52 @@
       },
       "extractionState": "manual"
     },
+    "Auto-forward [Background Report]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-forward"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动转发"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動転送"
+          }
+        }
+      }
+    },
+    "Auto-routed [Background Report]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-routed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动转达"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動送信"
+          }
+        }
+      }
+    },
     "Auto-Start Tasks": {
       "localizations": {
         "en": {
@@ -39994,6 +40063,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "后台推送"
+          }
+        }
+      }
+    },
+    "Background report · %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background report · %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台汇报 · %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックグラウンド報告 · %1$@"
+          }
+        }
+      }
+    },
+    "Background reports · %lld (%@)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Background reports · %1$lld (%2$@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台汇报 · %1$lld 条（%2$@）"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックグラウンド報告 · %1$lld件（%2$@）"
           }
         }
       }
@@ -44850,6 +44965,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "会话布局"
+          }
+        }
+      }
+    },
+    "Conversation sync [Background Report]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation sync"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话同步"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話同期"
+          }
+        }
+      }
+    },
+    "Conversation view [Leader Conversation]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Conversation view"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "对话视图"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話の表示"
           }
         }
       }
@@ -94578,6 +94739,29 @@
         }
       }
     },
+    "Extension [Background Report]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Extension"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "扩展"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "拡張機能"
+          }
+        }
+      }
+    },
     "Extension Action": {
       "localizations": {
         "en": {
@@ -95537,6 +95721,29 @@
       },
       "extractionState": "manual"
     },
+    "Focused view [Leader Conversation]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Focused"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "精简视图"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "フォーカス"
+          }
+        }
+      }
+    },
     "Fold Background Updates": {
       "extractionState": "manual",
       "localizations": {
@@ -95629,6 +95836,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Full log [Leader Conversation]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Full log"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完整日志"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全ログ"
+          }
+        }
+      }
     },
     "Full Screen [Avatar Mode]": {
       "comment": "A call's talking-head avatar display mode (#30533): the video fills the call page. The web's words.",
@@ -134874,6 +135104,29 @@
         }
       }
     },
+    "Patrol [Background Report]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Patrol"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时巡检"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定期チェック"
+          }
+        }
+      }
+    },
     "Persona may answer by voice when addressed.": {
       "localizations": {
         "en": {
@@ -135726,6 +135979,29 @@
         }
       }
     },
+    "Scheduled task [Background Report]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheduled task"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时任务"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定期タスク"
+          }
+        }
+      }
+    },
     "Search Tasks by Title [Task Blockers]": {
       "extractionState": "manual",
       "localizations": {
@@ -136111,6 +136387,29 @@
         }
       }
     },
+    "Supervision [Background Report]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Supervision"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "督办"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進捗チェック"
+          }
+        }
+      }
+    },
     "Supervision [Supervision Activity]": {
       "localizations": {
         "en": {
@@ -136246,6 +136545,29 @@
         }
       }
     },
+    "Task notice [Background Report]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Task notice"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "任务通知"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タスク通知"
+          }
+        }
+      }
+    },
     "Task update [Supervision Activity]": {
       "localizations": {
         "en": {
@@ -136264,6 +136586,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "任务动态"
+          }
+        }
+      }
+    },
+    "Tasks handed out [Background Report]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tasks handed out"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "派出任务"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "依頼したタスク"
           }
         }
       }
@@ -137391,6 +137736,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "打开后，网页、访客和助手都不能改这个网页的数据。你仍可以在这里删除。"
+          }
+        }
+      }
+    },
+    "Working in the background · %lld reports": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Working in the background · %1$lld report"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Working in the background · %1$lld reports"
+                }
+              }
+            }
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "后台处理中 · %1$lld 条汇报"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バックグラウンド処理中 · %1$lld件の報告"
           }
         }
       }

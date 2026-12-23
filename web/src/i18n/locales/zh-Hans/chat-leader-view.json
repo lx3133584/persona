@@ -9,5 +9,7 @@
   "only_folded_hint": "当前仅展示核心对话，可展开下方汇总条或切到完整日志查看自动化记录。",
   "dismiss_bar": "关闭视图切换栏",
   "show_bar": "显示顶部视图栏",
-  "hide_bar": "隐藏顶部视图栏"
+  "hide_bar": "隐藏顶部视图栏",
+  "previous_own": "跳到我的上一条消息",
+  "no_previous_own": "这个对话里前面没有你的消息了"
 }

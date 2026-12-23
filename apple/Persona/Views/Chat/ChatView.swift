@@ -1224,7 +1224,8 @@ struct ChatView: View {
                                        minimalReplies: minimalReplies,
                                        quietAgents: quietSubagents, workflowCalls: workflowCalls,
                                        day: style == .assistant ? Calendar.current.startOfDay(for: .now) : nil,
-                                       supervision: openSupervision, active: branchView?.viewingHistory == true ? false : shownRoundActive, background: foldsBackground,
+                                       supervision: openSupervision, leaderTimeline: leaderTimeline, plainTemplate: plainTemplate,
+                                       waitsForOwner: branchView?.viewingHistory == true ? false : waitsForOwner, active: branchView?.viewingHistory == true ? false : shownRoundActive, background: foldsBackground,
                                        compactBackgroundSources: style == .assistant && shownKey == model.assistantMain && !backgroundActivity,
                                        foldRoutineRelayReplies: foldRoutineRelayReplies, latestReplyNeedsAttention: latestReplyNeedsAttention,
                                        closeout: branchView?.viewingHistory == true ? false : (shownCloseout != nil), children: childStamp, modes: modes.map { "\($0.kind)@\($0.at.timeIntervalSince1970)" },
@@ -1246,6 +1247,7 @@ struct ChatView: View {
         var builder = lineBuilder
         builder.processLayout = key.processLayout
         builder.collaborationRoles = key.collaborationRoles
+        builder.waitsForOwner = key.waitsForOwner
         var seen = model.childIndex.seen
         builder.childPlaces = ChildSessions.places(kids, seen: &seen)
         model.childIndex.seen = seen
@@ -1256,17 +1258,6 @@ struct ChatView: View {
                                             presentation: presentation)
         let feed = projection.feed(allFeed, for: presentation)
         var lines = backgroundActivity ? projection.activity : projection.timeline
-        if NativeTemplateStore.shared.plainMainChat, style == .assistant, !backgroundActivity {
-            // Questions, replies and work needing the owner. Finished patrols and briefings stay in Background activity;
-            // a live supervision round, plans, tasks, live cards and errors remain in the main timeline (#17129).
-            lines = lines.filter { line in
-                switch line.content {
-                case .supervision(_, _, let live, _): live
-                case .feed(let item): ![FeedItem.Kind.brief, .today, .inboxSuggestion].contains(item.kind)
-                default: true
-                }
-            }
-        }
         lines = ModelChanges.mark(lines)
         lines = ModelChanges.markReplyModels(lines, asked: askedModel, replyModelAgent: replyModelAgent,
                                              activeModelFallback: activeModelFallback, stale: !liveModelState)
@@ -1315,10 +1306,7 @@ struct ChatView: View {
             if backgroundActivity {
                 lines = ChatLines.quickResults(ChatLines.mergeActivityFeed(lines, feed, earliest: feedEarliest))
             } else {
-                // Dispatch links have no instruction list. Keep Persona's hand-offs as their own folded lines instead
-                // of hiding them as though a full task card still rendered them (#3711).
-                lines = ChatLines.mergeFeed(lines, feed, earliest: feedEarliest, compactBackgroundSources: key.compactBackgroundSources)
-                lines = ChatLines.daySections(ChatLines.quickResults(lines))
+                lines = builder.assistantTimeline(lines, feed: feed, earliest: feedEarliest, compactBackgroundSources: key.compactBackgroundSources)
             }
         }
         lines = ChatLines.sourceRuns(lines, compactBackgroundSources: key.compactBackgroundSources)
@@ -1358,6 +1346,24 @@ struct ChatView: View {
                                   main: model.assistantMain?.sessionID, on: model.mainBackgroundFolded,
                                   leaders: Set(model.assistantLeaders))
     }
+
+    /// How this leader conversation is drawn; nil for the main conversation and every other chat, and while background
+    /// rounds do not fold.
+    private var leaderTimeline: LeaderTimelineMode? {
+        guard style == .assistant, !backgroundActivity, model.foldsLeaderTimeline(shownKey) else { return nil }
+        return LeaderTimelineChoice.shared.mode(shownKey)
+    }
+
+    /// The plain main-chat template leaves this conversation's finished background rounds out (docs/apple/ios.md).
+    private var plainTemplate: Bool {
+        style == .assistant && !backgroundActivity
+            && ChatLines.leavesOutFinishedRounds(plainTemplate: NativeTemplateStore.shared.plainMainChat,
+                                                 conversation: shownKey.sessionID, main: model.assistantMain?.sessionID,
+                                                 leaders: Set(model.assistantLeaders))
+    }
+
+    /// The conversation stands still for something the owner has to do, as shown now.
+    private var waitsForOwner: Bool { frozen == nil && session?.state == .needsYou }
 
     private var latestReplyNeedsAttention: Bool {
         ChatLines.needsReplyAttention(session)
@@ -1408,6 +1414,7 @@ struct ChatView: View {
                   foldSupervision: style == .assistant, foldBackground: foldsBackground,
                   main: shownKey.sessionID == model.assistantMain?.sessionID,
                   foldRoutineRelayReplies: foldRoutineRelayReplies, latestReplyNeedsAttention: latestReplyNeedsAttention,
+                  leaderTimeline: leaderTimeline, plainTemplate: plainTemplate, waitsForOwner: waitsForOwner,
                   openSupervision: openSupervision, openAllSupervision: Self.debugOpenSupervision, active: shownRoundActive,
                   minimalReplies: minimalReplies)
     }
@@ -1424,6 +1431,35 @@ struct ChatView: View {
 
     private func flipSupervision(_ id: String) {
         if openSupervision.contains(id) { openSupervision.remove(id) } else { openSupervision.insert(id) }
+    }
+
+    /// Opens or folds a row of joined background rounds.
+    private func flipBackgroundGroup(_ group: BackgroundGroup) {
+        if openSupervision.isDisjoint(with: group.openKeys) { openSupervision.insert(group.id) } else { openSupervision.subtract(group.openKeys) }
+    }
+
+    /// Opens, at once, the closed row of joined background rounds that holds a line `wanted`: what is looked for there is
+    /// a line of the chat from then on.
+    private func openBackgroundGroup(where wanted: ([ChatLine]) -> Bool) {
+        for case .backgroundGroup(let group) in currentLines().map(\.content) where !group.open && wanted(group.members) {
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { flipBackgroundGroup(group) }
+            return
+        }
+    }
+
+    /// In a leader conversation's Focused view, opens the row and the round message `msg` is folded in, for a jump to it.
+    private func openLeaderFold(holding msg: String) {
+        guard leaderTimeline == .focused else { return }
+        openBackgroundGroup { $0.contains { $0.holds(msg) } }
+        for case .supervision(let id, let inner, _, _) in currentLines().map(\.content)
+            where !isSupervisionOpen(id) && inner.contains(where: { $0.holds(msg) }) {
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) { flipSupervision(id) }
+            return
+        }
     }
 
     private func isRunOpen(_ id: String) -> Bool { openRuns.contains(id) != Self.debugOpenRuns }
@@ -1973,6 +2009,12 @@ struct ChatView: View {
             }
         case .supervisionInput(let item):
             SupervisionInputLine(item: item)
+        case .backgroundGroup(let group):
+            BackgroundGroupLine(group: group) {
+                Haptics.tap()
+                toggleInPlace(pin, group.id, animation: Theme.Motion.state, closing: group.open) { flipBackgroundGroup(group) }
+            }
+            .chatPinned(group.id)
         case .collaboration(let collaboration):
             CollaborationRoleLine(collaboration: collaboration, parent: shownKey, pinKey: line.id)
         case .row(let r):
@@ -3363,8 +3405,9 @@ struct ChatView: View {
         .environment(\.childSessionRows, Dictionary(scratch.childRows.map { ($0.key, $0) }, uniquingKeysWith: { _, newer in newer }))
         .environment(\.showsChildHarness, style != .assistant)
         .task(id: model.revealChild) {
-            guard let reveal = model.revealChild,
-                  let target = ChildSessionLines.target(matching: reveal, in: currentLines()) else { return }
+            guard let reveal = model.revealChild else { return }
+            openBackgroundGroup { ChildSessionLines.target(matching: reveal, in: $0) != nil }
+            guard let target = ChildSessionLines.target(matching: reveal, in: currentLines()) else { return }
             if let sid = target.supervisionID, !isSupervisionOpen(sid) { flipSupervision(sid) }
             if !isOpen(target.groupID) { flipWork(target.groupID) }
         }
@@ -3623,6 +3666,7 @@ struct ChatView: View {
     private func jumpToMessage(_ msg: String, hold: Duration = Theme.Quote.flashHold,
                                opening: ChatQuestionReadDisplay.Opening?, stillMatches: (() -> Bool)? = nil) -> Bool {
         var target: String?
+        openLeaderFold(holding: msg)
         for line in currentLines() {
             switch line.content {
             case .row, .recaps, .answerPart:
@@ -3690,6 +3734,8 @@ struct ChatView: View {
                 if calls.contains(where: { $0.use.toolUseID == id }) { return true }
             case .supervision(_, let inner, _, _):
                 if hasCallTarget(id, in: inner) { return true }
+            case .backgroundGroup(let group):
+                if hasCallTarget(id, in: group.members) { return true }
             default:
                 break
             }
@@ -3768,6 +3814,7 @@ struct ChatView: View {
             }
             return nil
         }
+        openBackgroundGroup { hasCallTarget(id, in: $0) }
         guard let found = locate(in: currentLines()) else {
             Haptics.attention()
             return
@@ -4566,6 +4613,7 @@ struct ChatView: View {
             Group {
                 if let openRecap, openRecap.line == line.id { recapInFlow(openRecap) } else { lineView(line) }
             }
+                .padding(.leading, line.inBackgroundGroup ? Theme.Space.l : 0)
                 #if os(iOS)
                 .pickable(Self.pickBar(line), mark: Self.pickMark(line), pick: pick, selecting: pick.on, refused: pickRefused)
                 #endif
@@ -6295,7 +6343,10 @@ struct ChatView: View {
             guard let callID = agent.toolUseID, !callID.isEmpty else { return false }
             return hasCallTarget(callID, in: lines)
         case .session(let childKey):
-            return ChildSessionLines.target(of: childKey, in: lines) != nil
+            return lines.contains { line in
+                if case .backgroundGroup(let group) = line.content { return ChildSessionLines.target(of: childKey, in: group.members) != nil }
+                return ChildSessionLines.target(of: childKey, in: [line]) != nil
+            }
         }
     }
 
@@ -6314,6 +6365,7 @@ struct ChatView: View {
     /// Expands the enclosing supervision/work group and `ChildSessionCard` for `childKey`, then scrolls the transcript
     /// directly to that real child card anchor.
     private func jumpToChildSession(_ childKey: SessionKey) {
+        openBackgroundGroup { ChildSessionLines.target(of: childKey, in: $0) != nil }
         guard let target = ChildSessionLines.target(of: childKey, in: currentLines()) else {
             Haptics.attention()
             return
@@ -9694,6 +9746,10 @@ struct ChatLine: Identifiable {
     var liveReplyBefore = false
     /// A child revealed from a folded supervision/background round; still not a visible reply for model comparison.
     var inFoldedRound = false
+    /// What a folded round of a leader conversation was (`ChatLines.leaderLines`): it joins its neighbours in one row.
+    var leaderFold: LeaderFold?
+    /// Shown because the row it was joined in is open (`ChatLines.joiningBackground`).
+    var inBackgroundGroup = false
     #if os(iOS)
     var questionRead: ChatQuestionReadTarget?
     #endif
@@ -9703,6 +9759,8 @@ struct ChatLine: Identifiable {
         /// input's source for a background round (docs/apple/ios.md "Background rounds"), nil for a supervision round.
         case supervision(id: String, lines: [ChatLine], live: Bool, source: MessageSource?)
         case supervisionInput(Item)
+        /// Neighbouring background rounds and cards of a leader conversation as one row (`ChatLines.joiningBackground`).
+        case backgroundGroup(BackgroundGroup)
         case collaboration(CollaborationCall)
         case row(ChatRow)
         case work(id: String, items: [WorkItem], live: Bool, start: Date?, end: Date?)
@@ -9754,6 +9812,7 @@ struct ChatLine: Identifiable {
             switch self {
             case .supervision(let id, _, _, _): id
             case .supervisionInput(let item): item.id
+            case .backgroundGroup(let group): group.id
             case .collaboration(let activity): "collaboration-" + activity.call.id
             case .row(let r): r.id
             case .work(let id, _, _, _, _): id
@@ -9807,6 +9866,7 @@ struct ChatLine: Identifiable {
         Self(.supervision(id: id, lines: lines, live: live, source: source))
     }
     static func supervisionInput(_ item: Item) -> Self { Self(.supervisionInput(item)) }
+    static func backgroundGroup(_ group: BackgroundGroup) -> Self { Self(.backgroundGroup(group)) }
     static func collaboration(_ call: ToolCall, handle: String) -> Self { Self(.collaboration(CollaborationCall(call, handle: handle))) }
     static func row(_ row: ChatRow) -> Self { Self(.row(row)) }
     static func work(id: String, items: [WorkItem], live: Bool, start: Date?, end: Date?) -> Self {
@@ -9874,6 +9934,7 @@ struct ChatLine: Identifiable {
         switch content {
         case .supervision(_, let lines, _, _): return lines.contains { $0.holds(id) }
         case .supervisionInput(let item): return item.id == id
+        case .backgroundGroup(let group): return !group.open && group.members.contains { $0.holds(id) }
         case .collaboration(let activity): return activity.call.id == id || activity.call.result?.id == id
         case .row(let r): return r.id == id
         case .answerPart(let item, _, _, _): return item.id == id
@@ -10973,6 +11034,9 @@ final class ChatScratch {
         /// they took in (`SentToAgents.takenIn`, #1668).
         var day: Date?
         var supervision: Set<String> = []
+        var leaderTimeline: LeaderTimelineMode?
+        var plainTemplate = false
+        var waitsForOwner = false
         var active = false
         /// Background rounds fold (`ChatLines.foldBackground`): the main conversation with the hub's switch on.
         var background = false

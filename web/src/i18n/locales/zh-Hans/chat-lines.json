@@ -34,6 +34,8 @@
   "bg_cat_notice": "任务通知",
   "bg_cat_auto_forward": "自动转发",
   "bg_cat_auto_routed": "自动转达",
+  "bg_cat_auto_answered": "助手代答",
+  "bg_cat_auto_task": "派出任务",
   "bg_review_accepted": "已验收：{title}",
   "bg_review_rework": "需返工：{title}",
   "bg_review_cancelled": "已取消：{title}",

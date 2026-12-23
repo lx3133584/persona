@@ -80,7 +80,7 @@ function SectionDivider({ ordinal, kind, pending, isManual, onCollapse }: Sectio
   );
 }
 
-function firstLineSeq(line: ChatLine): number {
+export function firstLineSeq(line: ChatLine): number {
   if (line.kind === "supervision") return line.lines.length ? firstLineSeq(line.lines[0]!) : Infinity;
   if (line.kind === "recaps") return line.items[0]?.seq ?? Infinity;
   if (line.kind !== "segment") return line.item.seq;

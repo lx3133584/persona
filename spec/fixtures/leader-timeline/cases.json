@@ -1,0 +1,856 @@
+{
+ "version": 1,
+ "cases": [
+  {
+   "name": "handled_rounds_share_one_row",
+   "description": "Consecutive handled supervision, patrol, relay, scheduled and done-notice rounds are one row, however each round ended.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "reply-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-silent#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-replied#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "w1#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-tools#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "r1#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."},
+    {"id": "sup-unfinished#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f2#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 13, "ts": "2026-12-22T09:13:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "rejected", "is_error": true},
+    {"id": "w2#0", "seq": 14, "ts": "2026-12-22T09:14:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "patrol-1#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "patrol", "title": "Example patrol"}, "injected": {"kind": "followup", "state": "interval", "line": "Scheduled example", "title": "Example patrol"}},
+    {"id": "w3#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "relay-1#0", "seq": 17, "ts": "2026-12-22T09:17:00Z", "role": "user", "kind": "text", "text": "Example update from another direction.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design"}},
+    {"id": "w4#0", "seq": 18, "ts": "2026-12-22T09:18:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "scheduled-1#0", "seq": 19, "ts": "2026-12-22T09:19:00Z", "role": "user", "kind": "text", "text": "Run the example sweep.", "source": {"kind": "scheduled_task", "title": "Example sweep"}},
+    {"id": "w5#0", "seq": 20, "ts": "2026-12-22T09:20:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "notice-1#0", "seq": 21, "ts": "2026-12-22T09:21:00Z", "role": "user", "kind": "text", "text": "Example task notice: done.", "injected": {"kind": "task_notice", "state": "done", "title": "Example task", "line": "Example task done"}},
+    {"id": "w6#0", "seq": 22, "ts": "2026-12-22T09:22:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "notice-2#0", "seq": 23, "ts": "2026-12-22T09:23:00Z", "role": "user", "kind": "text", "text": "Example merge notice.", "source": {"kind": "notice", "title": "Example merge"}},
+    {"id": "w7#0", "seq": 24, "ts": "2026-12-22T09:24:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "followup-1#0", "seq": 25, "ts": "2026-12-22T09:25:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "followup", "title": "Example follow-up"}, "injected": {"kind": "followup", "state": "once", "line": "Scheduled example", "title": "Example follow-up"}},
+    {"id": "w8#0", "seq": 26, "ts": "2026-12-22T09:26:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "event-1#0", "seq": 27, "ts": "2026-12-22T09:27:00Z", "role": "user", "kind": "text", "text": "Example extension event.", "source": {"kind": "extension", "title": "Example monitor"}, "injected": {"kind": "extension_event", "state": "info", "title": "Example monitor", "line": "Example monitor info"}},
+    {"id": "w9#0", "seq": 28, "ts": "2026-12-22T09:28:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "own-2#0", "seq": 29, "ts": "2026-12-22T09:29:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-2"},
+    {"id": "reply-2#0", "seq": 30, "ts": "2026-12-22T09:30:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["own-1", "reply-1", {"fold": ["sup-silent", "sup-replied", "sup-tools", "sup-unfinished", "patrol-1", "relay-1", "scheduled-1", "notice-1", "notice-2", "followup-1", "event-1"]}, "own-2", "reply-2"]
+  },
+  {
+   "name": "assistant_answers_join_the_row",
+   "description": "Cards the assistant answered join the row of the rounds around them, before, between and after.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "reply-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-2#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "w1#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [
+    {"id": "answer-1", "conversation": "demo-leader", "at": "2026-12-22T09:03:00Z", "kind": "answered", "ref": "todo-example", "body": {"question": "Example question?", "answer": "Example answer", "items": [{"question": "Example question?", "answer": "Example answer"}], "by": "assistant", "reason": "example reason"}},
+    {"id": "answer-2", "conversation": "demo-leader", "at": "2026-12-22T09:04:00Z", "kind": "answered", "ref": "todo-example", "body": {"question": "Example question?", "answer": "Example answer", "items": [{"question": "Example question?", "answer": "Example answer"}], "by": "assistant", "reason": "example reason"}},
+    {"id": "answer-3", "conversation": "demo-leader", "at": "2026-12-22T09:08:00Z", "kind": "answered", "ref": "todo-example", "body": {"question": "Example question?", "answer": "Example answer", "items": [{"question": "Example question?", "answer": "Example answer"}], "by": "assistant", "reason": "example reason"}},
+    {"id": "answer-4", "conversation": "demo-leader", "at": "2026-12-22T09:11:00Z", "kind": "answered", "ref": "todo-example", "body": {"question": "Example question?", "answer": "Example answer", "items": [{"question": "Example question?", "answer": "Example answer"}], "by": "assistant", "reason": "example reason"}}
+   ],
+   "rows": ["own-1", "reply-1", {"fold": ["answer-1", "answer-2", "sup-1", "answer-3", "sup-2", "answer-4"]}]
+  },
+  {
+   "name": "assistant_answers_alone_share_a_row",
+   "description": "Two or more assistant answers with no round beside them share a row; a lone one is one line already and stays as it is.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "reply-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "own-2#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-2"},
+    {"id": "reply-2#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "own-3#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-3"},
+    {"id": "reply-3#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [
+    {"id": "answer-1", "conversation": "demo-leader", "at": "2026-12-22T09:03:00Z", "kind": "answered", "ref": "todo-example", "body": {"question": "Example question?", "answer": "Example answer", "items": [{"question": "Example question?", "answer": "Example answer"}], "by": "assistant", "reason": "example reason"}},
+    {"id": "answer-2", "conversation": "demo-leader", "at": "2026-12-22T09:04:00Z", "kind": "answered", "ref": "todo-example", "body": {"question": "Example question?", "answer": "Example answer", "items": [{"question": "Example question?", "answer": "Example answer"}], "by": "assistant", "reason": "example reason"}},
+    {"id": "answer-3", "conversation": "demo-leader", "at": "2026-12-22T09:07:00Z", "kind": "answered", "ref": "todo-example", "body": {"question": "Example question?", "answer": "Example answer", "items": [{"question": "Example question?", "answer": "Example answer"}], "by": "assistant", "reason": "example reason"}}
+   ],
+   "rows": ["own-1", "reply-1", {"fold": ["answer-1", "answer-2"]}, "own-2", "reply-2", "answer-3", "own-3", "reply-3"]
+  },
+  {
+   "name": "owner_answers_and_words_stay_out",
+   "description": "What the owner answered on a card or said straight to a task stays out, though it was written while a folded round was the latest input.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-2#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f2#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-3#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f3#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f3", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f3-result#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f3", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-4#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f4#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f4", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f4-result#0", "seq": 17, "ts": "2026-12-22T09:17:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f4", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [
+    {"id": "picked-1", "conversation": "demo-leader", "at": "2026-12-22T09:04:00Z", "kind": "answered", "ref": "todo-example", "body": {"question": "Example question?", "answer": "Example answer", "items": [{"question": "Example question?", "answer": "Example answer"}]}},
+    {"id": "answer-1", "conversation": "demo-leader", "at": "2026-12-22T09:05:00Z", "kind": "answered", "ref": "todo-example", "body": {"question": "Example question?", "answer": "Example answer", "items": [{"question": "Example question?", "answer": "Example answer"}], "by": "assistant", "reason": "example reason"}},
+    {"id": "said-1", "conversation": "demo-leader", "at": "2026-12-22T09:09:00Z", "kind": "routed", "ref": "todo-example", "body": {"text": "Example words from the owner."}},
+    {"id": "relayed-1", "conversation": "demo-leader", "at": "2026-12-22T09:13:00Z", "kind": "routed", "ref": "todo-example", "body": {"relay": "answer", "answer": "Option A", "text": "The owner chose:\nOption A"}},
+    {"id": "sent-1", "conversation": "demo-leader", "at": "2026-12-22T09:14:00Z", "kind": "routed", "ref": "todo-example", "body": {"from": "assistant", "text": "Example message to the task."}}
+   ],
+   "rows": [{"fold": ["sup-1"]}, "picked-1", {"fold": ["answer-1", "sup-2"]}, "said-1", {"fold": ["sup-3"]}, "relayed-1", {"fold": ["sent-1", "sup-4"]}]
+  },
+  {
+   "name": "supervision_during_the_owners_turn",
+   "description": "A supervision message taken in while the owner's question is being answered folds; the question and its answer stay together.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "r1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."},
+    {"id": "sup-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}, "queued": true},
+    {"id": "r2#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r2", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r2-result#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r2", "text": "Example."},
+    {"id": "reply-1#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-2#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [],
+   "rows": ["own-1", "reply-1", {"fold": ["sup-1", "sup-2"]}]
+  },
+  {
+   "name": "relay_during_the_owners_turn",
+   "description": "The same for another conversation's message taken in mid-turn.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "r1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."},
+    {"id": "relay-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example update from another direction.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design"}, "queued": true},
+    {"id": "reply-1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["own-1", "reply-1", {"fold": ["relay-1"]}]
+  },
+  {
+   "name": "supervision_during_the_owners_turn_without_a_reply",
+   "description": "An interjected round that ends silently and says nothing folds whole.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "r1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."},
+    {"id": "sup-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}, "queued": true},
+    {"id": "f1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [],
+   "rows": ["own-1", {"fold": ["sup-1"]}]
+  },
+  {
+   "name": "supervision_after_a_first_word",
+   "description": "The assistant said a first word to the owner before supervision messages came in mid-turn: the answer that follows is still the owner's.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "first-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Let me look.", "model": "claude-example"},
+    {"id": "r1#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."},
+    {"id": "sup-1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}, "queued": true},
+    {"id": "r2#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r2", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r2-result#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r2", "text": "Example."},
+    {"id": "reply-1#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-2#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}, "queued": true},
+    {"id": "r3#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r3", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r3-result#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r3", "text": "Example."},
+    {"id": "reply-2#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["own-1", "first-1", "reply-1", {"fold": ["sup-1"]}, "reply-2", {"fold": ["sup-2"]}]
+  },
+  {
+   "name": "supervision_during_a_reminder",
+   "description": "A supervision message taken in while the owner's reminder runs leaves the reminder's words out.",
+   "items": [
+    {"id": "reminder-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "followup", "title": "Example reminder", "owner_subscribed": true}, "injected": {"kind": "followup", "state": "once", "line": "Scheduled example", "title": "Example reminder"}},
+    {"id": "r1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."},
+    {"id": "sup-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}, "queued": true},
+    {"id": "words-1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["reminder-1", "words-1", {"fold": ["sup-1"]}]
+  },
+  {
+   "name": "supervision_during_supervision",
+   "description": "A supervision message taken in while another supervision round runs is one more handled round, whatever the owner said before.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "reply-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-1#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "r1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."},
+    {"id": "sup-2#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}, "queued": true},
+    {"id": "w1#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["own-1", "reply-1", {"fold": ["sup-1", "sup-2"]}]
+  },
+  {
+   "name": "a_task_the_owner_asked_for",
+   "description": "The task card of the owner's own request stays out though a supervision message came in before it.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "r1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."},
+    {"id": "sup-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}, "queued": true},
+    {"id": "r2#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r2", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r2-result#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r2", "text": "Example."},
+    {"id": "reply-1#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [
+    {"id": "task-1", "conversation": "demo-leader", "at": "2026-12-22T09:07:00Z", "kind": "task", "ref": "todo-one", "body": {"wake": "created"}}
+   ],
+   "rows": ["own-1", "reply-1", {"fold": ["sup-1"]}, "task-1"]
+  },
+  {
+   "name": "the_owners_work_goes_on",
+   "description": "While Persona goes on with the owner's work, nothing of it folds, not even before it has said anything.",
+   "options": {"live": true},
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "resumed-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "followup", "title": "Example work"}, "injected": {"kind": "followup", "state": "limit_continue", "line": "Scheduled example", "title": "Example work"}},
+    {"id": "r1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, "resumed-1"]
+  },
+  {
+   "name": "a_warning_without_a_reply",
+   "description": "An extension warning nobody answered keeps a line of its own.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "event-warning#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example extension event.", "source": {"kind": "extension", "title": "Example monitor"}, "injected": {"kind": "extension_event", "state": "warning", "title": "Example monitor", "line": "Example monitor warning"}},
+    {"id": "r1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, {"line": "event-warning"}]
+  },
+  {
+   "name": "owner_speaks_during_supervision",
+   "description": "The owner's message sent while a supervision round runs never joins that round, nor does its answer.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "r1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."},
+    {"id": "own-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1", "queued": true},
+    {"id": "reply-1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "f1#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-2#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "w1#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, "own-1", "reply-1", {"fold": ["sup-2"]}]
+  },
+  {
+   "name": "owner_speaks_during_a_patrol",
+   "description": "The same while a patrol runs.",
+   "items": [
+    {"id": "patrol-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "patrol", "title": "Example patrol"}, "injected": {"kind": "followup", "state": "interval", "line": "Scheduled example", "title": "Example patrol"}},
+    {"id": "r1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."},
+    {"id": "own-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1", "queued": true},
+    {"id": "reply-1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["patrol-1"]}, "own-1", "reply-1"]
+  },
+  {
+   "name": "a_card_for_the_owner",
+   "description": "A round that asked the owner something stays out.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-ask#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "ask#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__ask_user", "tool_use_id": "call-ask", "tool_input": {"question": "Example question?"}},
+    {"id": "ask-result#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-ask", "text": "{\"id\": \"ask-1\"}"},
+    {"id": "words-1#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-2#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f2#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, "sup-ask", "words-1", {"fold": ["sup-2"]}]
+  },
+  {
+   "name": "a_pending_question",
+   "description": "A question still waiting for the owner stays out before its receipt arrives.",
+   "options": {"needs_you": true},
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-ask#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "ask#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__ask_user", "tool_use_id": "call-ask", "tool_input": {"question": "Example question?"}},
+    {"id": "words-1#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, "sup-ask", "words-1"]
+  },
+  {
+   "name": "review_verdicts",
+   "description": "A review that needs the owner, or an acceptance with no internal mark, stays out; an acceptance the hub marked internal folds.",
+   "items": [
+    {"id": "sup-needs#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "v1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__task_review", "tool_use_id": "call-v1", "tool_input": {"verdict": "needs_user"}},
+    {"id": "v1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-v1", "text": "{}"},
+    {"id": "words-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-accepted#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "v2#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__task_review", "tool_use_id": "call-v2", "tool_input": {"verdict": "accepted"}},
+    {"id": "v2-result#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-v2", "text": "{}"},
+    {"id": "words-2#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-check#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "v3#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__task_review", "tool_use_id": "call-v3", "tool_input": {"verdict": "accepted", "user_check": true}},
+    {"id": "v3-result#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-v3", "text": "{\"background\": true}"},
+    {"id": "words-3#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-internal#0", "seq": 13, "ts": "2026-12-22T09:13:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "v4#0", "seq": 14, "ts": "2026-12-22T09:14:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__task_review", "tool_use_id": "call-v4", "tool_input": {"verdict": "accepted"}},
+    {"id": "v4-result#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-v4", "text": "{\"background\": true}"},
+    {"id": "w1#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-rework#0", "seq": 17, "ts": "2026-12-22T09:17:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "v5#0", "seq": 18, "ts": "2026-12-22T09:18:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__task_review", "tool_use_id": "call-v5", "tool_input": {"verdict": "rework"}},
+    {"id": "v5-result#0", "seq": 19, "ts": "2026-12-22T09:19:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-v5", "text": "{}"},
+    {"id": "w2#0", "seq": 20, "ts": "2026-12-22T09:20:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["sup-needs", "words-1", "sup-accepted", "words-2", "sup-check", "words-3", {"fold": ["sup-internal", "sup-rework"]}]
+  },
+  {
+   "name": "told_the_owner",
+   "description": "A round that notified the owner, escalated to the owner or finished for the owner stays out; background news and an internal escalation fold.",
+   "items": [
+    {"id": "sup-notify#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n1", "tool_input": {"text": "Example news."}},
+    {"id": "n1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n1", "text": "sent"},
+    {"id": "words-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-escalate#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n2#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__ask_escalate", "tool_use_id": "call-n2", "tool_input": {}},
+    {"id": "n2-result#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n2", "text": "{}"},
+    {"id": "words-2#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-finish#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n3#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-n3", "tool_input": {"visibility": "user", "summary": "Example task: nothing new"}},
+    {"id": "n3-result#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n3", "text": "{\"visibility\": \"user\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "words-3#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-level#0", "seq": 13, "ts": "2026-12-22T09:13:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "user", "line": "Supervision"}},
+    {"id": "words-4#0", "seq": 14, "ts": "2026-12-22T09:14:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-news#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n4#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n4", "tool_input": {"text": "Example news.", "push_level": "P1"}},
+    {"id": "n4-result#0", "seq": 17, "ts": "2026-12-22T09:17:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n4", "text": "Held by push grading or attention mode (by default only owner decisions, owner-subscribed or verified owner-requested notices, and P0 pushes alert the phone). The user was not alerted, it will not be re-pushed later, and it is not automatically included in the briefing (only recorded in Held pushes). (notify=held)"},
+    {"id": "w1#0", "seq": 18, "ts": "2026-12-22T09:18:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-internal#0", "seq": 19, "ts": "2026-12-22T09:19:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n5#0", "seq": 20, "ts": "2026-12-22T09:20:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__ask_escalate", "tool_use_id": "call-n5", "tool_input": {}},
+    {"id": "n5-result#0", "seq": 21, "ts": "2026-12-22T09:21:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n5", "text": "{\"background\": true}"},
+    {"id": "w2#0", "seq": 22, "ts": "2026-12-22T09:22:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["sup-notify", "words-1", "sup-escalate", "words-2", "sup-finish", "words-3", "sup-level", "words-4", {"fold": ["sup-news", "sup-internal"]}]
+  },
+  {
+   "name": "notices_the_hub_held",
+   "description": "A background notice (P1) the hub kept from the owner is background news, in every language and also when its chat-channel copy failed.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "reply-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-1#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n1", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n1-result#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n1", "text": "Held by push grading or attention mode (by default only owner decisions, owner-subscribed or verified owner-requested notices, and P0 pushes alert the phone). The user was not alerted, it will not be re-pushed later, and it is not automatically included in the briefing (only recorded in Held pushes). (notify=held)"},
+    {"id": "w1#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "relay-1#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "text", "text": "Example update from another direction.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design"}},
+    {"id": "n2#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n2", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n2-result#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n2", "text": "未响铃推送到手机：默认只有需要用户拍板的决定、用户订阅的定时/盯事提醒、经服务端核验的用户原话要求（owner_quote）或 P0 才会响铃。已记入 App 通知列表，用户未收到提醒，不要说已提醒用户。 (notify=held)"},
+    {"id": "w2#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "patrol-1#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "patrol", "title": "Example patrol"}, "injected": {"kind": "followup", "state": "interval", "line": "Scheduled example", "title": "Example patrol"}},
+    {"id": "n3#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n3", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n3-result#0", "seq": 13, "ts": "2026-12-22T09:13:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n3", "text": "プッシュ通知の優先度フィルターまたは集中モードにより保留されました（デフォルトでは判断が必要な通知、購読済みまたは確認済みの依頼通知、P0 のみスマートフォンに通知されます）。ユーザーには通知されず、後からの再送信やブリーフィングへの自動掲載もされません（保留済みプッシュの一覧にのみ記録されます）。 (notify=held)"},
+    {"id": "w3#0", "seq": 14, "ts": "2026-12-22T09:14:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-2#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n4#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n4", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n4-result#0", "seq": 17, "ts": "2026-12-22T09:17:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n4", "text": "没送到：相同通知在过去 10 分钟内已经交给设备投递。这次重复通知已丢弃，没有记为被拦推送，也不会进简报。不要说已经通知了用户。 (notify=held)"},
+    {"id": "f1#0", "seq": 18, "ts": "2026-12-22T09:18:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 19, "ts": "2026-12-22T09:19:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-3#0", "seq": 20, "ts": "2026-12-22T09:20:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n5#0", "seq": 21, "ts": "2026-12-22T09:21:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n5", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n5-result#0", "seq": 22, "ts": "2026-12-22T09:22:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n5", "text": "Not delivered: this session or its space is muted, so the user was not alerted. This was not recorded as a held push or added to the briefing. Do not say the user was notified. (notify=held)"},
+    {"id": "w5#0", "seq": 23, "ts": "2026-12-22T09:23:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-4#0", "seq": 24, "ts": "2026-12-22T09:24:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n6#0", "seq": 25, "ts": "2026-12-22T09:25:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n6", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n6-result#0", "seq": 26, "ts": "2026-12-22T09:26:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n6", "text": "已被推送分级或专注模式拦下（默认只有需要用户拍板的决定、用户订阅或经核验原话要求的提醒，以及 P0 才会提醒手机），用户未收到提醒；之后不会补发，也不会自动进简报（只记在「被拦推送」里）。抄送Example channel失败，没发出去。用户没收到提醒，不要说已经通知了用户。 (notify=held)"},
+    {"id": "w6#0", "seq": 27, "ts": "2026-12-22T09:27:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["own-1", "reply-1", {"fold": ["sup-1", "relay-1", "patrol-1", "sup-2", "sup-3", "sup-4"]}]
+  },
+  {
+   "name": "notices_that_went_out",
+   "description": "The level the agent asked for does not say what the hub did: a P1 notice that went to a device or a chat channel, may still arrive, or has no answer the apps know stays out with its reply.",
+   "items": [
+    {"id": "sup-sent#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n1", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n1", "text": "Notification dispatched to 1 device (delivery not yet confirmed)."},
+    {"id": "words-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "relay-sent#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "text", "text": "Example update from another direction.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design"}},
+    {"id": "n2#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n2", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n2-result#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n2", "text": "通知已派发（送达未确认）。"},
+    {"id": "words-2#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-silent#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n3#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n3", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n3-result#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n3", "text": "2 台のデバイスに通知を配信手配しました（届いたかは未確認）。"},
+    {"id": "f1#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 13, "ts": "2026-12-22T09:13:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-1#0", "seq": 14, "ts": "2026-12-22T09:14:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f2#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-channel#0", "seq": 17, "ts": "2026-12-22T09:17:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n4#0", "seq": 18, "ts": "2026-12-22T09:18:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n4", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n4-result#0", "seq": 19, "ts": "2026-12-22T09:19:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n4", "text": "No phone, computer or browser took the push (0 devices). Copied to Example channel: delivered."},
+    {"id": "words-4#0", "seq": 20, "ts": "2026-12-22T09:20:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "patrol-channel#0", "seq": 21, "ts": "2026-12-22T09:21:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "patrol", "title": "Example patrol"}, "injected": {"kind": "followup", "state": "interval", "line": "Scheduled example", "title": "Example patrol"}},
+    {"id": "n5#0", "seq": 22, "ts": "2026-12-22T09:22:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n5", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n5-result#0", "seq": 23, "ts": "2026-12-22T09:23:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n5", "text": "已被推送分级或专注模式拦下（默认只有需要用户拍板的决定、用户订阅或经核验原话要求的提醒，以及 P0 才会提醒手机），用户未收到提醒；之后不会补发，也不会自动进简报（只记在「被拦推送」里）。已抄送Example channel，已送到。"},
+    {"id": "words-5#0", "seq": 24, "ts": "2026-12-22T09:24:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-waits#0", "seq": 25, "ts": "2026-12-22T09:25:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n6#0", "seq": 26, "ts": "2026-12-22T09:26:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n6", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n6-result#0", "seq": 27, "ts": "2026-12-22T09:27:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n6", "text": "Not delivered yet: no device that takes notifications is connected now, so the user has not been alerted. It waits for 1 device and shows when that device connects again within 30 minutes (it is lost if the hub restarts first). A chat channel with pushes on, if one is set up, still gets its copy."},
+    {"id": "words-6#0", "seq": 28, "ts": "2026-12-22T09:28:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-unknown#0", "seq": 29, "ts": "2026-12-22T09:29:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n7#0", "seq": 30, "ts": "2026-12-22T09:30:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n7", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n7-result#0", "seq": 31, "ts": "2026-12-22T09:31:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n7", "text": "sent"},
+    {"id": "words-7#0", "seq": 32, "ts": "2026-12-22T09:32:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-no-answer#0", "seq": 33, "ts": "2026-12-22T09:33:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n8#0", "seq": 34, "ts": "2026-12-22T09:34:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n8", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "words-8#0", "seq": 35, "ts": "2026-12-22T09:35:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["sup-sent", "words-1", "relay-sent", "words-2", "sup-silent", {"fold": ["sup-1"]}, "sup-channel", "words-4", "patrol-channel", "words-5", "sup-waits", "words-6", "sup-unknown", "words-7", "sup-no-answer", "words-8"]
+  },
+  {
+   "name": "a_notice_with_a_mixed_answer",
+   "description": "Only the hub's own mark says a notice was held. An answer that starts and ends like a held one but tells of a delivery, or that lacks the mark, stays out.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-channel#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n1", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n1-result#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n1", "text": "Not pushed to the phone: the phone is offline. The copy was delivered to the user on Lark. The user was notified."},
+    {"id": "words-1#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-unmarked#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n2#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n2", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n2-result#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n2", "text": "Held by push grading or attention mode (by default only owner decisions, owner-subscribed or verified owner-requested notices, and P0 pushes alert the phone). The user was not alerted, it will not be re-pushed later, and it is not automatically included in the briefing (only recorded in Held pushes)."},
+    {"id": "words-2#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-inside#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n3#0", "seq": 13, "ts": "2026-12-22T09:13:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n3", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n3-result#0", "seq": 14, "ts": "2026-12-22T09:14:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n3", "text": "已被推送分级或专注模式拦下（默认只有需要用户拍板的决定、用户订阅或经核验原话要求的提醒，以及 P0 才会提醒手机），用户未收到提醒；之后不会补发，也不会自动进简报（只记在「被拦推送」里）。 (notify=held)已通过飞书送达。"},
+    {"id": "words-3#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-2#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f2#0", "seq": 17, "ts": "2026-12-22T09:17:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 18, "ts": "2026-12-22T09:18:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, "sup-channel", "words-1", "sup-unmarked", "words-2", "sup-inside", "words-3", {"fold": ["sup-2"]}]
+  },
+  {
+   "name": "a_failed_notification",
+   "description": "A notification that failed says nothing sure about the owner: its round stays out, whatever its level.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-failed#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n1", "tool_input": {"text": "Example news."}},
+    {"id": "n1-result#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n1", "text": "Unavailable", "is_error": true},
+    {"id": "words-1#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "relay-failed#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "user", "kind": "text", "text": "Example update from another direction.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design"}},
+    {"id": "n2#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n2", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n2-result#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n2", "text": "Could not persist supervision visibility after attempting notification.", "is_error": true},
+    {"id": "words-2#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-phone#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n3#0", "seq": 13, "ts": "2026-12-22T09:13:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n3", "tool_input": {"title": "Example title", "body": "Example words for the phone."}},
+    {"id": "n3-result#0", "seq": 14, "ts": "2026-12-22T09:14:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n3", "text": "The phone did not answer.", "is_error": true},
+    {"id": "words-3#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-2#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f2#0", "seq": 17, "ts": "2026-12-22T09:17:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 18, "ts": "2026-12-22T09:18:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, "sup-failed", "words-1", "relay-failed", "words-2", "sup-phone", "words-3", {"fold": ["sup-2"]}]
+  },
+  {
+   "name": "phone_notices_that_went_out",
+   "description": "The phone's own notification: once the phone took it, or its answer is missing or unknown, its round stays out, also when called through the dispatcher and when the round ended silently.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "reply-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-sent#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n1", "tool_input": {"title": "Example title", "body": "Example words for the phone."}},
+    {"id": "n1-result#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n1", "text": "{\"scheduled\":true,\"delay_seconds\":0}"},
+    {"id": "words-1#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "relay-sent#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "text", "text": "Example update from another direction.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design"}},
+    {"id": "n2#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__persona_tool_call", "tool_use_id": "call-n2", "tool_input": {"name": "phone_notify", "arguments": {"title": "Example title", "body": "Example words for the phone."}}},
+    {"id": "n2-result#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n2", "text": "{\"scheduled\":true,\"delay_seconds\":0}"},
+    {"id": "words-2#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "patrol-silent#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "patrol", "title": "Example patrol"}, "injected": {"kind": "followup", "state": "interval", "line": "Scheduled example", "title": "Example patrol"}},
+    {"id": "n3#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n3", "tool_input": {"title": "Example title", "body": "Example words for the phone."}},
+    {"id": "n3-result#0", "seq": 13, "ts": "2026-12-22T09:13:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n3", "text": "{\"scheduled\":true,\"delay_seconds\":0}"},
+    {"id": "f1#0", "seq": 14, "ts": "2026-12-22T09:14:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-1#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f2#0", "seq": 17, "ts": "2026-12-22T09:17:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 18, "ts": "2026-12-22T09:18:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-unknown#0", "seq": 19, "ts": "2026-12-22T09:19:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n4#0", "seq": 20, "ts": "2026-12-22T09:20:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n4", "tool_input": {"title": "Example title", "body": "Example words for the phone."}},
+    {"id": "n4-result#0", "seq": 21, "ts": "2026-12-22T09:21:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n4", "text": "ok"},
+    {"id": "words-4#0", "seq": 22, "ts": "2026-12-22T09:22:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-no-answer#0", "seq": 23, "ts": "2026-12-22T09:23:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n5#0", "seq": 24, "ts": "2026-12-22T09:24:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n5", "tool_input": {"title": "Example title", "body": "Example words for the phone."}},
+    {"id": "words-5#0", "seq": 25, "ts": "2026-12-22T09:25:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["own-1", "reply-1", "sup-sent", "words-1", "relay-sent", "words-2", "patrol-silent", {"fold": ["sup-1"]}, "sup-unknown", "words-4", "sup-no-answer", "words-5"]
+  },
+  {
+   "name": "phone_notices_the_hub_held",
+   "description": "The phone's own notification the hub kept from the owner folds, in every language; one that carries the owner's words or was marked urgent stays out.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n1", "tool_input": {"title": "Example title", "body": "Example words for the phone."}},
+    {"id": "n1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n1", "text": "No local phone notification was shown: held by push grading or attention mode. Saved to the App notification list instead; do not say the user was alerted. (notify=held)"},
+    {"id": "w1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "relay-1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "text", "text": "Example update from another direction.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design"}},
+    {"id": "n2#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n2", "tool_input": {"title": "Example title", "body": "Example words for the phone.", "push_level": "P1"}},
+    {"id": "n2-result#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n2", "text": "未在手机弹出本地通知：默认只有需要用户拍板的决定、用户订阅的定时/盯事提醒、经服务端核验的用户原话要求（owner_quote）或 P0 才会弹通知。已记入 App 通知列表，用户未收到提醒，不要说已提醒用户。 (notify=held)"},
+    {"id": "w2#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "patrol-1#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "patrol", "title": "Example patrol"}, "injected": {"kind": "followup", "state": "interval", "line": "Scheduled example", "title": "Example patrol"}},
+    {"id": "n3#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__persona_tool_call", "tool_use_id": "call-n3", "tool_input": {"name": "phone_notify", "arguments": {"title": "Example title", "body": "Example words for the phone."}}},
+    {"id": "n3-result#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n3", "text": "スマートフォンのローカル通知は表示しませんでした：プッシュ通知の優先度フィルターまたは集中モードにより保留されました。アプリの通知一覧に記録しました。ユーザーに通知したとは言わないでください。 (notify=held)"},
+    {"id": "f1#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 13, "ts": "2026-12-22T09:13:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-quoted#0", "seq": 14, "ts": "2026-12-22T09:14:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n4#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n4", "tool_input": {"title": "Example title", "body": "Example words for the phone.", "owner_quote": "Example words of the owner."}},
+    {"id": "n4-result#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n4", "text": "No local phone notification was shown: owner_quote did not match the owner's recent message in this conversation. Saved to the App notification list instead; do not say the user was alerted. (notify=held)"},
+    {"id": "words-4#0", "seq": 17, "ts": "2026-12-22T09:17:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-urgent#0", "seq": 18, "ts": "2026-12-22T09:18:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n5#0", "seq": 19, "ts": "2026-12-22T09:19:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n5", "tool_input": {"title": "Example title", "body": "Example words for the phone.", "push_level": "P0"}},
+    {"id": "n5-result#0", "seq": 20, "ts": "2026-12-22T09:20:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n5", "text": "No local phone notification was shown: held by push grading or attention mode. Saved to the App notification list instead; do not say the user was alerted. (notify=held)"},
+    {"id": "words-5#0", "seq": 21, "ts": "2026-12-22T09:21:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1", "relay-1", "patrol-1"]}, "sup-quoted", "words-4", "sup-urgent", "words-5"]
+  },
+  {
+   "name": "answers_that_came_late",
+   "description": "An answer that arrives after later rounds still decides for the round that sent the notice.",
+   "items": [
+    {"id": "sup-sent#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n1", "tool_input": {"title": "Example title", "body": "Example words for the phone."}},
+    {"id": "words-1#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-held#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n2#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n2", "tool_input": {"title": "Example title", "body": "Example words for the phone."}},
+    {"id": "w2#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-news#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n3#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n3", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "w3#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-1#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "n1-result#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n1", "text": "{\"scheduled\":true,\"delay_seconds\":0}"},
+    {"id": "n2-result#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n2", "text": "No local phone notification was shown: held by push grading or attention mode. Saved to the App notification list instead; do not say the user was alerted. (notify=held)"},
+    {"id": "n3-result#0", "seq": 13, "ts": "2026-12-22T09:13:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n3", "text": "Held by push grading or attention mode (by default only owner decisions, owner-subscribed or verified owner-requested notices, and P0 pushes alert the phone). The user was not alerted, it will not be re-pushed later, and it is not automatically included in the briefing (only recorded in Held pushes). (notify=held)"},
+    {"id": "f1#0", "seq": 14, "ts": "2026-12-22T09:14:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [],
+   "rows": ["sup-sent", "words-1", {"fold": ["sup-held", "sup-news", "sup-1"]}]
+  },
+  {
+   "name": "older_folds_that_name_a_notification",
+   "description": "A node from before kept no notification apart from the work around it: a fold that names one, or a dispatcher that may have called one, cannot show the hub's answer, so its round stays out.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-phone#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "fold:w1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 2, "thoughts": 1, "errors": 0, "tool_names": ["Read", "mcp__persona__phone_notify"], "until": "2026-12-22T09:08:00Z", "through_seq": 8, "through_id": "w1-last#0", "changes": []}},
+    {"id": "words-1#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "relay-news#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "user", "kind": "text", "text": "Example update from another direction.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design"}},
+    {"id": "fold:w2#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 2, "thoughts": 1, "errors": 0, "tool_names": ["mcp_persona_0c671287_notify_user", "Bash"], "until": "2026-12-22T09:14:00Z", "through_seq": 14, "through_id": "w2-last#0", "changes": []}},
+    {"id": "words-2#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "patrol-dispatcher#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "patrol", "title": "Example patrol"}, "injected": {"kind": "followup", "state": "interval", "line": "Scheduled example", "title": "Example patrol"}},
+    {"id": "fold:w3#0", "seq": 17, "ts": "2026-12-22T09:17:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 2, "thoughts": 1, "errors": 0, "tool_names": ["Read", "mcp__persona__persona_tool_call"], "until": "2026-12-22T09:20:00Z", "through_seq": 20, "through_id": "w3-last#0", "changes": []}},
+    {"id": "words-3#0", "seq": 21, "ts": "2026-12-22T09:21:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-older-dispatcher#0", "seq": 22, "ts": "2026-12-22T09:22:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "fold:w4#0", "seq": 23, "ts": "2026-12-22T09:23:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 1, "thoughts": 1, "errors": 0, "tool_names": ["persona_call"], "until": "2026-12-22T09:26:00Z", "through_seq": 26, "through_id": "w4-last#0", "changes": []}},
+    {"id": "words-4#0", "seq": 27, "ts": "2026-12-22T09:27:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-silent#0", "seq": 28, "ts": "2026-12-22T09:28:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "fold:w5#0", "seq": 29, "ts": "2026-12-22T09:29:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 1, "thoughts": 1, "errors": 0, "tool_names": ["mcp__persona__phone_notify"], "until": "2026-12-22T09:32:00Z", "through_seq": 32, "through_id": "w5-last#0", "changes": []}},
+    {"id": "f2#0", "seq": 33, "ts": "2026-12-22T09:33:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 34, "ts": "2026-12-22T09:34:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-2#0", "seq": 35, "ts": "2026-12-22T09:35:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f3#0", "seq": 36, "ts": "2026-12-22T09:36:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f3", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f3-result#0", "seq": 37, "ts": "2026-12-22T09:37:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f3", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, "sup-phone", "words-1", "relay-news", "words-2", "patrol-dispatcher", "words-3", "sup-older-dispatcher", "words-4", "sup-silent", {"fold": ["sup-2"]}]
+  },
+  {
+   "name": "older_folds_that_name_no_tools",
+   "description": "A fold that does not say which tools it called, or whose list is full (10) and may have left one out, may hold a notification: its round stays out.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-unnamed#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "fold:w1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 2, "thoughts": 1, "until": "2026-12-22T09:08:00Z", "through_seq": 8, "through_id": "w1-last#0", "changes": []}},
+    {"id": "words-1#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "relay-empty#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "user", "kind": "text", "text": "Example update from another direction.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design"}},
+    {"id": "fold:w2#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 1, "thoughts": 1, "errors": 0, "tool_names": [], "until": "2026-12-22T09:14:00Z", "through_seq": 14, "through_id": "w2-last#0", "changes": []}},
+    {"id": "words-2#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-full#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "fold:w3#0", "seq": 17, "ts": "2026-12-22T09:17:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 12, "thoughts": 1, "errors": 0, "tool_names": ["mcp__example__tool_00", "mcp__example__tool_01", "mcp__example__tool_02", "mcp__example__tool_03", "mcp__example__tool_04", "mcp__example__tool_05", "mcp__example__tool_06", "mcp__example__tool_07", "mcp__example__tool_08", "mcp__example__tool_09"], "until": "2026-12-22T09:20:00Z", "through_seq": 20, "through_id": "w3-last#0", "changes": []}},
+    {"id": "words-3#0", "seq": 21, "ts": "2026-12-22T09:21:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-2#0", "seq": 22, "ts": "2026-12-22T09:22:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f2#0", "seq": 23, "ts": "2026-12-22T09:23:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 24, "ts": "2026-12-22T09:24:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, "sup-unnamed", "words-1", "relay-empty", "words-2", "sup-full", "words-3", {"fold": ["sup-2"]}]
+  },
+  {
+   "name": "folds_beside_a_held_notice",
+   "description": "A page that keeps every notification beside its folds shows the hub held it: the round folds, and so does one whose folds name other tools, another server's look-alike among them, or thoughts only.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "reply-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-1#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "fold:w1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 2, "thoughts": 1, "errors": 0, "tool_names": ["Read", "mcp__persona__agent_send"], "until": "2026-12-22T09:07:00Z", "through_seq": 7, "through_id": "w1-last#0", "changes": []}},
+    {"id": "n1#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n1", "tool_input": {"title": "Example title", "body": "Example words for the phone."}},
+    {"id": "n1-result#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n1", "text": "No local phone notification was shown: held by push grading or attention mode. Saved to the App notification list instead; do not say the user was alerted. (notify=held)"},
+    {"id": "fold:w2#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 1, "thoughts": 1, "errors": 0, "tool_names": ["Bash"], "until": "2026-12-22T09:13:00Z", "through_seq": 13, "through_id": "w2-last#0", "changes": []}},
+    {"id": "w-1#0", "seq": 14, "ts": "2026-12-22T09:14:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "relay-1#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "user", "kind": "text", "text": "Example update from another direction.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design"}},
+    {"id": "fold:w3#0", "seq": 16, "ts": "2026-12-22T09:16:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 1, "thoughts": 1, "errors": 0, "tool_names": ["Read"], "until": "2026-12-22T09:19:00Z", "through_seq": 19, "through_id": "w3-last#0", "changes": []}},
+    {"id": "n2#0", "seq": 20, "ts": "2026-12-22T09:20:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__notify_user", "tool_use_id": "call-n2", "tool_input": {"title": "Example title", "body": "Example news.", "push_level": "P1"}},
+    {"id": "n2-result#0", "seq": 21, "ts": "2026-12-22T09:21:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n2", "text": "已被推送分级或专注模式拦下（默认只有需要用户拍板的决定、用户订阅或经核验原话要求的提醒，以及 P0 才会提醒手机），用户未收到提醒；之后不会补发，也不会自动进简报（只记在「被拦推送」里）。 (notify=held)"},
+    {"id": "w-2#0", "seq": 22, "ts": "2026-12-22T09:22:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "patrol-1#0", "seq": 23, "ts": "2026-12-22T09:23:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "patrol", "title": "Example patrol"}, "injected": {"kind": "followup", "state": "interval", "line": "Scheduled example", "title": "Example patrol"}},
+    {"id": "fold:w4#0", "seq": 24, "ts": "2026-12-22T09:24:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 2, "thoughts": 1, "errors": 0, "tool_names": ["mcp__example__phone_notify", "Bash"], "until": "2026-12-22T09:27:00Z", "through_seq": 27, "through_id": "w4-last#0", "changes": []}},
+    {"id": "w-3#0", "seq": 28, "ts": "2026-12-22T09:28:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-2#0", "seq": 29, "ts": "2026-12-22T09:29:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "fold:w5#0", "seq": 30, "ts": "2026-12-22T09:30:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 0, "thoughts": 1, "errors": 0, "tool_names": [], "until": "2026-12-22T09:33:00Z", "through_seq": 33, "through_id": "w5-last#0", "changes": []}},
+    {"id": "f1#0", "seq": 34, "ts": "2026-12-22T09:34:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 35, "ts": "2026-12-22T09:35:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-sent#0", "seq": 36, "ts": "2026-12-22T09:36:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "fold:w6#0", "seq": 37, "ts": "2026-12-22T09:37:00Z", "role": "assistant", "kind": "fold", "fold": {"items": 4, "tools": 1, "thoughts": 1, "errors": 0, "tool_names": ["Read"], "until": "2026-12-22T09:40:00Z", "through_seq": 40, "through_id": "w6-last#0", "changes": []}},
+    {"id": "n3#0", "seq": 41, "ts": "2026-12-22T09:41:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__phone_notify", "tool_use_id": "call-n3", "tool_input": {"title": "Example title", "body": "Example words for the phone."}},
+    {"id": "n3-result#0", "seq": 42, "ts": "2026-12-22T09:42:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-n3", "text": "{\"scheduled\":true,\"delay_seconds\":0}"},
+    {"id": "words-4#0", "seq": 43, "ts": "2026-12-22T09:43:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["own-1", "reply-1", {"fold": ["sup-1", "relay-1", "patrol-1", "sup-2"]}, "sup-sent", "words-4"]
+  },
+  {
+   "name": "model_errors",
+   "description": "A round that ended in a model error stays out, as an answer and as a notice.",
+   "items": [
+    {"id": "sup-answer#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "error-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "API Error: 503 Service Unavailable", "model": "claude-example"},
+    {"id": "sup-1#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-notice#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "error-2#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "system", "kind": "notice", "text": "API Error: 529 Overloaded"}
+   ],
+   "feed": [],
+   "rows": ["sup-answer", "error-1", {"fold": ["sup-1"]}, "sup-notice", "error-2"]
+  },
+  {
+   "name": "safety_refusal",
+   "description": "A round that stopped on a safety refusal stays out.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-refused#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "refusal-1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "notice", "text": "Example safety refusal.", "model_refusal": {"subtype": "model_refusal_no_fallback", "original_model": "claude-example", "text": "Example safety refusal."}},
+    {"id": "sup-2#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f2#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, "sup-refused", "refusal-1", {"fold": ["sup-2"]}]
+  },
+  {
+   "name": "interrupted_round",
+   "description": "An interrupted round is never counted as handled: it keeps a line of its own.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-stopped#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "r1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."},
+    {"id": "stop-1#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "system", "kind": "notice", "text": "已中断"},
+    {"id": "sup-2#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f2#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, {"line": "sup-stopped"}, {"fold": ["sup-2"]}]
+  },
+  {
+   "name": "owner_reminders",
+   "description": "A reminder or routine the owner set stays out, and so does Persona going on with the owner's own work.",
+   "items": [
+    {"id": "reminder-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "followup", "title": "Example reminder", "owner_subscribed": true}, "injected": {"kind": "followup", "state": "once", "line": "Scheduled example", "title": "Example reminder"}},
+    {"id": "words-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "routine-1#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "patrol", "title": "Example routine", "owner_subscribed": true}, "injected": {"kind": "followup", "state": "daily", "line": "Scheduled example", "title": "Example routine"}},
+    {"id": "words-2#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "untitled-1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "followup"}, "injected": {"kind": "followup", "state": "once", "line": "Scheduled example"}},
+    {"id": "words-3#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "resumed-1#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "followup", "title": "Example work"}, "injected": {"kind": "followup", "state": "limit_continue", "line": "Scheduled example", "title": "Example work"}},
+    {"id": "words-4#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "woken-1#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "followup", "title": "Example wait"}, "injected": {"kind": "followup", "state": "wake", "line": "Scheduled example", "title": "Example wait"}},
+    {"id": "words-5#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "patrol-1#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "user", "kind": "text", "text": "Run the example check.", "source": {"kind": "patrol", "title": "Example patrol"}, "injected": {"kind": "followup", "state": "interval", "line": "Scheduled example", "title": "Example patrol"}},
+    {"id": "w1#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["reminder-1", "words-1", "routine-1", "words-2", "untitled-1", "words-3", "resumed-1", "words-4", "woken-1", "words-5", {"fold": ["patrol-1"]}]
+  },
+  {
+   "name": "owner_words_carried_by_others",
+   "description": "A relay that carries the owner's own words, or the owner's answer to a card, stays out.",
+   "items": [
+    {"id": "relay-quoted#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example update from another direction.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design", "owner_quoted": true}},
+    {"id": "words-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "relay-request#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "text", "text": "<persona-context kind=\"context\" title=\"来自对话「Example design」\" url=\"\">\n这条消息不是用户本人发的，是 Persona 的另一段对话（demo-design）用 conversation_send 发来的，第 1 跳（最多 4 跳）。\n按里面说的做。要把结果告诉那段对话就用 conversation_send 发回 demo-design；只是确认收到就不要回，免得两段对话来回发。\n</persona-context>\n<persona-context kind=\"owner-request\" message_id=\"demo-message\">\nExample words from the owner.\n</persona-context>\nExample request.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design"}},
+    {"id": "words-2#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "card-1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "text", "text": "Example card answer.", "source": {"kind": "notice", "title": "Persona", "owner_subscribed": true}},
+    {"id": "words-3#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "card-2#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "text", "text": "🔔 你 12-22 09:00 用 ask_user 问过用户（wait: false，当时没有等回答）：\n- Example question?\n\n用户在卡片上回答了：\n- Example question? → Option A\n\n照用户的回答接着做，做了什么、还要用户做什么，简短告诉用户。\n\n（这是 Persona 的通知，不是用户在这里发的消息。）", "source": {"kind": "notice", "title": "Persona"}},
+    {"id": "words-4#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "relay-1#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "user", "kind": "text", "text": "Example update from another direction.", "source": {"kind": "conversation", "conversation_id": "demo-design", "title": "Example design"}},
+    {"id": "w1#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["relay-quoted", "words-1", "relay-request", "words-2", "card-1", "words-3", "card-2", "words-4", {"fold": ["relay-1"]}]
+  },
+  {
+   "name": "notices_that_are_not_done",
+   "description": "A task that waits, failed or was interrupted stays out, and so does an extension event that is not plain information.",
+   "items": [
+    {"id": "notice-needs#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example task notice: needs.", "injected": {"kind": "task_notice", "state": "needs", "title": "Example task", "line": "Example task needs"}},
+    {"id": "words-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "notice-failed#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "text", "text": "Example task notice: failed.", "injected": {"kind": "task_notice", "state": "failed", "title": "Example task", "line": "Example task failed"}},
+    {"id": "words-2#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "notice-interrupted#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "text", "text": "Example task notice: interrupted.", "injected": {"kind": "task_notice", "state": "interrupted", "title": "Example task", "line": "Example task interrupted"}},
+    {"id": "words-3#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "event-warning#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "user", "kind": "text", "text": "Example extension event.", "source": {"kind": "extension", "title": "Example monitor"}, "injected": {"kind": "extension_event", "state": "warning", "title": "Example monitor", "line": "Example monitor warning"}},
+    {"id": "words-4#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "event-unknown#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "user", "kind": "text", "text": "Example extension event.", "source": {"kind": "extension", "title": "Example monitor"}},
+    {"id": "words-5#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "notice-done#0", "seq": 11, "ts": "2026-12-22T09:11:00Z", "role": "user", "kind": "text", "text": "Example task notice: done.", "injected": {"kind": "task_notice", "state": "done", "title": "Example task", "line": "Example task done"}},
+    {"id": "w1#0", "seq": 12, "ts": "2026-12-22T09:12:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": ["notice-needs", "words-1", "notice-failed", "words-2", "notice-interrupted", "words-3", "event-warning", "words-4", "event-unknown", "words-5", {"fold": ["notice-done"]}]
+  },
+  {
+   "name": "an_unknown_source",
+   "description": "An input from a source this version does not know stays out.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "meeting-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example meeting words.", "source": {"kind": "meeting", "title": "Example meeting"}},
+    {"id": "words-1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, "meeting-1", "words-1"]
+  },
+  {
+   "name": "a_reply_that_needs_attention",
+   "description": "The latest reply of a conversation that failed or waits for the owner stays out.",
+   "options": {"attention": true},
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "w1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-2#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "words-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1"]}, "sup-2", "words-1"]
+  },
+  {
+   "name": "cards_between_rounds",
+   "description": "A plan or a notice for the owner between two rounds stays where it is and ends the row; a task card a folded round handed out folds with it, one the owner's exchange handed out does not.",
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "reply-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-2#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f2#0", "seq": 9, "ts": "2026-12-22T09:09:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 10, "ts": "2026-12-22T09:10:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-3#0", "seq": 13, "ts": "2026-12-22T09:13:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f3#0", "seq": 14, "ts": "2026-12-22T09:14:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f3", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f3-result#0", "seq": 15, "ts": "2026-12-22T09:15:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f3", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [
+    {"id": "task-1", "conversation": "demo-leader", "at": "2026-12-22T09:03:00Z", "kind": "task", "ref": "todo-one", "body": {"wake": "created"}},
+    {"id": "task-2", "conversation": "demo-leader", "at": "2026-12-22T09:07:00Z", "kind": "task", "ref": "todo-two", "body": {"wake": "created"}},
+    {"id": "notice-1", "conversation": "demo-leader", "at": "2026-12-22T09:11:00Z", "kind": "notice", "ref": "todo-example", "body": {"text": "Example notice for the owner."}},
+    {"id": "answer-1", "conversation": "demo-leader", "at": "2026-12-22T09:12:00Z", "kind": "answered", "ref": "todo-example", "body": {"question": "Example question?", "answer": "Example answer", "items": [{"question": "Example question?", "answer": "Example answer"}], "by": "assistant", "reason": "example reason"}}
+   ],
+   "rows": ["own-1", "reply-1", "task-1", {"fold": ["sup-1", "task-2", "sup-2"]}, "notice-1", {"fold": ["answer-1", "sup-3"]}]
+  },
+  {
+   "name": "rows_cross_midnight",
+   "description": "Rounds on both sides of midnight share a row.",
+   "items": [
+    {"id": "sup-1#0", "seq": 1, "ts": "2026-12-20T03:00:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-2#0", "seq": 4, "ts": "2026-12-22T03:00:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f2#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f2", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f2-result#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f2", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"}
+   ],
+   "feed": [],
+   "rows": [{"fold": ["sup-1", "sup-2"]}]
+  },
+  {
+   "name": "a_running_round",
+   "description": "The round running now is in the row too, which then says so.",
+   "options": {"live": true},
+   "items": [
+    {"id": "own-1#0", "seq": 1, "ts": "2026-12-22T09:01:00Z", "role": "user", "kind": "text", "text": "Example question from the owner.", "client_msg_id": "client-own-1"},
+    {"id": "reply-1#0", "seq": 2, "ts": "2026-12-22T09:02:00Z", "role": "assistant", "kind": "text", "text": "Example reply.", "model": "claude-example"},
+    {"id": "sup-1#0", "seq": 3, "ts": "2026-12-22T09:03:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "f1#0", "seq": 4, "ts": "2026-12-22T09:04:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "mcp__persona__supervision_finish", "tool_use_id": "call-f1", "tool_input": {"visibility": "silent", "summary": "Example task: nothing new"}},
+    {"id": "f1-result#0", "seq": 5, "ts": "2026-12-22T09:05:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-f1", "text": "{\"visibility\": \"silent\", \"summary\": \"Example task: nothing new\"}"},
+    {"id": "sup-2#0", "seq": 6, "ts": "2026-12-22T09:06:00Z", "role": "user", "kind": "text", "text": "Example supervision digest.", "source": {"kind": "supervision"}, "injected": {"kind": "system", "state": "supervise", "level": "triage", "line": "Supervision"}},
+    {"id": "r1#0", "seq": 7, "ts": "2026-12-22T09:07:00Z", "role": "assistant", "kind": "tool_use", "tool_name": "Read", "tool_use_id": "call-r1", "tool_input": {"file_path": "/tmp/example.md"}},
+    {"id": "r1-result#0", "seq": 8, "ts": "2026-12-22T09:08:00Z", "role": "user", "kind": "tool_result", "tool_use_id": "call-r1", "text": "Example."}
+   ],
+   "feed": [],
+   "rows": ["own-1", "reply-1", {"fold": ["sup-1", "sup-2"]}]
+  }
+ ]
+}

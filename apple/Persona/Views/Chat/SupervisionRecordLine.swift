@@ -27,6 +27,8 @@ struct SupervisionRecordLine: View {
 /// The compact disclosure shared by supervision and collaboration records.
 struct ChatRecordDisclosure: View {
     var title: String
+    /// Said at the far end of the line: when it last happened.
+    var detail: String?
     var open: Bool
     var identifier: String
     var touchTarget = false
@@ -52,6 +54,10 @@ struct ChatRecordDisclosure: View {
             Text(verbatim: title)
                 .lineLimit(1)
                 .truncationMode(.tail)
+            if let detail {
+                Spacer(minLength: 0)
+                Text(verbatim: detail).monospacedDigit().fixedSize()
+            }
         }
         .font(Theme.Font.caption)
         .foregroundStyle(.secondary)

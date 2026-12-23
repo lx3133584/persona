@@ -3811,6 +3811,8 @@ nonisolated struct Fold: Codable, Hashable, Sendable {
     var items: Int
     var tools: Int
     var thoughts: Int
+    /// The tools the run called, each once, at most 10; nil from older nodes and in a chat cached before the app read them.
+    var toolNames: [String]? = nil
     var until: Date?
     var throughSeq: Int
     var throughID: String
@@ -3839,6 +3841,7 @@ nonisolated struct Fold: Codable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey {
         case items, tools, thoughts, until, images, tasks, changes, usage, botmux, calls
         case toolViews = "tool_views"
+        case toolNames = "tool_names"
         case planSnapshot = "plan_snapshot"
         case retainedFromSeq = "retained_from_seq"
         case supervisionUser = "supervision_user"
@@ -3871,6 +3874,7 @@ nonisolated struct Fold: Codable, Hashable, Sendable {
         items = (try? c.decodeIfPresent(Int.self, forKey: .items)) ?? calls
         tools = (try? c.decodeIfPresent(Int.self, forKey: .tools)) ?? calls
         thoughts = (try? c.decodeIfPresent(Int.self, forKey: .thoughts)) ?? 0
+        toolNames = try? c.decodeIfPresent([String].self, forKey: .toolNames)
         until = try? c.decodeIfPresent(Date.self, forKey: .until)
         throughSeq = (try? c.decodeIfPresent(Int.self, forKey: .throughSeq)) ?? 0
         throughID = (try? c.decodeIfPresent(String.self, forKey: .throughID)) ?? ""
@@ -3890,6 +3894,7 @@ nonisolated struct Fold: Codable, Hashable, Sendable {
         try c.encode(items, forKey: .items)
         try c.encode(tools, forKey: .tools)
         try c.encode(thoughts, forKey: .thoughts)
+        try c.encodeIfPresent(toolNames, forKey: .toolNames)
         try c.encodeIfPresent(until, forKey: .until)
         try c.encode(throughSeq, forKey: .throughSeq)
         try c.encode(throughID, forKey: .throughID)

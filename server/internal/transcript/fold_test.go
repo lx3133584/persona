@@ -347,6 +347,18 @@ func TestFoldCountsErrorsAndNamesTools(t *testing.T) {
 		t.Fatalf("tool names %v", fo.ToolNames)
 	}
 
+	// A dispatched call is named by the tool it ran: a client reads there whether the run may hold a notification
+	// (spec/fixtures/leader-timeline). One whose envelope cannot be read keeps the dispatcher's name.
+	page = page[:0]
+	for i, input := range []string{`{"name":"agent_send","arguments":{}}`, `{"name":"mcp__persona__todo_list"}`, `{"name":"agent_send"`} {
+		call("mcp__persona__persona_tool_call", false)
+		page[2*i].ToolInput = json.RawMessage(input)
+	}
+	out = FoldWork(page)
+	if len(out) != 1 || strings.Join(out[0].Fold.ToolNames, ",") != "mcp__persona__agent_send,mcp__persona__todo_list,mcp__persona__persona_tool_call" {
+		t.Fatalf("dispatched calls: %+v", out)
+	}
+
 	thoughts := []proto.Item{}
 	for i := range 3 {
 		thoughts = append(thoughts, proto.Item{ID: fmt.Sprintf("th%d", i), Seq: i + 1, TS: ts, Role: "assistant", Kind: proto.KindThinking, Text: "thinking"})

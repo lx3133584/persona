@@ -297,13 +297,13 @@ func (c *Component) EvaluatePhoneNotify(ctx context.Context, machine, session, s
 func HeldText(l i18n.Lang, reason string) string {
 	switch reason {
 	case assistantwire.PushHeldDecisionGate:
-		return i18n.T(l, "assistant-notify.phone_notify_decision_gate")
+		return i18n.T(l, "assistant-notify.phone_notify_decision_gate") + assistantwire.NotifyHeldMark
 	case assistantwire.PushHeldDecisionGateQuoteUnverified:
-		return i18n.T(l, "assistant-notify.phone_notify_quote_unverified")
+		return i18n.T(l, "assistant-notify.phone_notify_quote_unverified") + assistantwire.NotifyHeldMark
 	case assistantwire.PushHeldDecisionGateQuoteUsed:
-		return i18n.T(l, "assistant-notify.phone_notify_quote_used")
+		return i18n.T(l, "assistant-notify.phone_notify_quote_used") + assistantwire.NotifyHeldMark
 	default:
-		return i18n.T(l, "assistant-notify.phone_notify_ln_held")
+		return i18n.T(l, "assistant-notify.phone_notify_ln_held") + assistantwire.NotifyHeldMark
 	}
 }
 

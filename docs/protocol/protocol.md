@@ -6216,9 +6216,10 @@ starts drawing outcomes must bump its item cache version: items cached from olde
 ### Folded work
 
 A successful `supervision_finish` with `visibility: "silent"` keeps its call and receipt on a folded page so clients
-can honor the disposition when other work is folded. A successful `notify_user` likewise keeps its call and receipt so
-clients can render the notification's title and body after a history reload; failed and still-running calls gain no such
-content card. These calls remain in the work summary in the app. The app uses the
+can honor the disposition when other work is folded. A `notify_user` or `phone_notify` likewise keeps its call and receipt,
+sent or failed, so clients can tell whether the owner may have been told (a receipt ending with `(notify=held)` says the hub
+kept the notice from them) and render a successful `notify_user`'s title and body after a history reload; failed and
+still-running calls gain no such content card. These calls remain in the work summary in the app. The app uses the
 optional `narration` and `codex_heartbeat_quiet` markers to exclude commentary and generated quiet acknowledgements
 from the final-reply rule for background rounds.
 
@@ -6230,7 +6231,9 @@ with one item of `kind: fold` (`transcript.FoldWork`):
 - `id` is `fold:` + the id of the run's first item, and `seq` / `ts` are also the first item's; `fold.through_seq` / `through_id` are the last item, `until` is the last item's time;
   `items` is the item count, `tools` the number of tool calls, `thoughts` the number of thoughts with text (the App never shows empty thoughts anyway).
 - `fold.errors` is how many of the run's tool results were errors (`is_error`, as the runtime reports it), and `fold.tool_names` the tools the run called,
-  each once in the order first called, at most 10 (`proto.FoldToolNamesMax`); `[]` for a run of thoughts only. They let a reader that does not open folds,
+  each once in the order first called, at most 10 (`proto.FoldToolNamesMax`); `[]` for a run of thoughts only. A call through
+  `persona_tool_call` / `persona_call` is named by the tool it ran (`mcp__persona__<tool>`); an older node gives the dispatcher's
+  name, and there or with 10 names or none a client cannot tell whether the run holds a notification. They let a reader that does not open folds,
   such as an extension looking for where a session went wrong (`docs/extensions/extensions.md` "Folded work"), pick the run to open. A fold from an
   older node has neither (`tool_names` absent): unknown, not zero. A fold ending in a Bash call can carry the first
   line of that call's public description in the item's optional `text` (up to 160 characters), so a chat can keep

@@ -148,7 +148,7 @@ enum ChildSessionLines {
     }
 }
 
-private extension ChatLine {
+extension ChatLine {
     func preservingMetadata(from original: ChatLine) -> ChatLine {
         var copy = self
         copy.showsSource = original.showsSource
@@ -157,6 +157,7 @@ private extension ChatLine {
         copy.startsExchange = original.startsExchange
         copy.processExchange = original.processExchange
         copy.inFoldedRound = original.inFoldedRound
+        copy.leaderFold = original.leaderFold
         copy.modelNames = original.modelNames
         copy.refusalReason = original.refusalReason
         return copy

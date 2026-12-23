@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +53,12 @@ func TestFoldPreservesSupervisionVisibility(t *testing.T) {
 		{"legacy-explicit", "mcp__" + compat.MCPServer + "__supervision_finish", `{}`, `{"visibility":"user"}`, false, true},
 		{"legacy-accepted-review", "mcp__" + compat.MCPServer + "__task_review", `{"verdict":"accepted"}`, "Accepted.", false, true},
 		{"legacy-failed", "mcp__" + compat.MCPServer + "__notify_user", `{}`, "Not sent.", true, false},
+		{"phone-notification", "mcp__persona__phone_notify", `{}`, `{"scheduled":true,"delay_seconds":0}`, false, false},
+		{"phone-failed", "mcp__persona__phone_notify", `{}`, "Notifications are off.", true, false},
+		{"wrapped-phone-notification", "mcp__persona__persona_tool_call", `{"name":"phone_notify","arguments":{"title":"Release ready"}}`, `{"scheduled":true,"delay_seconds":0}`, false, false},
+		{"agy-scoped-phone-notification", "mcp_persona_0c671287_phone_notify", `{}`, `{"scheduled":true,"delay_seconds":0}`, false, false},
+		{"other-server-phone-notification", "mcp__example__phone_notify", `{}`, "Not a Persona notification.", false, false},
+		{"other-phone-tool", "mcp__persona__phone_device_info", `{}`, "{}", false, false},
 		{"agy-notification", "mcp_persona_notify_user", `{}`, "Notification sent.", false, true},
 		{"agy-scoped-notification", "mcp_persona_0c671287_notify_user", `{}`, "Notification sent.", false, true},
 		{"agy-scoped-finish", "mcp_persona_55a1c59d_supervision_finish", `{"visibility":"user"}`, `{"visibility":"user"}`, false, true},
@@ -105,6 +112,9 @@ func TestFoldPreservesSupervisionVisibility(t *testing.T) {
 		{"ask-escalate-failed", "mcp__persona__ask_escalate", `{"todo_id":"t_1","reason":"Retry"}`, "task t_1 has no card waiting", true, false},
 		{"other-tool", "Read", `{}`, "Synthetic file.", false, false},
 	}
+	// Persona's own notifications, sent or not, stay on the page with their answers.
+	kept := []string{"notification", "failed", "legacy-notification", "legacy-failed", "agy-notification", "agy-scoped-notification",
+		"phone-notification", "phone-failed", "wrapped-phone-notification", "agy-scoped-phone-notification"}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			items := []proto.Item{
@@ -113,13 +123,12 @@ func TestFoldPreservesSupervisionVisibility(t *testing.T) {
 				{ID: "result", Seq: 3, Kind: proto.KindToolResult, ToolUseID: "call-example", Text: tc.result, IsError: tc.failed},
 			}
 			folded := FoldWork(items)
-			preserveNotification := !tc.failed && supervisionToolName(tc.tool) == "notify_user"
-			if preserveNotification {
+			if slices.Contains(kept, tc.name) {
 				if len(folded) != 3 || folded[1].ID != "call" || folded[2].ID != "result" || string(folded[1].ToolInput) != tc.input {
-					t.Fatalf("successful notification payload must survive history folding: %+v", folded)
+					t.Fatalf("a notification's payload and answer must survive history folding: %+v", folded)
 				}
-				if !HasUserVisibleAction(folded) {
-					t.Fatalf("preserved notification lost promotion: %+v", folded)
+				if HasUserVisibleAction(folded) != tc.visible {
+					t.Fatalf("preserved notification promotes its round: %v, want %v: %+v", !tc.visible, tc.visible, folded)
 				}
 			} else if len(folded) != 1 || folded[0].Fold == nil || folded[0].Fold.SupervisionUser != tc.visible {
 				t.Fatalf("folded visibility: %+v, want %v", folded, tc.visible)
@@ -152,8 +161,8 @@ func TestFoldKeepsNotificationContentWhileFoldingOtherWork(t *testing.T) {
 	failed := append([]proto.Item(nil), items...)
 	failed[4].IsError = true
 	failedFold := FoldWork(failed)
-	if len(failedFold) != 1 || failedFold[0].Kind != proto.KindFold {
-		t.Fatalf("a failed notification needs no visible content card: %+v", failedFold)
+	if len(failedFold) != 4 || failedFold[1].ID != "notify" || !failedFold[2].IsError || HasUserVisibleAction(failedFold) {
+		t.Fatalf("a failed notification stays readable without promoting its round: %+v", failedFold)
 	}
 }
 

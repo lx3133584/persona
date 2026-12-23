@@ -139,11 +139,10 @@ func foldWorkKeeping(items []proto.Item, latestPage bool, opening map[int]bool) 
 				return false
 			}
 			// Keep the silent receipt and its call so even a partial history replay can respect the disposition.
-			// A successful notification's pair also stays: its input is the visible card's content after history reloads.
-			// Clients still collapse the tool execution itself (super rule 2).
+			// A notification's pair also stays, sent or not: its input is the visible card's content after history reloads, and
+			// its answer says whether the owner may have been told. Clients still collapse the tool execution itself (super rule 2).
 			name, _ := supervisionToolCall(use)
-			keepNotification := !result.IsError && name == "notify_user"
-			return !keepNotification && !silentSupervisionFinish(name, *result) && use.ToolName != claudeDesktopWrapUp &&
+			return !notificationCall(use) && !silentSupervisionFinish(name, *result) && use.ToolName != claudeDesktopWrapUp &&
 				(use.ToolName != claudeDesktopPlan || taskObject(use.ToolInput)["items"] != nil)
 		}
 		return false
@@ -195,8 +194,12 @@ func fold(run []proto.Item) proto.Item {
 		case it.Kind == proto.KindToolUse:
 			latestTool = i
 			fo.Tools++
-			if it.ToolName != "" && len(fo.ToolNames) < proto.FoldToolNamesMax && !slices.Contains(fo.ToolNames, it.ToolName) {
-				fo.ToolNames = append(fo.ToolNames, it.ToolName)
+			name := it.ToolName
+			if inner, _, ok := compat.FoldInnerCall(it.ToolName, it.ToolInput); ok {
+				name = "mcp__persona__" + compat.MCPToolIdentity(inner) // the dispatcher's own name tells a reader nothing of the work
+			}
+			if name != "" && len(fo.ToolNames) < proto.FoldToolNamesMax && !slices.Contains(fo.ToolNames, name) {
+				fo.ToolNames = append(fo.ToolNames, name)
 			}
 			if it.Botmux != nil && botmuxToolResultSucceeded(results[it.ToolUseID]) {
 				fo.Botmux = append(fo.Botmux, *it.Botmux)

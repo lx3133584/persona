@@ -16,7 +16,7 @@ import { useExpanded } from "./expanded";
 import { ChatLineView } from "./Lines";
 import { useReveal } from "./search-reveal";
 
-type BackgroundSummaryCategory = BackgroundFoldCategory | "auto_forward" | "auto_routed";
+type BackgroundSummaryCategory = BackgroundFoldCategory | "auto_forward" | "auto_routed" | "auto_answered" | "auto_task";
 
 const CATEGORY_KEY: Record<BackgroundSummaryCategory, string> = {
   supervision: "chat-lines.bg_cat_supervision",
@@ -27,6 +27,8 @@ const CATEGORY_KEY: Record<BackgroundSummaryCategory, string> = {
   notice: "chat-lines.bg_cat_notice",
   auto_forward: "chat-lines.bg_cat_auto_forward",
   auto_routed: "chat-lines.bg_cat_auto_routed",
+  auto_answered: "chat-lines.bg_cat_auto_answered",
+  auto_task: "chat-lines.bg_cat_auto_task",
 };
 const CATEGORY_ORDER = Object.keys(CATEGORY_KEY) as BackgroundSummaryCategory[];
 
@@ -72,7 +74,8 @@ export function summarizeBackgroundGroup(
         counts.set(entry.line.foldCategory, (counts.get(entry.line.foldCategory) ?? 0) + 1);
         count++;
       } else if (entry.kind === "feed") {
-        const cat: BackgroundSummaryCategory = isInboxAutoForward(entry.item) ? "auto_forward" : "auto_routed";
+        const cat: BackgroundSummaryCategory = isInboxAutoForward(entry.item) ? "auto_forward"
+          : entry.item.kind === "answered" ? "auto_answered" : entry.item.kind === "task" ? "auto_task" : "auto_routed";
         counts.set(cat, (counts.get(cat) ?? 0) + 1);
         count++;
       }
@@ -162,7 +165,7 @@ export const BackgroundFoldGroup = memo(function BackgroundFoldGroup({
     </div>
   );
   return (
-    <section className="flex min-w-0 flex-col" data-background-fold-group={id} data-background-fold-count={count} data-background-fold-live={live ? "true" : "false"} data-background-fold-state={open ? "expanded" : "collapsed"}>
+    <section className="flex min-w-0 flex-col" data-background-fold-group={id} data-background-fold-line={lines[0]?.id} data-background-fold-count={count} data-background-fold-live={live ? "true" : "false"} data-background-fold-state={open ? "expanded" : "collapsed"}>
       <DisclosureHeader open={open} onToggle={() => setOpen((o) => !o)} chevron="end" chevronSize={14} controls={open ? bodyId : undefined} testId="background-fold-toggle"
         className="touch-hit flex w-full min-w-0 items-center gap-2 rounded-control py-1 text-[length:var(--chat-secondary)] text-ink-3 transition-colors hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none pointer-coarse:min-h-11">
         {live && <StatusMark state="working" size="sm" label={false} />}

@@ -2,6 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
 import { initI18n } from "../../i18n";
 import { setToken } from "../../lib/api";
 import type { ConversationSwitchState } from "../../lib/conversation-switch";
@@ -58,7 +59,7 @@ vi.mock("../../lib/ui-placements-client", async (load) => {
   };
 });
 
-const transcript = vi.hoisted(() => ({ items: [] as Item[] }));
+const transcript = vi.hoisted(() => ({ items: [] as Item[], hasMore: false, reload: vi.fn() }));
 const switchState = vi.hoisted(() => ({
   fn: vi.fn<() => Promise<ConversationSwitchState>>(async () => ({ enabled: false, epoch: 1 })),
 }));
@@ -68,10 +69,12 @@ vi.mock("../../lib/conversation-switch", async (load) => ({
 }));
 vi.mock("./useTranscript", () => ({
   useTranscript: () => ({
-    items: transcript.items, loading: false, firstRead: true, error: "", hasMore: false,
-    streaming: "", history: "leader-history", reload: vi.fn(), loadEarlier: vi.fn(), expandFold: vi.fn(),
+    items: transcript.items, loading: false, firstRead: true, error: "", hasMore: transcript.hasMore,
+    streaming: "", history: "leader-history", reload: transcript.reload, loadEarlier: vi.fn(), expandFold: vi.fn(),
   }),
 }));
+const toasted = vi.hoisted(() => vi.fn());
+vi.mock("../../ui/atoms", async (load) => ({ ...await load<typeof import("../../ui/atoms")>(), toast: toasted }));
 vi.mock("../shell/chat/Composer", async (load) => ({ ...await load<typeof import("../shell/chat/Composer")>(), Composer: () => null }));
 vi.mock("../../lib/panel", async (load) => ({ ...await load<typeof import("../../lib/panel")>(), usePanel: () => null }));
 vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" }) }));
@@ -151,7 +154,9 @@ beforeEach(() => {
   setToken("");
   localStorage.clear();
   forgetExpanded();
-  transcript.items = [];
+  Object.assign(transcript, { items: [], hasMore: false });
+  transcript.reload.mockReset();
+  toasted.mockReset();
   switchState.fn.mockReset().mockResolvedValue({ enabled: false, epoch: 1 });
   placementState.snapshot = undefined;
   reset();
@@ -162,6 +167,7 @@ beforeEach(() => {
   applyCompleteSessions([row, otherRow, normalRow]);
   history.replaceState(null, "", `/persona/${SID}`);
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
+  vi.stubGlobal("CSS", { escape: (text: string) => text });
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -697,5 +703,128 @@ describe("ChatView leader timeline governance (#33369)", () => {
     expect(host.querySelector('[data-section-kind="reference"]')).not.toBeNull();
     expect(host.textContent).toContain("Routine check 1 clear.");
     expect(host.textContent).toContain("Routine check 2 clear.");
+  });
+});
+
+describe("ChatView leader conversation, Focused view on the page", () => {
+  const settle = async () => { for (let i = 0; i < 6; i++) await act(async () => { await vi.dynamicImportSettled(); }); };
+  const groups = () => [...host.querySelectorAll<HTMLElement>("[data-background-fold-group]")];
+  const back = () => host.querySelector<HTMLButtonElement>('[data-testid="leader-previous-own"]')!;
+  const own: Item = { id: "own#0", seq: 1, ts: at, role: "user", kind: "text", text: "Example question from the owner", client_msg_id: "client-own" };
+  const supervision = (seq: number): Item => ({
+    id: `sup-${seq}#0`, seq, ts: at, role: "user", kind: "text", text: "Example supervision digest", source: { kind: "supervision" },
+    injected: { kind: "system", state: "supervise", level: "triage", line: "Supervision" },
+  });
+  const words = (seq: number, text = "Nothing new"): Item => ({ id: `words-${seq}#0`, seq, ts: at, role: "assistant", kind: "text", text });
+
+  /** The hub's transcript: the index of the owner's inputs, and the window around one of them. Tells what was asked. */
+  function hub(inputs: Item[], history = "leader-history") {
+    const get = vi.fn(async (input: RequestInfo | URL) => {
+      const query = new URL(String(input), "http://localhost").searchParams;
+      if (query.has("user_inputs")) return Response.json({ total: inputs.length, history, inputs: inputs.map(({ id, seq }) => ({ id, seq })) });
+      const target = inputs.find((it) => it.seq === Number(query.get("around_seq")));
+      if (!target) return Response.json({});
+      return Response.json({ items: [target, words(target.seq + 1, `Reply to ${target.id}`)], history, from_seq: target.seq - 1, to_seq: target.seq + 1, has_more: false, more_after: true });
+    });
+    vi.stubGlobal("fetch", get);
+    return (key: string) => get.mock.calls.map(([url]) => new URL(String(url), "http://localhost").searchParams.get(key)).filter((value) => value !== null);
+  }
+  const press = async () => {
+    await act(async () => { back().click(); });
+    for (let i = 0; i < 4; i++) { await settle(); await act(async () => { await new Promise((done) => setTimeout(done, 20)); }); }
+  };
+
+  it("goes to the owner's messages on earlier pages, one at a time, when only background rounds are loaded", async () => {
+    transcript.items = [supervision(101), words(102), supervision(103), words(104)];
+    transcript.hasMore = true;
+    const second: Item = { ...own, id: "second#0", seq: 51, text: "Example follow-up from the owner", client_msg_id: "client-second" };
+    const asked = hub([own, second, { ...own, id: "later#0", seq: 200 }]);
+    setPlacements(makeChromePlacements("pinned"));
+    await open();
+    expect(groups()).toHaveLength(1);
+    const before = asked("user_inputs").length;
+    await press();
+    expect(asked("user_inputs").length).toBeGreaterThan(before);
+    expect(asked("around_seq")).toEqual(["51"]);
+    expect(host.textContent).toContain(second.text);
+    await press();
+    expect(asked("around_seq")).toEqual(["51", "1"]);
+    expect(host.textContent).toContain(own.text);
+    expect(toasted).not.toHaveBeenCalled();
+    // Nothing before the first one.
+    await press();
+    expect(asked("around_seq")).toHaveLength(2);
+    expect(toasted.mock.calls).toEqual([["No earlier message of yours in this conversation"]]);
+  });
+
+  it("says so when the owner has no earlier message, and asks for the page again when its history changed", async () => {
+    transcript.items = [supervision(101), words(102)];
+    const asked = hub([]);
+    setPlacements(makeChromePlacements("pinned"));
+    await open();
+    await press();
+    expect(asked("around_seq")).toHaveLength(0);
+    expect(toasted.mock.calls).toEqual([["No earlier message of yours in this conversation"]]);
+    expect(back().disabled).toBe(false);
+    hub([own], "rewritten");
+    transcript.reload.mockClear();
+    await press();
+    expect(transcript.reload).toHaveBeenCalled();
+    expect(toasted).toHaveBeenLastCalledWith("This input could not be loaded. Try again.", "error");
+  });
+
+  it("goes to a loaded message without asking the hub", async () => {
+    transcript.items = [own, words(2, "Example reply"), supervision(3), words(4)];
+    const asked = hub([own]);
+    setPlacements(makeChromePlacements("pinned"));
+    await open();
+    const before = asked("user_inputs").length;
+    // The message is above the screen, the joined row on it.
+    const row = host.querySelector<HTMLElement>(`[data-line="seg:${own.id}"]`)!;
+    vi.spyOn(row.firstElementChild!, "getBoundingClientRect").mockReturnValue({ top: -300, bottom: -260 } as DOMRect);
+    await press();
+    expect(asked("user_inputs")).toHaveLength(before);
+    expect(asked("around_seq")).toHaveLength(0);
+    expect(toasted).not.toHaveBeenCalled();
+    expect(host.querySelector("[data-search-hit]")?.textContent).toContain(own.text);
+  });
+
+  /** The shared example (spec/fixtures/leader-timeline) through the page's own filters: what its rows say is on screen. */
+  it("draws every row of the shared conversation", async () => {
+    const sample = JSON.parse(readFileSync("../spec/fixtures/leader-timeline/conversation.json", "utf8")) as { items: Item[]; feed: FeedItem[]; rows: (string | { fold: string[] })[] };
+    transcript.items = sample.items;
+    setPlacements(makeChromePlacements("pinned"));
+    await act(async () => { receiveFeedItems(sample.feed.map((item) => ({ ...item, conversation: OTHER }))); });
+    await open(false, OTHER);
+    expect(groups().map((group) => Number(group.dataset.backgroundFoldCount))).toEqual(sample.rows.flatMap((r) => (typeof r === "string" ? [] : [r.fold.length])));
+    const words = new Map(sample.items.map((it) => [it.id.split("#")[0]!, it]));
+    const drawn = host.querySelector("[data-chat-content]")!.textContent!;
+    for (const id of sample.rows.filter((r) => typeof r === "string")) {
+      const item = words.get(id);
+      if (item && (item.client_msg_id || item.role === "assistant" && item.kind === "text" && !item.text!.startsWith("API Error"))) expect(drawn).toContain(item.text!.split("\n")[0]);
+    }
+    for (const stop of ["The model service is unavailable for now", "Stopped by a safety check"]) expect(drawn).toContain(stop);
+  });
+
+  it("keeps the assistant's answers open when the first background round joins them", async () => {
+    const card = (n: number): FeedItem => ({
+      id: `answered-${n}`, at: `2026-12-15T12:0${n}:00Z`, conversation: SID, kind: "answered", ref: "todo-example",
+      body: { question: `Example question ${n}?`, answer: "Example answer", by: "assistant" },
+    });
+    transcript.items = [own, words(2, "Example reply")];
+    setPlacements(makeChromePlacements("pinned"));
+    await act(async () => { receiveFeedItems([card(1), card(2)]); });
+    await open();
+    const row = () => groups().find((group) => group.textContent!.includes("Answered for you 2"))!;
+    await act(async () => { row().querySelector<HTMLButtonElement>('[data-testid="background-fold-toggle"]')!.click(); });
+    expect(row().dataset.backgroundFoldState).toBe("expanded");
+    const element = row();
+    transcript.items = [...transcript.items, { ...supervision(3), ts: "2026-12-15T12:05:00Z" }, { ...words(4), ts: "2026-12-15T12:06:00Z" }];
+    await open();
+    expect(row().dataset.backgroundFoldCount).toBe("3");
+    expect(row().dataset.backgroundFoldState).toBe("expanded");
+    // The same row on the page, so the reader's place in it is kept.
+    expect(row()).toBe(element);
+    for (const n of [1, 2]) expect(row().querySelector(`[data-background-fold-item="feed-answered-${n}"]`)).not.toBeNull();
   });
 });

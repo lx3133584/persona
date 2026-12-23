@@ -898,6 +898,9 @@ struct AssistantTopBar: View {
                 } label: { Label("Back to Main Chat", systemImage: Theme.Icon.home) }
             }
         }
+        if let key, model.foldsLeaderTimeline(key) {
+            Section { LeaderTimelineMenu(key: key) }
+        }
         if model.canClearMain(key) || model.canStartNewMain(key) {
             Section { MainConversationMenu(key: key, includeCompact: false) } // Clear context, New Main Chat… (#1762, #5100)
         }

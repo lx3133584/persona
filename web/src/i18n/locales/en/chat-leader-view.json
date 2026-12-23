@@ -12,5 +12,7 @@
   "only_folded_hint": "Showing key messages only. Open a summary below or switch to Full log to view automated activity.",
   "dismiss_bar": "Hide view bar",
   "show_bar": "Show top view bar",
-  "hide_bar": "Hide top view bar"
+  "hide_bar": "Hide top view bar",
+  "previous_own": "Go to my previous message",
+  "no_previous_own": "No earlier message of yours in this conversation"
 }

@@ -17,7 +17,9 @@ The console has three native tabs: **Main Chat**, **Agents**, and **Settings**. 
 segment inside Agents, not a fourth tab. The Running segment lists live terminal Agents by computer, with the herdr tab
 name above the Agent session name and no redundant terminal source chip. Settings keeps its common categories and
 **More Settings**, and search still finds every category. Main Chat keeps replies, live work and cards waiting on the
-owner while finished supervision rounds and briefing/day/inbox-suggestion feed lines stay out of its timeline.
+owner while finished supervision rounds and briefing/day/inbox-suggestion feed lines stay out of its timeline. A
+leader conversation shows the same rows in every template: it has no Background activity, so what this one left out could
+not be read anywhere (`ChatLines.leavesOutFinishedRounds`).
 
 A shared `/settings?...&template=...` URL is claimed by the app and opens the same preview. Device looks do not sync to
 web or iPad. Hub navigation, extension and assistant-settings parts are explicitly marked Not applied in this native
@@ -3063,6 +3065,18 @@ A completed round with a nonblank final reply also stays visible unless it succe
 routine cross-conversation report when the main conversation has opted into folding these replies. It then stays inside the expandable background record,
 just as on the web. Explicit owner-visibility actions above still open and notify. The reply uses the usual bubble and
 the work stays collapsed. See `docs/assistant/assistant.md` "Background rounds".
+
+**Leader conversations** (`LeaderTimeline.swift`) have two views, picked in the conversation's menu and kept per conversation
+on the device (`LeaderTimelineChoice`): Focused, the default, and Full log. The rules are shared with the web
+(`docs/assistant/assistant.md` "Leader conversations: Focused and Full log", `spec/fixtures/leader-timeline`).
+`ChatLines.leaderLines` cuts each turn at its inputs, folds what was handled and marks it with a `LeaderFold`; after the feed
+is merged, `joiningBackground` joins neighbouring folds and the assistant's own cards into one `BackgroundGroup` line, with
+how many of each kind and when the last one was. A row stays open by any member it was opened with, so older pages can join
+in front. A jump to a message, a call or a child session inside opens the row and the round first. With **Fold background
+rounds** off, a leader conversation has neither view and shows everything.
+
+To get back to a message of your own, hold the right edge of the list and slide ("Right-edge navigator" below): it lists only
+what you typed, so folded rounds are never in the way.
 
 While folding is on, the main chat's Needs You tray groups task rows by the conversation that supervises them (the
 to-do's `origin`) when they come from more than one: the conversation's own group first without a header, then each

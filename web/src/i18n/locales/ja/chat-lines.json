@@ -34,6 +34,8 @@
   "bg_cat_notice": "タスク通知",
   "bg_cat_auto_forward": "自動転送",
   "bg_cat_auto_routed": "自動送信",
+  "bg_cat_auto_answered": "代理回答",
+  "bg_cat_auto_task": "依頼したタスク",
   "bg_review_accepted": "検収済み：{title}",
   "bg_review_rework": "要修正：{title}",
   "bg_review_cancelled": "取り消し：{title}",

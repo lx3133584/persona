@@ -93,7 +93,7 @@ func Missed(res assistantwire.NotifyResult) string {
 func AnswerText(l i18n.Lang, res assistantwire.NotifyResult, copies []Copy) string {
 	copies = slices.DeleteFunc(slices.Clone(copies), func(c Copy) bool { return c.State == CopySkipped }) // a channel this hub does not have is not mentioned
 	if len(copies) == 0 {
-		return gradingAnswer(DevicesText(l, res), res)
+		return markedAnswer(DevicesText(l, res), res, false)
 	}
 	// A copy went to a chat channel (#8268): the devices part no longer says the user was not alerted, since the copy
 	// may well have reached them; it says so only when no device took it and every copy failed too.
@@ -131,12 +131,16 @@ func AnswerText(l i18n.Lang, res assistantwire.NotifyResult, copies []Copy) stri
 	if !reached && Missed(res) != "" {
 		out = i18n.T(l, "assistant-notify.then", i18n.Args{"first": out, "second": i18n.T(l, "assistant-notify.not_alerted")})
 	}
-	return gradingAnswer(out, res)
+	return markedAnswer(out, res, reached)
 }
 
-func gradingAnswer(text string, res assistantwire.NotifyResult) string {
+// markedAnswer ends an answer with what a program reads in it. copied: a chat channel has, or may have, taken a copy.
+func markedAnswer(text string, res assistantwire.NotifyResult, copied bool) string {
 	if res.GradingBasis != "" {
-		return text + " (push_grading=" + res.GradingBasis + ")"
+		text += " (push_grading=" + res.GradingBasis + ")"
+	}
+	if SuppressesCopies(res) && !copied {
+		text += assistantwire.NotifyHeldMark
 	}
 	return text
 }

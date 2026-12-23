@@ -40,9 +40,9 @@ type Fold struct {
 	Tools    int `json:"tools"`
 	Thoughts int `json:"thoughts"` // thoughts with words (blank ones are not shown)
 	// Errors: how many of the run's tool results were errors, and ToolNames the tools it called, each once in the
-	// order first called, at most FoldToolNamesMax: what a reader needs to tell a run that went wrong without opening
-	// it (docs/protocol/protocol.md "Folded work"). ToolNames is always a list: a fold without it (an older node) says
-	// neither.
+	// order first called (a dispatched call by the tool it ran), at most FoldToolNamesMax: what a reader needs to tell a
+	// run that went wrong without opening it (docs/protocol/protocol.md "Folded work"). ToolNames is always a list: a
+	// fold without it (an older node) says neither.
 	Errors     int                `json:"errors"`
 	ToolNames  []string           `json:"tool_names"`
 	Until      time.Time          `json:"until"`

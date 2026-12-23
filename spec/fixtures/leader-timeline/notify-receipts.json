@@ -1,0 +1,453 @@
+{
+ "receipts": [
+  {
+   "tool": "notify_user",
+   "outcome": "held",
+   "lang": "zh-Hans",
+   "held": true,
+   "text": "已被推送分级或专注模式拦下（默认只有需要用户拍板的决定、用户订阅或经核验原话要求的提醒，以及 P0 才会提醒手机），用户未收到提醒；之后不会补发，也不会自动进简报（只记在「被拦推送」里）。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "held",
+   "lang": "en",
+   "held": true,
+   "text": "Held by push grading or attention mode (by default only owner decisions, owner-subscribed or verified owner-requested notices, and P0 pushes alert the phone). The user was not alerted, it will not be re-pushed later, and it is not automatically included in the briefing (only recorded in Held pushes). (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "held",
+   "lang": "ja",
+   "held": true,
+   "text": "プッシュ通知の優先度フィルターまたは集中モードにより保留されました（デフォルトでは判断が必要な通知、購読済みまたは確認済みの依頼通知、P0 のみスマートフォンに通知されます）。ユーザーには通知されず、後からの再送信やブリーフィングへの自動掲載もされません（保留済みプッシュの一覧にのみ記録されます）。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "decision_gate",
+   "lang": "zh-Hans",
+   "held": true,
+   "text": "未响铃推送到手机：默认只有需要用户拍板的决定、用户订阅的定时/盯事提醒、经服务端核验的用户原话要求（owner_quote）或 P0 才会响铃。已记入 App 通知列表，用户未收到提醒，不要说已提醒用户。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "decision_gate",
+   "lang": "en",
+   "held": true,
+   "text": "Not pushed to the phone: by default only owner decisions, owner-subscribed scheduled/watch reminders, one-time owner-requested notices (verified with owner_quote), or P0 alerts ring the phone. Saved to the App notification list instead; do not say the user was alerted. (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "decision_gate",
+   "lang": "ja",
+   "held": true,
+   "text": "スマートフォンへの通知は送信しませんでした：デフォルトではユーザーの判断が必要なカード、購読済みの定期・監視リマインダー、サーバーで確認済みのユーザー依頼（owner_quote）、または P0 のみ鳴動します。アプリの通知一覧に記録しました。ユーザーに通知したとは言わないでください。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "quote_unverified",
+   "lang": "zh-Hans",
+   "held": true,
+   "text": "未响铃推送到手机：owner_quote 未匹配到用户在本对话近期的原话。已记入 App 通知列表，用户未收到提醒，不要说已提醒用户。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "quote_unverified",
+   "lang": "en",
+   "held": true,
+   "text": "Not pushed to the phone: owner_quote did not match the owner's recent message in this conversation. Saved to the App notification list instead; do not say the user was alerted. (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "quote_unverified",
+   "lang": "ja",
+   "held": true,
+   "text": "スマートフォンへの通知は送信しませんでした：owner_quote がこの会話の最近のユーザー発言と一致しませんでした。アプリの通知一覧に記録しました。ユーザーに通知したとは言わないでください。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "quote_used",
+   "lang": "zh-Hans",
+   "held": true,
+   "text": "未响铃推送到手机：该条 owner_quote 已使用过一次。已记入 App 通知列表，用户未收到提醒，不要说已提醒用户。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "quote_used",
+   "lang": "en",
+   "held": true,
+   "text": "Not pushed to the phone: that owner_quote already authorized a notification once. Saved to the App notification list instead; do not say the user was alerted. (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "quote_used",
+   "lang": "ja",
+   "held": true,
+   "text": "スマートフォンへの通知は送信しませんでした：その owner_quote はすでに 1 回使用済みです。アプリの通知一覧に記録しました。ユーザーに通知したとは言わないでください。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "muted",
+   "lang": "zh-Hans",
+   "held": true,
+   "text": "没送到：这个会话或所在空间已静音，用户没收到提醒。这次没有记为被拦推送，也不会进简报。不要说已经通知了用户。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "muted",
+   "lang": "en",
+   "held": true,
+   "text": "Not delivered: this session or its space is muted, so the user was not alerted. This was not recorded as a held push or added to the briefing. Do not say the user was notified. (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "muted",
+   "lang": "ja",
+   "held": true,
+   "text": "届いていません：この会話またはスペースがミュートされているため、ユーザーには知らせていません。保留済みプッシュには記録されず、ブリーフィングにも追加されません。ユーザーに通知したとは言わないでください。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "cooldown",
+   "lang": "zh-Hans",
+   "held": true,
+   "text": "没送到：相同通知在过去 10 分钟内已经交给设备投递。这次重复通知已丢弃，没有记为被拦推送，也不会进简报。不要说已经通知了用户。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "cooldown",
+   "lang": "en",
+   "held": true,
+   "text": "Not delivered: an identical notification was already passed to a device for delivery within the last 10 minutes. This repeat was dropped, not recorded as a held push or added to the briefing. Do not say the user was notified. (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "cooldown",
+   "lang": "ja",
+   "held": true,
+   "text": "届いていません：同じ通知が過去 10 分以内にすでにデバイスへの配信処理に渡されています。この重複通知は破棄され、保留済みプッシュへの記録やブリーフィングへの追加はされません。ユーザーに通知したとは言わないでください。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "held_copy_failed",
+   "lang": "zh-Hans",
+   "held": true,
+   "text": "已被推送分级或专注模式拦下（默认只有需要用户拍板的决定、用户订阅或经核验原话要求的提醒，以及 P0 才会提醒手机），用户未收到提醒；之后不会补发，也不会自动进简报（只记在「被拦推送」里）。抄送Example channel失败，没发出去。用户没收到提醒，不要说已经通知了用户。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "held_copy_failed",
+   "lang": "en",
+   "held": true,
+   "text": "Held by push grading or attention mode (by default only owner decisions, owner-subscribed or verified owner-requested notices, and P0 pushes alert the phone). The user was not alerted, it will not be re-pushed later, and it is not automatically included in the briefing (only recorded in Held pushes). The copy to Example channel failed to send. The user was not alerted. Do not say the user was notified. (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "held_copy_failed",
+   "lang": "ja",
+   "held": true,
+   "text": "プッシュ通知の優先度フィルターまたは集中モードにより保留されました（デフォルトでは判断が必要な通知、購読済みまたは確認済みの依頼通知、P0 のみスマートフォンに通知されます）。ユーザーには通知されず、後からの再送信やブリーフィングへの自動掲載もされません（保留済みプッシュの一覧にのみ記録されます）。Example channelへのコピーは送れませんでした。ユーザーには知らせていません。ユーザーに通知したとは言わないでください。 (notify=held)"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "held_copy_sent",
+   "lang": "zh-Hans",
+   "held": false,
+   "text": "已被推送分级或专注模式拦下（默认只有需要用户拍板的决定、用户订阅或经核验原话要求的提醒，以及 P0 才会提醒手机），用户未收到提醒；之后不会补发，也不会自动进简报（只记在「被拦推送」里）。已抄送Example channel，已送到。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "held_copy_sent",
+   "lang": "en",
+   "held": false,
+   "text": "Held by push grading or attention mode (by default only owner decisions, owner-subscribed or verified owner-requested notices, and P0 pushes alert the phone). The user was not alerted, it will not be re-pushed later, and it is not automatically included in the briefing (only recorded in Held pushes). Copied to Example channel: delivered."
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "held_copy_sent",
+   "lang": "ja",
+   "held": false,
+   "text": "プッシュ通知の優先度フィルターまたは集中モードにより保留されました（デフォルトでは判断が必要な通知、購読済みまたは確認済みの依頼通知、P0 のみスマートフォンに通知されます）。ユーザーには通知されず、後からの再送信やブリーフィングへの自動掲載もされません（保留済みプッシュの一覧にのみ記録されます）。Example channelにコピーを送り、届きました。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "held_copy_pending",
+   "lang": "zh-Hans",
+   "held": false,
+   "text": "未响铃推送到手机：默认只有需要用户拍板的决定、用户订阅的定时/盯事提醒、经服务端核验的用户原话要求（owner_quote）或 P0 才会响铃。已记入 App 通知列表，用户未收到提醒，不要说已提醒用户。已抄送Example channel（送达未确认）。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "held_copy_pending",
+   "lang": "en",
+   "held": false,
+   "text": "Not pushed to the phone: by default only owner decisions, owner-subscribed scheduled/watch reminders, one-time owner-requested notices (verified with owner_quote), or P0 alerts ring the phone. Saved to the App notification list instead; do not say the user was alerted. Copied to Example channel (delivery not confirmed)."
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "held_copy_pending",
+   "lang": "ja",
+   "held": false,
+   "text": "スマートフォンへの通知は送信しませんでした：デフォルトではユーザーの判断が必要なカード、購読済みの定期・監視リマインダー、サーバーで確認済みのユーザー依頼（owner_quote）、または P0 のみ鳴動します。アプリの通知一覧に記録しました。ユーザーに通知したとは言わないでください。Example channelにコピーを送りました（届いたかは未確認）。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "dispatched",
+   "lang": "zh-Hans",
+   "held": false,
+   "text": "通知已派发（送达未确认）。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "dispatched",
+   "lang": "en",
+   "held": false,
+   "text": "Notification dispatched (delivery not yet confirmed)."
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "dispatched",
+   "lang": "ja",
+   "held": false,
+   "text": "通知を配信手配しました（届いたかは未確認）。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "sent_one",
+   "lang": "zh-Hans",
+   "held": false,
+   "text": "通知已派发到 1 台设备（送达未确认）。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "sent_one",
+   "lang": "en",
+   "held": false,
+   "text": "Notification dispatched to 1 device (delivery not yet confirmed)."
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "sent_one",
+   "lang": "ja",
+   "held": false,
+   "text": "1 台のデバイスに通知を配信手配しました（届いたかは未確認）。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "sent_two",
+   "lang": "zh-Hans",
+   "held": false,
+   "text": "通知已派发到 2 台设备（送达未确认）。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "sent_two",
+   "lang": "en",
+   "held": false,
+   "text": "Notification dispatched to 2 devices (delivery not yet confirmed)."
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "sent_two",
+   "lang": "ja",
+   "held": false,
+   "text": "2 台のデバイスに通知を配信手配しました（届いたかは未確認）。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "no_device",
+   "lang": "zh-Hans",
+   "held": false,
+   "text": "没送到：现在没有手机、电脑或浏览器能收这个 hub 的通知，用户没收到提醒。开了推送的聊天渠道（如果配了）照常收到一份。不要说已经通知了用户。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "no_device",
+   "lang": "en",
+   "held": false,
+   "text": "Not delivered: no phone, computer or browser can take notifications from this hub now, so the user was not alerted. A chat channel with pushes on, if one is set up, still gets its copy. Do not say the user was notified."
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "no_device",
+   "lang": "ja",
+   "held": false,
+   "text": "届いていません：この hub の通知を受け取れるスマートフォン、コンピューター、ブラウザが今はないため、ユーザーには知らせていません。プッシュをオンにしたチャットチャンネルがあれば、そちらには届きます。ユーザーに通知したとは言わないでください。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "no_device_copy_sent",
+   "lang": "zh-Hans",
+   "held": false,
+   "text": "推送没有设备收到（设备 0 台：现在没有手机、电脑或浏览器能收这个 hub 的通知）。已抄送Example channel，已送到。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "no_device_copy_sent",
+   "lang": "en",
+   "held": false,
+   "text": "No phone, computer or browser took the push (0 devices). Copied to Example channel: delivered."
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "no_device_copy_sent",
+   "lang": "ja",
+   "held": false,
+   "text": "プッシュを受け取ったデバイスはありません（0 台：この hub の通知を受け取れるスマートフォン、コンピューター、ブラウザが今はありません）。Example channelにコピーを送り、届きました。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "kept",
+   "lang": "zh-Hans",
+   "held": false,
+   "text": "还没送到：现在没有能收通知的设备连着，用户还没收到提醒。它在等 1 台设备，设备 30 分钟内重新连上时会显示（hub 先重启就丢了）。开了推送的聊天渠道（如果配了）照常收到一份。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "kept",
+   "lang": "en",
+   "held": false,
+   "text": "Not delivered yet: no device that takes notifications is connected now, so the user has not been alerted. It waits for 1 device and shows when that device connects again within 30 minutes (it is lost if the hub restarts first). A chat channel with pushes on, if one is set up, still gets its copy."
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "kept",
+   "lang": "ja",
+   "held": false,
+   "text": "まだ届いていません：通知を受け取れるデバイスが今は接続されていないため、ユーザーには知らせていません。1 台のデバイスが 30 分以内に再接続すると表示されます（その前に hub が再起動すると失われます）。プッシュをオンにしたチャットチャンネルがあれば、そちらには届きます。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "filtered",
+   "lang": "zh-Hans",
+   "held": false,
+   "text": "没送到：能收的设备都关了这类通知，用户没收到提醒。开了推送的聊天渠道（如果配了）照常收到一份。不要说已经通知了用户。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "filtered",
+   "lang": "en",
+   "held": false,
+   "text": "Not delivered: every device that could take it has these notifications turned off, so the user was not alerted. A chat channel with pushes on, if one is set up, still gets its copy. Do not say the user was notified."
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "filtered",
+   "lang": "ja",
+   "held": false,
+   "text": "届いていません：受け取れるデバイスはすべてこの種類の通知をオフにしているため、ユーザーには知らせていません。プッシュをオンにしたチャットチャンネルがあれば、そちらには届きます。ユーザーに通知したとは言わないでください。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "hub_away",
+   "lang": "zh-Hans",
+   "held": false,
+   "text": "还没发出：现在连不上 hub。通知先存着，hub 回来后再发到用户的设备，用户还没收到提醒。"
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "hub_away",
+   "lang": "en",
+   "held": false,
+   "text": "Not sent yet: the hub is unreachable now. The notification is kept and goes to the user's devices once the hub is back, so the user has not been alerted yet."
+  },
+  {
+   "tool": "notify_user",
+   "outcome": "hub_away",
+   "lang": "ja",
+   "held": false,
+   "text": "まだ送っていません：今は hub に接続できません。通知は保存され、hub が戻るとユーザーのデバイスに送られます。ユーザーにはまだ知らせていません。"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "ln_p1_held",
+   "lang": "zh-Hans",
+   "held": true,
+   "text": "未在手机弹出本地通知：已被推送分级或专注模式拦下。已记入 App 通知列表，用户未收到提醒，不要说已提醒用户。 (notify=held)"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "ln_p1_held",
+   "lang": "en",
+   "held": true,
+   "text": "No local phone notification was shown: held by push grading or attention mode. Saved to the App notification list instead; do not say the user was alerted. (notify=held)"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "ln_p1_held",
+   "lang": "ja",
+   "held": true,
+   "text": "スマートフォンのローカル通知は表示しませんでした：プッシュ通知の優先度フィルターまたは集中モードにより保留されました。アプリの通知一覧に記録しました。ユーザーに通知したとは言わないでください。 (notify=held)"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "decision_gate_not_owner_action",
+   "lang": "zh-Hans",
+   "held": true,
+   "text": "未在手机弹出本地通知：默认只有需要用户拍板的决定、用户订阅的定时/盯事提醒、经服务端核验的用户原话要求（owner_quote）或 P0 才会弹通知。已记入 App 通知列表，用户未收到提醒，不要说已提醒用户。 (notify=held)"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "decision_gate_not_owner_action",
+   "lang": "en",
+   "held": true,
+   "text": "No local phone notification was shown: by default only owner decisions, owner-subscribed scheduled/watch reminders, one-time owner-requested notices (verified with owner_quote), or P0 alerts pop on the phone. Saved to the App notification list instead; do not say the user was alerted. (notify=held)"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "decision_gate_not_owner_action",
+   "lang": "ja",
+   "held": true,
+   "text": "スマートフォンのローカル通知は表示しませんでした：デフォルトではユーザーの判断が必要なカード、購読済みの定期・監視リマインダー、サーバーで確認済みのユーザー依頼（owner_quote）、または P0 のみ通知されます。アプリの通知一覧に記録しました。ユーザーに通知したとは言わないでください。 (notify=held)"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "decision_gate_quote_unverified",
+   "lang": "zh-Hans",
+   "held": true,
+   "text": "未在手机弹出本地通知：owner_quote 未匹配到用户在本对话近期的原话。已记入 App 通知列表，用户未收到提醒，不要说已提醒用户。 (notify=held)"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "decision_gate_quote_unverified",
+   "lang": "en",
+   "held": true,
+   "text": "No local phone notification was shown: owner_quote did not match the owner's recent message in this conversation. Saved to the App notification list instead; do not say the user was alerted. (notify=held)"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "decision_gate_quote_unverified",
+   "lang": "ja",
+   "held": true,
+   "text": "スマートフォンのローカル通知は表示しませんでした：owner_quote がこの会話の最近のユーザー発言と一致しませんでした。アプリの通知一覧に記録しました。ユーザーに通知したとは言わないでください。 (notify=held)"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "decision_gate_quote_used",
+   "lang": "zh-Hans",
+   "held": true,
+   "text": "未在手机弹出本地通知：该条 owner_quote 已使用过一次。已记入 App 通知列表，用户未收到提醒，不要说已提醒用户。 (notify=held)"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "decision_gate_quote_used",
+   "lang": "en",
+   "held": true,
+   "text": "No local phone notification was shown: that owner_quote already authorized a notification once. Saved to the App notification list instead; do not say the user was alerted. (notify=held)"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "decision_gate_quote_used",
+   "lang": "ja",
+   "held": true,
+   "text": "スマートフォンのローカル通知は表示しませんでした：その owner_quote はすでに 1 回使用済みです。アプリの通知一覧に記録しました。ユーザーに通知したとは言わないでください。 (notify=held)"
+  },
+  {
+   "tool": "phone_notify",
+   "outcome": "scheduled",
+   "lang": "en",
+   "held": false,
+   "text": "{\"scheduled\":true,\"delay_seconds\":0}"
+  }
+ ],
+ "version": 1
+}

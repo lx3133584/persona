@@ -2095,7 +2095,8 @@ to-do, decided or not (`supervision.reviews[]`, the last 20, with `verdict: "nee
 The other half of "where did it go wrong" is a chat's own items, read with `agents.read` too: `GET
 /api/v1/sessions/{mid}/{sid}/items?fold_work=1` folds each run of tool calls and thinking into one `fold` item
 (`docs/protocol/protocol.md` "Folded work"). Besides the counts and the changed files, a fold says how many of the run's tool results
-were errors (`errors`) and which tools it called (`tool_names`, each once in the order first called, at most 10), so a reader finds
+were errors (`errors`) and which tools it called (`tool_names`, each once in the order first called, at most 10; a call through
+`persona_tool_call` by the tool it ran), so a reader finds
 the run that went wrong without reading any tool output, then opens only that run with `from_seq` and `through_seq`. A fold without
 `tool_names` comes from an older node and says neither.
 

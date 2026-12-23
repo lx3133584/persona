@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
@@ -45,7 +46,7 @@ func TestNotifyUserDropReasonIsNotBriefingHeld(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if want := i18n.T(s.lang(t.Context()), tc.key); out != want {
+			if want := i18n.T(s.lang(t.Context()), tc.key) + assistantwire.NotifyHeldMark; out != want {
 				t.Fatalf("answer = %q, want %q (not the grading-held answer)", out, want)
 			}
 			s.notifs.mu.Lock()

@@ -169,6 +169,25 @@ func supervisionToolName(name string) string {
 	return tool
 }
 
+// notificationCall reports whether use is a notification to the owner: notify_user, or the phone's own phone_notify.
+// The latter never promotes a supervision round, so it is not one of supervisionTools.
+func notificationCall(use proto.Item) bool {
+	name, _, wrapped := compat.FoldInnerCall(use.ToolName, use.ToolInput)
+	if wrapped {
+		name = compat.MCPToolIdentity(name)
+	} else {
+		name = compat.CanonicalMCPToolName(use.ToolName)
+		if rest, mcp := strings.CutPrefix(name, "mcp__"); mcp {
+			server, tool, _ := strings.Cut(rest, "__")
+			if !compat.IsMCPServer(strings.TrimPrefix(server, "plugin_")) {
+				return false
+			}
+			name = tool
+		}
+	}
+	return name == "notify_user" || name == "phone_notify"
+}
+
 func supervisionFinishVisibility(result proto.Item) string {
 	var disposition struct {
 		Visibility string `json:"visibility"`

@@ -83,6 +83,33 @@ function quietScheduledRun(items: readonly Item[], results?: ReadonlyMap<string,
 /** An explicit P1 notify_user without the owner's own words: background news either classifier may fold. */
 export const backgroundNewsNotice = (input: Item["tool_input"]): boolean => input?.push_level === "P1" && !input?.owner_quote;
 
+/** How the hub ends its answer, in every language, when it kept a notification from the owner (assistantwire.NotifyHeldMark). */
+const HELD_MARK = /\(notify=held\)[^\p{L}]*$/u;
+
+/** Work an older node folded may hold a notification, whose answer is then out of sight: the fold names one, or a dispatcher
+ *  that may have called one, or says too little of its tools (no names, or a full list, proto.FoldToolNamesMax). A node that
+ *  keeps every notification beside its folds names a dispatched call by the tool it ran. */
+function foldMayHoldNotice(fold: NonNullable<Item["fold"]>): boolean {
+  const names = fold.tool_names;
+  return !names || names.length >= 10 || !names.length && fold.tools > 0 || names.some((name) =>
+    ["notify_user", "phone_notify", "persona_tool_call", "persona_call"].includes(readPersonaToolCall({ tool_name: name }).bareName ?? ""));
+}
+
+/** A notification here may have reached the owner, by notify_user or the phone's own phone_notify. The level is only what the
+ *  agent asked for: background news stays from them only on the hub's word (spec/fixtures/leader-timeline/notify-receipts.json).
+ *  An answer without its mark, one that is missing, late or folded away and a failed call all count as told. */
+export function mayHaveNotified(items: readonly Item[], results?: ReadonlyMap<string, Item>): boolean {
+  return items.some((it) => {
+    if (it.fold) return foldMayHoldNotice(it.fold);
+    if (it.kind !== "tool_use") return false;
+    const { bareName: name, input } = readPersonaToolCall(it);
+    if (name !== "notify_user" && name !== "phone_notify") return false;
+    const result = it.tool_use_id ? results?.get(it.tool_use_id) : undefined;
+    // The phone's own notification has no level of its own: only one marked urgent asks for more.
+    return !!result?.is_error || !HELD_MARK.test(result?.text ?? "") || !backgroundNewsNotice(name === "phone_notify" ? { push_level: "P1", ...input } : input);
+  });
+}
+
 /** Any signal the round is the owner's (asked, escalated, really notified, an error): never folded. */
 function ownerSignal(items: readonly Item[], results?: ReadonlyMap<string, Item>): boolean {
   for (const it of items) {
@@ -160,6 +187,13 @@ export function ownerVisibleBackgroundRound({ items, source }: BackgroundRound):
   const input = items.find((it) => it.role === "user" && it.kind === "text");
   if (source.kind === "conversation") return !!input && hasOwnerRequestContext(input.text ?? "");
   return source.kind === "notice" && source.title === "Persona" && !!input && hasHistoricalCardAnswer(input);
+}
+
+/** Persona going on with the owner's own work (a usage limit is over, what it waited for came), or an untitled
+ *  follow-up, which may be that. In a leader conversation it reads as the owner's from its first step. */
+export function continuesOwnerWork(input: Item, source: MessageSource | undefined): boolean {
+  const state = injectedOf(input)?.state;
+  return state === "limit_continue" || state === "limit_fallback" || state === "wake" || source?.kind === "followup" && !source.title?.trim();
 }
 
 /** The category this round folds under; undefined (fail-visible) keeps it: an unknown source, an owner signal, an

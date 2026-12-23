@@ -232,6 +232,11 @@ const (
 	PushHeldDecisionGateQuoteUsed       = "decision_gate_quote_used"
 )
 
+// NotifyHeldMark ends what notify_user and phone_notify answer when the notice was kept from the owner: no device and no
+// chat channel took it. It is the same in every language: a chat reads the mark, never the words before it
+// (spec/fixtures/leader-timeline/notify-receipts.json).
+const NotifyHeldMark = " (notify=held)"
+
 // PushDeliveryOutcome classifies an asynchronous APNs/relay push delivery outcome reported by the hub.
 // Unknown values from newer peers keep their raw string and report Valid() == false.
 type PushDeliveryOutcome string

@@ -16,8 +16,8 @@ export interface LeaderView extends Pick<LeaderTimelineBarProps, "expanded" | "c
 
 /** The header and the embedded chat share the same projected view. Only the header can restore a dismissed bar. */
 export function ConversationFrame({
-  chromePlacements, session, assistantInfo, embedded, isMain, notFound, topics, leaderView, lines, displayItems, children,
-}: {
+  chromePlacements, session, assistantInfo, embedded, isMain, notFound, topics, leaderView, lines, scroller, onJump, displayItems, transcript, children,
+}: Pick<LeaderTimelineBarProps, "lines" | "scroller" | "onJump" | "transcript"> & {
   chromePlacements: ProjectedConversationChrome;
   session?: Session;
   assistantInfo: AssistantInfo | null;
@@ -26,7 +26,6 @@ export function ConversationFrame({
   notFound: boolean;
   topics: ConversationTopicsSlotProps | false;
   leaderView?: LeaderView;
-  lines: LeaderTimelineBarProps["lines"];
   displayItems: readonly Item[];
   children: ReactNode;
 }) {
@@ -47,6 +46,10 @@ export function ConversationFrame({
         <Suspense fallback={null}>
           <LeaderTimelineBar
             lines={lines}
+            scroller={scroller}
+            onJump={onJump}
+            session={session}
+            transcript={transcript}
             expanded={leaderView.expanded}
             collapse={leaderView.collapse}
             expand={leaderView.expand}

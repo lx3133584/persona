@@ -162,7 +162,7 @@ struct ChatLines {
         // Agent chats and leader conversations keep their existing renderer; only Main needs a second projection and
         // the receipt index used to find it. Do not scan another whole transcript for every other chat.
         guard main else {
-            return Projection(timeline: showTimeline ? unfold(placed, streaming: streaming) : [], activity: [], intervals: [])
+            return Projection(timeline: showTimeline ? plainTimeline(unfold(placed, streaming: streaming)) : [], activity: [], intervals: [])
         }
         let all = blocks.flatMap(Self.transcriptItems)
         let results = all.reduce(into: [String: Item]()) { out, item in
@@ -189,8 +189,37 @@ struct ChatLines {
             activity.append(line)
             if let interval = Self.activityInterval(trace: trace, all: all) { intervals.append(interval) }
         }
-        return Projection(timeline: showTimeline ? unfold(timeline, streaming: streaming) : [],
+        return Projection(timeline: showTimeline ? plainTimeline(unfold(timeline, streaming: streaming)) : [],
                           activity: showActivity ? unfold(activity) : [], intervals: intervals)
+    }
+
+    /// Whether the plain template leaves finished background rounds out of this conversation. Never in a leader's: it
+    /// has no Background activity, so the words those rounds hold would be nowhere.
+    static func leavesOutFinishedRounds(plainTemplate: Bool, conversation: String, main: String?, leaders: Set<String>) -> Bool {
+        plainTemplate && (conversation == main || !leaders.contains(conversation))
+    }
+
+    /// Questions, replies and work needing the owner. Finished patrols and briefings stay in Background activity;
+    /// a live supervision round, plans, tasks, live cards and errors remain in the main timeline (#17129).
+    private func plainTimeline(_ lines: [ChatLine]) -> [ChatLine] {
+        guard plainTemplate else { return lines }
+        return lines.filter { line in
+            switch line.content {
+            case .supervision(_, _, let live, _): live
+            case .feed(let item): ![FeedItem.Kind.brief, .today, .inboxSuggestion].contains(item.kind)
+            default: true
+            }
+        }
+    }
+
+    /// Persona's own conversation from its projected lines to what is on screen: the hub's items, a leader conversation's
+    /// joined background rows, quick results and a line for each day (docs/assistant/unified-entry.md).
+    func assistantTimeline(_ lines: [ChatLine], feed: [FeedItem], earliest: Date? = nil,
+                           compactBackgroundSources: Bool = false) -> [ChatLine] {
+        // Dispatch links have no instruction list. Keep Persona's hand-offs as their own folded lines instead
+        // of hiding them as though a full task card still rendered them (#3711).
+        let merged = Self.mergeFeed(lines, feed, earliest: earliest, compactBackgroundSources: compactBackgroundSources)
+        return Self.daySections(Self.quickResults(leaderTimeline == .focused ? joiningBackground(merged) : merged))
     }
 
     /// The half-open timestamp span of one silent round in the loaded transcript.
@@ -219,6 +248,12 @@ struct ChatLines {
     /// The main conversation explicitly opted into folding routine relay replies.
     var foldRoutineRelayReplies = false
     var latestReplyNeedsAttention = false
+    /// How a leader conversation is drawn (`LeaderTimeline.swift`); nil for the main conversation and every other chat.
+    var leaderTimeline: LeaderTimelineMode?
+    /// The plain main-chat template (#17129): finished background rounds are left out of the timeline (`plainTimeline`).
+    var plainTemplate = false
+    /// The session waits for the owner: what its last round asked stays shown (`leaderLines`).
+    var waitsForOwner = false
     var openSupervision: Set<String> = []
     var openAllSupervision = false
     var active = false
@@ -271,6 +306,8 @@ struct ChatLines {
             switch line.content {
             case .feed, .quick, .day: continue
             case .supervision(let id, _, _, _): return open.contains(id) == openAll
+            case .backgroundGroup(let group) where !group.hasRounds: continue
+            case .backgroundGroup(let group): return !group.open
             default: return false
             }
         }
@@ -280,6 +317,7 @@ struct ChatLines {
     /// A round can cross recaps and compactions. Only the next actual input ends it.
     func lines(_ blocks: [ChatBlock], live liveID: String?, streaming: Bool = false) -> [ChatLine] {
         guard foldSupervision else { return flatLines(blocks, live: liveID, streaming: streaming) }
+        if let leaderTimeline { return leaderLines(blocks, mode: leaderTimeline, live: liveID, streaming: streaming) }
         let all = blocks.flatMap(Self.transcriptItems)
         let attentionReply = latestReplyNeedsAttention && foldRoutineRelayReplies ? all.last(where: Supervision.isAnswerText)?.id : nil
         let results = all.reduce(into: [String: Item]()) { out, item in
@@ -300,7 +338,7 @@ struct ChatLines {
                 source = nil
                 entry = nil
             }
-            guard let trace = round, let first = trace.first else { return }
+            guard let trace = round, !trace.isEmpty else { return }
             let quietRelay = foldRoutineRelayReplies && source?.kind == "conversation"
             if Supervision.visible(evidence, results: results, live: running, showReply: { item in
                 !quietRelay || item.id == attentionReply || APIErrorInfo.parse(item.text) != nil
@@ -309,19 +347,7 @@ struct ChatLines {
             }, replyFallback: !(main && source == nil)) {
                 out += trace
             } else {
-                var line = ChatLine.supervision(id: "sv-" + first.id, lines: trace, live: running, source: source)
-                if !running { line.backgroundSummary = Self.backgroundSummary(evidence, results: results, source: source) }
-                if collaborationRoles, source == nil, let input = trace.lazy.compactMap(\.supervisionActivity).first {
-                    let stopped = evidence.last(where: { $0.role == "assistant" || isTurnInterrupt($0) }).map {
-                        isTurnInterrupt($0) || APIErrorInfo.parse($0.text) != nil
-                    } ?? false
-                    line.supervisionActivity = SupervisionActivity(
-                        round: input, status: running ? .processing : stopped ? .stopped : .handled,
-                        modelName: Fmt.model(evidence.last(where: { $0.model != nil })?.model).map(replyModelName),
-                        summary: line.backgroundSummary
-                    )
-                }
-                out.append(line)
+                out.append(recordLine(trace, evidence: evidence, results: results, source: source, live: running))
             }
         }
         for (index, block) in blocks.enumerated() {
@@ -369,6 +395,23 @@ struct ChatLines {
         if round != nil, active { running = true }
         flush()
         return Self.foldRecaps(Self.foldAPIErrors(out))
+    }
+
+    /// A folded round's one line, which opens to `trace`.
+    func recordLine(_ trace: [ChatLine], evidence: [Item], results: [String: Item], source: MessageSource?, live: Bool) -> ChatLine {
+        var line = ChatLine.supervision(id: "sv-" + (trace.first?.id ?? ""), lines: trace, live: live, source: source)
+        if !live { line.backgroundSummary = Self.backgroundSummary(evidence, results: results, source: source) }
+        if collaborationRoles, source == nil, let input = trace.lazy.compactMap(\.supervisionActivity).first {
+            let stopped = evidence.last(where: { $0.role == "assistant" || isTurnInterrupt($0) }).map {
+                isTurnInterrupt($0) || APIErrorInfo.parse($0.text) != nil
+            } ?? false
+            line.supervisionActivity = SupervisionActivity(
+                round: input, status: live ? .processing : stopped ? .stopped : .handled,
+                modelName: Fmt.model(evidence.last(where: { $0.model != nil })?.model).map(replyModelName),
+                summary: line.backgroundSummary
+            )
+        }
+        return line
     }
 
     /// A short outcome for a closed round, generated once with the projection instead of by the row view.
@@ -469,7 +512,7 @@ struct ChatLines {
         }
     }
 
-    private func flatLines(_ blocks: [ChatBlock], live liveID: String?, streaming: Bool = false,
+    func flatLines(_ blocks: [ChatBlock], live liveID: String?, streaming: Bool = false,
                            following: ChatBlock? = nil) -> [ChatLine] {
         var out: [ChatLine] = []
         for (blockIndex, block) in blocks.enumerated() {
@@ -1352,6 +1395,7 @@ extension ChatLines {
         case .userImages(_, let items): return items.first.flatMap(sent)
         case .day(let d): return d
         case .feed(let f): return f.at
+        case .backgroundGroup(let group): return group.start
         case .modeChange(_, let c): return c.at
         default: return nil
         }
@@ -1594,7 +1638,7 @@ enum ChatStackRow: Identifiable {
                 return item.image != nil
             case .work, .workStep, .workEnd, .agentOut, .agents, .toolRun, .collaboration,
                  .day, .modeChange, .apiError, .recaps, .quick, .placeMap,
-                 .supervision, .supervisionInput, .viewed, .turnChanges, .toolViews:
+                 .supervision, .supervisionInput, .backgroundGroup, .viewed, .turnChanges, .toolViews:
                 return true
             case .modelChange:
                 return line.modelNames != nil

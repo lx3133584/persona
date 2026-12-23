@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 )
@@ -41,7 +42,7 @@ func TestNotifyUserHeldByPushGradingSendsNoChannelCopy(t *testing.T) {
 					t.Fatal(err)
 				}
 				synctest.Wait()
-				if want := i18n.T(s.lang(t.Context()), "assistant-notify.ln_held_notice"); out != want {
+				if want := i18n.T(s.lang(t.Context()), "assistant-notify.ln_held_notice") + assistantwire.NotifyHeldMark; out != want {
 					t.Fatalf("answer = %q, want the held answer %q with no word of a copy", out, want)
 				}
 				if got := f.appParams(AppFeishu, FeishuPost); len(got) != 0 {

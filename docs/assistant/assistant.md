@@ -2285,11 +2285,33 @@ explicit user-facing actions still follow the usual visibility rules.
   inside its expandable round and skips the ordinary finished notification. A direct answer or an explicitly promoted
   report still gets its ordinary treatment even if another conversation has already sent its next input. The manager
   checks the completed turn for Claude, Codex and runtime chats. Errors, interrupted turns and work waiting on the
-  owner keep their alerts. Leaders and scheduled rounds keep their usual reply display. Delivery and hop/answer
+  owner keep their alerts. Scheduled rounds in the main chat keep their usual reply display. Delivery and hop/answer
   processing happen for every relay.
 - **Needs you** keeps its entry and its count. While folding is on and its rows come from more than one supervising
   conversation (a task's `origin`), they are grouped under that conversation's title, this conversation's own first;
   the rows and their order within a group are unchanged.
+- **Leader conversations: Focused and Full log.** A leader conversation has two views, chosen per conversation on each
+  device: on the web in the bar over the chat, on the iPhone in the conversation's menu. Focused is the default and folds
+  more than the main chat does. Every handled round (supervision, relayed, patrol, scheduled task, information event, done
+  task notice) folds even when it ended with a written reply, and neighbouring ones join into one closed row with the
+  cards the assistant wrote itself: questions it answered for the owner, messages it sent to tasks, tasks a folded round
+  handed out. Opening the row lists them, and each opens to its full transcript. Full log folds nothing.
+  - **Never folded**: the owner's messages and the replies to them; what they said to a task and what they picked on a card;
+    a question, a notification, an escalation or a review verdict for them; a model error, a safety refusal; reminders they
+    set and their words carried by another conversation; work Persona goes on with for them; and any source or notice state a
+    client does not know. An interrupted round keeps a line of its own.
+  - **A background notification** (`notify_user` with `push_level: P1`, or a `phone_notify` not marked `P0`, and without the
+    owner's words) folds only when the hub kept it from the owner and no chat channel took a copy. The hub says so with one
+    mark at the end of its answer, the same in every language (`assistantwire.NotifyHeldMark`), and the clients read that
+    mark alone, never the words. Any other answer stays out: it went out, may still arrive, failed, is missing or unknown, or
+    was written by a hub from before the mark. So does work a node from before folded with a notification in it, now or in a
+    client's cache: a fold that names one in `fold.tool_names`, names a dispatcher (`persona_tool_call`, `persona_call`) that
+    may have called one, or does not name its tools in full. `notify-receipts.json` beside the cases holds the answers of both tools in
+    every language, written by the server's `TestNotifyReceiptsFixture`.
+  - **Input taken in mid-turn** (`queued`) while a turn the owner sees is running folds alone. What the turn says next is
+    still theirs and stays out, also when it had said something before.
+  - **One set of rules.** `spec/fixtures/leader-timeline` holds the cases; the web's
+    `leader-timeline.fixture.test.ts` and the iPhone's `LeaderTimelineTests` read the same files.
 - **Switch**: Settings › Assistant › **Fold background rounds** (`assistant.main_background_folded`, `PUT /api/v1/assistant`,
   on unless turned off; Persona's settings tool changes it only after the user confirms the card). Off, the main chat and
   Needs you show the expanded view. A hub that omits this field uses the default of on. **Fold routine relay replies**

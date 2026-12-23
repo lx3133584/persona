@@ -9,6 +9,7 @@ import { openAgent, openTask, taskOpenManager } from "../../lib/handoff";
 import { collaborationAgentName, isMarked, markId, providerAgent, sessionAgent } from "../../lib/agent-kind";
 import { roleMention } from "../../lib/collaboration-role-reads";
 import { useCollaborationRole } from "../../lib/use-collaboration-role";
+import { inRound } from "../../lib/quiet-activity";
 import { sameManager, useShownManager } from "../../lib/manager-choice";
 import { field, sentByPersona, startFailure, type DisplayLine, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { startFailureCardLine } from "../../lib/start-failure";
@@ -372,6 +373,9 @@ export interface GroupAssistantOptions {
    *  receipts) and automatic context-rollover dividers (`sectionKind === "auto"`) into inline background fold groups.
    *  True only when inline background folding is active; false in Leader legacy / Full log or when folding is off. */
   coalesceBackground?: boolean;
+  /** A leader conversation's Focused view (spec/fixtures/leader-timeline): cards the assistant answered coalesce too, and
+   *  so does the task card a folded round handed out. */
+  leaderFocused?: boolean;
   /** Ids anchoring a failed outbox bubble before them (`outbox.placeFailed` `before` keys). A fold run must not extend
    *  across such an anchor, or the bubble is rendered before an earlier member and time order breaks. Applied to every
    *  fold kind, not just reviews. */
@@ -420,8 +424,8 @@ export function isAutomatedBackgroundFeed(item: FeedItem): boolean {
   return sentByPersona(item) && item.body?.relay !== "answer";
 }
 
-const isAutomatedFeedDisplay = (d: DisplayLine): d is Extract<DisplayLine, { kind: "feed" }> =>
-  d.kind === "feed" && isAutomatedBackgroundFeed(d.item);
+const isAutomatedFeedDisplay = (d: DisplayLine, leader = false): d is Extract<DisplayLine, { kind: "feed" }> =>
+  d.kind === "feed" && (isAutomatedBackgroundFeed(d.item) || leader && d.item.kind === "answered" && d.item.body?.by === "assistant");
 
 const isAutoRolloverDisplay = (d: DisplayLine): d is AutoSectionDisplayLine =>
   d.kind === "auto_section" && d.sectionKind === "auto";
@@ -450,7 +454,7 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
   const isBackgroundFoldDisplay = (d: DisplayLine): boolean =>
     isBackgroundFoldRound(d)
     || isInternalReviewDisplay(d, opts)
-    || (opts.coalesceBackground === true && (isAutomatedFeedDisplay(d) || isAutoRolloverDisplay(d)));
+    || (opts.coalesceBackground === true && (isAutomatedFeedDisplay(d, opts.leaderFocused) || isAutoRolloverDisplay(d)));
   const skipDays = (from: number) => {
     let k = from, lastDay: DisplayLine | undefined;
     while (k < lines.length && lines[k]!.kind === "day") lastDay = lines[k++]!;
@@ -488,7 +492,7 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
             entries.push({ kind: "chat", id: d.id, line: d.line });
             bgLines.push(d.line);
             allInboxForward = false;
-          } else if (isAutomatedFeedDisplay(d)) {
+          } else if (d.kind === "feed") {
             entries.push(d);
             feedCount++;
             if (!isInboxAutoForward(d.item)) allInboxForward = false;
@@ -502,7 +506,8 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
         while (j < lines.length) {
           const { k, lastDay, next } = skipDays(j);
           const nextJoins = next && (isBackgroundFoldRound(next)
-            || (opts.coalesceBackground === true && (isAutomatedFeedDisplay(next) || isAutoRolloverDisplay(next))));
+            || opts.leaderFocused === true && next.kind === "feed" && next.item.kind === "task" && bgLines.length > 0 && inRound(next.item, bgLines.at(-1)!)
+            || (opts.coalesceBackground === true && (isAutomatedFeedDisplay(next, opts.leaderFocused) || isAutoRolloverDisplay(next))));
           if (!nextJoins) break;
           if (isBackgroundFoldRound(next) && opts.failedAnchorIds?.has(next.line.id)) break;
           addEntry(next);
@@ -511,7 +516,8 @@ export function groupAssistantLines(input: readonly DisplayLine[], opts: GroupAs
         }
         const pureSameDayInboxForward = allInboxForward && !bridgedDay;
         singletonReview = !(bgLines.length > 0 || (feedCount >= 2 && !pureSameDayInboxForward));
-        groupId = bgLines[0]?.id ?? entries[0]!.id;
+        // In a leader conversation, by its first entry: a round that joins the assistant's answers leaves the row open.
+        groupId = (opts.leaderFocused ? undefined : bgLines[0]?.id) ?? entries[0]!.id;
         groupLines = bgLines;
         if (feedCount > 0 || sectionCount > 0) groupEntries = entries;
       }

@@ -16,7 +16,7 @@ function isBackgroundRound(line: ChatLine): line is QuietRound {
 }
 
 /** Feed written during a background round: [its first input, the next real input). Owner answer relays and other cards never move. */
-function inRound(item: FeedItem, line: QuietRound): boolean {
+export function inRound(item: FeedItem, line: QuietRound): boolean {
   if (!ROUND_FEED.has(item.kind)) return false;
   if (item.kind === "routed" && item.body?.relay === "answer") return false;
   const at = time(item.at);
@@ -24,8 +24,11 @@ function inRound(item: FeedItem, line: QuietRound): boolean {
   return at >= time(line.start) && !(at >= time(line.until));
 }
 
-/** Split before disclosure or day dividers: hidden rounds and their cards never create an empty main-timeline row/day. */
-export function splitBackgroundActivity(lines: ChatLine[], feed: FeedItem[], from?: number): {
+/** Split before disclosure or day dividers: hidden rounds and their cards never create an empty main-timeline row/day.
+ *  `feedInPlace` (a leader conversation's Focused view): every card stays at its time, where groupAssistantLines joins the
+ *  assistant's to the rounds around them. A round lasts until the next input, so what the owner said or picked meanwhile
+ *  was hidden in it. */
+export function splitBackgroundActivity(lines: ChatLine[], feed: FeedItem[], from?: number, feedInPlace = false): {
   timeline: ChatLine[];
   timelineFeed: FeedItem[];
   activity: BackgroundActivityRound[];
@@ -38,7 +41,7 @@ export function splitBackgroundActivity(lines: ChatLine[], feed: FeedItem[], fro
       timeline.push(line);
       continue;
     }
-    const cards = feed.filter((item) => (from === undefined || time(item.at) >= from) && inRound(item, line));
+    const cards = feedInPlace ? [] : feed.filter((item) => (from === undefined || time(item.at) >= from) && inRound(item, line));
     for (const item of cards) hidden.add(item.id);
     activity.push({ line, feed: cards });
   }

@@ -3078,14 +3078,14 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const replyModelAgent = liveModelState ? session?.agent : undefined;
   const activeModelFallback = liveModelState ? session?.model_fallback : undefined;
   const liveStreamingOwner = Boolean(live.streamingInput && streaming);
-  const { allLines, inlineBackgroundFold } = useMemo(() => {
-    const { lines, inlineBackgroundFold } = projectChatLines(displayItems, {
+  const { allLines, inlineBackgroundFold, leaderFold } = useMemo(() => {
+    const { lines, inlineBackgroundFold, leaderFold } = projectChatLines(displayItems, {
       live: !viewingHistory && lastLive && (!outgoing || liveStreamingOwner), background: foldBackground, main: isMain, leaderTimelineMode,
       collaborationRoles, foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale,
       needsYou: waitingOnUser, statusUnknown: stateUnknown, confirmingEmpty: compactingTail,
       asked: askedModel, replyModelAgent, activeModelFallback,
     });
-    return { allLines: stabilizeLines(lastLines.current, lines), inlineBackgroundFold };
+    return { allLines: stabilizeLines(lastLines.current, lines), inlineBackgroundFold, leaderFold };
   }, [displayItems, viewingHistory, lastLive, outgoing, liveStreamingOwner, foldBackground, isMain, leaderTimelineMode, collaborationRoles,
     foldRoutineRelayReplies, pushGrading, latestReplyNeedsAttention, stale, waitingOnUser, stateUnknown,
     compactingTail, askedModel, replyModelAgent, activeModelFallback]);
@@ -3105,8 +3105,8 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const quiet = useMemo(() => {
     const through = detached && Date.parse(displayItems.at(-1)?.ts ?? "");
     const scoped = holdUnanchoredFeed ? NO_FEED : through === false ? displayFeed : Number.isFinite(through) ? displayFeed.filter((item) => Date.parse(item.at) <= through) : NO_FEED;
-    return splitBackgroundActivity(allLines, scoped, historyFrom);
-  }, [allLines, displayFeed, historyFrom, detached, displayItems, holdUnanchoredFeed]);
+    return splitBackgroundActivity(allLines, scoped, historyFrom, leaderFold);
+  }, [allLines, displayFeed, historyFrom, detached, displayItems, holdUnanchoredFeed, leaderFold]);
   const activityFeedByLine = useMemo(() => {
     if (!inlineBackgroundFold || !quiet.activity.length) return undefined;
     return new Map(quiet.activity.map((entry) => [entry.line.id, entry.feed]));
@@ -3414,11 +3414,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       ? groupAssistantLines(assistantLines, {
         internalReviews: inlineBackgroundFold,
         coalesceBackground: inlineBackgroundFold,
+        leaderFocused: leaderFold,
         failedAnchorIds,
         blockedReviewIds,
       })
       : NO_DISPLAY_LINES),
-    [assistant, assistantLines, inlineBackgroundFold, failedAnchorIds, blockedReviewIds],
+    [assistant, assistantLines, inlineBackgroundFold, leaderFold, failedAnchorIds, blockedReviewIds],
   );
   // Whether the replacement page paints any row on the main timeline. A page whose rounds are all unpromoted
   // background rounds is split into Background activity and leaves the timeline empty; the rewrite cascade guard
@@ -5050,7 +5051,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           mid, sid, layout: topicsLayout, manager: session?.manager ?? assistantManager,
           persistentFallback: isMain || directionName !== undefined, onJumpToItem: jumpToTopicItem, onOpenTodo: openTask,
         }}
-        leaderView={leaderView} lines={allLines} displayItems={displayItems}
+        leaderView={leaderView} lines={allLines} scroller={scroller} onJump={railJump} displayItems={displayItems} transcript={live}
       >
         {workspaceCheckpointFork && !embedded && !notFound && session && (
           <Suspense fallback={null}>

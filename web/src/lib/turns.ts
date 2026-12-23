@@ -12,7 +12,7 @@ import { engineSwitchOf, type EngineSwitch } from "./engine-switch";
 import { IMAGE_EXTS, isImagePath } from "./files";
 import { injectedOf } from "./injected";
 import { markModelChanges, markReplyModels, type ModelChange, type ReplyModel } from "./model-change";
-import { backgroundFoldCategory, backgroundNewsNotice, foldsLeaderChatBackground, foldsMainChatBackground, ownerVisibleBackgroundRound, receiptOf, type BackgroundFoldCategory, type LeaderTimelineMode } from "./main-chat-fold";
+import { backgroundFoldCategory, backgroundNewsNotice, continuesOwnerWork, foldsLeaderChatBackground, foldsMainChatBackground, mayHaveNotified, ownerVisibleBackgroundRound, receiptOf, type BackgroundFoldCategory, type LeaderTimelineMode } from "./main-chat-fold";
 import { sourceKey, sourceOf, userSourceSentinel } from "./message-source";
 import { terminalRefusal } from "./refusal-public";
 import { canonicalMcpToolName, isPersonaMcpServer, readPersonaToolCall } from "./persona-tool-call";
@@ -1421,6 +1421,14 @@ function absorbedOwnerSegment(out: ChatLine[]): Segment | undefined {
   return undefined;
 }
 
+/** A round taken in mid-turn, as the input that interrupted and the owner's exchange that went on after it. */
+function splitInterjection(lines: ChatLine[]): [input: ChatLine[], exchange: ChatLine[]] {
+  const [first, ...rest] = lines;
+  if (first?.kind !== "segment") return [lines, []];
+  const input: Segment = { id: first.seg.id, user: first.seg.user, steps: [], tools: 0, thoughts: 0, replies: 0, folds: [], supervision: true };
+  return [[{ ...first, seg: input, live: false }], [{ ...first, id: `${first.id}-owner`, seg: { ...first.seg, user: undefined } }, ...rest]];
+}
+
 function projectTurnDisplay(opts: ChatLinesOptions) {
   const background = opts.background === true;
   const leaderMode = opts.main ? "legacy" : opts.leaderTimelineMode ?? "legacy";
@@ -1461,6 +1469,9 @@ export function projectChatLines(items: Item[], opts: ChatLinesOptions) {
   // `absorbed`: its input was queued into the run of the owner's still-unanswered message (docs/assistant/assistant.md
   // "A user message absorbed mid-turn"), so its final reply is the owner's answer too.
   let round: { lines: ChatLine[]; ordered: Item[]; live: boolean; source?: MessageSource; absorbed?: boolean; ownerVisible: boolean } | undefined;
+  // Focused view: the turn that is running began with something the owner sees (their message, a reminder of theirs).
+  // Whatever it says after an input taken in mid-turn is still for them, also when it had said a first word before.
+  let shownTurn = true;
   const flush = (until?: string) => {
     if (!round) return;
     const waitingOnOwner = opts.needsYou === true && round.ordered.at(-1) === source;
@@ -1469,23 +1480,31 @@ export function projectChatLines(items: Item[], opts: ChatLinesOptions) {
     const relay = round.source?.kind === "conversation";
     // An absorbed round's final reply is the owner's answer: show it instead of folding it into Background activity.
     const answersOwner = round.absorbed && !round.live && hasBackgroundReply(round.ordered, false);
+    // Focused view folds only the input that was taken in there: the owner's exchange goes on beside it.
+    const interjected = leaderFold && round.absorbed && (round.live || answersOwner);
     const needsAttention = attentionReply !== undefined && round.ordered.some((i) => i.id === attentionReply);
     // A finished relay round whose final reply is substantive stays readable, as with push grading off, on the other
     // clients and in the hub's finished push, unless the owner opted in to folding routine relay replies, the leader
     // conversation is in Focused view, the round settled silent, or the model itself graded it background news.
     const relayReply = relay && !round.live && !opts.foldRoutineRelayReplies && !leaderFold && disposition === undefined &&
       hasBackgroundReply(round.ordered, false) && !sentBackgroundNews(round.ordered, results);
-    // A round that stopped on a safety refusal needs its owner, whatever its input was: its line is never folded.
-    round.ownerVisible ||= !round.live && endsRefused(round.ordered);
-    const terminalError = leaderFold && round.lines.some((line) => lineError(line)?.rest);
-    if (fullFold && !terminalError && !round.ownerVisible && !answersOwner && !waitingOnOwner && !needsAttention && !relayReply && disposition !== "user") {
+    // A round that stopped on a safety refusal needs its owner, whatever its input was: its line is never folded. In a
+    // leader conversation neither is a model error or a notification that may have reached the owner.
+    round.ownerVisible ||= !round.live && endsRefused(round.ordered) || leaderFold && (round.lines.some(lineError) || mayHaveNotified(round.ordered, results));
+    if (fullFold && !round.ownerVisible && (interjected || !answersOwner) && !waitingOnOwner && !needsAttention && !relayReply && disposition !== "user") {
       // Undefined for anything fail-visible: such a round falls through to the older rules and stays open.
       const fold = backgroundFoldCategory({ items: round.ordered, source: round.source, results }, leaderFold ? { leaderFocused: true } : undefined);
       if (fold) {
+        const start = round.ordered.find((i) => i.ts)?.ts;
+        const [input, exchange] = interjected ? splitInterjection(round.lines) : [round.lines, []];
         out.push({
-          kind: "supervision", id: round.lines[0].id, lines: round.lines, live: round.live, source: round.source,
-          foldCategory: fold, activity: true, start: round.ordered.find((i) => i.ts)?.ts, until,
+          kind: "supervision", id: round.lines[0].id, lines: input, live: round.live && !interjected, source: round.source,
+          foldCategory: fold, activity: true, start, until: interjected ? start : until,
         });
+        // The exchange goes on below the row while it runs, and above it once answered: nothing stands between the owner's
+        // words and the answer.
+        out.splice(round.live ? out.length : -1, 0, ...exchange);
+        shownTurn = round.absorbed === true;
         round = undefined;
         return;
       }
@@ -1518,6 +1537,8 @@ export function projectChatLines(items: Item[], opts: ChatLinesOptions) {
   for (const b of blocks) {
     if (b.kind === "turn" && b.turn.users.length) {
       flush(b.turn.users[0]?.ts);
+      const absorbed = leaderFold && shownTurn && b.turn.users[0].queued;
+      shownTurn = true;
       const supervision = b.turn.users.some(isSupervisionInput);
       const source = !supervision && background
         ? (fullFold || leaderFullLog ? fullFoldSource(b.turn.users[0]) : backgroundSource(b.turn.users[0]))
@@ -1527,8 +1548,8 @@ export function projectChatLines(items: Item[], opts: ChatLinesOptions) {
       const owner = b.turn.users[0].queued && (supervision || source) ? absorbedOwnerSegment(out) : undefined;
       if (owner) delete owner.emptyResponse;
       if (!leaderFullLog && (supervision || source)) {
-        const ownerVisible = ownerVisibleBackgroundRound({ items: b.turn.users, source });
-        round = { lines: [], ordered: [], live: false, source, absorbed: !!owner, ownerVisible };
+        const ownerVisible = ownerVisibleBackgroundRound({ items: b.turn.users, source }) || leaderFold && continuesOwnerWork(b.turn.users[0], source);
+        round = { lines: [], ordered: [], live: false, source, absorbed: leaderFold ? absorbed : !!owner, ownerVisible };
       }
     }
     if (b.kind === "row") {
@@ -1565,7 +1586,7 @@ export function projectChatLines(items: Item[], opts: ChatLinesOptions) {
       ? continueSourceLabel(line.seg, previous)
       : undefined;
   }
-  return { lines, inlineBackgroundFold: fullFold };
+  return { lines, inlineBackgroundFold: fullFold, leaderFold };
 }
 
 const KINDS = ["in", "out", "cache_read", "cache_write", "cache_write_1h"] as const;

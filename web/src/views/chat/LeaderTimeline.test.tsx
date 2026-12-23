@@ -17,7 +17,7 @@ import { FeedLineView } from "../assistant/Tasks";
 import { BackgroundFoldGroup } from "./BackgroundFoldGroup";
 import { ChatContext } from "./chat-context";
 import { forgetExpanded } from "./expanded";
-import LeaderTimelineBar from "../shell/chat/LeaderTimelineBar";
+import LeaderTimelineBar, { previousOwnMessage } from "../shell/chat/LeaderTimelineBar";
 import { ChatLineView } from "./Lines";
 import { forgetReveals, revealItem } from "./search-reveal";
 
@@ -461,6 +461,46 @@ describe("leader conversation grouping and Focused vs Full log toggle", () => {
     expect(host.querySelector('[data-testid="leader-timeline-status"]')?.textContent).toBe("Showing 1 attention event");
     await mount(<LeaderTimelineBar lines={attention} expanded collapse={() => {}} expand={() => {}} />);
     expect(host.querySelector('[data-testid="leader-timeline-status"]')?.textContent).toBe("Showing 1 automated event");
+  });
+
+  it("goes back to the owner's messages one at a time from the bar, whatever was handled in between", async () => {
+    await initI18n("en");
+    const items = [ownerMsg(1, "First"), answer(2, "One"), supervisionItem(3), answer(4, "Routine"), ownerMsg(5, "Second"), answer(6, "Two"),
+      supervisionItem(7), answer(8, "Routine"), supervisionItem(9), answer(10, "Routine")];
+    const lines = chatLines(items, { background: true, leaderTimelineMode: "focused" });
+    // Every line is 100 px tall; the last ones fill the screen.
+    const scroller = document.createElement("div");
+    let scrolled = 300;
+    const place = (el: Element, top: () => number) => { el.getBoundingClientRect = () => ({ top: top() }) as DOMRect; };
+    place(scroller, () => 0);
+    lines.forEach((line, i) => {
+      const row = scroller.appendChild(document.createElement("div"));
+      row.dataset.line = line.id;
+      place(row.appendChild(document.createElement("div")), () => i * 100 - scrolled);
+    });
+    const index = (id: string) => lines.findIndex((line) => line.id === id);
+    const text = (id: string) => { const line = lines[index(id)]; return line?.kind === "segment" ? line.seg.user?.text : line?.kind; };
+    const jumped: string[] = [];
+    // As the chat lands a jump: the message 12 px below the top edge.
+    const onJump = (id: string) => { jumped.push(id); scrolled = index(id) * 100 - 12; };
+    await mount(<LeaderTimelineBar lines={lines} expanded={false} collapse={() => {}} expand={() => {}} scroller={{ current: scroller }} onJump={onJump} />);
+    const back = host.querySelector<HTMLButtonElement>('[data-testid="leader-previous-own"]')!;
+    expect(back.getAttribute("aria-label")).toBe("Go to my previous message");
+    for (let i = 0; i < 2; i++) await act(async () => { back.click(); });
+    expect(jumped.map(text)).toEqual(["Second", "First"]);
+    // Nothing of theirs above: the hub's index knows of an earlier one.
+    expect(previousOwnMessage(lines, scroller)).toBeUndefined();
+    // Only a joined background row on screen: the message above that row, never the one below it.
+    const joined = document.createElement("div");
+    const fold = joined.appendChild(document.createElement("section"));
+    fold.dataset.backgroundFoldLine = lines[index(jumped[1]!) + 1]!.id;
+    place(joined, () => 0);
+    for (const top of [40, -40]) {
+      place(fold, () => top);
+      expect(text(previousOwnMessage(lines, joined)!)).toBe("First");
+    }
+    await mount(<LeaderTimelineBar lines={lines} expanded={false} collapse={() => {}} expand={() => {}} />);
+    expect(host.querySelector('[data-testid="leader-previous-own"]')).toBeNull();
   });
 
   it("isolates expansion state across ABA session switches without leaking open state between leader conversations", async () => {

@@ -120,12 +120,10 @@ struct UsageWindowsTests {
         #expect(UsageWindows.live([older], now: later).first?.stale == false)
     }
 
-    @Test func fullestAndTop() {
+    @Test func topPutsStaleAccountsLast() {
         let scoped = UsageAccount(id: "s", provider: "claude", name: "S",
                                   windows: [win("5h", 300, used: 30, left: 60), win("7d", 10080, used: 100, left: 60, model: "Fable")], sampledAt: now)
-        #expect(UsageWindows.fullest(scoped) == 30) // a model running out is not the account running out
         let onlyModel = UsageAccount(id: "m", provider: "claude", name: "M", windows: [win("7d", 10080, used: 70, left: 60, model: "X")], sampledAt: now)
-        #expect(UsageWindows.fullest(onlyModel) == 70)
         let high = UsageAccount(id: "h", provider: "codex", name: "H", windows: [win("5h", 300, used: 90, left: 60)], sampledAt: now)
         let staleFull = UsageAccount(id: "z", provider: "codex", name: "Z", windows: [win("5h", 300, used: 99, left: 60)], sampledAt: now, stale: true)
         #expect(UsageWindows.top([scoped, staleFull, onlyModel, high]).map(\.id) == ["h", "m"])
@@ -197,12 +195,16 @@ struct UsageWindowsTests {
             windows: [win("5h", 300, used: 30, left: 60)], sampledAt: now)
         let warned = UsageAccount(
             id: "warned", provider: "codex", name: "Warned",
+            windows: [win("5h", 300, used: 80.5, left: 60)], sampledAt: now)
+        let edge = UsageAccount(
+            id: "edge", provider: "codex", name: "Edge",
             windows: [win("5h", 300, used: 80, left: 60)], sampledAt: now)
 
         #expect(UsageWindows.tone(protectedTight) == .caution)
         #expect(UsageWindows.tone(protectedPaused) == .danger)
         #expect(UsageWindows.tone(calm) == .calm)
         #expect(UsageWindows.tone(warned) == .caution)
+        #expect(UsageWindows.tone(edge) == .calm, "exactly 20 left is calm, as the web's remainingTone")
     }
 
     @Test func sourcesPlanAndProblem() {

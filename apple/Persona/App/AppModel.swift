@@ -4495,6 +4495,8 @@ final class AppModel {
                 TodoStore.shared.reload()
                 TasksStore.shared.reconnected()
                 SavedPromptStore.shared.reload()
+            } else {
+                TasksStore.shared.resumed()
             }
         }
         if plan.refetch { AgentSync.shared.schedule() }

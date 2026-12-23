@@ -114,7 +114,7 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
 public nonisolated enum UsageWindows {
     /// Samples older than this are dropped (a source that went quiet for days says nothing about now).
     public static let sampleMaxAge: TimeInterval = 3 * 24 * 3600
-    /// From this used percentage a bar turns to the caution colour.
+    /// From this used percentage ultracode's quota line warns.
     public static let warnPercent: Double = 80
     /// The remaining headroom from which a bar is merely calm, as the web's `REMAINING_OK_HEADROOM`: below it the quota
     /// is close enough to the limit (or its protection line) to earn the sidebar's room.
@@ -228,17 +228,10 @@ public nonisolated enum UsageWindows {
         }
     }
 
-    /// The used percentage of an account's fullest window. A per-model allowance does not count while the plan's own
-    /// windows are there: one model running out is not the account running out.
-    public static func fullest(_ a: UsageAccount) -> Double {
-        let plan = a.windows.filter { $0.model == nil }
-        return (plan.isEmpty ? a.windows : plan).map(\.usedPercent).max() ?? 0
-    }
-
     /// The room above protection for this window, on the used-percentage scale: `protect - used`, or `100 - used` when
     /// the hub reports no protection line. The web computes the same value as remaining minus reserve (#13173).
     public static func headroom(_ w: UsageWindow) -> Double {
-        (w.protectPercent ?? 100) - w.usedPercent
+        WindowTightness(w).headroom
     }
 
     public static func headroom(_ a: UsageAccount) -> Double {
@@ -251,20 +244,12 @@ public nonisolated enum UsageWindows {
         let paused: Bool
 
         init(_ window: UsageWindow) {
-            let remaining = Self.roundPct(UsageWindows.remainingPercent(window.usedPercent))
-            let reserve: Double? = if let protect = window.protectPercent, protect.isFinite, (0...100).contains(protect) {
-                Self.roundPct(100 - protect)
-            } else {
-                nil
-            }
-            let headroom = Self.roundPct(remaining - (reserve ?? 0))
+            let remaining = UsageWindows.remainingPercent(window.usedPercent)
+            let reserve = UsageWindows.protectReserve(window.protectPercent)
+            let headroom = UsageWindows.roundPct(remaining - (reserve ?? 0))
             self.headroom = headroom
             self.remaining = remaining
             self.paused = reserve != nil && headroom <= 0
-        }
-
-        private static func roundPct(_ value: Double) -> Double {
-            (value * 1_000_000).rounded() / 1_000_000
         }
 
         /// Mirrors `tightestOf` in `web/src/lib/usage-windows.ts`: smaller headroom, then smaller remaining, then paused.
@@ -312,27 +297,83 @@ public nonisolated enum UsageWindows {
 
     public enum Tone: Equatable, Sendable { case calm, caution, danger }
 
-    /// How the account's compact meter reads: protection-relative headroom first, with the existing 80%-used warning
-    /// retained when no protection line makes the account tighter.
+    /// How the account's compact meter reads: its tightest window's.
     public static func tone(_ a: UsageAccount) -> Tone {
-        let room = headroom(a)
-        if room < remainingWarnHeadroom { return .danger }
-        if room < remainingOKHeadroom || isWarn(fullest(a)) { return .caution }
-        return .calm
+        tightestWindow(a).map(windowTone) ?? .calm
     }
 
-    /// Remaining percentage of a window, clamped to 0...100 (matching the web's `remainingPercent`).
-    public static func remainingPercent(_ usedPercent: Double) -> Double {
-        guard usedPercent.isFinite else { return 100 }
-        return min(100, max(0, 100 - usedPercent))
+    /// Which share of a window the usage bars show: what is left (the default, as on the web) or what is used.
+    public enum PercentScale: String, CaseIterable, Hashable, Sendable { case remaining, used }
+
+    private static func clampPercent(_ p: Double) -> Double { p.isFinite ? min(100, max(0, p)) : 0 }
+
+    /// Rounded as the web's `roundPct`, so a hub's 28.499999999999996 shows the same whole percent on every client.
+    private static func roundPct(_ p: Double) -> Double { (p * 1_000_000).rounded() / 1_000_000 }
+
+    /// Remaining percentage of a window, clamped to 0...100 (the web's `remainingPercent`).
+    public static func remainingPercent(_ usedPercent: Double) -> Double { roundPct(100 - clampPercent(usedPercent)) }
+
+    /// Used percentage of a window, clamped to 0...100 (the web's `usedPercent`).
+    public static func usedShare(_ usedPercent: Double) -> Double { roundPct(clampPercent(usedPercent)) }
+
+    /// What the protection line keeps back, on the remaining scale; nil without a line (the web's `protectReserve`).
+    public static func protectReserve(_ protectPercent: Double?) -> Double? {
+        guard let protectPercent, protectPercent.isFinite, (0...100).contains(protectPercent) else { return nil }
+        return roundPct(100 - protectPercent)
     }
 
-    /// How one window's remaining bar reads on the Resources overview card (matching the web's `remainingTone`).
+    /// The number a window shows on `scale`, 0-100.
+    public static func shownPercent(_ w: UsageWindow, scale: PercentScale) -> Double {
+        scale == .used ? usedShare(w.usedPercent) : remainingPercent(w.usedPercent)
+    }
+
+    /// That number in words, so it never has to be guessed which share it is: "38% left" or "62% used".
+    public static func shownText(_ w: UsageWindow, scale: PercentScale) -> String {
+        shownText(remaining: remainingPercent(w.usedPercent), scale: scale)
+    }
+
+    public static func shownText(remaining: Double, scale: PercentScale) -> String {
+        let percent = percentText(scale == .used ? roundPct(100 - remaining) : remaining)
+        return switch scale {
+        case .remaining: String(localized: "\(percent) left", comment: "A usage window: the share of the quota still left")
+        case .used: String(localized: "\(percent) used")
+        }
+    }
+
+    /// How one window's bar and number read (the web's `remainingTone`), by the headroom left above the protection line:
+    /// calm from 20, caution from 5, danger under it. The same on both scales: switching the number never moves a warning.
     public static func windowTone(_ w: UsageWindow) -> Tone {
         let room = headroom(w)
         if room < remainingWarnHeadroom { return .danger }
-        if room < remainingOKHeadroom || isWarn(w.usedPercent) { return .caution }
-        return .calm
+        return room < remainingOKHeadroom ? .caution : .calm
+    }
+
+    /// Where a window's bar draws its parts, 0-100 from the leading edge on the scale it shows (the web's `Meter`).
+    public struct Meter: Equatable, Sendable {
+        public var scale: PercentScale
+        /// Where the fill ends: what is left, or what is used.
+        public var fill: Double
+        public var tone: Tone
+        /// Where the fill would end at an even pace; nil while no pace is judged.
+        public var pace: Double?
+        /// The line where scheduling pauses: the zone it keeps back lies before it on the remaining scale and after it on
+        /// the used one. nil without one.
+        public var protect: Double?
+        /// What is left has reached the protection line, so nothing is scheduled on it (the web's `isWindowPaused`).
+        public var paused = false
+        /// The reading is out of date: its number is drawn neutral, a warning only from one that holds now.
+        public var stale = false
+
+        /// The fill alone, for a strip too small for marks.
+        public var bare: Meter { Meter(scale: scale, fill: fill, tone: tone) }
+    }
+
+    public static func meter(_ w: UsageWindow, pace: Pace? = nil, scale: PercentScale, stale: Bool = false) -> Meter {
+        func place(remaining: Double) -> Double { scale == .used ? roundPct(100 - remaining) : remaining }
+        return Meter(scale: scale, fill: shownPercent(w, scale: scale), tone: windowTone(w),
+                     pace: pace.map { place(remaining: remainingPercent($0.expected)) },
+                     protect: protectReserve(w.protectPercent).map(place),
+                     paused: WindowTightness(w).paused, stale: stale)
     }
 
     /// Accounts ordered with the tightest remaining headroom first, preserving original order on ties.

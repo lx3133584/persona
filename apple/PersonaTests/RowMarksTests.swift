@@ -1,3 +1,4 @@
+import BeautifulUI
 import Foundation
 import SwiftUI
 import Testing
@@ -68,6 +69,18 @@ struct RowMarksTests {
         }
     }
 
+    /// A written-out count never cuts its row's name: where the two do not fit on one line it goes under the name.
+    @Test func aWrittenOutCountGoesUnderTheNameItWouldCut() {
+        func height(_ width: CGFloat, wraps: Bool) -> CGFloat {
+            let row = BUISidebarRow("To-dos", symbol: "checklist", wrapsTrailing: wraps, action: {}) {
+                CountBadge(count: 120, look: .needs, words: "120 need you")
+            }
+            return UIHostingController(rootView: row).sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude)).height
+        }
+        #expect(height(400, wraps: true) == height(400, wraps: false))
+        #expect(height(150, wraps: true) > height(150, wraps: false) + 10)
+    }
+
     @Test func sidebarUsesThePassiveBadgeForStarredInBothStyles() throws {
         let file = Self.apple.appending(path: "Persona/Views/Assistant/AssistantSidebar.swift")
         let source = try String(contentsOf: file, encoding: .utf8)
@@ -75,8 +88,12 @@ struct RowMarksTests {
                              options: .regularExpression) != nil)
         #expect(source.range(of: #"id: "sidebar-inbox", count: InboxStore.shared.unreadCount,\s+badgeLook: \.needs"#,
                              options: .regularExpression) != nil)
+        // To-dos' number says what it counts; Inbox's, what is unread, stays a number.
+        #expect(source.range(of: #"id: "sidebar-todos", count: model.todoNavigationCount,\s+badgeLook: \.needs, saysNeedsYou: model\.todoNavigation\?\.needsYou == true"#,
+                             options: .regularExpression) != nil)
+        #expect(source.range(of: #"id: "sidebar-inbox"[^)]*saysNeedsYou"#, options: .regularExpression) == nil)
         // Both styles draw the one badge `action` builds from its look: the plain style gets it from actionWithBadge (#21739).
-        #expect(source.contains("plainActionWithBadge(title, symbol, id: id, selected: selected, run: run, badge: badge)"))
-        #expect(source.components(separatedBy: "CountBadge(count: count, look: badgeLook)").count == 3)
+        #expect(source.contains("plainActionWithBadge(title, symbol, id: id, selected: selected, wrapsBadge: wrapsBadge, run: run, badge: badge)"))
+        #expect(source.components(separatedBy: "CountBadge(count: count, look: badgeLook, words: saysNeedsYou ? StateName.count(.needsYou, count) : nil)").count == 3)
     }
 }

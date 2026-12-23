@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "now": "2026-12-23T04:00:00Z",
+  "accounts": [
+    {
+      "id": "roomy", "provider": "claude", "name": "Example Max", "plan": "max", "sampled_at": "2026-12-23T03:59:00Z", "sources": ["Example gateway"],
+      "windows": [
+        { "label": "5h", "window_minutes": 300, "used_percent": 12, "resets_at": "2026-12-23T07:30:00Z" },
+        { "label": "7d", "window_minutes": 10080, "used_percent": 45.4, "resets_at": "2026-12-26T16:00:00Z" }
+      ]
+    },
+    {
+      "id": "low", "provider": "claude", "name": "Example Pro", "plan": "pro", "sampled_at": "2026-12-23T03:59:00Z", "sources": ["Example gateway"],
+      "windows": [
+        { "label": "5h", "window_minutes": 300, "used_percent": 80, "resets_at": "2026-12-23T06:30:00Z" },
+        { "label": "7d", "window_minutes": 10080, "used_percent": 80.5, "resets_at": "2026-12-26T16:00:00Z" }
+      ]
+    },
+    {
+      "id": "out", "provider": "codex", "name": "Example Team", "plan": "team", "sampled_at": "2026-12-23T03:59:00Z", "sources": ["Example gateway"],
+      "windows": [
+        { "label": "5h", "window_minutes": 300, "used_percent": 96, "resets_at": "2026-12-23T06:30:00Z" },
+        { "label": "7d", "window_minutes": 10080, "used_percent": 100, "resets_at": "2026-12-26T16:00:00Z" }
+      ]
+    },
+    {
+      "id": "protected", "provider": "codex", "name": "Example Business", "plan": "business", "sampled_at": "2026-12-23T03:59:00Z", "sources": ["Example gateway"],
+      "windows": [
+        { "label": "5h", "window_minutes": 300, "used_percent": 70, "resets_at": "2026-12-23T06:30:00Z", "protect_percent": 85 },
+        { "label": "7d", "window_minutes": 10080, "used_percent": 91, "resets_at": "2026-12-26T16:00:00Z", "protect_percent": 90 }
+      ]
+    },
+    {
+      "id": "line", "provider": "codex", "name": "Example Studio", "plan": "business", "sampled_at": "2026-12-23T03:59:00Z", "sources": ["Example gateway"],
+      "windows": [
+        { "label": "5h", "window_minutes": 300, "used_percent": 89.5, "resets_at": "2026-12-23T06:30:00Z", "protect_percent": 90 },
+        { "label": "7d", "window_minutes": 10080, "used_percent": 90, "resets_at": "2026-12-26T16:00:00Z", "protect_percent": 90 }
+      ]
+    },
+    {
+      "id": "old", "provider": "claude", "name": "Example Old", "plan": "pro", "sampled_at": "2026-12-23T01:00:00Z", "stale_at": "2026-12-23T02:00:00Z", "sources": ["Example gateway"],
+      "windows": [
+        { "label": "5h", "window_minutes": 300, "used_percent": 96, "resets_at": "2026-12-23T06:30:00Z" },
+        { "label": "7d", "window_minutes": 10080, "used_percent": 91, "resets_at": "2026-12-26T16:00:00Z", "protect_percent": 90 }
+      ]
+    },
+    {
+      "id": "prepaid", "provider": "deepseek", "name": "Example prepaid", "sampled_at": "2026-12-23T03:59:00Z", "sources": ["Example gateway"],
+      "windows": [], "balance": { "amount": "12.34", "currency": "CNY" }
+    }
+  ],
+  "cases": [
+    { "account": "roomy", "window": "5h", "tone": "calm", "remaining": { "shown": "88%", "fill": 88, "pace": 70 }, "used": { "shown": "12%", "fill": 12, "pace": 30 } },
+    { "account": "roomy", "window": "7d", "tone": "calm", "remaining": { "shown": "55%", "fill": 54.6, "pace": 50 }, "used": { "shown": "45%", "fill": 45.4, "pace": 50 } },
+    { "account": "low", "window": "5h", "tone": "calm", "remaining": { "shown": "20%", "fill": 20, "pace": 50 }, "used": { "shown": "80%", "fill": 80, "pace": 50 } },
+    { "account": "low", "window": "7d", "tone": "caution", "remaining": { "shown": "20%", "fill": 19.5, "pace": 50 }, "used": { "shown": "81%", "fill": 80.5, "pace": 50 } },
+    { "account": "out", "window": "5h", "tone": "danger", "remaining": { "shown": "4%", "fill": 4, "pace": 50 }, "used": { "shown": "96%", "fill": 96, "pace": 50 } },
+    { "account": "out", "window": "7d", "tone": "danger", "remaining": { "shown": "0%", "fill": 0, "pace": 50 }, "used": { "shown": "100%", "fill": 100, "pace": 50 } },
+    { "account": "protected", "window": "5h", "tone": "caution", "remaining": { "shown": "30%", "fill": 30, "pace": 50, "protect": 15 }, "used": { "shown": "70%", "fill": 70, "pace": 50, "protect": 85 } },
+    { "account": "protected", "window": "7d", "tone": "danger", "paused": true, "remaining": { "shown": "9%", "fill": 9, "pace": 50, "protect": 10 }, "used": { "shown": "91%", "fill": 91, "pace": 50, "protect": 90 } },
+    { "account": "line", "window": "5h", "tone": "danger", "remaining": { "shown": "11%", "fill": 10.5, "pace": 50, "protect": 10 }, "used": { "shown": "90%", "fill": 89.5, "pace": 50, "protect": 90 } },
+    { "account": "line", "window": "7d", "tone": "danger", "paused": true, "remaining": { "shown": "10%", "fill": 10, "pace": 50, "protect": 10 }, "used": { "shown": "90%", "fill": 90, "pace": 50, "protect": 90 } },
+    { "account": "old", "window": "5h", "tone": "danger", "stale": true, "remaining": { "shown": "4%", "fill": 4 }, "used": { "shown": "96%", "fill": 96 } },
+    { "account": "old", "window": "7d", "tone": "danger", "paused": true, "stale": true, "remaining": { "shown": "9%", "fill": 9, "protect": 10 }, "used": { "shown": "91%", "fill": 91, "protect": 90 } }
+  ]
+}

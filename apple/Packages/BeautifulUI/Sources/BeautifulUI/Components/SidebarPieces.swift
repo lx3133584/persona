@@ -7,6 +7,8 @@ import SwiftUI
 /// end (a time, a state mark, a count); the current row keeps a fill. A row under another (`indent`) is set in so its
 /// symbol stands where the row above's label starts.
 public struct BUISidebarRow<Trailing: View>: View {
+    /// Its written-out count goes under the label where the two do not fit on one line (`BUITrailingFit`).
+    var wrapsTrailing: Bool
     var symbol: String?
     var label: String
     var detail: String?
@@ -22,7 +24,8 @@ public struct BUISidebarRow<Trailing: View>: View {
     private static var gap: CGFloat { 8 } // a generic type has no static stored properties
 
     public init(_ label: String, symbol: String? = nil, detail: String? = nil, isActive: Bool = false, indent: Int = 0,
-                action: @escaping () -> Void, @ViewBuilder trailing: () -> Trailing) {
+                wrapsTrailing: Bool = false, action: @escaping () -> Void, @ViewBuilder trailing: () -> Trailing) {
+        self.wrapsTrailing = wrapsTrailing
         self.label = label
         self.symbol = symbol
         self.detail = detail
@@ -50,20 +53,22 @@ public struct BUISidebarRow<Trailing: View>: View {
                         .foregroundStyle(isActive ? theme.colors.ink : theme.colors.ink2)
                         .frame(width: Self.symbolSide(theme.typeScale), height: Self.symbolSide(theme.typeScale))
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(label)
-                        .buiFont(BUITextStyle(size: 14, weight: .medium, lineHeight: 1.19))
-                        .foregroundStyle(isActive ? theme.colors.ink : theme.colors.ink2)
-                        .lineLimit(1)
-                    if let detail, !detail.isEmpty {
-                        Text(detail)
-                            .buiFont(BUITextStyle(size: 12.5, lineHeight: 1.19))
-                            .foregroundStyle(theme.colors.ink3)
+                BUITrailingFit(spacing: Self.gap, wraps: wrapsTrailing) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(label)
+                            .buiFont(BUITextStyle(size: 14, weight: .medium, lineHeight: 1.19))
+                            .foregroundStyle(isActive ? theme.colors.ink : theme.colors.ink2)
                             .lineLimit(1)
+                        if let detail, !detail.isEmpty {
+                            Text(detail)
+                                .buiFont(BUITextStyle(size: 12.5, lineHeight: 1.19))
+                                .foregroundStyle(theme.colors.ink3)
+                                .lineLimit(1)
+                        }
                     }
+                } trailing: {
+                    trailing
                 }
-                Spacer(minLength: 0)
-                trailing
             }
             .padding(.horizontal, 8)
             .padding(.vertical, detail == nil ? 0 : 6)
@@ -73,6 +78,46 @@ public struct BUISidebarRow<Trailing: View>: View {
         }
         .buttonStyle(RowPressScaleStyle())
         .accessibilityAddTraits(isActive ? .isSelected : [])
+    }
+}
+
+/// A name and what trails it, on one line. `wraps`: where that would cut the name (a written-out count at a large text
+/// size), the trailing part goes under it.
+public struct BUITrailingFit<Name: View, Trailing: View>: View {
+    var spacing: CGFloat
+    var wraps: Bool
+    var name: Name
+    var trailing: Trailing
+
+    public init(spacing: CGFloat, wraps: Bool, @ViewBuilder name: () -> Name, @ViewBuilder trailing: () -> Trailing) {
+        self.spacing = spacing
+        self.wraps = wraps
+        self.name = name()
+        self.trailing = trailing()
+    }
+
+    public var body: some View {
+        if wraps {
+            ViewThatFits(in: .horizontal) {
+                oneLine
+                VStack(alignment: .leading, spacing: 4) {
+                    name
+                    HStack(spacing: spacing) { trailing }
+                }
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        } else {
+            oneLine
+        }
+    }
+
+    private var oneLine: some View {
+        HStack(spacing: spacing) {
+            name
+            Spacer(minLength: 0)
+            trailing
+        }
     }
 }
 

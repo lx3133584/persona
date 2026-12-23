@@ -716,6 +716,13 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
         }
     }
 
+    /// What its entry and its header write. In Progress's number is the hub's alone, as on the web: while no tray has come
+    /// (an older hub, or one still starting) it is unknown, so none is written and the entry still opens
+    /// (docs/protocol/rolling-upgrade-compatibility.md, "Conversation tray").
+    func number(_ tray: ActionTray) -> Int? {
+        tray == .running ? serverRunningCount : count(tray)
+    }
+
     /// The entries the bar shows: Needs You and In Progress always; To Verify, Waiting (parked) and Persona Reviewing
     /// while they have items (or while open); Finished only while open; Summary last while present.
     func entries(open: ActionTray?) -> [ActionTray] {
@@ -1069,6 +1076,8 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
 nonisolated struct ActionBarSummary: Equatable, Sendable {
     var needsYouCount = 0
     var runningCount = 0
+    /// In Progress's number as the hub counts it; nil while no tray says it (`ActionTrayContent.number`).
+    var runningNumber: Int?
     var verifyCount = 0
     var parkedCount = 0
     var reviewCount = 0
@@ -1092,6 +1101,10 @@ nonisolated struct ActionBarSummary: Equatable, Sendable {
         }
     }
 
+    func number(_ tray: ActionTray) -> Int? {
+        tray == .running ? runningNumber : count(tray)
+    }
+
     func entries() -> [ActionTray] {
         ActionTray.allCases.filter {
             switch $0 {
@@ -1109,7 +1122,7 @@ nonisolated struct ActionBarSummary: Equatable, Sendable {
 extension ActionTray {
     var title: String {
         switch self {
-        case .needsYou: String(localized: "Needs You [Action Bar]")
+        case .needsYou: StateName.needsYou.text
         case .running: String(localized: "In Progress [Action Bar]")
         case .verify: String(localized: "To Verify [Action Bar]")
         case .parked: String(localized: "Waiting [Action Bar]")
@@ -1222,7 +1235,8 @@ struct AssistantActionBar: View {
                     }
                     ForEach(entries.filter { $0 != .summary }) { trayKind in
                         let count = expandedContent?.count(trayKind) ?? collapsed?.count(trayKind) ?? 0
-                        entry(trayKind, count: count)
+                        let number = expandedContent?.number(trayKind) ?? collapsed?.number(trayKind)
+                        entry(trayKind, quiet: count == 0, number: number)
                     }
                     if inMain {
                         WrapUpEntry(conversation: conversation, open: wrapUpOpen) {
@@ -1235,7 +1249,7 @@ struct AssistantActionBar: View {
                     // The progress summary, last, so the row's places never move for it (#25535).
                     if entries.contains(.summary) {
                         let summaryCount = expandedContent?.count(.summary) ?? collapsed?.count(.summary) ?? 0
-                        entry(.summary, count: summaryCount, new: SummaryCard.isNew(summaryCard))
+                        entry(.summary, quiet: summaryCount == 0, number: summaryCount, new: SummaryCard.isNew(summaryCard))
                     }
                     // A Mac the model operates (the screen-share module's pill), as the entries.
                     ForEach(Modules.registry.views(at: .chatFooter).filter { $0.shows(.init(activity: computer)) }) {
@@ -1567,6 +1581,7 @@ struct AssistantActionBar: View {
         return ActionBarSummary(
             needsYouCount: content.count(.needsYou),
             runningCount: content.count(.running),
+            runningNumber: content.number(.running),
             verifyCount: content.count(.verify),
             parkedCount: content.count(.parked),
             reviewCount: content.count(.review),
@@ -1686,12 +1701,12 @@ struct AssistantActionBar: View {
 
     /// `new`: Summary's card still needs the owner's look (`needs_look`, #24076): a purple ring inside the capsule and a
     /// dot after its number, nothing breathing; VoiceOver says New.
-    private func entry(_ tray: ActionTray, count: Int, new: Bool = false) -> some View {
+    /// `quiet`: nothing in it, its mark faded; `number`: what it writes beside its name, nil when it is unknown.
+    private func entry(_ tray: ActionTray, quiet: Bool, number: Int?, new: Bool = false) -> some View {
         let selected = open == tray
         // As the web's entries (#24551; #26826, the owner's 7a): the open one is the segmented control's raised segment,
         // each leads with its mark (faded while empty), and what waits on the owner or runs is in the ink. Needs You stands
         // out by its blue mark and its count, on the same fill as the rest (it was the only blue capsule, #16165).
-        let quiet = count == 0
         let look: DockCapsule.Look = selected ? .selected : (!quiet && (tray == .needsYou || tray == .running) ? .active : .plain)
         return Button {
             Haptics.tap()
@@ -1700,7 +1715,7 @@ struct AssistantActionBar: View {
             HStack(spacing: Theme.Space.xs) {
                 ActionBarEntryMark(kind: Self.mark(tray), quiet: quiet)
                 Text(tray.title)
-                if let text = CountBadge.text(count) {
+                if let text = Self.entryText(number) {
                     Text(text).monospacedDigit()
                         .font(tray == .needsYou ? Theme.Font.captionStrong : Theme.Font.captionMedium)
                         .foregroundStyle(tray == .needsYou ? AnyShapeStyle(AgentState.needsYou.tone.text) : AnyShapeStyle(.secondary))
@@ -1729,6 +1744,16 @@ struct AssistantActionBar: View {
         .accessibilityIdentifier("action-bar.\(tray.rawValue)")
     }
 
+    /// A tray's number as its entry writes it: whole, as the web's, never "99+"; nothing at zero or while it is unknown.
+    nonisolated static func entryText(_ number: Int?) -> String? {
+        number.flatMap { $0 > 0 ? "\($0)" : nil }
+    }
+
+    /// The same number after the open tray's title.
+    nonisolated static func headerText(_ number: Int?) -> String {
+        entryText(number).map { " · \($0)" } ?? ""
+    }
+
     /// An entry's mark, the web's `TRAY_DOT`: Needs You blue, In Progress the Working mark, To Verify orange,
     /// Waiting & Persona Reviewing neutral grey, Finished green and Summary purple.
     static func mark(_ tray: ActionTray) -> ActionBarEntryMark.Kind {
@@ -1745,7 +1770,7 @@ struct AssistantActionBar: View {
     @ViewBuilder private func trayHeader(_ title: String, tray: ActionTray, content: ActionTrayContent) -> some View {
         // The count uses the quiet ink that still reads at 4.5:1 (#25573).
         let heading = (Text(title).foregroundStyle(.primary)
-            + Text(CountBadge.text(content.count(tray)).map { " · \($0)" } ?? "").foregroundStyle(Theme.Reply.secondaryInk))
+            + Text(Self.headerText(content.number(tray))).foregroundStyle(Theme.Reply.secondaryInk))
             .font(Theme.Font.sectionHeader).monospacedDigit().lineLimit(1)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("action-tray.title")
@@ -1823,7 +1848,7 @@ struct AssistantActionBar: View {
                         StatusDot(state: .unread, size: Theme.Size.dot)
                     }
                     Text(ActionTray.finished.title)
-                    if let text = CountBadge.text(content.count(.finished)) { Text(text).monospacedDigit() }
+                    if let text = Self.entryText(content.number(.finished)) { Text(text).monospacedDigit() }
                 }
                 .dockCapsule()
                 .fixedSize()
@@ -2115,7 +2140,7 @@ struct AssistantActionBar: View {
     /// `keepsSubtitle`: the line keeps its second line open too (a task's why it stopped, what it waits for).
     private func opening<Mark: View, Card: View>(_ id: String, title: String, detail: String,
                                                  tint: Color? = AgentState.needsYou.tone.text, subtitle: String?,
-                                                 subtitleTint: Color? = nil, subtitleLines: Int? = 1, keepsSubtitle: Bool = false,
+                                                 subtitleTint: Color? = nil, subtitleLines: Int? = 2, keepsSubtitle: Bool = false,
                                                  @ViewBuilder mark: () -> Mark, @ViewBuilder card: () -> Card) -> some View {
         let isOpen = expanded.contains(id)
         return VStack(alignment: .leading, spacing: 0) {
@@ -2205,7 +2230,7 @@ struct AssistantActionBar: View {
                             tint: tint(status),
                             subtitle: placementWaits[id] ?? subtitle(todo, status: status, lead: lead, activity: activity, starting: isStarting),
                             subtitleTint: status == .failed || status == .interrupted ? Theme.danger : nil,
-                            subtitleLines: TurnErrorReason.invalid(lead) ? nil : 1,
+                            subtitleLines: TurnErrorReason.invalid(lead) ? nil : 2,
                             keepsSubtitle: true,
                             mark: { taskMark(status: status, state: state, activity: activity, starting: isStarting) }) {
                         VStack(alignment: .leading, spacing: 0) {
@@ -2255,7 +2280,7 @@ struct AssistantActionBar: View {
                         opening(row.id, title: todo.title, detail: detailWord, tint: tint(status),
                                 subtitle: steps.line(doing),
                                 subtitleTint: status == .failed || status == .interrupted ? Theme.danger : nil,
-                                subtitleLines: TurnErrorReason.invalid(lead) ? nil : 1, keepsSubtitle: true,
+                                subtitleLines: TurnErrorReason.invalid(lead) ? nil : 2, keepsSubtitle: true,
                                 mark: { taskMark(status: status, state: state, activity: activity, starting: isStarting) }) {
                             VStack(alignment: .leading, spacing: 0) {
                                 actions(todo, status: status, lead: lead)
@@ -2286,7 +2311,7 @@ struct AssistantActionBar: View {
                             } label: {
                                 line(title: todo.title, detail: detailWord, tint: tint(status), subtitle: steps.line(doing),
                                      subtitleTint: status == .failed || status == .interrupted ? Theme.danger : nil,
-                                     subtitleLines: TurnErrorReason.invalid(lead) ? nil : 1,
+                                     subtitleLines: TurnErrorReason.invalid(lead) ? nil : 2,
                                      trail: .open, activity: activity) {
                                     taskMark(status: status, state: state, activity: activity, starting: isStarting)
                                 }
@@ -2582,7 +2607,7 @@ struct AssistantActionBar: View {
     private typealias Trail = TaskRowTrail
 
     /// A row of the tray: the Assistant's one task row (`TaskRowLine`).
-    private func line<Mark: View>(title: String, detail: String, tint: Color? = nil, subtitle: String? = nil, subtitleTint: Color? = nil, subtitleLines: Int? = 1,
+    private func line<Mark: View>(title: String, detail: String, tint: Color? = nil, subtitle: String? = nil, subtitleTint: Color? = nil, subtitleLines: Int? = 2,
                                   trail: Trail = .open, activity: AssistantTrayActivity = .init(),
                                   @ViewBuilder mark: () -> Mark) -> some View {
         let shown = mark()

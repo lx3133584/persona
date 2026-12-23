@@ -1376,7 +1376,7 @@ private struct ComposerPageEditor: View {
                             // Where the text view's first line starts: its inset, then its line padding.
                             Text(placeholder)
                                 .font(Theme.Font.body)
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(.secondary)
                                 .padding(.top, Theme.Space.s)
                                 .padding(.leading, Theme.Space.xs + Theme.Space.xxs)
                                 .allowsHitTesting(false)

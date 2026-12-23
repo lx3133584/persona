@@ -103,23 +103,64 @@ final class UsageWindowsStore {
     }
 }
 
-/// A bar: the track, the used part (caution colour from 80%) and, with `expected`, a tick where an even pace would be.
-/// With `protect` (#13173) the window's protection line too: a thin caution notch at that percent, a hatched zone from
-/// it to the end and a "Protect N%" flag above it.
+/// How the usage bars and their numbers say a window on this device: what is left (the default) or what is used, as the
+/// web's Remaining / Used switch keeps it in its browser. Shared by the quota cards and the sidebar's strip.
+@Observable
+final class UsagePercentScaleChoice {
+    static let shared = UsagePercentScaleChoice()
+    private static let key = "usage.percentScale"
+
+    private(set) var scale: UsageWindows.PercentScale
+
+    init(defaults: UserDefaults = .standard) {
+        scale = defaults.string(forKey: Self.key).flatMap(UsageWindows.PercentScale.init(rawValue:)) ?? .remaining
+    }
+
+    func pick(_ next: UsageWindows.PercentScale, defaults: UserDefaults = .standard) {
+        scale = next
+        defaults.set(next.rawValue, forKey: Self.key)
+    }
+}
+
+extension UsageWindows.Tone {
+    /// The bar's fill.
+    var bar: Color {
+        switch self {
+        case .danger: Theme.danger
+        case .caution: Theme.caution
+        case .calm: Theme.accent
+        }
+    }
+
+    /// The number beside it.
+    var ink: Color {
+        switch self {
+        case .danger: Theme.danger
+        case .caution: Theme.cautionText
+        case .calm: Color.primary
+        }
+    }
+}
+
+extension UsageWindows.Meter {
+    /// The number's ink: the warning's, or neutral when the reading is out of date (the web's `text-ink-2`).
+    var ink: Color { stale ? Color.secondary : tone.ink }
+}
+
+/// A bar on the scale its window is shown in (`UsageWindows.Meter`): the track, what is left or used, and a tick where an
+/// even pace would be. With a protection line (#13173) a thin caution notch at it, a hatched zone over what it keeps back
+/// (before the line on the remaining scale, after it on the used one) and a flag above.
 struct UsageMeter: View {
-    var used: Double
-    var expected: Double?
+    var meter: UsageWindows.Meter
     var tall = false
-    var protect: Double?
-    var tone: UsageWindows.Tone?
 
     var body: some View {
         let height = tall ? Theme.Size.barWide : Theme.Size.bar
         VStack(spacing: 0) {
-            if let protect { flag(protect) }
+            if let protect = meter.protect { flag(protect) }
             bar(height: height)
         }
-        .animation(Theme.Motion.state, value: used)
+        .animation(Theme.Motion.state, value: meter.fill)
         .accessibilityHidden(true)
     }
 
@@ -127,20 +168,21 @@ struct UsageMeter: View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(Theme.Fill.chip)
-                Capsule().fill(fill)
-                    .frame(width: geo.size.width * UsageWindows.fraction(used))
-                if let protect {
+                Capsule().fill(meter.tone.bar)
+                    .frame(width: geo.size.width * UsageWindows.fraction(meter.fill))
+                if let protect = meter.protect {
                     let at = geo.size.width * UsageWindows.fraction(protect)
+                    let after = meter.scale == .used
                     UsageProtectZone().stroke(Theme.caution.opacity(0.6), lineWidth: Theme.Size.hairline)
-                        .frame(width: max(0, geo.size.width - at)).clipped()
-                        .offset(x: at)
+                        .frame(width: after ? max(0, geo.size.width - at) : at).clipped()
+                        .offset(x: after ? at : 0)
                 }
-                if let expected {
+                if let pace = meter.pace {
                     Capsule().fill(Color.secondary)
                         .frame(width: Theme.Size.rule, height: height + Theme.Space.xs)
-                        .offset(x: geo.size.width * UsageWindows.fraction(expected) - Theme.Size.rule / 2)
+                        .offset(x: geo.size.width * UsageWindows.fraction(pace) - Theme.Size.rule / 2)
                 }
-                if let protect {
+                if let protect = meter.protect {
                     Capsule().fill(Theme.caution)
                         .frame(width: Theme.Size.rule, height: height + Theme.Space.s)
                         .offset(x: geo.size.width * UsageWindows.fraction(protect) - Theme.Size.rule / 2)
@@ -151,21 +193,12 @@ struct UsageMeter: View {
         .frame(height: height)
     }
 
-    private var fill: Color {
-        switch tone {
-        case .danger: Theme.danger
-        case .caution: Theme.caution
-        case .calm: Theme.accent
-        case nil: UsageWindows.isWarn(used) ? Theme.caution : Theme.accent
-        }
-    }
-
     /// The flag over the line: its text centred on the notch, kept inside the bar's width.
     private func flag(_ protect: Double) -> some View {
         GeometryReader { geo in
-            Text("Protect \(Int(protect.rounded()))%", comment: "Usage bar: the flag on a window's protection line, the percent it sits at")
+            Text(UsageWindowRow.protectFlag(protect, scale: meter.scale))
                 .font(Theme.Font.label).foregroundStyle(Theme.cautionText).lineLimit(1).fixedSize()
-                .position(x: min(max(geo.size.width * UsageWindows.fraction(protect), Theme.Space.xl * 2), geo.size.width - Theme.Space.xl),
+                .position(x: min(max(geo.size.width * UsageWindows.fraction(protect), Theme.Space.xl * 2), geo.size.width - Theme.Space.xl * 2),
                           y: Theme.Size.protectFlag / 2)
         }
         .frame(height: Theme.Size.protectFlag)
@@ -190,6 +223,7 @@ nonisolated struct UsageProtectZone: Shape {
 /// then a row per window (length, used, pace, reset, bar).
 struct UsageAccountBlock: View {
     var account: UsageAccount
+    var scale: UsageWindows.PercentScale
     var now: Date
 
     var body: some View {
@@ -217,7 +251,7 @@ struct UsageAccountBlock: View {
                     Text(problem).font(Theme.Font.label).foregroundStyle(Theme.cautionText).fixedSize(horizontal: false, vertical: true)
                 }
             }
-            ForEach(UsageWindows.cardWindows(a), id: \.key) { w in UsageWindowRow(name: a.name, window: w, stale: a.stale, now: now) }
+            ForEach(UsageWindows.cardWindows(a), id: \.key) { w in UsageWindowRow(name: a.name, window: w, scale: scale, stale: a.stale, now: now) }
         }
         .opacity(a.stale ? 0.6 : 1)
         .accessibilityElement(children: .contain)
@@ -230,10 +264,12 @@ struct UsageAccountBlock: View {
     }
 }
 
-/// A window: 5h / 7d (and the model it is for), used, the pace when it is off, the reset, a bar with the pace's tick.
+/// A window: 5h / 7d (and the model it is for), how much is left or used, the pace when it is off, the reset, a bar with
+/// the pace's tick.
 struct UsageWindowRow: View {
     var name: String
     var window: UsageWindow
+    var scale: UsageWindows.PercentScale
     /// The account's reading is out of date: no pace is judged from it (#12411).
     var stale = false
     var now: Date
@@ -241,29 +277,82 @@ struct UsageWindowRow: View {
     var body: some View {
         let w = window
         let pace = UsageWindows.pace(w, stale: stale, now: now)
-        let used = UsageWindows.percentText(w.usedPercent)
+        let meter = UsageWindows.meter(w, pace: pace, scale: scale, stale: stale)
+        let share = UsageWindows.shownText(w, scale: scale)
         let reset = UsageWindows.resetLabel(w.resetsAt, now: now)
+        let words = Self.words(meter, pace: pace?.state)
+        let separator = String(localized: ", ", comment: "Separator between the parts of a VoiceOver label")
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             if let m = w.model {
                 Text(m).font(Theme.Font.label).foregroundStyle(Color.secondary).lineLimit(1)
             }
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-                Text(w.label).font(Theme.Font.label).foregroundStyle(Color.secondary).lineLimit(1)
-                    .scaledFrame(width: Theme.Size.wellXS, alignment: .leading)
-                Text(used).font(Theme.Font.labelStrong.monospacedDigit())
-                    .foregroundStyle(UsageWindows.isWarn(w.usedPercent) ? Theme.cautionText : Color.primary).lineLimit(1)
-                if let pace, pace.state != .on {
-                    Text(UsageWindows.paceLabel(pace.state)).font(Theme.Font.label)
-                        .foregroundStyle(pace.state == .over ? Theme.cautionText : Theme.positive).lineLimit(1)
+            // The words go on a line of their own when the reset would be cut for them.
+            ViewThatFits(in: .horizontal) {
+                line(share: share, meter: meter, words: words, reset: reset)
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    line(share: share, meter: meter, words: [], reset: reset)
+                    if !words.isEmpty { HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) { written(words) } }
                 }
-                Spacer(minLength: Theme.Space.s)
-                Text(reset).font(Theme.Font.label.monospacedDigit()).foregroundStyle(.tertiary).lineLimit(1)
             }
-            UsageMeter(used: w.usedPercent, expected: pace?.expected, tall: true, protect: w.protectPercent)
+            UsageMeter(meter: meter, tall: true)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel([name, w.label, w.model, String(localized: "\(used) used"), w.protectPercent.map { String(localized: "Protect \(Int($0.rounded()))%") }, pace.flatMap { $0.state == .on ? nil : UsageWindows.paceLabel($0.state) }, reset]
-            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: String(localized: ", ", comment: "Separator between the parts of a VoiceOver label")))
+        .accessibilityLabel([name, w.label, w.model, share, words.map(\.text).joined(separator: separator), meter.protect.map { Self.protectSentence($0, scale: scale) }, reset]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: separator))
+    }
+}
+
+extension UsageWindowRow {
+    struct Word: Equatable {
+        var text: String
+        var ink: Color
+        var strong = false
+    }
+
+    /// What the row writes beside the number, and VoiceOver says: that the window is paused at its protection line, as the
+    /// web says it on both scales, and its pace when that is off. Neither stands for the other.
+    static func words(_ meter: UsageWindows.Meter, pace: UsageWindows.PaceState?) -> [Word] {
+        var words: [Word] = []
+        if meter.paused { words.append(Word(text: String(localized: "Paused"), ink: Theme.danger, strong: true)) }
+        if let pace, pace != .on {
+            words.append(Word(text: UsageWindows.paceLabel(pace), ink: pace == .over ? Theme.cautionText : Theme.positive))
+        }
+        return words
+    }
+
+    private func line(share: String, meter: UsageWindows.Meter, words: [Word], reset: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+            Text(window.label).font(Theme.Font.label).foregroundStyle(Color.secondary).lineLimit(1)
+                .scaledFrame(width: Theme.Size.wellXS, alignment: .leading)
+            Text(share).font(Theme.Font.labelStrong.monospacedDigit()).foregroundStyle(meter.ink).lineLimit(1)
+            written(words)
+            Spacer(minLength: Theme.Space.s)
+            Text(reset).font(Theme.Font.label.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+
+    private func written(_ words: [Word]) -> some View {
+        ForEach(words, id: \.text) { word in
+            Text(word.text).font(word.strong ? Theme.Font.labelStrong : Theme.Font.label).foregroundStyle(word.ink).lineLimit(1)
+        }
+    }
+
+    /// The words on the protection line's flag, in the scale shown (the web's `usage.protect_flag`).
+    static func protectFlag(_ percent: Double, scale: UsageWindows.PercentScale) -> String {
+        let p = Int(percent.rounded())
+        return switch scale {
+        case .remaining: String(localized: "Keep \(p)%", comment: "Usage bar: the flag on a window's protection line, the percent of the quota it keeps back")
+        case .used: String(localized: "Cap \(p)%", comment: "Usage bar: the flag on a window's protection line, the percent used it stops at")
+        }
+    }
+
+    /// What the line means, for VoiceOver (the web's `usage.protect_label`).
+    static func protectSentence(_ percent: Double, scale: UsageWindows.PercentScale) -> String {
+        let p = Int(percent.rounded())
+        return switch scale {
+        case .remaining: String(localized: "pauses scheduling at \(p)% left", comment: "Usage bar's VoiceOver label: where a window's protection line is")
+        case .used: String(localized: "pauses scheduling at \(p)% used", comment: "Usage bar's VoiceOver label: where a window's protection line is")
+        }
     }
 }
 
@@ -272,6 +361,7 @@ struct UsageWindowRow: View {
 /// Each account and its divider form one lazy row to limit layout work for large pools (#32560, P6).
 struct UsageProviderCard: View {
     var group: UsageProviderGroup
+    var scale: UsageWindows.PercentScale
     var now: Date
 
     var body: some View {
@@ -282,7 +372,7 @@ struct UsageProviderCard: View {
                     .foregroundStyle(Color.secondary).lineLimit(1)
                 Spacer(minLength: Theme.Space.s)
                 Text(UsageWindows.sampleAge(group.sampledAt, now: now)).font(Theme.Font.label.monospacedDigit())
-                    .foregroundStyle(.tertiary).lineLimit(1)
+                    .foregroundStyle(.secondary).lineLimit(1)
             }
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
@@ -290,7 +380,7 @@ struct UsageProviderCard: View {
                 ForEach(group.accounts) { account in
                     VStack(alignment: .leading, spacing: Theme.Space.m) {
                         if account.id != group.accounts.first?.id { Divider() }
-                        UsageAccountBlock(account: account, now: now)
+                        UsageAccountBlock(account: account, scale: scale, now: now)
                     }
                 }
             }
@@ -328,6 +418,7 @@ final class UsageProviderFilter {
 /// Every live account, grouped into one card per account type; the ages and countdowns tick each second while it is on screen.
 struct UsageAccountsList: View {
     var accounts: [UsageAccount]
+    var scale: UsageWindows.PercentScale
     var hidden: Set<String> = []
 
     var body: some View {
@@ -335,7 +426,7 @@ struct UsageAccountsList: View {
             let live = UsageWindows.live(accounts, now: ctx.date)
             VStack(alignment: .leading, spacing: Theme.Space.m) {
                 ForEach(UsageWindows.groups(live, hidden: hidden)) { g in
-                    UsageProviderCard(group: g, now: ctx.date)
+                    UsageProviderCard(group: g, scale: scale, now: ctx.date)
                 }
             }
         }
@@ -343,27 +434,39 @@ struct UsageAccountsList: View {
 }
 
 /// Resources' Subscription Quotas section (docs/server/usage-windows.md「UI」, #21802, #23628): the accounts' 5h / 7d
-/// windows, under a heading that holds the account-type filter. Not drawn while the hubs have none.
+/// windows, under a heading that holds the Remaining / Used switch and the account-type filter. Not drawn while the hubs
+/// have none.
 struct UsageWindowsCard: View {
     var store = UsageWindowsStore.shared
     var filter = UsageProviderFilter.shared
+    var choice = UsagePercentScaleChoice.shared
 
     var body: some View {
         let live = UsageWindows.live(store.accounts)
         if !live.isEmpty {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
-                HStack {
+                // The switch goes under the heading where a large text size leaves the two no room on one line.
+                BesideOrUnder(gap: Theme.Space.s, lineGap: Theme.Space.s) {
                     Text(String(localized: "resources.quotas.title", defaultValue: "Subscription Quotas", comment: "Resources section & card title for subscription rate-limit windows"))
                         .font(Theme.Font.sectionHeader).foregroundStyle(.secondary).lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: Theme.Space.s)
+                    scaleSwitch
                     filterMenu(live)
                 }
                 .padding(.horizontal, Theme.Space.xs)
-                UsageAccountsList(accounts: store.accounts, hidden: filter.hidden)
+                UsageAccountsList(accounts: store.accounts, scale: choice.scale, hidden: filter.hidden)
             }
             .accessibilityIdentifier("machines.usage")
         }
+    }
+
+    private var scaleSwitch: some View {
+        SegmentedChoice(String(localized: "Quota Display", comment: "The quota cards' switch between what is left and what is used"), [
+            (value: UsageWindows.PercentScale.remaining, label: String(localized: "Left [Usage Scale]", comment: "The quota cards show what is left of each window")),
+            (value: UsageWindows.PercentScale.used, label: String(localized: "Used [Usage Scale]", comment: "The quota cards show what is used of each window")),
+        ], selection: Binding(get: { choice.scale }, set: { choice.pick($0) }))
+            .fixedSize()
+            .accessibilityIdentifier("machines.usage.scale")
     }
 
     private func filterMenu(_ live: [UsageAccount]) -> some View {

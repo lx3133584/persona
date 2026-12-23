@@ -40,8 +40,8 @@ final class AssistantActionBarUITests: XCTestCase {
         }
         // The tasks, the sessions and their states come in separate pulls: wait until the counts are in.
         let deadline = Date.now.addingTimeInterval(20)
-        while !(needs.label.contains(where: \.isNumber) && running.label.contains(where: \.isNumber)) && Date.now < deadline { usleep(200_000) }
-        XCTAssertTrue(needs.label.hasPrefix("要你处理"), needs.label)
+        while !needs.label.contains(where: \.isNumber) && Date.now < deadline { usleep(200_000) }
+        XCTAssertTrue(needs.label.hasPrefix("需要你"), needs.label)
         XCTAssertTrue(running.label.hasPrefix("进行中"), running.label)
 
         // One row of capsules as low as the dock's: the same height, well under a 44 pt button.
@@ -66,7 +66,8 @@ final class AssistantActionBarUITests: XCTestCase {
         XCTAssertFalse(runningRows.isEmpty, app.debugDescription)
         XCTAssertTrue(running.isSelected, "In Progress is not marked open")
         XCTAssertEqual(running.frame.height, height, accuracy: 0.5, "the open entry changed its height")
-        XCTAssertTrue(running.label.contains("\(runningRows.count)"), "\(running.label) counts other than its \(runningRows.count) rows")
+        // The mock hub sends no tray, as one from before trays: the rows are listed and In Progress writes no number.
+        XCTAssertFalse(running.label.contains(where: \.isNumber), "\(running.label) says a number no hub sent")
         sleep(1)
         try shot(app, "running")
 
@@ -135,7 +136,7 @@ final class AssistantActionBarUITests: XCTestCase {
                     let running = app.buttons["action-bar.running"]
                     XCTAssertTrue(running.waitForExistence(timeout: 20), "\(name): no action bar:\n\(app.debugDescription)")
                     let deadline = Date.now.addingTimeInterval(20)
-                    while !(needs.label.contains(where: \.isNumber) && running.label.contains(where: \.isNumber)) && Date.now < deadline {
+                    while !needs.label.contains(where: \.isNumber) && Date.now < deadline {
                         usleep(200_000)
                     }
                     sleep(2) // the conversation above settles

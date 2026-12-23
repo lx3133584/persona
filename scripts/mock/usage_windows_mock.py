@@ -1,6 +1,11 @@
 """A large subscription account pool for the Resources quotas performance tests (#32560)."""
+import json
 import os
 import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCALE_FIXTURE = Path(__file__).resolve().parents[2] / "spec/fixtures/usage-windows/percent-scale.json"
 
 
 def pool_response(count):
@@ -62,10 +67,31 @@ def agy_accounts_response():
     ], "checked_at": iso(now), "can_refresh": True}
 
 
+def scale_response():
+    """The accounts of the shared Remaining / Used fixture, every time in it moved from its `now` to the present."""
+    fixture = json.loads(SCALE_FIXTURE.read_text(encoding="utf-8"))
+    present = datetime.now(timezone.utc)
+    moved = present - datetime.fromisoformat(fixture["now"].replace("Z", "+00:00"))
+
+    def move(text):
+        return (datetime.fromisoformat(text.replace("Z", "+00:00")) + moved).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+    for account in fixture["accounts"]:
+        for key in ("sampled_at", "stale_at"):
+            if key in account:
+                account[key] = move(account[key])
+        for window in account["windows"]:
+            window["resets_at"] = move(window["resets_at"])
+    return {"accounts": fixture["accounts"], "checked_at": present.strftime("%Y-%m-%dT%H:%M:%SZ")}
+
+
 def register(d):
     d.help("MOCK_USAGE=pool  Subscription Quotas account pool. MOCK_USAGE_ACCOUNTS sets the count (default 300, #32560)")
     d.help("MOCK_USAGE=agy-accounts  three Antigravity accounts: in use, standby and used up (UsageAccount.use)")
-    if os.environ.get("MOCK_USAGE") == "pool":
+    d.help("MOCK_USAGE=scale  the accounts of spec/fixtures/usage-windows: roomy, low, used up, protected, out of date and prepaid")
+    if os.environ.get("MOCK_USAGE") == "scale":
+        d.hub.mock_usage_windows = scale_response
+    elif os.environ.get("MOCK_USAGE") == "pool":
         count = int(os.environ.get("MOCK_USAGE_ACCOUNTS", "300"))
         d.hub.mock_usage_windows = lambda: pool_response(count)
     elif os.environ.get("MOCK_USAGE") == "agy-accounts":

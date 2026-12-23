@@ -168,6 +168,27 @@ struct StyleSpecTests {
         #expect(PersonaPalette.contrast(hex.dark, Theme.ChatBox.personaHex.dark) >= 4.5)
     }
 
+    /// A date beside other words (`Theme.dateInk`: the chat's day line, a digest's time) reads as text on every page and
+    /// card, in light and dark, and is no brighter in dark than the system's secondary words.
+    @Test func datesReadAsText() {
+        var found: [String] = []
+        for style in AppStyle.allCases {
+            for (name, colors) in Self.colors {
+                let spec = StyleSpec(style.component, colors)
+                for (look, ui) in Self.appearances {
+                    for (what, under) in [("page", spec.page), ("card", spec.card)] {
+                        let ground = Self.rgb(under, ui)
+                        let c = Self.contrast(Self.over(Theme.dateInk, ground, ui), ground)
+                        if c < 4.5 { found.append("\(style.rawValue)+\(name) \(look) \(what): \(String(format: "%.2f", c))") }
+                    }
+                }
+            }
+        }
+        #expect(found.isEmpty, "a date under 4.5:1: \(found)")
+        #expect(Self.hex(Theme.dateInk) == Theme.Reply.secondaryInkHex.light)
+        #expect(Self.hex(Theme.dateInk, .dark) == Self.hex(Color(uiColor: .secondaryLabel), .dark))
+    }
+
     /// Inline code's ink (`Theme.Reply.codeInk`, #9477) is text with no background under it: ≥ 4.5:1 on every page and
     /// card and on Persona's reply box, in light and dark, and quieter than the body text but not as quiet as
     /// `secondaryInk`.

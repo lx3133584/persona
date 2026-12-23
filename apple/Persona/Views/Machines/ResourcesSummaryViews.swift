@@ -225,6 +225,7 @@ struct ResourcesComputersTile: View {
 struct ResourcesQuotaTileView: View {
     var store = UsageWindowsStore.shared
     var filter = UsageProviderFilter.shared
+    var choice = UsagePercentScaleChoice.shared
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 30)) { ctx in
@@ -236,9 +237,9 @@ struct ResourcesQuotaTileView: View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             ResourcesTileCaption(title: String(localized: "resources.tile.tightest", defaultValue: "Tightest quota", comment: "Resources summary tile: the subscription window with the least left"))
             if let tile {
-                Text(UsageWindows.percentText(tile.remaining))
+                Text(UsageWindows.shownText(remaining: tile.remaining, scale: choice.scale))
                     .font(Theme.Font.title.monospacedDigit())
-                    .foregroundStyle(Self.ink(tile.tone))
+                    .foregroundStyle(tile.tone.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                     .contentTransition(.numericText())
@@ -273,13 +274,6 @@ struct ResourcesQuotaTileView: View {
         .accessibilityElement(children: .combine)
     }
 
-    private static func ink(_ tone: UsageWindows.Tone) -> Color {
-        switch tone {
-        case .danger: Theme.danger
-        case .caution: Theme.cautionText
-        case .calm: Color.primary
-        }
-    }
 }
 
 // MARK: - Today's Tokens Card

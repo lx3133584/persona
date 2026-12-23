@@ -52,7 +52,7 @@ final class RunningRowsUITests: XCTestCase {
 
     /// The rows: the count leads each line, the step in the owner's words after it; subtasks fold into their parent's
     /// row, which opens onto them; the checklist and the original open the others; Open Task opens the task; the entry
-    /// still counts every task (until the hub says how many groups there are).
+    /// writes the hub's number alone, and this mock hub sends no tray.
     @MainActor func testRowsSayTheirStepAndOpenOntoIt() {
         launch("light")
         let widget = row(Self.widget)
@@ -68,11 +68,8 @@ final class RunningRowsUITests: XCTestCase {
         }
         let cache = row(Self.cache)
         XCTAssertTrue(cache.label.contains("第 1/3 步"), cache.label)
-        // the entry's count stays every task's: the rows and the three folded subtasks still open (the done one is
-        // Finished's)
-        let shown = app.trayTasks.count + app.trayAgents.count
         let entry = app.buttons["action-bar.running"]
-        XCTAssertTrue(entry.label.contains("\(shown + 3)"), "\(entry.label): not \(shown) rows and 3 folded")
+        XCTAssertFalse(entry.label.contains(where: \.isNumber), "\(entry.label) says a number no hub sent")
 
         reveal(tests)
         tests.tap()

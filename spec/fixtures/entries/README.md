@@ -92,6 +92,15 @@ replay it; Apple and Android ignore the field.
   task's idle steps, another conversation's own tasks, and a group with nothing started. It sits in a folder of its own
   so that Android's `FixtureReader`, which reads every JSON file in `entries/`, and Apple do not replay it until they
   fold steps under their parents.
+- `tray/number.json` pins the In progress number a client writes on the entry while trays come and go. Each case has the
+  conversation's `todos` and `sessions` and `steps`, in order: `feed` (the tray of a feed answer; null from a hub without
+  trays), `push` (an `assistant_tray` message, late when `hub`, the tray a read after it gets, is another), `offline` (the connection dropped, nothing came), `reconnect` (it came
+  back without the events missed, so the client reads the feed by itself; its value is that answer's tray; with `resumed`
+  it brought them, and only a push left unconfirmed is asked for again) or `race` (a read was out: `push` came first, then
+  its `answer`; `hub` as above). `fails` is how many of the step's own reads the hub cannot answer: the client asks a few
+  times more, not for ever, and shows what it had until one is answered. `number` is what the entry then writes, whole however long, and the open tray's header after its title; null for none (0 writes none
+  either). The web (`assistant-tray-number-fixture.test.tsx`) and iOS (`RunningTrayNumberTests`) replay them through
+  their own feed reading, reconnecting, push handling, entry and header, reading the feed whole and by its tail.
 - `tray/views.json` holds whole trays as the manager sends them (`ConversationTray`: `epoch`, `rev`, `as_of` and the
   entries), the wire schema's samples (`scripts/test/test_wire_schema.py`). An entry the manager does not sort is
   absent, never empty.

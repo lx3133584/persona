@@ -428,6 +428,9 @@ struct CountBadge: View {
     var look: Look = .neutral
     /// What VoiceOver says for it ("3 need you"); by default the exact number, past 99 too.
     var label: String? = nil
+    /// What it counts, written out in place of the bare number ("3 need you"): where other numbers near it count
+    /// something else (the sidebar's To-dos beside a conversation's In Progress). VoiceOver says the same.
+    var words: String? = nil
 
     /// What it shows: nothing at zero, "99+" past 99.
     nonisolated static func text(_ count: Int) -> String? {
@@ -435,21 +438,22 @@ struct CountBadge: View {
     }
 
     var body: some View {
-        if let text = Self.text(count) {
+        if let text = Self.text(count).map({ words ?? $0 }) {
             Text(text)
+                .lineLimit(1)
                 .font(Theme.Font.labelHeavy.monospacedDigit())
                 .contentTransition(.numericText(value: Double(count)))
-                .foregroundStyle(words)
+                .foregroundStyle(ink)
                 .padding(.horizontal, Theme.Space.sm)
                 .padding(.vertical, Theme.Space.xxs)
                 .background(fill, in: .capsule)
                 .fixedSize()
-                .accessibilityLabel(label ?? String(count))
+                .accessibilityLabel(label ?? words ?? String(count))
                 .accessibilityShowsLargeContentViewer()
         }
     }
 
-    private var words: Color {
+    private var ink: Color {
         switch look {
         case .solid: .white
         case .tone(let t): t.text

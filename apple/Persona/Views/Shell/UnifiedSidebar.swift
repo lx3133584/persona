@@ -338,8 +338,8 @@ struct SidebarNeedsJump: View {
 }
 
 /// The subscription usage at the foot (the web sidebar's, #2432), only while an account has left the calm headroom band:
-/// the two fullest of those (`UsageWindows.top`), each its name, how full and a bar. Below it nothing takes the room. A
-/// tap opens Machines, whose Subscription Usage card has every window.
+/// the two tightest of those (`UsageWindows.top`), each its name, what its tightest window has left (or has used, as the
+/// quota cards' switch says) and a bar. Below it nothing takes the room. A tap opens Machines, whose Subscription Usage card has every window.
 struct SidebarUsageStrip: View {
     @Environment(AppModel.self) private var model
     /// Not `openMachines`: a stored property's name stays in the Release binary, and that is a DEBUG launch switch (#8306).
@@ -356,19 +356,25 @@ struct SidebarUsageStrip: View {
                 Button(action: onOpenMachines) {
                     HStack(spacing: Theme.Space.l) {
                         ForEach(accounts) { a in
-                            let used = UsageWindows.fullest(a)
+                            let scale = UsagePercentScaleChoice.shared.scale
+                            let window = UsageWindows.tightestWindow(a)
+                            let share = window.map { UsageWindows.shownText($0, scale: scale) } ?? ""
                             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                                 HStack(spacing: Theme.Space.xs) {
                                     Text(a.name).lineLimit(1)
                                     Spacer(minLength: Theme.Space.xs)
-                                    Text(UsageWindows.percentText(used)).monospacedDigit().lineLimit(1)
+                                    Text(share).monospacedDigit().lineLimit(1).fixedSize()
                                 }
                                 .font(Theme.Font.label)
                                 .foregroundStyle(.secondary)
-                                UsageMeter(used: used, tone: UsageWindows.tone(a))
+                                if let window {
+                                    // No protection line on a strip this small, as on the web's rings.
+                                    UsageMeter(meter: UsageWindows.meter(window, scale: scale).bare)
+                                }
                             }
+                            .opacity(a.stale ? 0.6 : 1) // an old reading is no live warning, as on the web's rings
                             .accessibilityElement(children: .ignore)
-                            .accessibilityLabel([a.name, UsageWindows.percentText(used)]
+                            .accessibilityLabel((a.stale ? [a.name, share, UsageWindows.ageLabel(a, now: .now)] : [a.name, share])
                                 .joined(separator: String(localized: ", ", comment: "Separator between parts of an accessibility label")))
                         }
                     }

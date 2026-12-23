@@ -179,7 +179,7 @@ struct ComposerPastePlaceholder: View {
         HStack(alignment: .center, spacing: Theme.Space.s) {
             Text(placeholder)
                 .font(Theme.Font.body)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
                 .lineLimit(1)
                 .minimumScaleFactor(0.5)
                 .allowsHitTesting(false)

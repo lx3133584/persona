@@ -101,7 +101,7 @@ final class TodosV1ListTests: XCTestCase {
         places.tap()
         let tally = element("sidebar-fold-places.todos")
         XCTAssertTrue(tally.waitForExistence(timeout: 10), "no tally on the folded Pages heading:\n\(app.debugDescription)")
-        XCTAssertEqual(tally.value as? String, String(n), "the folded Pages heading")
+        XCTAssertEqual(number(tally.value as? String ?? ""), n, "the folded Pages heading")
         places.tap() // unfolded again, as the next run expects
         XCTAssertTrue(row.waitForExistence(timeout: 10))
     }

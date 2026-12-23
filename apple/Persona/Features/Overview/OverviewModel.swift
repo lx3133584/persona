@@ -731,7 +731,7 @@ struct OverviewDeps {
             quotaAccountName: quota?.account.name,
             quotaWindowLabel: quota?.window.label,
             quotaRemainingFraction: quota.map { min(max($0.remainingPercent / 100.0, 0), 1) },
-            quotaRemainingText: quota.map { UsageWindows.percentText($0.remainingPercent) },
+            quotaRemainingText: quota.map { UsageWindows.shownText(remaining: $0.remainingPercent, scale: .remaining) },
             quotaResetText: resetText,
             quotaTone: quota?.tone,
             quotaStale: quota?.account.stale ?? false,

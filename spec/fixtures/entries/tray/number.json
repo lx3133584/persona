@@ -1,0 +1,3233 @@
+{
+  "version": 1,
+  "conversation": "direction-example",
+  "now": "2026-12-23T04:00:00Z",
+  "cases": [
+    {
+      "name": "the number is the hub's, group by group, and follows each push",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "c",
+          "title": "Example c",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-c",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          },
+          "part_of": "b"
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-c",
+          "title": "Agent c",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "c",
+            "title": "Example c"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  },
+                  {
+                    "key": "task:c",
+                    "root": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 2,
+            "as_of": 1798000000002,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:b"
+                  },
+                  {
+                    "key": "task:c",
+                    "root": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 3,
+            "as_of": 1798000000003,
+            "entries": {
+              "running": {
+                "n": 0
+              }
+            }
+          },
+          "number": 0
+        }
+      ]
+    },
+    {
+      "name": "a push that arrives late never takes the number back",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 4,
+            "as_of": 1798000000004,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 3,
+            "as_of": 1798000000003,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        }
+      ]
+    },
+    {
+      "name": "after a dropped connection the next feed answer catches the number up",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "c",
+          "title": "Example c",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-c",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-c",
+          "title": "Agent c",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "c",
+            "title": "Example c"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        },
+        {
+          "offline": true,
+          "number": 1
+        },
+        {
+          "reconnect": {
+            "epoch": "run-1",
+            "rev": 6,
+            "as_of": 1798000000006,
+            "entries": {
+              "running": {
+                "n": 3,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  },
+                  {
+                    "key": "task:c"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 3
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 5,
+            "as_of": 1798000000005,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 3
+        }
+      ]
+    },
+    {
+      "name": "a restarted hub counts from the start again and its number wins",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "c",
+          "title": "Example c",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-c",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-c",
+          "title": "Agent c",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "c",
+            "title": "Example c"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 9,
+            "as_of": 1798000000009,
+            "entries": {
+              "running": {
+                "n": 3,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  },
+                  {
+                    "key": "task:c"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 3
+        },
+        {
+          "offline": true,
+          "number": 3
+        },
+        {
+          "reconnect": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "a task that now asks the user leaves the number before the next push",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": "needs_user"
+          },
+          "ask": {
+            "verdict": "Pick a venue",
+            "asked_at": "2026-12-23T03:58:00Z",
+            "outcome": "decide"
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 2,
+            "as_of": 1798000000002,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "an older hub sends no tray: work is listed, no number is made up",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": null,
+          "number": null
+        }
+      ]
+    },
+    {
+      "name": "an older hub that is updated starts to say the number",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": null,
+          "number": null
+        },
+        {
+          "offline": true,
+          "number": null
+        },
+        {
+          "reconnect": {
+            "epoch": "run-1",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        }
+      ]
+    },
+    {
+      "name": "a hub that answers without a tray after a reconnect takes the number away until the next tray",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 4,
+            "as_of": 1798000000004,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "offline": true,
+          "number": 2
+        },
+        {
+          "reconnect": null,
+          "number": null
+        },
+        {
+          "push": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "an answer the hub wrote before a push never takes the number back",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 4,
+            "as_of": 1798000000004,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "race": {
+            "push": {
+              "epoch": "run-1",
+              "rev": 5,
+              "as_of": 1798000000005,
+              "entries": {
+                "running": {
+                  "n": 1,
+                  "rows": [
+                    {
+                      "key": "task:b"
+                    }
+                  ]
+                }
+              }
+            },
+            "answer": {
+              "epoch": "run-1",
+              "rev": 4,
+              "as_of": 1798000000004,
+              "entries": {
+                "running": {
+                  "n": 2,
+                  "rows": [
+                    {
+                      "key": "task:a"
+                    },
+                    {
+                      "key": "task:b"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "hub": {
+            "epoch": "run-1",
+            "rev": 5,
+            "as_of": 1798000000005,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "an answer from before a restart never takes back the new run's number",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 4,
+            "as_of": 1798000000004,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "race": {
+            "push": {
+              "epoch": "run-2",
+              "rev": 1,
+              "as_of": 1798000000001,
+              "entries": {
+                "running": {
+                  "n": 1,
+                  "rows": [
+                    {
+                      "key": "task:a"
+                    }
+                  ]
+                }
+              }
+            },
+            "answer": {
+              "epoch": "run-1",
+              "rev": 4,
+              "as_of": 1798000000004,
+              "entries": {
+                "running": {
+                  "n": 2,
+                  "rows": [
+                    {
+                      "key": "task:a"
+                    },
+                    {
+                      "key": "task:b"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "hub": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "an answer from before the restarted hub read its to-dos never takes the number away",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 4,
+            "as_of": 1798000000004,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "race": {
+            "push": {
+              "epoch": "run-2",
+              "rev": 1,
+              "as_of": 1798000000001,
+              "entries": {
+                "running": {
+                  "n": 1,
+                  "rows": [
+                    {
+                      "key": "task:a"
+                    }
+                  ]
+                }
+              }
+            },
+            "answer": null
+          },
+          "hub": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "a push from before a restart never takes back the new run's number",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 4,
+            "as_of": 1798000000004,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "offline": true,
+          "number": 2
+        },
+        {
+          "reconnect": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 5,
+            "as_of": 1798000000005,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "hub": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "a push from before a restart never replaces the first answer, and a later run's still does",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 5,
+            "as_of": 1798000000005,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "hub": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        },
+        {
+          "push": {
+            "epoch": "run-3",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        }
+      ]
+    },
+    {
+      "name": "a push from before a restart writes nothing while the restarted hub has no tray",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": null,
+          "number": null
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 5,
+            "as_of": 1798000000005,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "hub": null,
+          "number": null
+        },
+        {
+          "push": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "a push whose confirming reads fail is written once the hub answers again",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": null,
+          "number": null
+        },
+        {
+          "push": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "fails": 1,
+          "number": 2
+        },
+        {
+          "push": {
+            "epoch": "run-2",
+            "rev": 2,
+            "as_of": 1798000000002,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "a push whose confirming reads keep failing is not written on trust, and is with the next connection",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": null,
+          "number": null
+        },
+        {
+          "push": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "fails": 99,
+          "number": null
+        },
+        {
+          "reconnect": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        }
+      ]
+    },
+    {
+      "name": "a resumed connection asks again for a push left unconfirmed",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": null,
+          "number": null
+        },
+        {
+          "push": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "fails": 99,
+          "number": null
+        },
+        {
+          "reconnect": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "resumed": true,
+          "number": 2
+        }
+      ]
+    },
+    {
+      "name": "a push from before a restart stays out while its confirming reads fail and after",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 5,
+            "as_of": 1798000000005,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "hub": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "fails": 99,
+          "number": 1
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 5,
+            "as_of": 1798000000005,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "hub": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "fails": 3,
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "an old number a push put up is taken back once the hub answers again",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 5,
+            "as_of": 1798000000005,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "race": {
+            "push": {
+              "epoch": "run-1",
+              "rev": 6,
+              "as_of": 1798000000006,
+              "entries": {
+                "running": {
+                  "n": 2,
+                  "rows": [
+                    {
+                      "key": "task:a"
+                    },
+                    {
+                      "key": "task:b"
+                    }
+                  ]
+                }
+              }
+            },
+            "answer": {
+              "epoch": "run-2",
+              "rev": 1,
+              "as_of": 1798000000001,
+              "entries": {
+                "running": {
+                  "n": 1,
+                  "rows": [
+                    {
+                      "key": "task:a"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "hub": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "fails": 2,
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "an answer from before an unconfirmed push writes nothing while the confirming reads fail",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": null,
+          "number": null
+        },
+        {
+          "race": {
+            "push": {
+              "epoch": "run-3",
+              "rev": 1,
+              "as_of": 1798000000001,
+              "entries": {
+                "running": {
+                  "n": 1,
+                  "rows": [
+                    {
+                      "key": "task:a"
+                    }
+                  ]
+                }
+              }
+            },
+            "answer": {
+              "epoch": "run-2",
+              "rev": 1,
+              "as_of": 1798000000001,
+              "entries": {
+                "running": {
+                  "n": 2,
+                  "rows": [
+                    {
+                      "key": "task:a"
+                    },
+                    {
+                      "key": "task:b"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "hub": {
+            "epoch": "run-3",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "fails": 99,
+          "number": null
+        },
+        {
+          "reconnect": {
+            "epoch": "run-3",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "an answer without a tray from before an unconfirmed push takes nothing away while the confirming reads fail",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "race": {
+            "push": {
+              "epoch": "run-3",
+              "rev": 1,
+              "as_of": 1798000000001,
+              "entries": {
+                "running": {
+                  "n": 1,
+                  "rows": [
+                    {
+                      "key": "task:a"
+                    }
+                  ]
+                }
+              }
+            },
+            "answer": null
+          },
+          "hub": {
+            "epoch": "run-3",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "fails": 99,
+          "number": 2
+        },
+        {
+          "reconnect": {
+            "epoch": "run-3",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "a push from before a restart leaves an answer from after it standing",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 4,
+            "as_of": 1798000000004,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "race": {
+            "push": {
+              "epoch": "run-1",
+              "rev": 5,
+              "as_of": 1798000000005,
+              "entries": {
+                "running": {
+                  "n": 2,
+                  "rows": [
+                    {
+                      "key": "task:a"
+                    },
+                    {
+                      "key": "task:b"
+                    }
+                  ]
+                }
+              }
+            },
+            "answer": {
+              "epoch": "run-2",
+              "rev": 1,
+              "as_of": 1798000000001,
+              "entries": {
+                "running": {
+                  "n": 1,
+                  "rows": [
+                    {
+                      "key": "task:a"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "hub": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "a hub put back to the run before is believed once it is read again",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 4,
+            "as_of": 1798000000004,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "reconnect": {
+            "epoch": "run-2",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        },
+        {
+          "reconnect": {
+            "epoch": "run-1",
+            "rev": 6,
+            "as_of": 1798000000006,
+            "entries": {
+              "running": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 7,
+            "as_of": 1798000000007,
+            "entries": {
+              "running": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1
+        }
+      ]
+    },
+    {
+      "name": "a number over 99 is written whole",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "direction-example",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "direction-example",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "working",
+          "status": "working",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 120,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 120
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 2,
+            "as_of": 1798000000002,
+            "entries": {
+              "running": {
+                "n": 1204,
+                "rows": [
+                  {
+                    "key": "task:a"
+                  },
+                  {
+                    "key": "task:b"
+                  }
+                ]
+              }
+            }
+          },
+          "number": 1204
+        }
+      ]
+    }
+  ]
+}

@@ -962,12 +962,16 @@ struct MessageCard: View {
                 let state = store.state(todo)
                 Button { store.detailTask = id } label: {
                     HStack(spacing: Theme.Space.s) {
-                        TaskMark(state: state).scaledFrame(width: Theme.Size.markM)
+                        Group {
+                            // Nobody started it: the still grey dot the tray's Not Started rows have.
+                            if store.isUnstarted(todo, state) { StatusDot(state: .offline, size: Theme.Size.dotL) } else { TaskMark(state: state) }
+                        }
+                        .scaledFrame(width: Theme.Size.markM)
                         Text(todo.title).font(Theme.Font.captionStrong).lineLimit(1)
-                        Text(TaskNow(lead: store.leadSession(todo), working: state == .working)?.text ?? state.label)
+                        Text(TaskNow(lead: store.leadSession(todo), working: state == .working)?.text ?? store.stateLabel(todo, state))
                             .font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
                         Spacer(minLength: 0)
-                        ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
+                        ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong).foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, Theme.Space.m)
                     .padding(.vertical, Theme.Space.s)

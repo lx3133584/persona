@@ -4556,6 +4556,30 @@
       },
       "extractionState": "manual"
     },
+    "%@ left": {
+      "comment": "A usage window: the share of the quota still left",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ left"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残り %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩 %1$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "%@ was deleted on the remote: pushing creates it again from %@. Never forced: if the remote has newer commits, the push stops and says so.": {
       "extractionState": "manual",
       "localizations": {
@@ -140333,29 +140357,6 @@
       },
       "extractionState": "manual"
     },
-    "Needs You [Action Bar]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Needs You"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要対応"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要你处理"
-          }
-        }
-      }
-    },
     "Needs You [State Names]": {
       "extractionState": "manual",
       "localizations": {
@@ -181022,24 +181023,169 @@
         }
       }
     },
-    "Protect %lld%%": {
+    "Keep %lld%%": {
+      "comment": "Usage bar: the flag on a window's protection line, the percent of the quota it keeps back",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Protect %1$lld%%"
+            "value": "Keep %1$lld%%"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "保護 %1$lld%%"
+            "value": "確保 %1$lld%%"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
             "value": "保护 %1$lld%%"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Cap %lld%%": {
+      "comment": "Usage bar: the flag on a window's protection line, the percent used it stops at",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cap %1$lld%%"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上限 %1$lld%%"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上限 %1$lld%%"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "pauses scheduling at %lld%% left": {
+      "comment": "Usage bar's VoiceOver label: where a window's protection line is",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pauses scheduling at %1$lld%% left"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残り %1$lld%% で自動一時停止"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余 %1$lld%% 时暂停调度"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "pauses scheduling at %lld%% used": {
+      "comment": "Usage bar's VoiceOver label: where a window's protection line is",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "pauses scheduling at %1$lld%% used"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用済み %1$lld%% で自動一時停止"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已用 %1$lld%% 时暂停调度"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Quota Display": {
+      "comment": "The quota cards' switch between what is left and what is used",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota Display"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用量の表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度显示方式"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Left [Usage Scale]": {
+      "comment": "The quota cards show what is left of each window",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Left"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残り"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "剩余"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Used [Usage Scale]": {
+      "comment": "The quota cards show what is used of each window",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Used"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "使用済み"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已用"
           }
         }
       },
@@ -220149,7 +220295,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在开"
+            "value": "启动中"
           }
         }
       },
@@ -220322,7 +220468,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在开 Agent"
+            "value": "正在启动 Agent"
           }
         }
       },

@@ -1495,18 +1495,14 @@ struct AssistantSidebar: View {
     @ViewBuilder private var placesTally: some View {
         if placesFolded {
             let inbox = showsInbox ? InboxStore.shared.unreadCount : 0
-            let todos = showsTodos ? model.todoNavigationCount : nil
+            let todos = showsTodos ? model.todoNavigation : nil
             HStack(spacing: Theme.Space.xs) {
                 if inbox > 0 { CountBadge(count: inbox, look: .needs, label: String(localized: "Inbox")) }
-                if let todos, todos > 0 {
-                    if TodosV1.shared.isOn {
-                        // The V1 list's N, readable by its tests (#10465); today's tally stays as it was.
-                        CountBadge(count: todos, look: .needs, label: String(localized: "To-dos"))
-                            .accessibilityValue(String(todos))
-                            .accessibilityIdentifier("sidebar-fold-places.todos")
-                    } else {
-                        CountBadge(count: todos, look: .needs, label: String(localized: "To-dos"))
-                    }
+                if let todos, todos.count > 0 {
+                    // VoiceOver says what is drawn: the words, or an older hub's bare total.
+                    CountBadge(count: todos.count, look: .needs, label: String(localized: "To-dos"), words: todos.words)
+                        .accessibilityValue(todos.words ?? String(todos.count))
+                        .accessibilityIdentifier("sidebar-fold-places.todos")
                 }
             }
         }
@@ -2003,7 +1999,8 @@ extension AssistantSidebar {
     }
 
     private var searchInput: some View {
-        TextField(String(localized: "Search Chats [Assistant Sidebar 55c9e4]"), text: Bindable(ui).query)
+        TextField(String(localized: "Search Chats [Assistant Sidebar 55c9e4]"), text: Bindable(ui).query,
+                  prompt: Text("Search Chats [Assistant Sidebar 55c9e4]").foregroundStyle(Color.secondary))
             .focused($searching)
             .submitLabel(.search)
             .autocorrectionDisabled()
@@ -2183,7 +2180,7 @@ extension AssistantSidebar {
             }
         case SidebarNavigationCatalog.tasks:
             action(String(localized: "Tasks [Tasks Kernel]"), Theme.Icon.goal, id: "sidebar-tasks", count: model.todoNavigationCount,
-                   badgeLook: .needs, place: TodosSurfaceRequest.shared.surface == .core ? .todos : nil) {
+                   badgeLook: .needs, saysNeedsYou: model.todoNavigation?.needsYou == true, place: TodosSurfaceRequest.shared.surface == .core ? .todos : nil) {
                 SidebarNavigationCatalog.openTodosSide(id) { (openTodos ?? openInbox)() }
             }
         case SidebarNavigationCatalog.routines:
@@ -2529,11 +2526,11 @@ extension AssistantSidebar {
             }
         } else {
             action(String(localized: "To-dos"), Theme.Icon.todo, id: "sidebar-todos", count: model.todoNavigationCount,
-                   badgeLook: .needs, place: .todos, run: run)
+                   badgeLook: .needs, saysNeedsYou: model.todoNavigation?.needsYou == true, place: .todos, run: run)
         }
         #else
         action(String(localized: "To-dos"), Theme.Icon.todo, id: "sidebar-todos", count: model.todoNavigationCount,
-               badgeLook: .needs, place: .todos, run: run)
+               badgeLook: .needs, saysNeedsYou: model.todoNavigation?.needsYou == true, place: .todos, run: run)
         #endif
     }
 
@@ -2546,14 +2543,15 @@ extension AssistantSidebar {
         let count = model.todoNavigationCount
         if let fold {
             if AppStyle.current.usesBeautifulUI {
-                BUISidebarRow(title, symbol: Theme.Icon.styled(Theme.Icon.todo), isActive: selected, action: { leaveDrawer(run) }) {
-                    if let count, count > 0 { CountBadge(count: count, look: .needs) }
+                BUISidebarRow(title, symbol: Theme.Icon.styled(Theme.Icon.todo), isActive: selected,
+                              wrapsTrailing: model.todoNavigation?.needsYou == true, action: { leaveDrawer(run) }) {
+                    if let count, count > 0 { CountBadge(count: count, look: .needs, words: model.todoNavigation?.words) }
                     Color.clear.scaledFrame(width: Theme.Size.tapTarget)
                 }
                 .accessibilityIdentifier("sidebar-todos")
                 .overlay(alignment: .trailing) { fold.overRow() }
             } else {
-                plainAction(title, Theme.Icon.todo, id: "sidebar-todos", count: count, badgeLook: .needs, run: run)
+                plainAction(title, Theme.Icon.todo, id: "sidebar-todos", count: count, badgeLook: .needs, saysNeedsYou: model.todoNavigation?.needsYou == true, run: run)
                     .accessibilityAddTraits(selected ? .isSelected : [])
                     .safeAreaInset(edge: .trailing, spacing: Theme.Space.flush) { fold }
                     .background {
@@ -2561,7 +2559,7 @@ extension AssistantSidebar {
                     }
             }
         } else {
-            action(title, Theme.Icon.todo, id: "sidebar-todos", count: count, badgeLook: .needs, place: .todos, run: run)
+            action(title, Theme.Icon.todo, id: "sidebar-todos", count: count, badgeLook: .needs, saysNeedsYou: model.todoNavigation?.needsYou == true, place: .todos, run: run)
         }
     }
 
@@ -2592,40 +2590,44 @@ extension AssistantSidebar {
     }
     #endif
 
-    /// A place to go; `place`: what it shows beside the Sidebar layout's sidebar, its row shaded while it does.
+    /// A place to go; `place`: what it shows beside the Sidebar layout's sidebar, its row shaded while it does;
+    /// `saysNeedsYou`: its number is written out ("3 need you"), so To-dos' never reads as the In Progress number over the
+    /// composer (Inbox's counts what is unread and stays a number).
     @ViewBuilder private func action(_ title: String, _ symbol: String, id: String? = nil, count: Int? = nil,
-                                     badgeLook: CountBadge.Look = .neutral, place: ShellPage? = nil,
+                                     badgeLook: CountBadge.Look = .neutral, saysNeedsYou: Bool = false, place: ShellPage? = nil,
                                      run: @escaping () -> Void) -> some View {
         let selected = place != nil && place == shownPlace
-        actionWithBadge(title, symbol, id: id, selected: selected, run: run) {
-            if let count, count > 0 { CountBadge(count: count, look: badgeLook) }
+        actionWithBadge(title, symbol, id: id, selected: selected, wrapsBadge: saysNeedsYou, run: run) {
+            if let count, count > 0 { CountBadge(count: count, look: badgeLook, words: saysNeedsYou ? StateName.count(.needsYou, count) : nil) }
         }
     }
 
     @ViewBuilder private func actionWithBadge<Badge: View>(_ title: String, _ symbol: String, id: String? = nil,
-                                                           selected: Bool = false, run: @escaping () -> Void,
+                                                           selected: Bool = false, wrapsBadge: Bool = false,
+                                                           run: @escaping () -> Void,
                                                            @ViewBuilder badge: () -> Badge) -> some View {
         if AppStyle.current.usesBeautifulUI {
             // SidebarNav's primary items.
-            BUISidebarRow(title, symbol: Theme.Icon.styled(symbol), isActive: selected, action: { leaveDrawer(run) }) {
+            BUISidebarRow(title, symbol: Theme.Icon.styled(symbol), isActive: selected, wrapsTrailing: wrapsBadge, action: { leaveDrawer(run) }) {
                 badge()
             }
             .accessibilityIdentifier(id ?? "sidebar-" + title)
         } else {
-            plainActionWithBadge(title, symbol, id: id, selected: selected, run: run, badge: badge)
+            plainActionWithBadge(title, symbol, id: id, selected: selected, wrapsBadge: wrapsBadge, run: run, badge: badge)
         }
     }
 
     private func plainAction(_ title: String, _ symbol: String, id: String? = nil, count: Int? = nil,
-                             badgeLook: CountBadge.Look, selected: Bool = false,
+                             badgeLook: CountBadge.Look, saysNeedsYou: Bool = false, selected: Bool = false,
                              run: @escaping () -> Void) -> some View {
-        plainActionWithBadge(title, symbol, id: id, selected: selected, run: run) {
-            if let count, count > 0 { CountBadge(count: count, look: badgeLook) }
+        plainActionWithBadge(title, symbol, id: id, selected: selected, wrapsBadge: saysNeedsYou, run: run) {
+            if let count, count > 0 { CountBadge(count: count, look: badgeLook, words: saysNeedsYou ? StateName.count(.needsYou, count) : nil) }
         }
     }
 
     private func plainActionWithBadge<Badge: View>(_ title: String, _ symbol: String, id: String? = nil,
-                                                   selected: Bool = false, run: @escaping () -> Void,
+                                                   selected: Bool = false, wrapsBadge: Bool = false,
+                                                   run: @escaping () -> Void,
                                                    @ViewBuilder badge: () -> Badge) -> some View {
         Button { leaveDrawer(run) } label: {
             HStack(spacing: Theme.Sidebar.gap) {
@@ -2633,9 +2635,11 @@ extension AssistantSidebar {
                 Image(systemName: symbol).resizable().scaledToFit().fontWeight(isShell ? .medium : .regular).foregroundStyle(Color.primary)
                     .scaledFrame(width: Theme.Sidebar.glyph, height: Theme.Sidebar.glyph)
                     .scaledFrame(width: Theme.Sidebar.glyphColumn)
-                Text(title).font(Theme.Font.body).foregroundStyle(Color.primary).lineLimit(1)
-                Spacer(minLength: 0)
-                badge()
+                BUITrailingFit(spacing: Theme.Sidebar.gap, wraps: wrapsBadge) {
+                    Text(title).font(Theme.Font.body).foregroundStyle(Color.primary).lineLimit(1)
+                } trailing: {
+                    badge()
+                }
             }
             .padding(.horizontal, Theme.Space.m)
             .padding(.vertical, Theme.Sidebar.rowPadding)
@@ -2742,7 +2746,7 @@ extension AssistantSidebar {
                 }
                 Text("All Chats").font(Theme.Font.body).foregroundStyle(Color.primary).lineLimit(1)
                 Spacer(minLength: Theme.Space.xs)
-                ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
+                ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong).foregroundStyle(.secondary)
             }
             .padding(.horizontal, Theme.Space.m)
             .padding(.vertical, Theme.Sidebar.rowPadding)
@@ -3105,7 +3109,7 @@ extension AssistantSidebar {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 Text(title).font(Theme.Font.heading).lineLimit(2)
                 if !preview.isEmpty { Text(preview).font(Theme.Font.secondary).foregroundStyle(.secondary).lineLimit(6) }
-                Text(WhenText.text(of: s.updatedAt)).font(Theme.Font.label).foregroundStyle(.tertiary)
+                Text(WhenText.text(of: s.updatedAt)).font(Theme.Font.label).foregroundStyle(Theme.dateInk)
             }
             .padding(Theme.Space.l)
             .frame(width: Theme.Size.box280, alignment: .leading)
@@ -3371,7 +3375,7 @@ private struct AssistantProfileFooter: View {
                         VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                             HStack(spacing: Theme.Space.xs) {
                                 Text(model.assistantShownName).font(Theme.Font.bodyStrong).foregroundStyle(Color.primary).lineLimit(1)
-                                ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
+                                ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong).foregroundStyle(.secondary)
                             }
                             HStack(spacing: Theme.Space.xs) {
                                 Circle().fill(online ? Theme.positive : Color.secondary.opacity(0.5))

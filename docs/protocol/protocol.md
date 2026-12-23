@@ -2706,7 +2706,12 @@ with its `shelved` rows), To verify, Parked, Persona reviewing and Finished.
 
 - **The tray.** `{epoch, rev, as_of, entries}`. `epoch` is the manager's run, `rev` goes up with each change of that
   conversation's tray within the epoch, and `as_of` (Unix ms) is only for diagnostics. A client keeps the tray with the
-  highest `rev` of an epoch; a new epoch replaces it. Each entry is `{n, rows?, shelved?, more?}`: `n` is the number
+  highest `rev` of an epoch; a new epoch replaces it. Epochs have no order of their own: a feed answer of another epoch
+  than a tray pushed after that read went out does not replace it, and neither does a push of another epoch than the
+  last answer's, or after an answer with no tray, until a push of the answer's own epoch has come (pushes come in order,
+  so from then on another epoch is a newer one); the client reads the feed again instead. The manager does not send an
+  unchanged tray twice, so where that read fails the client repeats it a few times, further and further apart, and once
+  more when a dropped connection is back; it shows what it had until one is answered. Each entry is `{n, rows?, shelved?, more?}`: `n` is the number
   drawn (0 draws none), `rows` the rows in order (at most 200; `more` counts the rest), each
   `{key, root?, uncounted?, fresh?}`. `key` is `task:<to-do id>`, `agent:<machine>/<session>`, `plan:<plan id>`,
   `message:<feed item id>` or `card:<interaction id>`; `root` the top-level row the row folds under; `uncounted` a row
@@ -2717,6 +2722,8 @@ with its `shelved` rows), To verify, Parked, Persona reviewing and Finished.
 - **Feed answer.** `GET /api/v1/assistant/conversations/{id}/feed` answers with `tray`, the conversation's tray as the
   manager last sorted it (an empty one at `rev` 0 for a conversation with no task). It is absent before the manager
   first read its to-do list since it started, from a hub or manager without the feature, and for an extension's token.
+  Otherwise every page of an answer carries it, so a client that gets one without drops the tray it kept (a failed
+  request or a dropped connection keeps it).
 - **Changes.** The manager sorts the trays in its live round, from the to-dos as its last whole-list read left them,
   the round's agents and cards, and the plans the to-dos name, and sends `assistant_tray`
   (`{"type":"assistant_tray","conversation":"<id>","tray":{…}}`) for each conversation whose tray changed, to the

@@ -86,6 +86,27 @@ struct NavigationCountsTests {
         #expect(model.agentsWaiting == 1)
     }
 
+    /// The hub's count of what needs the user is written out; an older hub's total of open to-dos is not, by sight or by
+    /// VoiceOver: one of them may be only "Water the plants".
+    @Test func onlyACountOfWhatNeedsTheUserSaysSo() async throws {
+        let model = try await app([try paired("home")])
+        try await roster(["assistant"], group: "", model: model)
+        try push(Self.frame("assistant", agents: 0, todos: 3), group: "", model: model)
+        #expect(model.todoNavigation == TodoNavigationCount(count: 3, needsYou: true))
+        #expect(model.todoNavigation?.words == StateName.count(.needsYou, 3))
+
+        let plants = try JSON.decoder.decode(TodoItem.self, from: Data(#"{"id":"plants","title":"Water the plants"}"#.utf8))
+        let store = TodoStore(cachedTodos: [plants], cacheWriter: nil, hubListChanged: {})
+        let total = store.legacyNavigation(listCounts: false)
+        #expect(total == TodoNavigationCount(count: 1, needsYou: false) && total.words == nil)
+        #expect(store.legacyNavigation(listCounts: true) == TodoNavigationCount(count: store.countsSource.needsYou, needsYou: true))
+        func card(_ n: TodoNavigationCount) -> MorePage.Card {
+            MorePage.Card(id: "todos", title: "To-dos", symbol: "checklist", color: .blue, count: n.count, needs: true, saysNeedsYou: n.needsYou, target: .messages)
+        }
+        #expect(card(total).countWords == nil && card(total).spokenCount == "1")
+        #expect(card(TodoNavigationCount(count: 3, needsYou: true)).spokenCount == StateName.count(.needsYou, 3))
+    }
+
     /// A hub from before counts views adds what this app counts there; it takes nothing from the hub that sends them.
     @Test func anOlderHubBesideANewOneAddsItsOwn() async throws {
         let model = try await app([try paired("home"), try paired("old", group: "old")])

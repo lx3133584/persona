@@ -115,26 +115,20 @@ final class DispatchedTaskCardTests: XCTestCase {
             // These assertions are semantically red before the fix: every not-started row says Starting and carries its mark.
             XCTAssertTrue(plain.label.contains("未开始"), plain.label)
             XCTAssertTrue(plain.label.contains("未运行"), "the still/offline mark is missing: \(plain.label)")
-            XCTAssertFalse(plain.label.contains("正在开"), plain.label)
+            XCTAssertFalse(plain.label.contains("启动中"), plain.label)
             XCTAssertFalse(plain.label.contains("工作中"), plain.label)
             XCTAssertEqual(plain.descendants(matching: .any).matching(identifier: "action-tray.starting-mark").count, 0, plain.label)
             XCTAssertEqual(plain.descendants(matching: .any).matching(identifier: "action-tray.working-mark").count, 0, plain.label)
 
             // plan_id is enough while its plan has not loaded; no plan_id does not demote a real working Agent.
-            XCTAssertTrue(pending.label.contains("正在开"), pending.label)
+            XCTAssertTrue(pending.label.contains("启动中"), pending.label)
             XCTAssertFalse(pending.label.contains("未开始"), pending.label)
             XCTAssertEqual(pending.descendants(matching: .any).matching(identifier: "action-tray.starting-mark").count, 1, pending.label)
             XCTAssertTrue(working.label.contains("工作中"), working.label)
             XCTAssertEqual(working.descendants(matching: .any).matching(identifier: "action-tray.working-mark").count, 1, working.label)
 
-            // Adding the plain to-do changes neither the tray's definition of open nor its count: the count is its rows.
-            let deadline = Date.now.addingTimeInterval(20)
-            var rows = app.trayTasks.count + app.trayAgents.count
-            while !running.label.contains("\(rows)") && Date.now < deadline {
-                usleep(200_000)
-                rows = app.trayTasks.count + app.trayAgents.count
-            }
-            XCTAssertTrue(running.label.contains("\(rows)"), "\(running.label) does not count its \(rows) rows")
+            // This hub sends no tray, as one from before trays: every row is listed and In Progress writes no number.
+            XCTAssertFalse(running.label.contains(where: \.isNumber), "\(running.label) says a number no hub sent")
             try shot(app, "tray-start-in-flight-\(largest ? "largest" : "default")")
             app.terminate()
         }
@@ -160,7 +154,7 @@ final class DispatchedTaskCardTests: XCTestCase {
         let app = launch()
         let starting = link(app, "todo_dispatch_starting")
         starting.tap()
-        XCTAssertTrue(app.staticTexts["正在开 Agent"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(app.staticTexts["正在启动 Agent"].firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.staticTexts["检查启动状态"].exists, "another task's detail opened")
         XCTAssertFalse(app.otherElements["action-tray.running"].exists)
         try shot(app, "starting")

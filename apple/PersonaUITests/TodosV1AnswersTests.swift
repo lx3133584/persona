@@ -87,7 +87,7 @@ final class TodosV1AnswersTests: XCTestCase {
         places.tap()
         let tally = element("sidebar-fold-places.todos")
         XCTAssertTrue(tally.waitForExistence(timeout: 10), "no tally on the folded Pages heading:\n\(app.debugDescription)")
-        XCTAssertEqual(tally.value as? String, String(n - 1), "the folded Pages heading")
+        XCTAssertEqual(number(tally.value as? String ?? ""), n - 1, "the folded Pages heading")
         places.tap() // unfolded again, as the next run expects
         // After the window the answer has gone, and the hub's view says the same: the decision taken, N as it was said.
         XCTAssertEqual(try hubN(base, n - 1, timeout: 20), n - 1, "the hub has the answer")

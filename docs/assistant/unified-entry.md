@@ -342,8 +342,12 @@ iOS does the same since #25668 (`RowSteps` / `RowStepsView` in `apple/Persona/Vi
 `AssistantActionBar`): the line leads with "Step n/m" from the Agent's latest progress report (the owner's 7c, 2026-12-07),
 else from its checklist, or "Subtasks n/m", then the hub's `activity_summary`; a row with subtasks, a checklist or an
 original opens in place with Open Task, else it opens the task. It folds a subtask into its parent's In progress row as
-the web does since #25173 (`ActionTrayContent.foldRunning`), but only the rows: the entry still counts every task until the
-hub sends the number of groups (the web counts the groups itself today). Mock: `MOCK_ROW_STEPS=1`
+the web does since #25173 (`ActionTrayContent.foldRunning`), but only the rows: the entry and the tray's header write the
+hub's number of groups (the conversation's `tray`, #25810), and no number while none has come (an older hub, one still
+starting), as the web (`ActionTrayContent.number`). It is written whole, past 99 too. A feed answer without a tray takes the
+number away, and nothing late takes a newer one back: an answer to a read from before a push, or a push of the run before
+a restart (`TasksStore.answered`, the web's `answeredTray` and `pushedTray`). `spec/fixtures/entries/tray/number.json`
+holds both clients to it across pushes, a dropped connection, a restart and an older hub. Mock: `MOCK_ROW_STEPS=1`
 (`scripts/mock/row_steps_mock.py`); `RunningRowsUITests`.
 
 **A stopped task says why it is still open (#3180).** When a task's Agents all stop, the hub's completion check keeps its

@@ -5,6 +5,14 @@ import SwiftUI
 // of it.
 
 nonisolated extension Theme {
+    #if os(iOS)
+    /// A date or a time beside other words (the chat's day line, a digest's "11h ago"): `Reply.secondaryInk` in light,
+    /// where `.tertiary` was 1.7:1, and no brighter than the system's secondary words in dark.
+    static let dateInk = Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .secondaryLabel : UIColor(Color(hex: Reply.secondaryInkHex.light))
+    })
+    #endif
+
     enum Reply {
         /// The quieter Markdown headings (H4–H6, `ReplyMetrics.heading4`, #3863): ≥ 4.5:1 on every style's page and card
         /// and on Persona's reply box in light and dark (`StyleSpecTests`), where `.secondary` is about 3.4:1 on white.

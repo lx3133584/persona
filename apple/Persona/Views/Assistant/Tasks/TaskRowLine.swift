@@ -18,33 +18,32 @@ struct TaskRowLine<Mark: View, Below: View>: View {
     var subtitleID = "action-tray.subtitle"
     var trail: TaskRowTrail = .open
     var activity: AssistantTrayActivity = .init()
-    /// The state column as wide as its words (a digest's times, always short); else up to `box160`, which a tray's
-    /// long wait words need.
+    /// A digest's row: its title on one line, the state column (a time, always short) beside it. Else a tray's: a title
+    /// of up to two lines (three at the interface's two largest sizes, where two hold only a few words), and state words
+    /// that go under it when beside it they would leave it less than most of the row.
     var hugsDetail = false
     /// The mark and the trail on the title's line (a digest's rows, as the web's), not in the middle of the row.
     var marksTitleLine = false
     @ViewBuilder var mark: () -> Mark
     @ViewBuilder var below: () -> Below
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         HStack(alignment: marksTitleLine ? .top : .center, spacing: Theme.Space.s) {
             titleLine { mark() }.scaledFrame(width: Theme.Size.markM)
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                HStack(spacing: Theme.Space.s) {
-                    Text(title).font(Theme.Font.body).lineLimit(1)
-                    Spacer(minLength: Theme.Space.s)
-                    if hugsDetail {
-                        if !detail.isEmpty {
-                            Text(detail).font(Theme.Font.caption).lineLimit(1).fixedSize()
-                                .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
-                        }
-                    } else {
-                        // Its words, never wider than a part of the row: a long wait line cut at the tail, not the row (and
-                        // the tray with it) wider than the screen (#13656).
-                        Text(detail).font(Theme.Font.caption).lineLimit(1).truncationMode(.tail)
-                            .scaledFrame(maxWidth: Theme.Size.box160, alignment: .trailing)
-                            .layoutPriority(1)
-                            .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
+                if hugsDetail {
+                    HStack(spacing: Theme.Space.s) {
+                        Text(title).font(Theme.Font.body).lineLimit(1)
+                        Spacer(minLength: Theme.Space.s)
+                        if !detail.isEmpty { state.fixedSize() }
+                    }
+                } else {
+                    // Never wider than the row (#13656): under the title the words have its whole width, cut at the tail.
+                    BesideOrUnder(gap: Theme.Space.s, lineGap: Theme.Space.xxs, alignment: .firstTextBaseline, minShare: 0.6) {
+                        Text(title).font(Theme.Font.body).lineLimit(typeSize >= .xxLarge ? 3 : 2)
+                            .accessibilityIdentifier("action-tray.row.title")
+                        state.truncationMode(.tail)
                     }
                 }
                 if let subtitle {
@@ -62,12 +61,12 @@ struct TaskRowLine<Mark: View, Below: View>: View {
             if trail == .folded || trail == .expanded {
                 titleLine {
                     DisclosureChevron(open: trail == .expanded)
-                        .font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
+                        .font(Theme.Font.labelStrong).foregroundStyle(.secondary)
                 }
             } else if trail == .open {
                 titleLine {
                     ThemedIcon(Theme.Icon.disclosure)
-                        .font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
+                        .font(Theme.Font.labelStrong).foregroundStyle(.secondary)
                         .accessibilityHidden(true)
                 }
             }
@@ -80,6 +79,11 @@ struct TaskRowLine<Mark: View, Below: View>: View {
 }
 
 extension TaskRowLine {
+    private var state: some View {
+        Text(detail).font(Theme.Font.caption).lineLimit(1)
+            .foregroundStyle(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.secondary))
+    }
+
     /// `content` as tall as the title's line, centred on it, when the row keeps its mark there; else as it is.
     @ViewBuilder fileprivate func titleLine<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
         if marksTitleLine {

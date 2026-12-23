@@ -252,7 +252,7 @@ struct DayLine: View {
     var body: some View {
         Text(Self.label(date))
             .font(Theme.Font.caption)
-            .foregroundStyle(.tertiary)
+            .foregroundStyle(Theme.dateInk)
             .frame(maxWidth: .infinity)
             .padding(.vertical, Theme.Space.xs)
             .accessibilityAddTraits(.isHeader)

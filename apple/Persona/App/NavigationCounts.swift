@@ -210,11 +210,16 @@ extension AppModel {
     }
 
     /// The To-dos drawer follows the current hub and assistant, like its page.
-    var todoNavigationCount: Int? {
+    var todoNavigation: TodoNavigationCount? {
         guard let group = hub?.group else { return nil }
-        return resolveNavigationCounts([.todosNeedsYou], in: [group: currentCountsScope])
-            .number { TodoStore.shared.legacySidebarCount }
+        return switch resolveNavigationCounts([.todosNeedsYou], in: [group: currentCountsScope]) {
+        case .authoritative(let n): TodoNavigationCount(count: n, needsYou: true)
+        case .legacyHub: TodoStore.shared.legacyNavigation(listCounts: TodosV1.shared.isOn && !TodoWorkspace.shared.holdsToday)
+        case .unavailable: nil
+        }
     }
+
+    var todoNavigationCount: Int? { todoNavigation?.count }
 
     /// What waits for an answer, on every paired hub: the Agents and Persona's cards. The Inbox has its own badge.
     func appIconCount() -> Int {
@@ -344,9 +349,21 @@ extension AppModel {
     }
 }
 
+/// The To-dos number of the sidebar and of More, and whether it counts what needs the user.
+struct TodoNavigationCount: Equatable {
+    var count: Int
+    var needsYou: Bool
+
+    /// It written out ("3 need you"), nil where only the bare number is true: an older hub's may be every to-do left open,
+    /// down to "Water the plants".
+    var words: String? { needsYou && count > 0 ? StateName.count(.needsYou, count) : nil }
+}
+
 extension TodoStore {
-    /// The previous sidebar count for an older hub. The list that was already open determines which rule it used.
-    fileprivate var legacySidebarCount: Int {
-        TodosV1.shared.isOn && !TodoWorkspace.shared.holdsToday ? countsSource.needsYou : badgeCount
+    /// The previous sidebar count for an older hub. The list that was already open determines which rule it used:
+    /// `listCounts`, the V1 list's own count of what needs the user; else `badgeCount`, which has the owner's own open
+    /// to-dos besides.
+    func legacyNavigation(listCounts: Bool) -> TodoNavigationCount {
+        listCounts ? TodoNavigationCount(count: countsSource.needsYou, needsYou: true) : TodoNavigationCount(count: badgeCount, needsYou: false)
     }
 }

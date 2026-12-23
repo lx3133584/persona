@@ -88,6 +88,8 @@ final class TasksStore {
         let id = UUID()
         var messages: Set<String> = []
         var plans: Set<String> = []
+        var trays: Set<String> = [] // conversations a tray was pushed for
+        var undecidedTrays: Set<String> = [] // … and one this read, begun before it, cannot decide on
     }
     @ObservationIgnored private var reads: [UUID: ReadFence] = [:]
     private var planAPIs: [String: APIClient] = [:] {
@@ -107,6 +109,14 @@ final class TasksStore {
         didSet { syncPlanCells() }
     }
     @ObservationIgnored private var trayAPIs: [String: APIClient] = [:]
+    /// Conversations whose tray (or that they have none) is a feed answer's, with no push of that run yet.
+    @ObservationIgnored private var readTrays: Set<String> = []
+    /// Conversations with a push that may be older or newer than what is kept; only a read begun after it tells. Where such
+    /// a read fails it is repeated: how many times so far.
+    @ObservationIgnored private var undecidedTrays: [String: Int] = [:]
+    @ObservationIgnored private(set) var trayRetries: [String: Task<Void, Never>] = [:]
+    /// The waits before an undecided push's read is repeated, no more often than there are waits (the web's `TRAY_RETRY_MS`).
+    @ObservationIgnored var trayRetryDelays: [Duration] = [.milliseconds(200), .seconds(1), .seconds(3), .seconds(10), .seconds(30), .seconds(60)]
     // Fine-grained observable cells (P5): isolate per-plan, per-conversation plan scope, per-todo plan task,
     // per-conversation tray, and per-conversation feed buffer from cross-conversation invalidation.
     @ObservationIgnored private var plansSnapshot: [String: TaskPlan] = [:]
@@ -177,6 +187,10 @@ final class TasksStore {
         todayAsked = [:]
         planAPIs = [:]
         trayAPIs = [:]
+        readTrays = []
+        undecidedTrays = [:]
+        for task in trayRetries.values { task.cancel() }
+        trayRetries = [:]
         browsing = []
         needsFullRead = []
         tailSizes = [:]
@@ -290,6 +304,8 @@ final class TasksStore {
             }
             trays[conversation] = nil
             trayAPIs[conversation] = nil
+            readTrays.remove(conversation)
+            undecidedTrays[conversation] = nil
             todayAsked[conversation] = nil
         } else if tailSizes[conversation] != size {
             cancelFeed(conversation)
@@ -325,6 +341,7 @@ final class TasksStore {
         historyLoads.removeValue(forKey: conversation)?.cancel()
         earlierLoads.removeValue(forKey: conversation)?.cancel()
         todayLoads.removeValue(forKey: conversation)?.cancel()
+        trayRetries.removeValue(forKey: conversation)?.cancel()
         browsing.remove(conversation)
         historyTargets[conversation] = nil
         again.remove(conversation)
@@ -341,10 +358,11 @@ final class TasksStore {
     }
 
     @discardableResult
-    func load(_ conversation: String, refreshTodos: Bool = true, api injected: APIClient? = nil) -> Task<Void, Never>? {
+    func load(_ conversation: String, refreshTodos: Bool = true, api injected: APIClient? = nil, retry: Bool = false) -> Task<Void, Never>? {
         guard let api = (injected ?? feedAPIs[conversation] ?? AppModel.shared.api)?.currentAssistantSettings() else { return nil }
         if let previous = feedAPIs[conversation], !api.sameSettingsScope(as: previous) { return nil }
         feedAPIs[conversation] = api
+        if !retry, undecidedTrays[conversation] != nil { undecidedTrays[conversation] = 0 } // asked for anew: its repeats count from here
         if let task = loading[conversation] { return task }
         if refreshTodos { reloadTodos(api: injected) }
         let first = needsFullRead.contains(conversation) || tailSizes[conversation] != nil ? nil : buffers[conversation]?.rows.last?.at
@@ -354,7 +372,11 @@ final class TasksStore {
             defer {
                 if generation == ticket, feedWindows[conversation] == window {
                     loading[conversation] = nil
-                    if again.remove(conversation) != nil { load(conversation, refreshTodos: false, api: api) }
+                    if again.remove(conversation) != nil {
+                        load(conversation, refreshTodos: false, api: api, retry: retry)
+                    } else {
+                        retryTray(conversation)
+                    }
                 }
             }
             guard current(conversation, api, ticket, window) else { return }
@@ -364,7 +386,7 @@ final class TasksStore {
                 } catch {
                     if current(conversation, api, ticket, window) {
                         feedRecoveryPending.insert(conversation)
-                        incompleteFeed()
+                        if !retry { incompleteFeed() } // said once, not with every repeat
                     }
                     return
                 }
@@ -411,6 +433,7 @@ final class TasksStore {
                 }
                 // The cards' snapshot comes whole with every page: what an event missed comes back here.
                 receiveSnapshot(res, conversation: conversation, api: api)
+                answered(tray: res.tray, conversation: conversation, api: api, fence: fence)
                 let items = res.items.filter {
                     $0.conversation == conversation && !fence.messages.contains($0.id)
                 }
@@ -613,6 +636,7 @@ final class TasksStore {
                             buffers[conversation]?.resetPending()
                         }
                         receiveSnapshot(page, conversation: conversation, api: api)
+                        answered(tray: page.tray, conversation: conversation, api: api, fence: fence)
                     }
                     if mark != nil, let newer = page.watermark, let current = boundary,
                        JSON.compareOccurrenceTimes(newer, current) == .orderedDescending { boundary = newer }
@@ -849,8 +873,70 @@ final class TasksStore {
         missingRunningTopTaskIDs(in: tray) { known[$0] != nil }
     }
 
+    /// A pushed tray. Pushes come in order, so after one of the kept run another run's is the newer. Until then the kept
+    /// tray is a feed answer's, and another run's push may be from before it: undecided, it is not kept, and a new read
+    /// says which run is the hub's now (the web's `pushedTray`).
     func received(tray: ConversationTray, conversation: String, api: APIClient? = nil) {
         guard !conversation.isEmpty else { return }
+        if trays[conversation]?.epoch != tray.epoch, readTrays.contains(conversation) {
+            for fence in reads.values { fence.undecidedTrays.insert(conversation) }
+            undecidedTrays[conversation] = 0
+            guard readers[conversation]?.isEmpty == false else { return }
+            if loading[conversation] != nil { again.insert(conversation) } else { load(conversation, refreshTodos: false) }
+            return
+        }
+        for fence in reads.values { fence.trays.insert(conversation) }
+        if readTrays.remove(conversation) != nil { undecidedTrays[conversation] = nil }
+        keep(tray: tray, conversation: conversation, api: api)
+    }
+
+    /// A push still undecided once the reads are over, as the one that would tell failed: the hub will not push the same
+    /// tray again, so the read is repeated, each time after a longer wait. What is shown stays as it is until one is
+    /// answered (the web's `retryTray`).
+    private func retryTray(_ conversation: String) {
+        trayRetries.removeValue(forKey: conversation)?.cancel()
+        guard let retries = undecidedTrays[conversation], retries < trayRetryDelays.count else { return }
+        undecidedTrays[conversation] = retries + 1
+        let wait = trayRetryDelays[retries], ticket = generation, window = feedWindows[conversation]
+        trayRetries[conversation] = Task {
+            guard (try? await Task.sleep(for: wait)) != nil, generation == ticket, feedWindows[conversation] == window else { return }
+            trayRetries[conversation] = nil
+            guard undecidedTrays[conversation] != nil, readers[conversation]?.isEmpty == false else { return }
+            load(conversation, refreshTodos: false, retry: true)
+        }
+    }
+
+    /// A resumed connection brings what was missed, but not a second time the push whose reads failed while the hub was
+    /// away: the feeds open with one are read again.
+    func resumed() {
+        for conversation in undecidedTrays.keys where readers[conversation]?.isEmpty == false {
+            load(conversation, refreshTodos: false)
+        }
+    }
+
+    /// The tray of a feed answer. Every answer of a hub that has one carries it, so one without takes the kept tray away:
+    /// its number is no longer known. Runs have no order of their own: when a push overtook the answer and they are not
+    /// of one run, either may be the older, so what is kept stays, undecided, and the feed is read once more (the web's
+    /// `answeredTray`).
+    private func answered(tray: ConversationTray?, conversation: String, api: APIClient, fence: ReadFence) {
+        let kept = trays[conversation]?.epoch
+        if kept == nil || kept != tray?.epoch {
+            if fence.trays.contains(conversation) || fence.undecidedTrays.contains(conversation) {
+                undecidedTrays[conversation] = undecidedTrays[conversation] ?? 0
+                again.insert(conversation)
+                return
+            }
+            readTrays.insert(conversation)
+        }
+        if !fence.undecidedTrays.contains(conversation) { undecidedTrays[conversation] = nil }
+        if let tray {
+            keep(tray: tray, conversation: conversation, api: api)
+        } else if kept != nil {
+            trays[conversation] = nil
+        }
+    }
+
+    private func keep(tray: ConversationTray, conversation: String, api: APIClient?) {
         if let api {
             trayAPIs[conversation] = api.currentAssistantSettings()
         }
@@ -870,7 +956,6 @@ final class TasksStore {
         viewStore.receive(res.views ?? [:], conversation: conversation, group: api.group)
         viewStore.receiveActions(res.viewActions ?? [:], conversation: conversation, group: api.group)
         viewStore.receiveBlocks(res.viewBlocks ?? [], conversation: conversation, group: api.group)
-        if let tray = res.tray { received(tray: tray, conversation: conversation, api: api) }
     }
 
     private func incompleteFeed() {
@@ -1286,6 +1371,15 @@ final class TasksStore {
         guard planTask(todo) == nil, startFailure(todo) != nil, let origin = todo.origin, !origin.isEmpty else { return }
         await load(origin, refreshTodos: false)?.value
     }
+
+    /// Whether nobody has started a task whose Agent is not up: no start is on its way either, so it is Not started, as
+    /// the tray's row and the web say it, and not Starting.
+    func isUnstarted(_ todo: TodoItem, _ state: TaskState) -> Bool {
+        state == .notStarted && !AssistantEntries.startInFlight(todo, plans: plans)
+    }
+
+    /// A task's state in words where its card stands alone.
+    func stateLabel(_ todo: TodoItem, _ state: TaskState) -> String { isUnstarted(todo, state) ? state.todoLabel : state.label }
 
     /// What a waiting task waits for (#3274): the first of its agents that waits to be woken, in its own words.
     func waitLine(_ todo: TodoItem) -> String? { sessions(todo).lazy.compactMap(\.waitLine).first }

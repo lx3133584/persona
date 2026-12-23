@@ -170,7 +170,8 @@ struct AssistantFullSearch: View {
         HStack(spacing: Theme.Space.m) {
             HStack(spacing: Theme.Space.s) {
                 ThemedIcon(Theme.Icon.search).foregroundStyle(.secondary)
-                TextField(scope == .chats ? String(localized: "Search Chats [Assistant Sidebar 55c9e4]") : String(localized: "Search Agents [Full Search]"), text: $query)
+                let prompt = scope == .chats ? String(localized: "Search Chats [Assistant Sidebar 55c9e4]") : String(localized: "Search Agents [Full Search]")
+                TextField(prompt, text: $query, prompt: Text(prompt).foregroundStyle(Color.secondary))
                     .font(Theme.Font.body)
                     .focused($focused)
                     .submitLabel(.search)

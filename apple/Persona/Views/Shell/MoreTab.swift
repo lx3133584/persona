@@ -126,8 +126,8 @@ struct MorePage: View {
     private var searchField: some View {
         HStack(spacing: Theme.Space.s) {
             ThemedIcon(Theme.Icon.search).foregroundStyle(.secondary)
-            TextField(String(localized: "shell.more.search", defaultValue: "Search", comment: "The More tab's search field: narrows the pages by name"),
-                      text: $query)
+            let prompt = String(localized: "shell.more.search", defaultValue: "Search", comment: "The More tab's search field: narrows the pages by name")
+            TextField(prompt, text: $query, prompt: Text(prompt).foregroundStyle(Color.secondary))
                 .focused($searching)
                 .submitLabel(.search)
                 .accessibilityIdentifier("more-search")
@@ -191,7 +191,13 @@ struct MorePage: View {
         let color: Color
         var count = 0
         var needs = false
+        /// The count is what needs the user, written out ("3 need you") as the sidebar's row does; else a plain number.
+        var saysNeedsYou = false
         let target: Target
+
+        var countWords: String? { saysNeedsYou && count > 0 ? StateName.count(.needsYou, count) : nil }
+        /// What VoiceOver says for it: the words shown, or the bare number, exact past 99 too.
+        var spokenCount: String { count > 0 ? countWords ?? String(count) : "" }
     }
 
     private static var messagesCard: Card {
@@ -255,14 +261,14 @@ struct MorePage: View {
             // To-dos blue; when the catalog splits it (#24480's C batch, todos-merge-1206's K3) Personal To-dos is teal
             // and Tasks pink, as the web's sidebar icon colors have them.
             return Card(id: id, title: page.title, symbol: page.symbol, color: Theme.Hue.blue,
-                        count: model.todoNavigationCount ?? 0, needs: true, target: .route(.todos))
+                        count: model.todoNavigationCount ?? 0, needs: true, saysNeedsYou: model.todoNavigation?.needsYou == true, target: .route(.todos))
         #if os(iOS)
         // To-dos split (#24893): Personal To-dos teal, Tasks pink with what needs the user, as the web's icon colors
         case SidebarNavigationCatalog.personalTodos:
             return Card(id: id, title: page.title, symbol: page.symbol, color: Theme.Hue.teal, target: .todos(page.id))
         case SidebarNavigationCatalog.tasks:
             return Card(id: id, title: page.title, symbol: page.symbol, color: Theme.Hue.pink,
-                        count: model.todoNavigationCount ?? 0, needs: true, target: .todos(page.id))
+                        count: model.todoNavigationCount ?? 0, needs: true, saysNeedsYou: model.todoNavigation?.needsYou == true, target: .todos(page.id))
         #endif
         case SidebarNavigationCatalog.starred:
             return Card(id: id, title: page.title, symbol: page.symbol, color: Theme.Hue.yellow,
@@ -306,19 +312,12 @@ private struct MoreCard: View {
             Haptics.tap()
             action()
         } label: {
-            VStack(alignment: .leading, spacing: Theme.Space.xl) {
-                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
-                    Text(card.title)
-                        .font(Theme.Font.bodyStrong)
-                        .foregroundStyle(Color.primary)
-                        .lineLimit(2)
-                        .multilineTextAlignment(.leading)
-                    Spacer(minLength: 0)
-                    if card.count > 0 { CountBadge(count: card.count, look: card.needs ? .needs : .neutral) }
-                }
-                ThemedIcon(card.symbol)
-                    .font(Theme.Font.title)
-                    .foregroundStyle(card.color)
+            // A count too wide for the title's line (its words, at a large text size) goes on the symbol's, so the title
+            // is not broken for it and the card stays as tall as its neighbors; too wide for that one as well, on its own.
+            ViewThatFits(in: .horizontal) {
+                face(count: .besideTitle)
+                face(count: .besideSymbol)
+                face(count: .ownLine)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(Theme.Space.l)
@@ -334,8 +333,38 @@ private struct MoreCard: View {
         }
         // A Button is already one element with the button trait.
         .accessibilityLabel(card.title)
-        .accessibilityValue(card.count > 0 ? (card.needs ? StateName.count(.needsYou, card.count) : String(card.count)) : "")
+        .accessibilityValue(card.spokenCount)
         .accessibilityIdentifier("more-card-" + card.id)
+    }
+
+    private enum CountPlace { case besideTitle, besideSymbol, ownLine }
+
+    private func face(count place: CountPlace) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xl) {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.xs) {
+                    Text(card.title)
+                        .font(Theme.Font.bodyStrong)
+                        .foregroundStyle(Color.primary)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                    if place == .besideTitle { count }
+                }
+                if place == .ownLine { count }
+            }
+            HStack(spacing: Theme.Space.xs) {
+                ThemedIcon(card.symbol)
+                    .font(Theme.Font.title)
+                    .foregroundStyle(card.color)
+                Spacer(minLength: 0)
+                if place == .besideSymbol { count }
+            }
+        }
+    }
+
+    @ViewBuilder private var count: some View {
+        if card.count > 0 { CountBadge(count: card.count, look: card.needs ? .needs : .neutral, words: card.countWords) }
     }
 
     @ViewBuilder private var cardActions: some View {

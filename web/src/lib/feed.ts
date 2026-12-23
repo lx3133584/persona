@@ -530,6 +530,15 @@ const feedGeneration = () => { credentialOwner(); return feedEpoch; };
 const itemRevisions = new Map<string, number>();
 // A live plan transition or an owner action wins over an older feed snapshot.
 const planRevisions = new Map<string, number>();
+// `pushed`: a conversation's last tray push, so an answer to a read from before it is known for an older one.
+// `read`: its tray (or that it has none) is a feed answer's, and no push of that run has come yet.
+// `undecided`: the last push that may be older or newer than what is kept; only a read begun after it tells. Where such a
+// read fails it is repeated, `retries` times so far.
+type TrayMark = { pushed: number; read?: boolean; undecided?: number; retries?: number };
+const trayMarks = new Map<string, TrayMark>();
+const trayRetries = new Map<string, ReturnType<typeof setTimeout>>();
+/** The waits before an undecided push's read is repeated, no more often than there are waits. None under Vitest. */
+const TRAY_RETRY_MS = [200, 1_000, 3_000, 10_000, 30_000, 60_000].map((wait) => (import.meta.env.MODE === "test" ? 0 : wait));
 const MAX_FEED_ITEMS = 2_000;
 const MAX_FEED_CHARS = 4_000_000;
 const MAX_PLANS = 1_000;
@@ -772,8 +781,10 @@ const canApplyFeed = (conversation: string, scope: number, epoch: number) => epo
 
 /** A conversation's feed: its initial window or the changes since it was last read. A read asked for while one is out runs once more
  *  after it (a reconnect's hello during the first read on open was dropped, and what was pushed meanwhile stayed missing). */
-export async function loadFeed(conversation: string, { main = false } = {}) {
+export async function loadFeed(conversation: string, { main = false, retry = false } = {}) {
   if (deletedConversationID(conversation)) return;
+  const mark = trayMarks.get(conversation);
+  if (mark && !retry) mark.retries = 0; // asked for anew: its repeats count from here
   const epoch = feedGeneration();
   if (loading.has(conversation)) {
     again.add(conversation);
@@ -795,6 +806,7 @@ export async function loadFeed(conversation: string, { main = false } = {}) {
     if (epoch === feedEpoch) {
       again.delete(conversation);
       loading.delete(conversation);
+      retryTray(conversation);
       received(st.feeds[conversation] ?? [], undefined, false, false, true);
     }
   }
@@ -900,13 +912,58 @@ function applyFeedPage(conversation: string, res: FeedPage, readingAt: number, o
     set({ taskCards: { ...st.taskCards, [conversation]: upsertTaskCards(cards, res.task_cards) } });
   }
   if (res.views || res.view_actions || res.view_blocks) applySnapshot(conversation, res);
-  if (res.tray && !beforeClear && !history) keepTray(conversation, res.tray);
+  if (!beforeClear && !history) answeredTray(conversation, res.tray ?? undefined, readingAt);
 }
 
-/** Keeps a conversation's tray unless the one kept is newer. */
-function keepTray(conversation: string, tray: ConversationTray) {
-  if (deletedConversationID(conversation) || !newerTray(st.trays[conversation], tray)) return;
-  set({ trays: { ...st.trays, [conversation]: tray } });
+function keepTray(conversation: string, tray: ConversationTray | undefined, mark: TrayMark) {
+  trayMarks.set(conversation, mark);
+  if (tray ? !newerTray(st.trays[conversation], tray) : !st.trays[conversation]) return;
+  const trays = { ...st.trays };
+  if (tray) trays[conversation] = tray; else delete trays[conversation];
+  set({ trays });
+}
+
+/** The tray of a feed answer. Every answer of a hub that has one carries it, so one without takes the kept tray away: its
+ *  number is no longer known. Runs have no order of their own: when a push overtook the answer and they are not of one
+ *  run, either may be the older, so what is kept stays, undecided, and the feed is read once more. */
+function answeredTray(conversation: string, tray: ConversationTray | undefined, readingAt: number) {
+  const kept = st.trays[conversation], mark = trayMarks.get(conversation) ?? { pushed: 0 };
+  const sameRun = !!kept && kept.epoch === tray?.epoch, last = Math.max(mark.pushed, mark.undecided ?? 0);
+  if (!sameRun && last > readingAt) {
+    trayMarks.set(conversation, { ...mark, undecided: last });
+    again.add(conversation);
+    return;
+  }
+  const decided = mark.undecided === undefined || mark.undecided <= readingAt;
+  keepTray(conversation, tray, { ...mark, read: sameRun ? mark.read : true, undecided: decided ? undefined : mark.undecided });
+}
+
+/** A pushed tray. Pushes come in order, so after one of the kept run another run's is the newer. Until then the kept tray
+ *  is a feed answer's, and another run's push may be from before it: undecided, it is not kept, and a new read says which
+ *  run is the hub's now. */
+function pushedTray(conversation: string, tray: ConversationTray) {
+  if (deletedConversationID(conversation)) return;
+  const mark = trayMarks.get(conversation);
+  if (st.trays[conversation]?.epoch !== tray.epoch && mark?.read) {
+    trayMarks.set(conversation, { ...mark, undecided: ++feedRevision });
+    if (st.feeds[conversation]) void loadFeed(conversation);
+    return;
+  }
+  keepTray(conversation, tray, { pushed: ++feedRevision, undecided: mark?.read ? undefined : mark?.undecided, retries: mark?.retries });
+}
+
+/** A push still undecided once the reads are over, as the one that would tell failed: the hub will not push the same tray
+ *  again, so the read is repeated, each time after a longer wait. What is shown stays as it is until one is answered. */
+function retryTray(conversation: string) {
+  const mark = trayMarks.get(conversation), retries = mark?.retries ?? 0;
+  clearTimeout(trayRetries.get(conversation));
+  trayRetries.delete(conversation);
+  if (mark?.undecided === undefined || retries >= TRAY_RETRY_MS.length) return;
+  mark.retries = retries + 1;
+  trayRetries.set(conversation, setTimeout(() => {
+    trayRetries.delete(conversation);
+    if (trayMarks.get(conversation)?.undecided !== undefined && st.feeds[conversation]) void loadFeed(conversation, { retry: true });
+  }, TRAY_RETRY_MS[retries]));
 }
 
 async function readFeedTail(conversation: string, manager: string, tailSize: number, epoch: number): Promise<boolean> {
@@ -1005,7 +1062,7 @@ export async function loadToday(conversation: string) {
 }
 
 onHubEvent("assistant_tray", (m) => {
-  if (typeof m.conversation === "string" && m.tray && typeof m.tray === "object") keepTray(m.conversation, m.tray as ConversationTray);
+  if (typeof m.conversation === "string" && m.tray && typeof m.tray === "object") pushedTray(m.conversation, m.tray as ConversationTray);
 });
 onHubEvent("assistant_feed", (m) => {
   const it = m.item as FeedItem | undefined;
@@ -1031,8 +1088,12 @@ async function refreshReconnectFeeds() {
 }
 
 // A connection that did not resume missed events: the conversations open here read their feed (and cards) again.
+// One that did resume brings them, but not a second time the push whose reads failed while the hub was away.
 onHubEvent("hello", (m) => {
-  if (isResumed(m)) return;
+  if (isResumed(m)) {
+    for (const [conversation, mark] of trayMarks) if (mark.undecided !== undefined && st.feeds[conversation]) void loadFeed(conversation);
+    return;
+  }
   for (const conversation of Object.keys(st.feeds)) reconnectFeeds.set(conversation, conversationDeletionScope());
   while (reconnectReaders < 4 && reconnectFeeds.size) void refreshReconnectFeeds();
 });
@@ -1326,7 +1387,8 @@ onConversationDeleted((_mid, sid) => {
   const beforeClearFeeds = { ...st.beforeClearFeeds };
   delete feeds[sid]; delete taskCards[sid]; delete routes[sid]; delete trays[sid];
   delete beforeClearFeeds[sid]; clearFloors.delete(sid);
-  feedReads.delete(sid);
+  feedReads.delete(sid); trayMarks.delete(sid);
+  clearTimeout(trayRetries.get(sid)); trayRetries.delete(sid);
   again.delete(sid); todayAsked.delete(sid);
   feedChars.delete(`after:${sid}`); feedChars.delete(`before:${sid}`);
   for (const key of itemRevisions.keys()) if (key.startsWith(`${sid}/`)) itemRevisions.delete(key);
@@ -1339,7 +1401,8 @@ onConversationDeleted((_mid, sid) => {
 
 function resetFeedState() {
   st = emptyFeedState();
-  for (const memory of [feedReads, clearFloors, feedChars, itemRevisions, planRevisions, loading, again, todayAsked, reconnectFeeds]) memory.clear();
+  for (const retry of trayRetries.values()) clearTimeout(retry);
+  for (const memory of [feedReads, clearFloors, feedChars, itemRevisions, planRevisions, trayMarks, trayRetries, loading, again, todayAsked, reconnectFeeds]) memory.clear();
   feedMounts = new MountReferences();
   draftOwners = new WeakMap();
   feedEpoch++;

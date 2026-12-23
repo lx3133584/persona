@@ -127,7 +127,7 @@ struct AssistantSidebarDirection<Head: View>: View {
             } label: {
                 HStack(spacing: Theme.Space.xs) {
                     DisclosureChevron(open: foldedOpen, style: .besideNavigation)
-                        .font(Theme.Font.caption).foregroundStyle(.tertiary)
+                        .font(Theme.Font.caption).foregroundStyle(.secondary)
                     Text(String(localized: "sidebar.waitingAndTodos", defaultValue: "Waiting & to-dos (\(foldedCount))"))
                         .font(Theme.Font.caption).foregroundStyle(.secondary).monospacedDigit().lineLimit(1)
                     Spacer(minLength: 0)
@@ -212,7 +212,7 @@ struct AssistantSidebarDirection<Head: View>: View {
         } label: {
             // The head opens the direction's conversation: its fold is the in-place ⌄ / ⌃ (3.10.1).
             DisclosureChevron(open: open, style: .besideNavigation)
-                .font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
+                .font(Theme.Font.labelStrong).foregroundStyle(.secondary)
                 .padding(.trailing, Theme.Space.s)
                 .padding(.vertical, Theme.Sidebar.rowPadding)
                 .scaledFrame(minWidth: Theme.Size.tapTarget, minHeight: Theme.Sidebar.row)
@@ -386,7 +386,7 @@ struct DirectionFoldButton: View {
             withAnimation(reduceMotion ? nil : Theme.Motion.state) { toggle() }
         } label: {
             DisclosureChevron(open: unfolded, style: .besideNavigation)
-                .font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
+                .font(Theme.Font.labelStrong).foregroundStyle(.secondary)
                 .scaledFrame(width: Theme.Size.tapTarget, height: Theme.Sidebar.row)
                 .contentShape(.rect)
         }

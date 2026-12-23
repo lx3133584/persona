@@ -18,7 +18,7 @@ struct DigestHead: View {
             Text(title).lineLimit(1)
             Spacer(minLength: Theme.Space.s)
             if let at, at.isMeaningful {
-                Text(WhenText.text(of: at)).font(Theme.Font.caption).foregroundStyle(.tertiary).lineLimit(1)
+                Text(WhenText.text(of: at)).font(Theme.Font.caption).foregroundStyle(Theme.dateInk).lineLimit(1)
                     .accessibilityLabel(WhenText.exact(at))
                     .accessibilityIdentifier("digest.head.time")
             }

@@ -314,41 +314,6 @@ func TestTaskResultCardEmptyEntries(t *testing.T) {
 	}
 }
 
-func TestSensitiveFallbackCardAllLangs(t *testing.T) {
-	link := "https://hub.example"
-	zhCard, zhFB := sensitiveFallbackCard(i18n.ZhHans, link)
-	zhRaw := zhCard.JSON()
-	wantNotice := i18n.T(i18n.ZhHans, "assistant-feishu_cards.sensitive_card_notice")
-	if wantNotice != "内容含敏感信息，请到 Persona/App 查看" {
-		t.Fatalf("zh notice changed: %q", wantNotice)
-	}
-	if !strings.Contains(zhRaw, wantNotice) {
-		t.Fatalf("zh fallback card missing exact notice:\n%s", zhRaw)
-	}
-	if !strings.Contains(zhRaw, link) {
-		t.Fatalf("zh fallback card missing deep link %q:\n%s", link, zhRaw)
-	}
-	if err := botcard.ValidateCardNesting(zhRaw); err != nil {
-		t.Fatalf("zh fallback nesting invalid: %v", err)
-	}
-	if !strings.Contains(zhFB, wantNotice) {
-		t.Fatalf("zh fallback text missing notice: %q", zhFB)
-	}
-	for _, l := range []i18n.Lang{i18n.En, i18n.Ja} {
-		c, _ := sensitiveFallbackCard(l, link)
-		raw := c.JSON()
-		notice := i18n.T(l, "assistant-feishu_cards.sensitive_card_notice")
-		if !strings.Contains(raw, notice) || !strings.Contains(raw, "Persona") {
-			t.Fatalf("%s fallback missing localized Persona notice:\n%s", l, raw)
-		}
-	}
-	// An invalid link yields a notice-only card (no button, no unsafe URL).
-	c, _ := sensitiveFallbackCard(i18n.En, "javascript:alert(1)")
-	if strings.Contains(c.JSON(), "javascript:") {
-		t.Fatalf("sensitive fallback emitted unsafe URL:\n%s", c.JSON())
-	}
-}
-
 // TestTaskResultCardGolden pins the canonical English taskResultCard layout byte-for-byte. Set
 // UPDATE_GOLDEN=1 to regenerate after an intentional design change.
 func TestTaskResultCardGolden(t *testing.T) {
@@ -371,7 +336,7 @@ func TestTaskResultCardGolden(t *testing.T) {
 
 // TestTaskDigest230028Fallback reproduces the production rejection class end-to-end through the
 // Layer task digest path: the first (full F1) card is refused with 230028 EMAIL_ADDRESS, and the
-// send guard must post the deterministic content-free sensitive fallback card with the App link.
+// same card goes again with the address masked and the App link.
 func TestTaskDigest230028Fallback(t *testing.T) {
 	now := time.Unix(95_000, 0)
 	f := newFakeHub()
@@ -399,16 +364,15 @@ func TestTaskDigest230028Fallback(t *testing.T) {
 
 	params := f.appParams(AppFeishu, FeishuPost)
 	if len(params) != 2 {
-		t.Fatalf("FeishuPost calls = %d, want 2 (original + sensitive fallback)", len(params))
+		t.Fatalf("FeishuPost calls = %d, want 2 (original + masked)", len(params))
 	}
 	firstCard, _ := params[0]["card"].(string)
 	if !strings.Contains(firstCard, "alice@example.com") {
 		t.Fatalf("first card should be the rejected PII-bearing F1 card:\n%s", firstCard)
 	}
 	safeCard, _ := params[1]["card"].(string)
-	notice := i18n.T(i18n.En, "assistant-feishu_cards.sensitive_card_notice")
-	if !strings.Contains(safeCard, notice) {
-		t.Fatalf("fallback card missing sensitive notice:\n%s", safeCard)
+	if !strings.Contains(safeCard, "al••• (example.com)") || !strings.Contains(safeCard, "请查收") {
+		t.Fatalf("the masked card lost its words:\n%s", safeCard)
 	}
 	if strings.Contains(safeCard, "alice@example.com") {
 		t.Fatalf("fallback card leaked the original email:\n%s", safeCard)

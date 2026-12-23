@@ -292,18 +292,8 @@ func TestP0PushDeliveryFailedFallsBackToFeishuBotOnce(t *testing.T) {
 	needsLarkLayer(t)
 	f := notifyChat(newFakeHub().withMachine(), "Incident")
 	// Paired Feishu bot configured for the owner, with routine push mirroring OFF (Pushes: false).
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{
-			Ready:    true,
-			Enabled:  true,
-			Owner:    "ou_owner_test",
-			PairedAt: time.Unix(100, 0),
-			Features: FeishuFeatures{Main: true},
-		}, nil
-	})
-	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
-		return map[string]any{"message_id": "om_p0_fallback_1"}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner_test", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true}})
+	feishuAnswers(f, FeishuPost, map[string]any{"message_id": "om_p0_fallback_1"})
 	s := newTestService(t, f)
 
 	if _, err := runToolOn(s, "server", "chat-1", "notify_user", map[string]any{
@@ -375,9 +365,7 @@ func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T)
 	}{
 		{"no Feishu bot", func(t *testing.T) (*Service, *fakeHub) {
 			f := notifyChat(newFakeHub().withMachine(), "Incident")
-			f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-				return FeishuStatus{Ready: false, Enabled: false}, nil
-			})
+			feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: false, Enabled: false})
 			f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
 				return nil, errors.New("must not be called when Feishu bot is unconfigured")
 			})
@@ -386,9 +374,7 @@ func TestP0PushDeliveryFailedWithoutAFeishuCopyRecordsAndFollowsUp(t *testing.T)
 		{"Feishu post fails", func(t *testing.T) (*Service, *fakeHub) {
 			needsLarkLayer(t)
 			f := notifyChat(newFakeHub().withMachine(), "Incident")
-			f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-				return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner_test", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true}}, nil
-			})
+			feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner_test", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true}})
 			f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
 				return nil, errors.New("feishu api 503 unavailable")
 			})
@@ -466,12 +452,8 @@ func TestRefusalStopNoticeFailureWakesNothing(t *testing.T) {
 func TestP0PushDeliveryFailedDoesNotDuplicateAlreadyCopiedFeishuDM(t *testing.T) {
 	needsLarkLayer(t)
 	f := notifyChat(newFakeHub().withMachine(), "Incident")
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner_test", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true, Pushes: true}}, nil
-	})
-	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
-		return map[string]any{"message_id": "om_initial_copy_1"}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner_test", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true, Pushes: true}})
+	feishuAnswers(f, FeishuPost, map[string]any{"message_id": "om_initial_copy_1"})
 	s := newTestService(t, f)
 
 	if _, err := runToolOn(s, "server", "chat-1", "notify_user", map[string]any{
@@ -550,12 +532,8 @@ func TestP0PushDeliveryFailedWithoutNotificationIDFallsBackToFeishuBotOnce(t *te
 	f := newFakeHub().withMachine()
 	f.ownModels = true
 	f.hello.Locale = "en"
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner_test", PairedAt: time.Unix(100, 0)}, nil
-	})
-	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
-		return map[string]any{"message_id": "om_p0_non_notify_1"}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner_test", PairedAt: time.Unix(100, 0)})
+	feishuAnswers(f, FeishuPost, map[string]any{"message_id": "om_p0_non_notify_1"})
 	s := newTestService(t, f)
 
 	ev := map[string]any{

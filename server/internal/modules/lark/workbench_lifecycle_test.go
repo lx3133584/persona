@@ -760,7 +760,7 @@ func TestWorkbenchSensitivePreviewRefresh(t *testing.T) {
 	w := h.wb()
 	w.inbox = []assistantwire.WorkbenchItem{{Source: "larkx", Tier: tierAction, Preview: preview}}
 	audit := &botcard.APIError{Op: "update card", Code: 230028}
-	safe, _ := sensitiveFallbackCard(h.Lang(t.Context()), "")
+	safe, _ := botcard.RefusedCard(h.Lang(t.Context()), nil, "")
 	var notices, restored int
 	f := h.hub.(*fakeHub)
 	f.answerApp(AppFeishu, FeishuUpdateCard, func(raw json.RawMessage) (any, error) {

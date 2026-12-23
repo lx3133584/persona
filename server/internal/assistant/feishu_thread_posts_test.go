@@ -179,10 +179,8 @@ func newFleetPost(t *testing.T) *fleetPost {
 	ft := newFleetTest(t)
 	fastDone(ft)
 	empty := func(json.RawMessage) (any, error) { return map[string]any{}, nil }
-	ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: testWeb, Chats: []string{testChat},
-			Features: FeishuFeatures{Main: true, Cards: true, AllCards: true, Sync: true, Pushes: true}}, nil
-	})
+	feishuAnswers(ft.f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: testWeb, Chats: []string{testChat},
+		Features: FeishuFeatures{Main: true, Cards: true, AllCards: true, Sync: true, Pushes: true}})
 	ft.f.answerApp(AppFeishu, FeishuText, empty)
 	ft.f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) { return map[string]any{"message_id": "om_x"}, nil })
 	clk := newFakeClock()
@@ -250,10 +248,8 @@ func TestThreadPostsAgentFinishedAndNeedsYou(t *testing.T) {
 func TestThreadPostsNeedsYouWithNoCardCarriesTheAsk(t *testing.T) {
 	needsLarkLayer(t)
 	p := newFleetPost(t)
-	p.ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: testWeb, Chats: []string{testChat},
-			Features: FeishuFeatures{Main: true, Cards: false}}, nil
-	})
+	feishuAnswers(p.ft.f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: testWeb, Chats: []string{testChat},
+		Features: FeishuFeatures{Main: true, Cards: false}})
 	p.ask(t, "ix_4", "要不要删除缓存")
 	p.clk.waitPending(t, 1)
 	p.clk.advance(threadPostSettle)
@@ -268,10 +264,8 @@ func TestThreadPostsNeedsYouWithNoCardCarriesTheAsk(t *testing.T) {
 func TestThreadPostsNeedsYouWithNoCardNeverQuotesAPermission(t *testing.T) {
 	needsLarkLayer(t)
 	p := newFleetPost(t)
-	p.ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: testWeb, Chats: []string{testChat},
-			Features: FeishuFeatures{Main: true, Cards: false}}, nil
-	})
+	feishuAnswers(p.ft.f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: testWeb, Chats: []string{testChat},
+		Features: FeishuFeatures{Main: true, Cards: false}})
 	p.askKind(t, "ix_6", proto.IxPermission, "rm -rf /srv/data/cache")
 	p.clk.waitPending(t, 1)
 	p.clk.advance(threadPostSettle)

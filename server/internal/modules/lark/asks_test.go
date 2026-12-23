@@ -89,7 +89,7 @@ func TestAskWantedForTheChatsTarget(t *testing.T) {
 }
 
 // The card goes under the run it answers: the private chat's wins and the topic is told, a topic's alone goes into
-// the topic and never detours into the group.
+// the topic. The hub never detours it: into the group no card may go, and its own detour has no lasting key.
 func TestAskCardGoesWhereItsRunsAre(t *testing.T) {
 	topic := &assistantwire.AskRun{ReplyTo: "om_topic", To: feishuTarget{ChatID: "oc_g", InThread: true}}
 	private := &assistantwire.AskRun{ReplyTo: "om_dm"}
@@ -102,10 +102,10 @@ func TestAskCardGoesWhereItsRunsAre(t *testing.T) {
 		note, noteMsg string
 	}{
 		{name: "no run"},
-		{name: "private", route: assistantwire.AskRoute{Private: private}, reply: "om_dm"},
+		{name: "private", route: assistantwire.AskRoute{Private: private}, reply: "om_dm", noDetour: true},
 		{name: "topic", route: assistantwire.AskRoute{Topic: topic}, reply: "om_topic", chat: "oc_g", noDetour: true},
 		{name: "direct approval from a topic", route: assistantwire.AskRoute{Topic: topic}, direct: true, note: "oc_g", noteMsg: "om_topic"},
-		{name: "both", route: assistantwire.AskRoute{Private: private, Topic: topic}, reply: "om_dm", note: "oc_g", noteMsg: "om_topic"},
+		{name: "both", route: assistantwire.AskRoute{Private: private, Topic: topic}, reply: "om_dm", noDetour: true, note: "oc_g", noteMsg: "om_topic"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f, posts := feishuHub("ou_a", time.Unix(100, 0))

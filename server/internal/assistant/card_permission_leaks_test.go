@@ -998,10 +998,8 @@ func TestInteractiveDeviceControlPermissionStaysInAppNoPush(t *testing.T) {
 func TestFeishuDirectNonSixClassPermissionPostsDirectCardWithoutPhonePush(t *testing.T) {
 	needsLarkLayer(t)
 	ft := newMirrorFleetTest(t)
-	ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
-			Features: FeishuFeatures{Main: true, Cards: true, AllCards: false}}, nil
-	})
+	feishuAnswers(ft.f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
+		Features: FeishuFeatures{Main: true, Cards: true, AllCards: false}})
 	ft.f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
 		return map[string]any{"message_id": "om_direct_inapp"}, nil
 	})

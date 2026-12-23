@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -161,6 +162,81 @@ func TestQuestionBodyIsCoveredByChannelSensitivity(t *testing.T) {
 	ix.Questions[0].Body = strings.Repeat("x", infoTagTurnText) + body
 	if !s.ixSensitive(ctx, ix) || f.infoTagCalls() != 1 {
 		t.Fatal("a question whose body exceeds the tagging budget must not be broadcast")
+	}
+}
+
+// A private space's cards stay out of the owner's own Lark chat too, by the space alone.
+func TestOwnerChatKeepsPrivateSpacesOut(t *testing.T) {
+	s, f, _ := infoUseService(t)
+	for sid, want := range map[string]bool{"qa-main": false, "qa-plain-1": false, "qa-health-1": true, "qa-finance-1": true} {
+		if got := (larkHost{s: s}).AskSensitive(t.Context(), proto.Interaction{SessionID: sid, Summary: "qa: a word"}, true); got != want || f.infoTagCalls() != 0 {
+			t.Errorf("%s: sensitive %v (%d calls), want %v without a call", sid, got, f.infoTagCalls(), want)
+		}
+	}
+}
+
+// A space that can no longer be read keeps the card from every send after that: the first, the one masked after Feishu
+// refused its words, and the one for the owner's chat after the message it was to go under was gone.
+func TestCardStopsOnceItsSpaceCannotBeRead(t *testing.T) {
+	needsLarkLayer(t)
+	for code, tries := range map[int]int{0: 0, 230028: 1, 230011: 1} { // what Feishu answers the first try with, and how many it gets
+		for _, away := range []error{nil, errors.New("store away")} {
+			st, f := &driftPolicyTestStore{infoCategoryMemStore: &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}}}}, newFakeHub()
+			s := newServiceOn(t, f, st)
+			feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Cards: true, AllCards: true}})
+			s.postCardHook = func(proto.Interaction) { st.spacesErr = map[bool]error{true: away}[code == 0] }
+			f.answerAppBlocking(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
+				if code == 0 || len(f.appParams(AppFeishu, FeishuPost)) > 1 {
+					return map[string]any{"message_id": "om_1"}, nil
+				}
+				st.spacesErr = away
+				return nil, &botcard.APIError{Op: "send", Code: code, Msg: "ext=contain sensitive data: EMAIL_ADDRESS"}
+			})
+			s.larkModule().AskAnnounced(proto.Interaction{ID: "ix_away", MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion, Questions: []proto.Question{{Question: "Write to li@example.org?"}}})
+			want := map[bool]int{true: tries + 1, false: tries}[away == nil]
+			if got := len(f.appParams(AppFeishu, FeishuPost)); got != want || s.botCardOut("ix_away", true) != (away == nil) {
+				t.Errorf("%d, %v: Feishu got %d cards, want %d", code, away, got, want)
+			}
+		}
+	}
+}
+
+// What Feishu is sent for a password's card is a hint with nothing to press: posted, while its computer is away, back and
+// over, the workbench on or off. An ordinary card has the workbench's button each time, with that on.
+func TestCredentialHintGoesOutBare(t *testing.T) {
+	needsLarkLayer(t) // the chat is the lark module's
+	for _, on := range []bool{false, true} {
+		s, f, _ := infoUseService(t)
+		s.fleet.interactions = map[string]*pending{"ix_key": {}, "ix_plain": {}} // still waiting when their computer is back
+		f.infoTag = `{"categories":["finance"]}`
+		feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Cards: true, AllCards: true, Workbench: on}})
+		feishuAnswers(f, FeishuUpdateCard, map[string]any{})
+		sent := func(n int) []map[string]any {
+			waitFor(t, "every card and edit", func() bool {
+				return len(f.appParams(AppFeishu, FeishuPost))+len(f.appParams(AppFeishu, FeishuUpdateCard)) == n
+			})
+			return append(f.appParams(AppFeishu, FeishuPost), f.appParams(AppFeishu, FeishuUpdateCard)...)
+		}
+		for i, ix := range []proto.Interaction{{ID: "ix_key", Fields: []proto.Field{{Key: "api_key", Secret: true}}}, {ID: "ix_plain"}} {
+			ix.MachineID, ix.SessionID, ix.Kind, ix.ToolName, ix.Summary = "qa-machine", "qa-plain-1", proto.IxPermission, "fetch_invoice", "QUARTERLY"
+			feishuAnswers(f, FeishuPost, map[string]any{"message_id": ix.ID})
+			s.larkModule().AskAnnounced(ix)
+			s.larkModule().AskDetached([]string{ix.ID}, time.Minute)
+			sent(4*i + 2)
+			s.larkModule().AskBack(ix, time.Minute)
+			sent(4*i + 3)
+			s.larkModule().AskEnded(ix, "allowed QUARTERLY", false)
+			sent(4*i + 4)
+		}
+		for i, p := range sent(8) {
+			card, hint := cardOf(p), i == 0 || p["message_id"] == "ix_key"
+			if home := strings.Contains(card, `"a":"nav"`); home != (on && !hint) || strings.Contains(card, "QUARTERLY") == hint {
+				t.Errorf("workbench %v, hint %v, sent:\n%s", on, hint, card)
+			}
+			if hint && (strings.Contains(card, `"button"`) || strings.Contains(card, `"callback"`) || strings.Contains(card, "url") || strings.Contains(card, "://")) {
+				t.Errorf("workbench %v, a hint with something to press:\n%s", on, card)
+			}
+		}
 	}
 }
 

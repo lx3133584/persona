@@ -74,6 +74,25 @@ func CanSubmitPermissionFields(ch string, ix proto.Interaction) bool {
 	return true
 }
 
+// AsksSecret: ix asks for a password, a key or another credential, by what its fields say of themselves or are called.
+func AsksSecret(ix proto.Interaction) bool {
+	named := func(key, label string) bool {
+		return proto.SecretKey(key) || proto.SecretKey(label) || proto.CommandPromptMasked(label)
+	}
+	if e := ix.Elicitation; e != nil {
+		var form struct {
+			Properties map[string]struct{ Title string }
+		}
+		_ = json.Unmarshal(e.RequestedSchema, &form) // not a form: it names no fields
+		for key, p := range form.Properties {
+			if named(key, p.Title) {
+				return true
+			}
+		}
+	}
+	return ix.Secret || slices.ContainsFunc(ix.Fields, func(f proto.Field) bool { return f.Secret || named(f.Key, f.Label) })
+}
+
 // AskText is the text asking ix in l (it fills in a's options); false when it cannot be answered in a channel (the
 // text then says where).
 func AskText(l i18n.Lang, ix proto.Interaction, a *Ask) (string, bool) {

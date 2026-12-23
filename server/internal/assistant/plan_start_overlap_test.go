@@ -42,9 +42,7 @@ func TestHTTPPlanStartOverlapReturnsLocalizedUserMessageAndLink(t *testing.T) {
 	f.mu.Lock()
 	f.dispatchMatch = similarityReply
 	f.mu.Unlock()
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, PublicURL: "https://hub.example.com"}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, PublicURL: "https://hub.example.com"})
 
 	for _, tc := range []struct {
 		lang       string
@@ -129,9 +127,7 @@ func TestHTTPPlanStartOverlapReturnsLocalizedUserMessageAndLink(t *testing.T) {
 	}
 
 	// Fallback relative URL when hub has no configured public_url.
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{})
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/task-plans/"+planID+"/start", strings.NewReader(`{}`))
 	req.Header.Set("Accept-Language", "en")
 	rec := httptest.NewRecorder()

@@ -46,11 +46,14 @@ const (
 	maxAnsweredQRunes           = 150   // runes per question on an answered card
 	maxCardJSONBytes            = 24000 // serialized size above which safeCard falls back (Feishu rejects ~30 KB)
 	maxReviewReportRunes        = 4000  // runes of an independent code review shown on its card
-	sessionReviewTool           = "persona_session_review"
+	sessionReviewTool           = botcard.SessionReviewTool
 )
 
 // interactionCard is the card asking ix, with the app's choices; v is what the core says of it (Host.AskView).
 func interactionCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView) *botcard.Card {
+	if ix.Kind == botcard.IxHint {
+		return botcard.HintCard(l, channel.AsksSecret(ix))
+	}
 	open, hint := openPage(l, v)
 	c := interactionCardBody(l, ix, v, open, hint == "")
 	c.Note(hint)
@@ -99,12 +102,12 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 			c.Body.Elements = append(c.Body.Elements, questionBlocks(l, q, maxQuestionBodyJSONBytes)...)
 			var bs []botcard.Button
 			submit := botcard.Primary // the card's one primary: the recommended option, else the written answer
-			for _, o := range q.Options {
+			for j, o := range q.Options {
 				style := botcard.Default
 				if o.Label == q.Recommend { // what the asker recommends is the one to press
 					style, submit = botcard.Primary, botcard.Default
 				}
-				bs = append(bs, botcard.Btn(clip(o.Label, 30), style, val(map[string]any{"q": "0", "v": o.Label})))
+				bs = append(bs, botcard.Btn(clip(o.Label, 30), style, val(map[string]any{"q": "0", "v": botcard.OptionRef(j, o.Label)})))
 			}
 			c.Buttons(append(bs, dismissMenu)...)
 			c.Form("other", []any{botcard.Input("text", "", i18n.T(l, "assistant-feishu_cards.or_write_answer"), false)},
@@ -131,7 +134,7 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 					if j >= maxFormOptions {
 						break
 					}
-					opts = append(opts, botcard.Option{Label: clip(o.Label, 60), Value: o.Label})
+					opts = append(opts, botcard.Option{Label: clip(o.Label, 60), Value: botcard.OptionRef(j, o.Label)})
 				}
 				if len(opts) > 0 {
 					fields = append(fields, botcard.Select("q"+strconv.Itoa(i), map[bool]string{false: i18n.T(l, "assistant-feishu_cards.pick_one"), true: i18n.T(l, "assistant-feishu_cards.pick_some")}[q.MultiSelect], opts, q.MultiSelect))
@@ -174,7 +177,7 @@ func interactionCardBody(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 			if !v.ExactProposal {
 				sum = clip(sum, 2500)
 			}
-			if isProsePermission(ix) {
+			if isProsePermission(ix) || ix.ToolName == botcard.MailSendTool {
 				c.Markdown(botcard.EscapeMarkdown(sum))
 			} else {
 				c.Markdown("```\n" + strings.ReplaceAll(sum, "```", "'''") + "\n```")
@@ -318,7 +321,7 @@ func sessionReviewCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskVie
 		c.Markdown(botcard.CardMarkdown(textfmt.ClipMarkdown(qText, maxReviewReportRunes)))
 	}
 	var bs []botcard.Button
-	for _, o := range q.Options {
+	for i, o := range q.Options {
 		if len(bs) >= 2 {
 			break
 		}
@@ -326,7 +329,7 @@ func sessionReviewCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskVie
 		if o.Action == proto.QuestionOptionDefer {
 			style = botcard.Default
 		}
-		bs = append(bs, botcard.Btn(clip(o.Label, 30), style, val(map[string]any{"q": "0", "v": o.Label})))
+		bs = append(bs, botcard.Btn(clip(o.Label, 30), style, val(map[string]any{"q": "0", "v": botcard.OptionRef(i, o.Label)})))
 	}
 	if len(bs) > 0 {
 		c.Buttons(bs...)
@@ -996,6 +999,9 @@ func (s core) answeredCard(ctx context.Context, ix proto.Interaction, how string
 
 // answeredCardOf is answeredCard from what the core says of ix.
 func answeredCardOf(l i18n.Lang, ix proto.Interaction, v assistantwire.AskView, how string) *botcard.Card {
+	if ix.Kind == botcard.IxHint {
+		return botcard.HintOver(l)
+	}
 	title, sub := ixWho(v)
 	c := botcard.NewCard(title, botcard.Grey, how).Subtitle(sub)
 	if kind := ixKindTags[ix.Kind]; kind != "" {

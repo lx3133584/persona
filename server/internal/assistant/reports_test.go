@@ -14,7 +14,9 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // A task's turn that ends with a merged PR is one card in the chat: the task, its stage, what was said, links to the
@@ -276,6 +278,29 @@ func TestTaskReportSkipsAskAlreadyInChat(t *testing.T) {
 	})
 }
 
+// One whose card is still being sent is left with its sender: refused there, it is posted after all, once, with no report.
+func TestTaskReportTakesOverAnAskNotSent(t *testing.T) {
+	needsLarkLayer(t)
+	reportBubble(t, true, testReportDelay, 0, func(t *testing.T, s *Service, f *fakeHub, _ func() []string) {
+		todo := startedTask(t, s, f)
+		agentTurn(s, f, proto.StatusBlocked, "", 1)
+		ix := proto.Interaction{ID: "ix3", MachineID: "box", SessionID: "s1", Kind: proto.IxQuestion, Questions: []proto.Question{{Question: "用哪个分支？"}}}
+		f.answerApp(AppInteractions, InteractionsGet, func(json.RawMessage) (any, error) { return map[string]any{"ok": true, "interaction": ix}, nil })
+		f.answerAppBlocking(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
+			if len(f.appParams(AppFeishu, FeishuPost)) > 1 {
+				return map[string]any{"message_id": "om_r"}, nil
+			}
+			s.taskReport(todo, reportNeeds, "box", [2]string{"box", "s1"}, noticeAsk(ix), &ix)
+			time.Sleep(6 * testReportDelay) // sleep-ok: on the bubble's clock, the report goes out meanwhile
+			return nil, &rpc.Error{Code: assistantwire.CodeChatDenied}
+		})
+		s.larkModule().AskPost(t.Context(), ix)
+		if posts := f.appParams(AppFeishu, FeishuPost); len(posts) != 2 || !strings.Contains(cardOf(posts[1]), "用哪个分支？") || !s.botCardOut(ix.ID, false) {
+			t.Fatalf("posted %v", posts)
+		}
+	})
+}
+
 // Realistic replies: told as deployed or not (negated, deferred, asked). A false "deployed" sends a bogus "Please verify" card.
 func TestSaidDeployed(t *testing.T) {
 	for text, want := range map[string]bool{
@@ -349,10 +374,8 @@ func reportBubble(t *testing.T, on bool, delay, retry time.Duration, fn func(t *
 		s.reports.mu.Lock()
 		s.reports.delay, s.reports.retry = delay, retry
 		s.reports.mu.Unlock()
-		f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-			return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_me", PublicURL: "https://hub.example.com",
-				Features: FeishuFeatures{Main: true, Cards: true, Reports: on, ReportSteps: true}}, nil
-		})
+		feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_me", PublicURL: "https://hub.example.com",
+			Features: FeishuFeatures{Main: true, Cards: true, Reports: on, ReportSteps: true}})
 		posts, _ := failingPosts(f, 0)
 		fn(t, s, f, posts)
 	})
@@ -404,9 +427,7 @@ func TestTaskReportRetriesAfterTransportFailure(t *testing.T) {
 func TestTaskReportDroppedWhenBotNotReady(t *testing.T) {
 	reportBubble(t, true, testReportDelay, 0, func(t *testing.T, s *Service, f *fakeHub, _ func() []string) {
 		todo := startedTask(t, s, f)
-		f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-			return FeishuStatus{Ready: false}, nil
-		})
+		feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: false})
 		posts, _ := failingPosts(f, 1)
 		s.taskReport(todo, reportDone, "box", [2]string{}, "做完了", nil)
 		time.Sleep(6 * testReportDelay) // sleep-ok: on the bubble's clock, a window in which no further card may come
@@ -416,10 +437,8 @@ func TestTaskReportDroppedWhenBotNotReady(t *testing.T) {
 		if n, timer := reportsState(s); n != 0 || timer {
 			t.Fatalf("not ready: %d pending, timer=%v", n, timer)
 		}
-		f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-			return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_me", PublicURL: "https://hub.example.com",
-				Features: FeishuFeatures{Main: true, Cards: true, Reports: true, ReportSteps: true}}, nil
-		})
+		feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_me", PublicURL: "https://hub.example.com",
+			Features: FeishuFeatures{Main: true, Cards: true, Reports: true, ReportSteps: true}})
 		time.Sleep(6 * testReportDelay) // sleep-ok: on the bubble's clock, a window in which no further card may come
 		if got := posts(); len(got) != 0 {
 			t.Fatalf("the dropped batch was sent after the bot got ready: %q", got)

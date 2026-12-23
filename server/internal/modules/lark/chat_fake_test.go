@@ -45,8 +45,10 @@ type chatData struct {
 	answer         func(id string, r proto.Resolution) (bool, error)
 	answerStatus   assistantwire.InteractionResolveStatus
 	view           func(ix proto.Interaction) assistantwire.AskView
+	viewCtx        func(ctx context.Context) // told the time AskView has
 	route          func(ix proto.Interaction) assistantwire.AskRoute
 	sensitive      func(ix proto.Interaction) bool
+	askedDM        []bool // AskSensitive's ownerDM, in the order asked
 	direct         func(ix proto.Interaction) bool
 	state          func(id string) (ended, pending bool)
 	pendingIx      func(id string) (proto.Interaction, bool)
@@ -389,7 +391,10 @@ func (s *Service) ResolutionText(l i18n.Lang, ix proto.Interaction, r proto.Reso
 
 // AskView is what the core says of ix for its card: the test's (view), else the session's title as the agent and the
 // tool by its name.
-func (s *Service) AskView(_ context.Context, ix proto.Interaction) assistantwire.AskView {
+func (s *Service) AskView(ctx context.Context, ix proto.Interaction) assistantwire.AskView {
+	if told := s.ch().viewCtx; told != nil {
+		told(ctx)
+	}
 	if f := s.ch().view; f != nil {
 		return f(ix)
 	}
@@ -408,8 +413,12 @@ func (s *Service) AskRoute(_ context.Context, ix proto.Interaction) assistantwir
 	return assistantwire.AskRoute{}
 }
 
-func (s *Service) AskSensitive(_ context.Context, ix proto.Interaction) bool {
-	if f := s.ch().sensitive; f != nil {
+func (s *Service) AskSensitive(_ context.Context, ix proto.Interaction, ownerDM bool) bool {
+	d := s.ch()
+	s.tmu.Lock()
+	d.askedDM = append(d.askedDM, ownerDM)
+	s.tmu.Unlock()
+	if f := d.sensitive; f != nil {
 		return f(ix)
 	}
 	return false

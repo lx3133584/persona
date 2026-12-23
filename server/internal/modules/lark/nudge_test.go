@@ -29,7 +29,7 @@ func TestNudgeLineIsOneShortLine(t *testing.T) {
 		{"nothing to say", proto.Interaction{Kind: proto.IxQuestion}, nil},
 		{"permission without a tool", proto.Interaction{Kind: proto.IxPermission}, nil},
 	} {
-		text := s.chat().nudgeText(ctx, c.ix)
+		text := s.chat().nudgeText(ctx, c.ix, false)
 		if strings.Contains(text, "\n") || len([]rune(text)) > 140 || text == "" {
 			t.Errorf("%s: %q", c.name, text)
 		}
@@ -82,7 +82,7 @@ func TestNudgeLineNamesTheAskingTask(t *testing.T) {
 		{"bare", proto.Interaction{Kind: proto.IxQuestion}, "Still waiting for you"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got := s.chat().nudgeText(ctx, tc.ix)
+			got := s.chat().nudgeText(ctx, tc.ix, false)
 			for _, want := range []string{"Still waiting for you:", task, tc.want} {
 				if !strings.Contains(got, want) {
 					t.Errorf("nudge %q lacks %q", got, want)
@@ -93,7 +93,7 @@ func TestNudgeLineNamesTheAskingTask(t *testing.T) {
 			}
 		})
 	}
-	got := s.chat().nudgeText(ctx, permission)
+	got := s.chat().nudgeText(ctx, permission, false)
 	for _, secret := range []string{"SECRET-COMMAND-MARKER", "SECRET-REASON-MARKER", "SECRET-PATH", "SECRET-ARG-MARKER"} {
 		if strings.Contains(got, secret) {
 			t.Errorf("permission nudge leaked %q: %q", secret, got)
@@ -101,7 +101,7 @@ func TestNudgeLineNamesTheAskingTask(t *testing.T) {
 	}
 	for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		s.lang = string(lang)
-		text := s.chat().nudgeText(ctx, permission)
+		text := s.chat().nudgeText(ctx, permission, false)
 		if !strings.Contains(text, task) || !strings.Contains(text, "Bash") {
 			t.Errorf("%s nudge lacks the task or tool: %q", lang, text)
 		}
@@ -117,17 +117,17 @@ func TestNudgeLineWithoutAskTitleKeepsOriginal(t *testing.T) {
 	for _, view := range []assistantwire.AskView{{Tool: "Bash"}, {Agent: "Persona", Tool: "Bash"}} {
 		s.ch().view = func(proto.Interaction) assistantwire.AskView { return view }
 		permission := proto.Interaction{Kind: proto.IxPermission, ToolName: "Bash"}
-		if got, want := s.chat().nudgeText(ctx, permission),
+		if got, want := s.chat().nudgeText(ctx, permission, false),
 			i18n.T(i18n.En, "assistant-feishu_cards.nudge_permission", i18n.Args{"tool": "Bash"}); got != want {
 			t.Errorf("permission nudge = %q, want original %q", got, want)
 		}
 		question := proto.Interaction{Kind: proto.IxQuestion, Questions: []proto.Question{{Question: "Choose one"}}}
-		if got, want := s.chat().nudgeText(ctx, question),
+		if got, want := s.chat().nudgeText(ctx, question, false),
 			i18n.T(i18n.En, "assistant-feishu_cards.nudge", i18n.Args{"what": "Choose one"}); got != want {
 			t.Errorf("question nudge = %q, want original %q", got, want)
 		}
 		bare := proto.Interaction{Kind: proto.IxQuestion}
-		if got, want := s.chat().nudgeText(ctx, bare),
+		if got, want := s.chat().nudgeText(ctx, bare, false),
 			i18n.T(i18n.En, "assistant-feishu_cards.nudge_bare"); got != want {
 			t.Errorf("bare nudge = %q, want original %q", got, want)
 		}
@@ -142,7 +142,7 @@ func TestNudgeLineWithLongAskTitleStaysShort(t *testing.T) {
 		return assistantwire.AskView{Task: "TASK-" + strings.Repeat("x", 300) + "\nSECOND-LINE"}
 	}
 	ix := proto.Interaction{Kind: proto.IxPermission, ToolName: strings.Repeat("Bash", 100)}
-	got := s.chat().nudgeText(context.Background(), ix)
+	got := s.chat().nudgeText(context.Background(), ix, false)
 	if strings.Contains(got, "\n") || len([]rune(got)) > 140 || !strings.Contains(got, "TASK-") {
 		t.Errorf("long nudge (%d runes) is not one short contextual line: %q", len([]rune(got)), got)
 	}

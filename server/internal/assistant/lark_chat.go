@@ -332,8 +332,8 @@ func (h larkHost) AskRoute(ctx context.Context, ix proto.Interaction) assistantw
 	return h.s.ixRoute(ctx, ix)
 }
 
-func (h larkHost) AskSensitive(ctx context.Context, ix proto.Interaction) bool {
-	return h.s.ixSensitive(ctx, ix)
+func (h larkHost) AskSensitive(ctx context.Context, ix proto.Interaction, ownerDM bool) bool { // the owner's own chat: by its space, a credential's card by its words too
+	return (!ownerDM || channel.AsksSecret(ix)) && h.s.ixSensitive(ctx, ix) || ownerDM && (h.s.ixPolicy(ctx, ix).Redact || h.s.todoPolicyBlocked(ctx, ix.MachineID, Todo{Origin: ix.SessionID}))
 }
 
 func (h larkHost) AskDirect(ctx context.Context, ix proto.Interaction) bool {

@@ -21,9 +21,7 @@ func TestFeishuNewFirstMessageIgnoresOldReply(t *testing.T) {
 			t.Run(kind+"/"+binding, func(t *testing.T) {
 				f, _ := feishuHub("ou_owner", time.Unix(100, 0))
 				f.settings = &Settings{MachineID: "server", Main: "m1", DefaultPermissionMode: proto.ModeDefault}
-				f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-					return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true, Agents: true, Cards: true}}, nil
-				})
+				feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true, Agents: true, Cards: true}})
 				old := botTarget{Kind: kind, MachineID: "server", SessionID: "oldchat01"}
 				if kind == targetAgent {
 					old.MachineID = "box"
@@ -38,9 +36,7 @@ func TestFeishuNewFirstMessageIgnoresOldReply(t *testing.T) {
 				for _, m := range []string{FeishuText, FeishuReact, FeishuUnreact, FeishuMessages} {
 					f.answerApp(AppFeishu, m, empty)
 				}
-				f.answerApp(AppFeishu, FeishuMessages, func(json.RawMessage) (any, error) {
-					return map[string]any{"items": []map[string]any{{"message_id": "om_old", "msg_type": "text", "sender": map[string]any{"id": "ou_previous", "sender_type": "user"}, "body": map[string]any{"content": `{"text":"Previous synthetic quote"}`}}}}, nil
-				})
+				feishuAnswers(f, FeishuMessages, map[string]any{"items": []map[string]any{{"message_id": "om_old", "msg_type": "text", "sender": map[string]any{"id": "ou_previous", "sender_type": "user"}, "body": map[string]any{"content": `{"text":"Previous synthetic quote"}`}}}})
 				f.answerApp(AppFeishu, FeishuUserName, func(json.RawMessage) (any, error) { return map[string]any{"name": "Previous author"}, nil })
 				s := newTestService(t, f)
 				if _, err := s.chat().Status(context.Background()); err != nil {
@@ -150,9 +146,7 @@ func newCommandReplyBot(t *testing.T, features FeishuFeatures) (*Service, *fakeH
 	f, _ := feishuHub("ou_owner", time.Unix(100, 0))
 	f.settings = &Settings{MachineID: "server", Main: "m1", DefaultPermissionMode: proto.ModeDefault}
 	f.sessions["server"] = []proto.Session{{SessionID: "m1", Assistant: true}, {SessionID: "oldchat01", Assistant: true}}
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner", PairedAt: time.Unix(100, 0), Features: features}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner", PairedAt: time.Unix(100, 0), Features: features})
 	for _, m := range []string{FeishuText, FeishuReact, FeishuUnreact, FeishuMessages} {
 		f.answerApp(AppFeishu, m, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
 	}

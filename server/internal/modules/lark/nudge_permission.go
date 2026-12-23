@@ -3,6 +3,7 @@ package lark
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -365,20 +366,9 @@ func permissionNudgeCard(l i18n.Lang, ix proto.Interaction, v assistantwire.AskV
 // cardMessageIDs returns all unique non-empty Feishu card message IDs associated with c (original card and any posted
 // ordinary or deadline nudge cards), omitting exclude.
 func cardMessageIDs(c botCard, exclude string) []string {
-	candidates := []string{c.MessageID, string(c.NudgeMessageID), string(c.DeadlineNudge.MessageID)}
-	out := make([]string, 0, len(candidates))
-	for _, mid := range candidates {
-		if mid == "" || mid == exclude {
-			continue
-		}
-		seen := false
-		for _, prev := range out {
-			if prev == mid {
-				seen = true
-				break
-			}
-		}
-		if !seen {
+	var out []string
+	for _, mid := range []string{c.MessageID, string(c.NudgeMessageID), string(c.DeadlineNudge.MessageID)} {
+		if mid != "" && mid != exclude && !slices.Contains(out, mid) {
 			out = append(out, mid)
 		}
 	}

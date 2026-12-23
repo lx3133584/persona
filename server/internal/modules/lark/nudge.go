@@ -2,8 +2,6 @@ package lark
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"slices"
 	"strings"
 	"time"
@@ -142,7 +140,7 @@ func (s core) nudgeTick(ctx context.Context) {
 	}
 	var due []dueNudge
 	for id, c := range b.cards {
-		if c.MessageID == "" {
+		if c.MessageID == "" || c.Ix.Kind == botcard.IxHint { // not posted yet, or a hint, which has nothing to press
 			continue
 		}
 		if deadlineNudgeDue(c, now) {
@@ -272,7 +270,7 @@ func (s core) nudgeCard(ctx context.Context, id, owner string, kind nudgeKind) {
 	s.logf("bots: nudge under card %s: %v", id, err)
 	// Refused (the card or its chat is gone): nothing to nudge under. Otherwise it may not have gone out, and the next
 	// sweep tries again under the same key, so one that did go out lands once, up to nudgeMaxTries and nudgeRetryWindow.
-	giveUp := chatRefused(err) || botcard.MessageGone(err) || p.Tries >= nudgeMaxTries
+	giveUp := botcard.ChatDenied(err) || botcard.MessageGone(err) || p.Tries >= nudgeMaxTries
 	b.mu.Lock()
 	if cur, still := b.cards[id]; still && cur.MessageID == c.MessageID {
 		p := cardProgress(cur, kind)
@@ -292,7 +290,7 @@ func (s core) nudgeCard(ctx context.Context, id, owner string, kind nudgeKind) {
 // link, and inline Allow/Deny buttons tied to the same interaction_id (returning the posted card message ID so both
 // cards settle together).
 func (s core) botNudge(ctx context.Context, c botCard, ix proto.Interaction, owner string, kind nudgeKind) (string, error) {
-	text := s.nudgeText(ctx, ix)
+	text := s.nudgeText(ctx, ix, c.ChatID == "")
 	to := feishuTarget{NoDetour: true} // under the card or nowhere: a card that was withdrawn is not nudged
 	if c.ChatID != "" {
 		to.ChatID, to.InThread = c.ChatID, true
@@ -300,33 +298,22 @@ func (s core) botNudge(ctx context.Context, c botCard, ix proto.Interaction, own
 	if isOutboundPermissionNudge(ix) {
 		l := s.botLang(ctx)
 		v := s.h.AskView(ctx, ix)
-		sensitive := s.h.AskSensitive(ctx, ix)
+		sensitive := s.h.AskSensitive(ctx, ix, c.ChatID == "")
 		card := permissionNudgeCard(l, ix, v, owner, c.ChatID != "", sensitive, text)
-		return s.botPostTo(ctx, to, c.MessageID, card, text, nudgeKey(ix.ID, kind))
+		return s.botPostTo(ctx, to, c.MessageID, card, text, botcard.NudgeKey(ix.ID, kind == deadlineNudge))
 	}
 	if c.ChatID != "" {
 		text = feishuMention(owner) + " " + text
 	}
-	p := targetParams(to, map[string]any{"reply_to": c.MessageID, "text": text, "uuid": nudgeKey(ix.ID, kind)})
-	return "", s.appCall(ctx, FeishuText, p, nil)
+	return "", botcard.TextAudited(text, botcard.NudgeKey(ix.ID, kind == deadlineNudge), func(text, key string) error {
+		return s.appCall(ctx, FeishuText, targetParams(to, map[string]any{"reply_to": c.MessageID, "text": text, "uuid": key}), nil)
+	})
 }
 
 // feishuMention is a text message's @ of the user with open id (Feishu's text syntax, which the name inside the tag
 // does not matter to: it shows the user's own).
 func feishuMention(openID string) string {
 	return `<at user_id="` + strings.NewReplacer(`"`, "", "<", "", ">", "").Replace(openID) + `"></at>`
-}
-
-// nudgeKey is the key one kind of card nudge goes out under, so a retry after an
-// error lands once. Keep the ordinary key compatible with cards sent before the
-// deadline nudge existed; the two kinds must not deduplicate each other.
-func nudgeKey(id string, kind nudgeKind) string {
-	what := "nudge:" + id
-	if kind == deadlineNudge {
-		what = "deadline-nudge:" + id
-	}
-	sum := sha256.Sum256([]byte(what))
-	return "nudge-" + hex.EncodeToString(sum[:12])
 }
 
 // maxNudgeRunes is the one-line limit of a nudge, including its task/session context.
@@ -348,7 +335,7 @@ func fitNudgeLine(s string) string {
 // nudgeText is the one line: what the card asks, in the user's language, and which task or session waits when the core
 // knows one. Non-outbound permissions name the tool only, never the command or path it would run on; outbound-write
 // permissions may also carry non-sensitive recipient/chat and short preview context.
-func (s core) nudgeText(ctx context.Context, ix proto.Interaction) string {
+func (s core) nudgeText(ctx context.Context, ix proto.Interaction, ownerDM bool) string {
 	l := s.botLang(ctx)
 	v := s.h.AskView(ctx, ix)
 	where := askWhere(v, nudgeWhereRunes)
@@ -360,7 +347,7 @@ func (s core) nudgeText(ctx context.Context, ix proto.Interaction) string {
 			if tool == "" {
 				tool = s.h.IxToolName(ix)
 			}
-			if isOutboundPermissionNudge(ix) && !s.h.AskSensitive(ctx, ix) {
+			if isOutboundPermissionNudge(ix) && !s.h.AskSensitive(ctx, ix, ownerDM) {
 				target, preview := outboundNudgeContext(ix)
 				if detail := outboundNudgeDetail(target, preview); detail != "" {
 					if where != "" {

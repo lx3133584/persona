@@ -8,6 +8,9 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // APIError is Feishu's {code, msg} for a failed call.
@@ -51,6 +54,18 @@ func RateLimited(err error) bool {
 func MessageGone(err error) bool {
 	c := ErrorCode(err)
 	return c == 230011 || c == 230110
+}
+
+// ChatDenied: the hub (its code on the bus) or Feishu (ChatRefused) refused the send into a chat outright, so nothing went
+// out.
+func ChatDenied(err error) bool {
+	var re *rpc.Error
+	return errors.As(err, &re) && re.Code == assistantwire.CodeChatDenied || ChatRefused(err)
+}
+
+// NotSent: err says for sure that the card did not go out.
+func NotSent(err error) bool {
+	return ChatDenied(err) || MessageGone(err) || SensitiveContentRejected(err)
 }
 
 // Transient: the call failed for a reason that may pass, so trying again later can work: Feishu gave no answer at all

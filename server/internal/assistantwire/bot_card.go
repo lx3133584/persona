@@ -8,6 +8,8 @@ type BotCard struct {
 	Config *BotCardConfig `json:"config"`
 	Header *BotCardHeader `json:"header,omitempty"`
 	Body   BotCardBody    `json:"body"`
+	// Bare: the card goes out as it is, with no button added on its way (the workbench's).
+	Bare bool `json:"-"`
 }
 
 // BotCardConfig uses the existing JSON key order so switching to typed fields preserves the card bytes.

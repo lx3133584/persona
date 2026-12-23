@@ -923,8 +923,9 @@ workbench, topics and pushes, about 10k lines) is moving into the `lark` module 
   the core crosses as data, one value per question: `Host.AskView` (`assistantwire.AskView`: who asks, the task and
   its direction, the conversation's page, the core's wording of the interaction; built in
   `server/internal/assistant/ask_view.go`), `Host.AskRoute` (`assistantwire.AskRoute`: the runs of the chat on the
-  conversation, from the channels' runs), `Host.AskSensitive` (the exit policy of its words, asked only for a card the
-  chat does not drive with "all cards" on, since it may wait for the text to be tagged) and `Host.AskState` (the
+  conversation, from the channels' runs), `Host.AskSensitive` (asked only for a card the chat does not drive with "all
+  cards" on: in the owner's own chat whether it is a private space's, for a group and for a card that asks for a credential
+  the exit policy of its words, which may wait for the text to be tagged) and `Host.AskState` (the
   core's live record: ended, still up). The module reads nothing else of the core for a card.
 - **The standing board, the pinned workbench and the companion bots are the module's**
   (`server/internal/modules/lark/board.go`, `workbench_pin.go`, `companions.go`): when the "waiting for you" card is

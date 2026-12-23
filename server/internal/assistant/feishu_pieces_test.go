@@ -88,9 +88,7 @@ const longBody = "今天做完了很多事情，这一段很长。\n\n"
 func TestFeishuPushSaysWhichPieceIsMissing(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	f, _ := feishuHub("ou_a", time.Unix(100, 0))
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true, Pushes: true}}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true, Pushes: true}})
 	f.setSessions("server", proto.Session{SessionID: "m1", Assistant: true})
 	n, says := failSecondPost(f)
 	s := newTestService(t, f)
@@ -107,9 +105,7 @@ func TestFeishuPushSaysWhichPieceIsMissing(t *testing.T) {
 func TestFeishuMirrorSaysWhichPieceIsMissing(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	f, _ := feishuHub("ou_a", time.Unix(100, 0))
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true, Sync: true}}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true, Sync: true}})
 	f.settings = &Settings{MachineID: "server", Main: "m1"}
 	f.setSessions("server", proto.Session{SessionID: "m1", Assistant: true})
 	f.setItems(proto.Item{Role: "user", Kind: proto.KindText, Text: "写晚报"},

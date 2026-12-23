@@ -27,7 +27,7 @@ func (s core) FeishuAction(ctx context.Context, p FeishuAction) (*botcard.CardRe
 	if err := json.Unmarshal(p.Event, &a); err != nil {
 		return nil, badRequest(err)
 	}
-	resp := s.botCardAction(ctx, &a, p.Action)
+	resp := botcard.MaskResponse(&a, s.botCardAction(ctx, &a, p.Action), s.auditLook(ctx))
 	if resp != nil && resp.Card != nil {
 		if c, ok := resp.Card.Data.(*botcard.Card); ok {
 			s.workbenchStamp(ctx, c) // the card drawn in its place keeps its way back to the workbench
@@ -572,7 +572,7 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 		for i, q := range ix.Questions {
 			ans := strings.TrimSpace(a.Form("t" + strconv.Itoa(i)))
 			if ans == "" {
-				ans = a.Form("q" + strconv.Itoa(i))
+				ans = botcard.OptionPicked(q.Options, a.Action.FormValue["q"+strconv.Itoa(i)])
 			}
 			if ans != "" {
 				r.Answers[q.Question] = ans
@@ -586,7 +586,7 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 		if i < 0 || i >= len(ix.Questions) {
 			return toast("error", i18n.T(l, "assistant-feishu_cards.question_mismatch"))
 		}
-		ans := a.Str("v")
+		ans := botcard.OptionPicked(ix.Questions[i].Options, a.Str("v"))
 		if a.Str("free") == "1" {
 			ans = strings.TrimSpace(a.Form("text"))
 		}

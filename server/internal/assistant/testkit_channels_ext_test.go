@@ -28,6 +28,11 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
+// feishuAnswers has the hub answer the chat's method with out, every time.
+func feishuAnswers(f *fakeHub, method string, out any) {
+	f.answerApp(AppFeishu, method, func(json.RawMessage) (any, error) { return out, nil })
+}
+
 func (s *Service) claimChannelMessage(id, msg string) (bool, error) {
 	admission, err := s.admitChannelMessage(context.Background(), id, channel.Message{ID: msg}, "")
 	return admission != nil, err
@@ -306,10 +311,8 @@ func channelPushService(t *testing.T, main bool) (*Service, *fakeHub) {
 }
 
 func enableChannelPushFeishu(f *fakeHub) {
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner", PairedAt: time.Unix(100, 0),
-			Features: FeishuFeatures{Pushes: true, Sync: true}}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_owner", PairedAt: time.Unix(100, 0),
+		Features: FeishuFeatures{Pushes: true, Sync: true}})
 	f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
 		return map[string]any{"message_id": "om_push"}, nil
 	})
@@ -352,9 +355,7 @@ func queuedRunHub(t *testing.T, status string) (*Service, *[]map[string]any, *ch
 func feishuHub(owner string, pairedAt time.Time) (*fakeHub, *[]map[string]any) {
 	f := newFakeHub().withMachine()
 	var posts []map[string]any
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: owner != "", Enabled: true, Owner: owner, PairedAt: pairedAt, Features: FeishuFeatures{Main: true, Cards: true, TopicCot: true}}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: owner != "", Enabled: true, Owner: owner, PairedAt: pairedAt, Features: FeishuFeatures{Main: true, Cards: true, TopicCot: true}})
 	f.answerApp(AppFeishu, FeishuPost, func(p json.RawMessage) (any, error) {
 		var m map[string]any
 		_ = json.Unmarshal(p, &m)
@@ -738,10 +739,8 @@ func answerAgentDoneBot(ft *fleetTest, pushes bool) {
 }
 
 func answerAgentDoneBotFeatures(ft *fleetTest, features FeishuFeatures) {
-	ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: "https://hub.example",
-			Features: features}, nil
-	})
+	feishuAnswers(ft.f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: "https://hub.example",
+		Features: features})
 	ft.f.answerApp(AppFeishu, FeishuPost, func(p json.RawMessage) (any, error) {
 		var m map[string]any
 		_ = json.Unmarshal(p, &m)
@@ -1459,10 +1458,8 @@ func serviceWithLarkOff(t *testing.T) *Service {
 func feishuPushHub(t *testing.T, fail error) (s *Service, entered, release chan struct{}) {
 	f := newFakeHub().withMachine()
 	f.ownModels = true // Push delivery needs no model or HTTP fixture.
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
-			Features: FeishuFeatures{Main: true, Cards: true, Pushes: true}}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
+		Features: FeishuFeatures{Main: true, Cards: true, Pushes: true}})
 	entered = make(chan struct{}, 1)
 	release = make(chan struct{})
 	f.answerAppBlocking(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
@@ -1769,10 +1766,8 @@ func todoReminderHub(t *testing.T) (*fakeHub, *Service, *[]map[string]any) {
 	t.Helper()
 	f, posts := feishuHub("ou_a", time.Unix(100, 0))
 	f.ownModels = true // Reminder delivery does not need a model HTTP fixture.
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: "https://hub.example.com",
-			Features: FeishuFeatures{Main: true, Cards: true, Pushes: true}}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: "https://hub.example.com",
+		Features: FeishuFeatures{Main: true, Cards: true, Pushes: true}})
 	f.settings = &Settings{MachineID: "server", Main: "m1"}
 	f.setSessions("server", proto.Session{SessionID: "m1", MachineID: "server", Assistant: true},
 		proto.Session{SessionID: "health1", MachineID: "server", Assistant: true, Space: SpaceHealth})
@@ -1790,10 +1785,8 @@ func todoReminderHub(t *testing.T) (*fakeHub, *Service, *[]map[string]any) {
 
 // withWebBot answers the feishu status with publicURL as the hub's web address (feishuHub leaves it empty).
 func withWebBot(f *fakeHub, publicURL string) {
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: publicURL,
-			Features: FeishuFeatures{Main: true, Cards: true}}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: publicURL,
+		Features: FeishuFeatures{Main: true, Cards: true}})
 }
 
 var workbenchOnFeatures = FeishuFeatures{Main: true, Agents: true, Pushes: true, Reports: true, Workbench: true}

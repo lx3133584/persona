@@ -105,7 +105,7 @@ func TestOutboundPermissionNudgeIncludesContextAndActionCard(t *testing.T) {
 	ctx := context.Background()
 
 	// Enriched nudgeText names the task, tool, target chat, and short message preview.
-	line := s.chat().nudgeText(ctx, ix)
+	line := s.chat().nudgeText(ctx, ix, false)
 	for _, want := range []string{"Weekly patrol", "Send message", "Engineering", "Weekly status update ready"} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("outbound permission nudgeText %q lacks %q", line, want)
@@ -126,8 +126,8 @@ func TestOutboundPermissionNudgeIncludesContextAndActionCard(t *testing.T) {
 	if post["no_detour"] != true {
 		t.Errorf("no_detour = %v, want true", post["no_detour"])
 	}
-	if post["uuid"] != nudgeKey("ix_out_1", ordinaryNudge) {
-		t.Errorf("uuid = %v, want %q", post["uuid"], nudgeKey("ix_out_1", ordinaryNudge))
+	if post["uuid"] != botcard.NudgeKey("ix_out_1", false) {
+		t.Errorf("uuid = %v, want %q", post["uuid"], botcard.NudgeKey("ix_out_1", false))
 	}
 	cardJSON, _ := post["card"].(string)
 	for _, want := range []string{
@@ -209,7 +209,7 @@ func TestOutboundPermissionNudgeSensitiveOmitsTargetAndPreview(t *testing.T) {
 	s.ch().sensitive = func(proto.Interaction) bool { return true }
 	ctx := context.Background()
 
-	line := s.chat().nudgeText(ctx, ix)
+	line := s.chat().nudgeText(ctx, ix, false)
 	for _, secret := range []string{"SENSITIVE-CHAT", "SENSITIVE-MEDICAL-BODY"} {
 		if strings.Contains(line, secret) {
 			t.Fatalf("sensitive nudgeText leaked %q: %q", secret, line)
@@ -392,7 +392,7 @@ func TestOutboundPermissionNudgeToolInputFallbackRedactsSecrets(t *testing.T) {
 		OutwardWrite: true,
 		ToolInput:    json.RawMessage(`{"to":["alice@example.com"],"subject":"Quarterly review","api_token":"SECRET-TOKEN-999"}`),
 	}
-	got := s.chat().nudgeText(context.Background(), ix)
+	got := s.chat().nudgeText(context.Background(), ix, false)
 	for _, want := range []string{"Mail digest", "Send email", "alice@example.com", "Quarterly review"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("nudge %q lacks %q", got, want)
@@ -425,7 +425,7 @@ func TestOutboundPermissionNudgeLocalizedSummaryParsing(t *testing.T) {
 				OutwardWrite: true,
 				Summary:      summary,
 			}
-			got := s.chat().nudgeText(context.Background(), ix)
+			got := s.chat().nudgeText(context.Background(), ix, false)
 			for _, want := range []string{"Platform Team (oc_plat)", "Deploy completed cleanly"} {
 				if !strings.Contains(got, want) {
 					t.Errorf("%s nudgeText %q lacks %q", lang, got, want)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,17 +78,17 @@ func TestApprovalMirrorDisplayKeepsOneAuthoritativeRequest(t *testing.T) {
 	ft.waitPending(0)
 }
 
+// directCards turns the bot's cards on with all_cards off; a card posted is the message post.
+func directCards(ft *fleetTest, post string) {
+	feishuAnswers(ft.f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true, Cards: true}})
+	feishuAnswers(ft.f, FeishuPost, map[string]any{"message_id": post})
+}
+
 func TestDetachableWriteApprovalKeepsMainMirrorAndDirectButtons(t *testing.T) {
 	needsLarkLayer(t)
 	ft := newMirrorFleetTest(t)
 	ctx := context.Background()
-	ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
-			Features: FeishuFeatures{Main: true, Cards: true, AllCards: false}}, nil
-	})
-	ft.f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
-		return map[string]any{"message_id": "om_detached_direct"}, nil
-	})
+	directCards(ft, "om_detached_direct")
 	ix := detachedTestCard("ix_detached_direct")
 	ix.SessionID = "side"
 	ix.WriteOperation = true
@@ -279,10 +280,7 @@ func TestResolveOccurrenceConstraintRejectsAReplacementAfterNormalization(t *tes
 func TestApprovalMirrorRoutesOnlyWriteTools(t *testing.T) {
 	ft := newMirrorFleetTest(t)
 	ctx := context.Background()
-	ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
-			Features: FeishuFeatures{Main: true, Cards: true, AllCards: false}}, nil
-	})
+	directCards(ft, "")
 	direct := func(t *testing.T, ix proto.Interaction, want bool) {
 		t.Helper()
 		t.Run("direct owner chat", func(t *testing.T) {
@@ -792,13 +790,7 @@ func TestJustMeCodexApprovalHasNoMainOrDirectChatCopy(t *testing.T) {
 	ft := newMirrorFleetTest(t)
 	ft.s.justMeSent("mac", "side")
 	ft.s.justMeStarted("mac", "side", true, false)
-	ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
-			Features: FeishuFeatures{Main: true, Cards: true, AllCards: false}}, nil
-	})
-	ft.f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
-		return map[string]any{"message_id": "om_private"}, nil
-	})
+	directCards(ft, "om_private")
 	ix := mirrorTestCard("ix_just_me_codex")
 	listCodex(ft.s, ix)
 	pending := ft.s.pendingInteractions()
@@ -817,13 +809,7 @@ func TestFeishuAssistantApprovalWithTopicRunUsesDirectChat(t *testing.T) {
 	needsLarkLayer(t)
 	ft := newMirrorFleetTest(t)
 	setSettings(t, ft.s, func(v *Settings) { v.ApprovalMirrorMain = new(false) })
-	ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
-			Features: FeishuFeatures{Main: true, Cards: true, AllCards: false}}, nil
-	})
-	ft.f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
-		return map[string]any{"message_id": "om_approval"}, nil
-	})
+	directCards(ft, "om_approval")
 	ft.f.answerApp(AppFeishu, FeishuText, func(json.RawMessage) (any, error) {
 		return map[string]any{"message_id": "om_handoff"}, nil
 	})
@@ -850,14 +836,11 @@ func TestFeishuAssistantApprovalWithTopicRunUsesDirectChat(t *testing.T) {
 	}
 }
 
-func TestFeishuSensitiveAssistantApprovalDoesNotUseDirectChat(t *testing.T) {
+func TestFeishuTaggedAssistantApprovalReachesTheOwnerOnly(t *testing.T) {
 	needsLarkLayer(t)
 	ft := newMirrorFleetTest(t)
 	ft.f.fakeModel(t)
-	ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
-			Features: FeishuFeatures{Main: true, Cards: true, AllCards: false}}, nil
-	})
+	directCards(ft, "om_tagged")
 	ctx := context.Background()
 	ix := mirrorTestCard("ix_sensitive_direct")
 	ix.Summary = "Send the quarterly invoice for 100"
@@ -873,21 +856,30 @@ func TestFeishuSensitiveAssistantApprovalDoesNotUseDirectChat(t *testing.T) {
 	if policy := ft.s.exitPolicy(ctx, interactionText(ix), ix.SessionID, ft.s.ixSpace(ctx, ix)); !policy.Redact {
 		t.Fatal("the fixture was not classified as sensitive")
 	}
-	if ft.s.feishuCardWanted(ctx, ix) {
-		t.Fatal("a sensitive direct write approval crossed the channel boundary")
+	if h := (larkHost{s: ft.s}); !ft.s.feishuCardWanted(ctx, ix) || !h.AskSensitive(ctx, ix, false) {
+		t.Fatal("an ordinary approval tagged finance must reach the owner's own chat, and no group")
+	}
+	// Where they land: the owner's chat, and the one that asks for a password as a hint.
+	ft.s.feishuInteraction(ix)
+	ix.ID, ix.Fields = "ix_sensitive_password", []proto.Field{{Key: "password", Label: "Password", Secret: true}}
+	ft.s.feishuInteraction(ix)
+	posts := ft.f.appParams(AppFeishu, FeishuPost)
+	for i, p := range posts {
+		card, _ := p["card"].(string)
+		if whole := i == 0; len(posts) != 2 || p["chat_id"] != nil || p["in_thread"] != nil || p["reply_to"] != "" ||
+			strings.Contains(card, "quarterly invoice") != whole || strings.Contains(card, `"allow":"1"`) != whole {
+			t.Errorf("card %d of %d went to chat %v under %v:\n%s", i, len(posts), p["chat_id"], p["reply_to"], card)
+		}
+	}
+	if len(posts) == 0 {
+		t.Error("no card went out")
 	}
 }
 
 func TestFeishuDirectWriteApprovalPassesNonOwnerRouting(t *testing.T) {
 	needsLarkLayer(t)
 	ft := newMirrorFleetTest(t)
-	ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
-			Features: FeishuFeatures{Main: true, Cards: true, AllCards: false}}, nil
-	})
-	ft.f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
-		return map[string]any{"message_id": "om_approval"}, nil
-	})
+	directCards(ft, "om_approval")
 	ix := mirrorTestCard("ix_direct_announce")
 	ix.ToolName = "Write"
 	ix.ToolInput = json.RawMessage(`{"file_path":"/tmp/approved.txt","content":"ok"}`)
@@ -937,13 +929,7 @@ func TestFeishuAssistantApprovalUsesDirectChatWithoutAllCards(t *testing.T) {
 	needsLarkLayer(t)
 	ft := newMirrorFleetTest(t)
 	setSettings(t, ft.s, func(v *Settings) { v.ApprovalMirrorMain = new(false) }) // bot routing has its own existing switch
-	ft.f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0),
-			Features: FeishuFeatures{Main: true, Cards: true, AllCards: false}}, nil
-	})
-	ft.f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
-		return map[string]any{"message_id": "om_approval"}, nil
-	})
+	directCards(ft, "om_approval")
 	ctx := context.Background()
 	ix := mirrorTestCard("ix_direct")
 	if !ft.s.feishuCardWanted(ctx, ix) {

@@ -441,6 +441,7 @@ func (c *Card) Streaming() *Card {
 func (c *Card) Clone() *Card {
 	var cp Card
 	_ = json.Unmarshal([]byte(c.JSON()), &cp)
+	cp.Bare = c.Bare
 	if cp.Config == nil {
 		cp.Config = &assistantwire.BotCardConfig{}
 	}

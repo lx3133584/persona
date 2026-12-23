@@ -190,12 +190,12 @@ type Host interface {
 
 	// The agents' cards (asks.go, ask_cards.go): what a card says of the core as one value (who asks, the task, the
 	// conversation's page, the core's wording of the interaction), where it goes as the channels' runs say now, whether
-	// its words are sensitive (asked only for a card the chat does not drive, with "all cards" on: it may wait for
-	// the text to be tagged), and the core's live record of it (ended: interaction.ended came; pending: it is up;
+	// it is sensitive (asked only for a card the chat does not drive; ownerDM: only a private space's is, for a group or
+	// a card that asks for a credential its words may have to be tagged first), and the core's live record of it (ended: interaction.ended came; pending: it is up;
 	// AskPending: the interaction up under id now, which a card back after a reconnect must be).
 	AskView(ctx context.Context, ix proto.Interaction) assistantwire.AskView
 	AskRoute(ctx context.Context, ix proto.Interaction) assistantwire.AskRoute
-	AskSensitive(ctx context.Context, ix proto.Interaction) bool
+	AskSensitive(ctx context.Context, ix proto.Interaction, ownerDM bool) bool
 	// AskDirect admits an eligible owner-decision Assistant write approval independently of all_cards.
 	AskDirect(ctx context.Context, ix proto.Interaction) bool
 	AskState(id string) (ended, pending bool)
@@ -278,7 +278,7 @@ func (l *Layer) Features(ctx context.Context) (assistantwire.FeishuFeatures, boo
 // Post sends a card as a reply to replyTo, else into to's chat.
 func (l *Layer) Post(ctx context.Context, to assistantwire.ChannelTarget, replyTo string, card *botcard.Card, fallback, key string) (string, error) {
 	card = l.chat().stampSecondOpinionDecisionButton(ctx, card)
-	return l.h.Post(ctx, to, replyTo, card, fallback, key)
+	return l.chat().botPostTo(ctx, to, replyTo, card, fallback, key)
 }
 
 // Note writes a line of text under replyTo; a failure is only logged.
@@ -307,7 +307,7 @@ func answerCardParts(acs []botAnswerCard) ([]*botcard.Card, []string) {
 // UpdateCard edits a card the bot sent.
 func (l *Layer) UpdateCard(ctx context.Context, messageID string, card *botcard.Card) error {
 	card = l.chat().stampSecondOpinionDecisionButton(ctx, card)
-	return l.h.UpdateCard(ctx, messageID, card)
+	return l.chat().botUpdateCard(ctx, messageID, card)
 }
 
 // ThreadPost queues a line for a to-do's chat thread (thread_posts.go): nothing for a to-do bound to none.
@@ -392,7 +392,7 @@ func (l *Layer) Menu(ctx context.Context, p assistantwire.FeishuMenu) error {
 // Action answers a press of one of the bot's cards (feishu.card_action, or a companion's); action is the owner's
 // action for the card it presses.
 func (l *Layer) Action(ctx context.Context, a *botcard.CardAction, action string) *botcard.CardResponse {
-	return l.chat().botCardAction(ctx, a, action)
+	return botcard.MaskResponse(a, l.chat().botCardAction(ctx, a, action), l.chat().auditLook(ctx))
 }
 
 // Owner: the bot was paired or unpaired (feishu.owner).
@@ -472,12 +472,13 @@ func (l *Layer) AskAnnounced(ix proto.Interaction) { l.chat().feishuInteraction(
 
 // AskPost posts ix's card whatever the cards switches say, once, unless it ended meanwhile.
 func (l *Layer) AskPost(ctx context.Context, ix proto.Interaction) {
-	l.chat().postInteractionCard(ctx, ix)
+	l.chat().postInteractionCard(ctx, ix, askOrder{})
 }
 
 // AskWanted: the bot posts a card for ix when it is announced.
 func (l *Layer) AskWanted(ctx context.Context, ix proto.Interaction) bool {
-	return l.chat().feishuCardWanted(ctx, ix)
+	whole, _ := l.chat().feishuCardAt(ctx, ix, l.chat().interactionPlace(ctx, ix).to, askOrder{gated: true})
+	return whole
 }
 
 // AskEnded: ix is over (answered anywhere, withdrawn, expired), how says how: its card says so. inChat: it was taken

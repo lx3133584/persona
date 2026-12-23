@@ -14,10 +14,8 @@ import (
 
 func overviewHub(t *testing.T, publicURL string) (*Service, *fleetDevs, *[]map[string]any) {
 	f, posts := feishuHub("ou_a", time.Unix(100, 0))
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, PublicURL: publicURL,
-			Features: FeishuFeatures{Main: true, Cards: true, Reports: true}}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, PublicURL: publicURL,
+		Features: FeishuFeatures{Main: true, Cards: true, Reports: true}})
 	d := newFleetDevs()
 	d.add("server", "srv")
 	s := withSettings(t, f, New(Options{Hub: f, Logf: testLogf(t), Devices: d}))

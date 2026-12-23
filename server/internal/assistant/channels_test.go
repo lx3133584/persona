@@ -568,9 +568,7 @@ func TestChannelsReadFailureNeverOverwrites(t *testing.T) {
 			Installed: true, Enabled: true, State: channel.StateConnected,
 		}}}, nil
 	})
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_example", PairedAt: time.Unix(100, 0)}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_example", PairedAt: time.Unix(100, 0)})
 	h := newServiceOn(t, f, store)
 	lark := larkhost.InBuild(moduleswitch.Set{}) // the chat's parts need the lark module
 
@@ -728,9 +726,7 @@ func TestFeishuElicitationCardSaysWhatItAsks(t *testing.T) {
 func TestFeishuMirrorSendsTheWholeAnswer(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	f, posts := feishuHub("ou_a", time.Unix(100, 0))
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: "https://hub.example.com", Features: FeishuFeatures{Main: true, Sync: true}}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: "https://hub.example.com", Features: FeishuFeatures{Main: true, Sync: true}})
 	f.settings = &Settings{MachineID: "server", Main: "m1"}
 	f.setSessions("server", proto.Session{SessionID: "m1", Assistant: true})
 	long := "# 晚报\n\n" + strings.Repeat("今天做完了很多事情。\n\n", 700) + "| 项 | 状态 |\n| --- | --- |\n| a | 完成 |\n\n结尾这句在最后"
@@ -762,9 +758,7 @@ func TestFeishuOpenButtonNeedsAWebAddress(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	for _, web := range []string{"", "persona://x", "https://hub.example.com/"} {
 		f, posts := feishuHub("ou_a", time.Unix(100, 0))
-		f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-			return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: web, Features: FeishuFeatures{Main: true, Cards: true}}, nil
-		})
+		feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: web, Features: FeishuFeatures{Main: true, Cards: true}})
 		f.settings = &Settings{MachineID: "server", Main: "a1"} // the main conversation: Feishu drives it
 		f.setSessions("server", proto.Session{SessionID: "a1", Assistant: true})
 		s := newTestService(t, f)
@@ -813,9 +807,7 @@ func TestEmptyAnswerSaysWhyItStopped(t *testing.T) {
 func TestFeishuPushIsLaidOutAndWhole(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	f, posts := feishuHub("ou_a", time.Unix(100, 0))
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: "https://hub.example.com", Features: FeishuFeatures{Main: true, Pushes: true}}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), PublicURL: "https://hub.example.com", Features: FeishuFeatures{Main: true, Pushes: true}})
 	f.setSessions("server", proto.Session{SessionID: "m1", Assistant: true})
 	s := newTestService(t, f)
 	body := strings.Repeat("巡检一切正常。\n\n", 900) + "| 机器 | 状态 |\n| --- | --- |\n| a | 好 |\n\n最后一句"
@@ -1001,9 +993,7 @@ func TestFeishuMessageNotHandledPassesTheTurnOn(t *testing.T) {
 			f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) { return nil, errors.New("hub away") })
 		}},
 		{what: "the chat may not send", ev: feishuEvent("om_off", "关着"), before: func() {
-			f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-				return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0)}, nil
-			})
+			feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0)})
 		}},
 	}
 	for _, st := range steps {
@@ -1014,9 +1004,7 @@ func TestFeishuMessageNotHandledPassesTheTurnOn(t *testing.T) {
 			t.Fatalf("%s: %v", st.what, err)
 		}
 	}
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true}}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_a", PairedAt: time.Unix(100, 0), Features: FeishuFeatures{Main: true}})
 	if err := s.FeishuMessage(ctx, feishuEvent("om_2", "二")); err != nil {
 		t.Fatal(err)
 	}

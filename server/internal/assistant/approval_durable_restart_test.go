@@ -6,13 +6,20 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -36,19 +43,23 @@ func preparedRestartHarness(t *testing.T, st Store, f *fakeHub, d *fleetDevs, or
 	return s
 }
 
+// askNotes asks to have the assistant's notes say note.
+func askNotes(ft *fleetTest, note string) <-chan proto.ToolResult {
+	res := make(chan proto.ToolResult, 1)
+	go func() {
+		res <- ft.s.toolPersonaSettings(context.Background(), ToolCall{MachineID: "mac", SessionID: "s1", Name: "persona_settings"},
+			json.RawMessage(`{"action":"set","key":"assistant.notes","value":"`+note+`"}`))
+	}()
+	return res
+}
+
 func TestPreparedSettingsCardSurvivesRestartAndAppliesOnce(t *testing.T) {
 	for _, order := range []string{"scheduler_first", "reconnect_first"} {
 		runBubble(t, order, func(t *testing.T) {
 			ft := newFleetTest(t)
 			preparedTestConversation(ft)
 
-			resCh := make(chan proto.ToolResult, 1)
-			go func() {
-				resCh <- ft.s.toolPersonaSettings(context.Background(),
-					ToolCall{MachineID: "mac", SessionID: "s1", Name: "persona_settings"},
-					json.RawMessage(`{"action":"set","key":"assistant.notes","value":"prefer morning meetings"}`),
-				)
-			}()
+			resCh := askNotes(ft, "prefer morning meetings")
 			card := ft.waitPending(1)[0]
 
 			// Release the calling turn after 75s; card stays pending for 24h.
@@ -67,11 +78,7 @@ func TestPreparedSettingsCardSurvivesRestartAndAppliesOnce(t *testing.T) {
 			}
 
 			// Stop the crashed manager's timers before advancing time and restarting.
-			ft.s.fleet.mu.Lock()
-			if p := ft.s.fleet.interactions[card.ID]; p != nil && p.prepared != nil {
-				stopPreparedTimersLocked(p.prepared)
-			}
-			ft.s.fleet.mu.Unlock()
+			stopAsking(ft, card.ID)
 
 			// Two hours pass while the manager is restarted: remaining TTL must stay ~22h
 			// (not reset to 24h), and the restored card must show the >1h drafted-age notice.
@@ -127,22 +134,12 @@ func TestPreparedSettingsCardExpiredWhileDownIsNotRestored(t *testing.T) {
 		ft := newFleetTest(t)
 		preparedTestConversation(ft)
 
-		resCh := make(chan proto.ToolResult, 1)
-		go func() {
-			resCh <- ft.s.toolPersonaSettings(context.Background(),
-				ToolCall{MachineID: "mac", SessionID: "s1", Name: "persona_settings"},
-				json.RawMessage(`{"action":"set","key":"assistant.notes","value":"expired note"}`),
-			)
-		}()
+		resCh := askNotes(ft, "expired note")
 		card := ft.waitPending(1)[0]
 		elapse(76 * time.Second)
 		<-resCh
 
-		ft.s.fleet.mu.Lock()
-		if p := ft.s.fleet.interactions[card.ID]; p != nil && p.prepared != nil {
-			stopPreparedTimersLocked(p.prepared)
-		}
-		ft.s.fleet.mu.Unlock()
+		stopAsking(ft, card.ID)
 
 		// Advance past the 24h waiting window while manager is down.
 		elapse(24*time.Hour + time.Minute)
@@ -176,13 +173,7 @@ func TestPreparedApprovalsRestartPostgres(t *testing.T) {
 				ft := newFleetTestOn(t, database)
 				preparedTestConversation(ft)
 
-				resCh := make(chan proto.ToolResult, 1)
-				go func() {
-					resCh <- ft.s.toolPersonaSettings(ctx,
-						ToolCall{MachineID: "mac", SessionID: "s1", Name: "persona_settings"},
-						json.RawMessage(`{"action":"set","key":"assistant.notes","value":"postgres durable note"}`),
-					)
-				}()
+				resCh := askNotes(ft, "postgres durable note")
 				card := ft.waitPending(1)[0]
 				res := <-resCh
 				if res.IsError || len(res.Content) == 0 || res.Content[0].Text != approvalops.WaitingText {
@@ -293,34 +284,11 @@ func TestPreparedApprovalsRestartPostgres(t *testing.T) {
 }
 
 type durableExtStub struct {
-	ExtensionTools
+	guestExt
 	execCount atomic.Int32
 	execFn    func(ctx context.Context, d approvalops.Durable, r proto.Resolution) (string, error)
 }
 
-func (*durableExtStub) AgentTools(context.Context, bool) ([]proto.Tool, []proto.Tool) {
-	return nil, nil
-}
-func (*durableExtStub) CallTool(context.Context, string, string, string, json.RawMessage, bool) (proto.ToolResult, bool) {
-	return proto.ToolResult{}, false
-}
-func (*durableExtStub) ConnectorTool(string) bool      { return false }
-func (*durableExtStub) ToolAccess(string) (bool, bool) { return false, false }
-func (*durableExtStub) AssistantSummary(context.Context, string, string) (string, bool) {
-	return "", false
-}
-func (*durableExtStub) AssistantLark(context.Context) (proto.AssistantLark, error) {
-	return proto.AssistantLark{}, nil
-}
-func (*durableExtStub) AnswerComputerElicit(context.Context, string, json.RawMessage) (map[string]any, error) {
-	return nil, nil
-}
-func (*durableExtStub) RecordNodeSent(context.Context, string, json.RawMessage) (any, error) {
-	return nil, nil
-}
-func (*durableExtStub) MailAttachment(context.Context, proto.MailAttachmentRequest) (proto.MailAttachment, error) {
-	return proto.MailAttachment{}, nil
-}
 func (e *durableExtStub) ExecuteDurableApproval(ctx context.Context, d approvalops.Durable, r proto.Resolution) (string, error) {
 	e.execCount.Add(1)
 	if e.execFn != nil {
@@ -329,49 +297,158 @@ func (e *durableExtStub) ExecuteDurableApproval(ctx context.Context, d approvalo
 	return "Sent " + d.ToolName() + ".", nil
 }
 
+// askDurable asks for the connector tool of ix with args, as a card the next process can still answer. before counts what
+// the asking process ran itself.
+func askDurable(t *testing.T, ft *fleetTest, ix proto.Interaction, args string) (done chan preparedTestResult, before *durableExtStub) {
+	t.Helper()
+	done, before = make(chan preparedTestResult, 1), &durableExtStub{}
+	ft.s.SetExtensions(before)
+	d, err := approvalops.NewDurable(approvalops.FamilyExtConnector, ix.ToolName, json.RawMessage(args))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d = d.WithOrigin("mac", "s1").WithPolicy(ix.DecisionClass, ix.Private, false)
+	ix.MachineID, ix.SessionID, ix.Kind, ix.ToolInput = "mac", "s1", proto.IxPermission, json.RawMessage(args)
+	ix.CreatedAt, ix.ExpiresAt = time.Now().UTC(), time.Now().Add(15*time.Minute).UTC()
+	go func() {
+		out, err := ft.s.AskPreparedCard(context.Background(), ix, approvalops.Operation{Denied: "The user declined it.", Unanswered: "It did not run.", Durable: &d,
+			Apply: func(context.Context, proto.Resolution) (string, error) { before.execCount.Add(1); return "old", nil }})
+		done <- preparedTestResult{out: out, err: err}
+	}()
+	ft.waitPending(1)
+	return done, before
+}
+
+// stopAsking stops the timers of the process that asked card id, which is gone.
+func stopAsking(ft *fleetTest, id string) *preparedApproval {
+	ft.s.fleet.mu.Lock()
+	defer ft.s.fleet.mu.Unlock()
+	asked := ft.s.fleet.interactions[id].prepared
+	stopPreparedTimersLocked(asked)
+	return asked
+}
+
+// restartDurable is the next process on ft's store, with extensions of its own.
+func restartDurable(t *testing.T, ft *fleetTest) (*Service, *restoreMem, *durableExtStub) {
+	t.Helper()
+	st, ext := &restoreMem{fleetMem: ft.st}, &durableExtStub{}
+	s := newRestartedService(t, Options{Hub: ft.f, Devices: ft.d, Store: func() Store { return st }, Logf: testLogf(t)})
+	s.SetExtensions(ext)
+	s.restoreInteractions(context.Background())
+	s.recoverApprovalJournals(context.Background())
+	return s, st, ext
+}
+
+// Two cards in Feishu can ask for one mail: the first landed with no answer, and the owner had it brought back after a
+// restart, when Feishu no longer kept its key. They are one approval: whichever is pressed settles it, the mail goes
+// once as it was written, and the other card then says it is handled and does nothing, however soon it was pressed.
+func TestMailApprovalOnTwoCardsSendsOneMail(t *testing.T) {
+	needsLarkLayer(t) // the chat is the lark module's
+	const mail = `{"account_id":"acc1","subject":"Hello","text":"Body for someone@example.com","to":[{"email":"someone@example.com"}]}`
+	for _, c := range []struct {
+		name  string
+		first int           // the card pressed first
+		allow string        // what that press says: the other always allows
+		wait  time.Duration // till the other is pressed; the mail takes a second
+		sent  int
+	}{
+		{"the first card", 0, "1", 5 * time.Second, 1},
+		{"the card brought back", 1, "1", 5 * time.Second, 1},
+		{"refused on one", 0, "0", 5 * time.Second, 0},
+		{"while the mail goes out", 1, "1", time.Second / 2, 1},
+		{"both at once", 0, "1", 0, 1},
+	} {
+		runBubble(t, c.name, func(t *testing.T) {
+			ft := newFleetTest(t)
+			preparedTestConversation(ft)
+			var mu sync.Mutex
+			var cards []string
+			shown := func(i int, card string) { mu.Lock(); defer mu.Unlock(); cards[i] = card }
+			feishuAnswers(ft.f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_me", Features: FeishuFeatures{Cards: true, AllCards: true, Workbench: true}})
+			ft.f.answerApp(AppFeishu, FeishuPost, func(raw json.RawMessage) (any, error) {
+				var p struct{ Card string }
+				_ = json.Unmarshal(raw, &p)
+				mu.Lock()
+				defer mu.Unlock()
+				if strings.Contains(p.Card, "someone@example.com") {
+					return nil, &botcard.APIError{Op: "send", Code: 230028, Msg: "The messages do NOT pass the audit, ext=contain sensitive data: EMAIL_ADDRESS"}
+				} else if cards = append(cards, p.Card); len(cards) == 1 {
+					return nil, context.DeadlineExceeded
+				}
+				return map[string]any{"message_id": fmt.Sprint(len(cards) - 1)}, nil
+			})
+			ft.f.answerApp(AppFeishu, FeishuUpdateCard, func(raw json.RawMessage) (any, error) {
+				var p map[string]any
+				_ = json.Unmarshal(raw, &p)
+				i, err := strconv.Atoi(fmt.Sprint(p["message_id"]))
+				shown(i, fmt.Sprint(p["card"]))
+				return map[string]any{}, err
+			})
+			ft.f.answerApp(AppInteractions, assistantwire.InteractionsOwnerAction, func(json.RawMessage) (any, error) { return map[string]any{}, nil })
+			done, before := askDurable(t, ft, proto.Interaction{ID: "ix_two_cards", ToolName: "mail_send", Summary: "Send email to someone@example.com: Hello",
+				DecisionClass: proto.DecisionOutward, OutwardWrite: true}, mail)
+			elapse(76 * time.Second)
+			awaitPreparedTest(t, done)
+			stopAsking(ft, "ix_two_cards")
+			elapse(3 * time.Hour)
+			s, _, ext := restartDurable(t, ft)
+			mails := make(chan string, 2)
+			ext.execFn = func(_ context.Context, d approvalops.Durable, _ proto.Resolution) (string, error) {
+				mails <- string(d.CanonicalArgs())
+				<-time.After(time.Second)
+				return "Sent.", nil
+			}
+			var home botcard.CardAction
+			home.Action.Value = map[string]any{"a": "nav", "to": "ix", "id": "ix_two_cards"}
+			s.larkModule().Action(context.Background(), &home, "")
+			elapse(time.Second)
+			if len(cards) != 2 {
+				t.Fatalf("%d cards, want two", len(cards))
+			}
+			press := func(i int, allow string) func() string { // the button as it is now, pressed later
+				var a botcard.CardAction
+				a.Context.MessageID = strconv.Itoa(i)
+				if err := json.Unmarshal([]byte(regexp.MustCompile(`\{[^{}]*"allow":"`+allow+`"[^{}]*\}`).FindString(cards[i])), &a.Action.Value); err != nil {
+					t.Fatalf("no %q on card %d: %s", allow, i, cards[i])
+				}
+				return func() string {
+					res := s.larkModule().Action(context.Background(), &a, "press "+a.Context.MessageID)
+					if res.Card != nil { // it stays as it is while the answer of the other is being carried out
+						card, _ := json.Marshal(res.Card)
+						shown(i, string(card))
+					}
+					return res.Toast.Type
+				}
+			}
+			first, other, said := press(c.first, c.allow), press(1-c.first, "1"), make(chan string, 2)
+			go func() { said <- first() }()
+			if c.wait > 0 {
+				elapse(c.wait)
+			}
+			said <- other()
+			elapse(time.Minute)
+			got := []string{<-said, <-said, first(), other()} // both once more, now that it is over
+			if slices.Sort(got); !slices.Equal(got, []string{"info", "info", "info", "success"}) {
+				t.Errorf("the presses said %v", got)
+			}
+			if strings.Contains(cards[0]+cards[1], `"allow"`) {
+				t.Errorf("still to press:\n%s\n%s", cards[0], cards[1])
+			}
+			if got := len(mails); got != c.sent || before.execCount.Load() != 0 || got == 1 && <-mails != mail {
+				t.Errorf("%d mails sent, want %d, as it was written", got, c.sent)
+			}
+		})
+	}
+}
+
 func TestPreparedExtmgrConnectorCardSurvivesRestartAndInterruptedCrashFailsClosed(t *testing.T) {
 	runBubble(t, "mail_send survives restart, shows staleness, and executes once on fresh extension", func(t *testing.T) {
 		ft := newFleetTest(t)
 		preparedTestConversation(ft)
 
-		ext1 := &durableExtStub{}
-		ft.s.SetExtensions(ext1)
-
-		d, err := approvalops.NewDurable(approvalops.FamilyExtConnector, "mail_send",
-			json.RawMessage(`{"account_id":"acc1","to":[{"email":"someone@example.com"}],"subject":"Hello","text":"Body"}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		d = d.WithOrigin("mac", "s1").WithPolicy(proto.DecisionOutward, true, false)
-
-		var oldClosureCalls atomic.Int32
-		ix := proto.Interaction{
-			ID:            "ix_mail_restart",
-			MachineID:     "mac",
-			SessionID:     "s1",
-			Kind:          proto.IxPermission,
-			ToolName:      "mail_send",
-			Summary:       "Send email to someone@example.com",
-			DecisionClass: proto.DecisionOutward,
-			OutwardWrite:  true,
-			Private:       true,
-			CreatedAt:     time.Now().UTC(),
-			ExpiresAt:     time.Now().Add(15 * time.Minute).UTC(),
-		}
-		done := make(chan preparedTestResult, 1)
-		go func() {
-			out, err := ft.s.AskPreparedCard(context.Background(), ix, approvalops.Operation{
-				Denied:     "The user declined mail_send.",
-				Unanswered: "mail_send did not run.",
-				Durable:    &d,
-				Apply: func(context.Context, proto.Resolution) (string, error) {
-					oldClosureCalls.Add(1)
-					return "old closure should not run after restart", nil
-				},
-			})
-			done <- preparedTestResult{out: out, err: err}
-		}()
-		ft.waitPending(1)
+		ix := proto.Interaction{ID: "ix_mail_restart", ToolName: "mail_send", Summary: "Send email to someone@example.com",
+			DecisionClass: proto.DecisionOutward, OutwardWrite: true, Private: true}
+		done, ext1 := askDurable(t, ft, ix, `{"account_id":"acc1","to":[{"email":"someone@example.com"}],"subject":"Hello","text":"Body"}`)
 
 		// 75s detach releases turn.
 		elapse(76 * time.Second)
@@ -379,18 +456,11 @@ func TestPreparedExtmgrConnectorCardSurvivesRestartAndInterruptedCrashFailsClose
 		if first.err != nil || !first.out.Clarifying || first.out.Text != approvalops.WaitingText {
 			t.Fatalf("after 75s = %+v, %v", first.out, first.err)
 		}
-		ft.s.fleet.mu.Lock()
-		stopPreparedTimersLocked(ft.s.fleet.interactions[ix.ID].prepared)
-		ft.s.fleet.mu.Unlock()
+		stopAsking(ft, ix.ID)
 
 		// Advance 3 hours and restart with a brand-new Service and extension instance.
 		elapse(3 * time.Hour)
-		st := &restoreMem{fleetMem: ft.st}
-		ext2 := &durableExtStub{}
-		restarted := newRestartedService(t, Options{Hub: ft.f, Devices: ft.d, Store: func() Store { return st }, Logf: testLogf(t)})
-		restarted.SetExtensions(ext2)
-		restarted.restoreInteractions(context.Background())
-		restarted.recoverApprovalJournals(context.Background())
+		restarted, _, ext2 := restartDurable(t, ft)
 
 		pending := restarted.pendingInteractions()
 		if len(pending) != 1 || pending[0].ID != ix.ID {
@@ -412,9 +482,8 @@ func TestPreparedExtmgrConnectorCardSurvivesRestartAndInterruptedCrashFailsClose
 		if err := restarted.resolve(ix.ID, proto.Resolution{Allow: &allow}); err != nil {
 			t.Fatalf("owner Allow after restart failed: %v", err)
 		}
-		if oldClosureCalls.Load() != 0 || ext1.execCount.Load() != 0 || ext2.execCount.Load() != 1 {
-			t.Fatalf("execution counts: oldClosure=%d ext1=%d ext2=%d, want 0/0/1",
-				oldClosureCalls.Load(), ext1.execCount.Load(), ext2.execCount.Load())
+		if ext1.execCount.Load() != 0 || ext2.execCount.Load() != 1 {
+			t.Fatalf("execution counts: before the restart=%d after=%d, want 0/1", ext1.execCount.Load(), ext2.execCount.Load())
 		}
 		delivered := waitFakeApprovalResult(t, ft.f, ix.ID)
 		if !strings.Contains(delivered, "Sent mail_send.") {
@@ -426,36 +495,8 @@ func TestPreparedExtmgrConnectorCardSurvivesRestartAndInterruptedCrashFailsClose
 		ft := newFleetTest(t)
 		preparedTestConversation(ft)
 
-		ext1 := &durableExtStub{}
-		ft.s.SetExtensions(ext1)
-
-		d, err := approvalops.NewDurable(approvalops.FamilyExtConnector, "mail_send",
-			json.RawMessage(`{"account_id":"acc1","to":[{"email":"someone@example.com"}],"subject":"Urgent","text":"Do not duplicate"}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		ix := proto.Interaction{
-			ID:            "ix_mid_exec_crash",
-			MachineID:     "mac",
-			SessionID:     "s1",
-			Kind:          proto.IxPermission,
-			ToolName:      "mail_send",
-			Summary:       "Send urgent email",
-			DecisionClass: proto.DecisionOutward,
-			OutwardWrite:  true,
-			CreatedAt:     time.Now().UTC(),
-			ExpiresAt:     time.Now().Add(15 * time.Minute).UTC(),
-		}
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			_, _ = ft.s.AskPreparedCard(context.Background(), ix, approvalops.Operation{
-				Durable: &d,
-				Apply: func(context.Context, proto.Resolution) (string, error) {
-					return "never called", nil
-				},
-			})
-		}()
+		done, _ := askDurable(t, ft, proto.Interaction{ID: "ix_mid_exec_crash", ToolName: "mail_send", Summary: "Send urgent email",
+			DecisionClass: proto.DecisionOutward, OutwardWrite: true}, `{"account_id":"acc1","to":[{"email":"someone@example.com"}],"subject":"Urgent","text":"Do not duplicate"}`)
 		live := ft.waitPending(1)[0]
 
 		// Simulate crash right after atomic execution claim (during initial wait, before detach!).
@@ -463,19 +504,10 @@ func TestPreparedExtmgrConnectorCardSurvivesRestartAndInterruptedCrashFailsClose
 		if err != nil || !claimed || state != db.PreparedApprovalExecuting {
 			t.Fatalf("claim = (%v, %q, %v)", claimed, state, err)
 		}
-		ft.s.fleet.mu.Lock()
-		crashed := ft.s.fleet.interactions[live.ID].prepared
-		stopPreparedTimersLocked(crashed)
-		close(crashed.release) // release crashed process's goroutine cleanly inside synctest bubble without mutating store
-		ft.s.fleet.mu.Unlock()
+		close(stopAsking(ft, live.ID).release) // release crashed process's goroutine cleanly inside synctest bubble without mutating store
 		<-done
 
-		st := &restoreMem{fleetMem: ft.st}
-		ext2 := &durableExtStub{}
-		restarted := newRestartedService(t, Options{Hub: ft.f, Devices: ft.d, Store: func() Store { return st }, Logf: testLogf(t)})
-		restarted.SetExtensions(ext2)
-		restarted.restoreInteractions(context.Background())
-		restarted.recoverApprovalJournals(context.Background())
+		restarted, st, ext2 := restartDurable(t, ft)
 
 		if pending := restarted.pendingInteractions(); len(pending) != 0 {
 			t.Fatalf("interrupted executing card restored as pending: %+v", pending)
@@ -501,53 +533,15 @@ func TestPreparedExtmgrConnectorCardSurvivesRestartAndInterruptedCrashFailsClose
 		ft := newFleetTest(t)
 		preparedTestConversation(ft)
 
-		ext1 := &durableExtStub{}
-		ft.s.SetExtensions(ext1)
-
-		d, err := approvalops.NewDurable(approvalops.FamilyExtConnector, "mail_move",
-			json.RawMessage(`{"account_id":"acc1","mailbox":"INBOX","to":"archive","uid":7,"uid_validity":2}`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		created := time.Now().UTC()
-		ix := proto.Interaction{
-			ID:            "ix_pre_detach_restart",
-			MachineID:     "mac",
-			SessionID:     "s1",
-			Kind:          proto.IxPermission,
-			ToolName:      "mail_move",
-			Summary:       "Move email to Archive",
-			DecisionClass: proto.DecisionOwnerKnows,
-			CreatedAt:     created,
-			ExpiresAt:     created.Add(15 * time.Minute),
-		}
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			_, _ = ft.s.AskPreparedCard(context.Background(), ix, approvalops.Operation{
-				Durable: &d,
-				Apply: func(context.Context, proto.Resolution) (string, error) {
-					return "old", nil
-				},
-			})
-		}()
-		ft.waitPending(1)
+		ix := proto.Interaction{ID: "ix_pre_detach_restart", ToolName: "mail_move", Summary: "Move email to Archive", DecisionClass: proto.DecisionOwnerKnows}
+		done, _ := askDurable(t, ft, ix, `{"account_id":"acc1","mailbox":"INBOX","to":"archive","uid":7,"uid_validity":2}`)
 
 		// Crash 10 seconds in (before the 75s detach timer fires).
 		elapse(10 * time.Second)
-		ft.s.fleet.mu.Lock()
-		crashed := ft.s.fleet.interactions[ix.ID].prepared
-		stopPreparedTimersLocked(crashed)
-		close(crashed.release) // release crashed process's goroutine cleanly inside synctest bubble without mutating store
-		ft.s.fleet.mu.Unlock()
+		close(stopAsking(ft, ix.ID).release) // release crashed process's goroutine cleanly inside synctest bubble without mutating store
 		<-done
 
-		st := &restoreMem{fleetMem: ft.st}
-		ext2 := &durableExtStub{}
-		restarted := newRestartedService(t, Options{Hub: ft.f, Devices: ft.d, Store: func() Store { return st }, Logf: testLogf(t)})
-		restarted.SetExtensions(ext2)
-		restarted.restoreInteractions(context.Background())
-		restarted.recoverApprovalJournals(context.Background())
+		restarted, _, ext2 := restartDurable(t, ft)
 
 		pending := restarted.pendingInteractions()
 		if len(pending) != 1 || pending[0].ID != ix.ID {

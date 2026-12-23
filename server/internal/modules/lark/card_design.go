@@ -43,10 +43,8 @@ var panelAnswerCaps = []int{0, 4000, 2000, 1000, 500, 250, 120}
 // EMAIL_ADDRESS (same shape as the outbound tone invariant's detector).
 var cardEmailAddressRe = lazyre.New(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}`)
 
-// maskEmails replaces every email address in card text with a fixed placeholder that no longer
-// matches the EMAIL_ADDRESS PII detector. It is the proactive half of the 230028 mitigation; the
-// send guard in core.botPostTo sends a content-free fallback card if a rejection still reaches
-// the transport.
+// maskEmails replaces every email address in card text with a fixed placeholder that no longer matches the detector. It
+// is the proactive half; what Feishu still refuses goes again masked (botcard.PostAudited).
 func maskEmails(s string) string {
 	if s == "" || !strings.Contains(s, "@") {
 		return s
@@ -394,23 +392,7 @@ func taskResultFallbackText(l i18n.Lang, in taskResultInput, levels []string, er
 	return strings.TrimSpace(b.String())
 }
 
-// sensitiveFallbackCard is the deterministic, content-free card sent when Feishu rejects a card
-// with the 230028 content-audit / EMAIL_ADDRESS class. It carries no user content: only the
-// localized notice ("内容含敏感信息，请到 Persona/App 查看" in zh-Hans) and a deep link to
-// Persona/App. The returned string is its plain-text fallback.
-func sensitiveFallbackCard(l i18n.Lang, deepLink string) (*botcard.Card, string) {
-	title := i18n.T(l, "assistant-feishu_cards.sensitive_card_title")
-	notice := i18n.T(l, "assistant-feishu_cards.sensitive_card_notice")
-	card := botcard.NewCard(title, botcard.Orange, title).
-		Tag(i18n.T(l, "assistant-feishu_cards.sensitive_card_tag"), botcard.Orange).
-		Markdown(botcard.EscapeMarkdown(notice))
-	if u, ok := botcard.NormalizeVisualURL(strings.TrimSpace(deepLink)); ok {
-		card.Buttons(botcard.PageBtn(i18n.T(l, "assistant-feishu_cards.task_result_open_app"), u))
-	}
-	return card, notice
-}
-
-// sensitiveAppLink resolves the Persona web base for the 230028 fallback deep link: the host's
+// sensitiveAppLink resolves the Persona web base for a masked or refused card's link: the host's
 // configured WebBase first, then the paired bot status's PublicURL (the test host leaves WebBase
 // empty and serves PublicURL through FeishuStatusGet).
 func (s core) sensitiveAppLink(ctx context.Context) string {

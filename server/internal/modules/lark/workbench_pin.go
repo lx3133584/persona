@@ -127,10 +127,10 @@ func (s core) standingCard(ctx context.Context) (card *botcard.Card, fallback, s
 
 // workbenchStamp adds a way back to the workbench to a card the bot posts or redraws, with the switch on: any card can
 // bring up the latest workbench. It is a small text button, in the card's row of links or as a line of its own at its
-// end, never beside its actions (#5317); not on a card that has a way back already (the workbench's own cards) or is
-// near its size.
+// end, never beside its actions (#5317); not on a card that has a way back already (the workbench's own cards), is near
+// its size or takes nothing (Bare: a hint).
 func (s core) workbenchStamp(ctx context.Context, c *botcard.Card) *botcard.Card {
-	if c == nil || !s.t.wb.on.Load() {
+	if c == nil || c.Bare || !s.t.wb.on.Load() {
 		return c
 	}
 	js := c.JSON()
@@ -213,17 +213,17 @@ func (s core) workbenchBringCard(ctx context.Context, id string) {
 	if ended, _ := s.h.AskState(id); !found || ended {
 		return
 	}
-	old := ""
+	old, hint := "", false
 	s.book(ctx, func(b chatBook) {
-		if c, ok := b.Card(id); ok {
-			old = c.MessageID
+		if c, ok := b.Card(id); ok && c.MessageID != "" { // else it is being sent: at the bottom, by its sender
+			old, hint = c.MessageID, c.Ix.Kind == botcard.IxHint
+			b.KeepCard(id, nil)
 		}
-		b.KeepCard(id, nil)
 	})
 	if old != "" {
 		if err := s.appCall(ctx, assistantwire.FeishuRecall, map[string]any{"message_id": old}, nil); err != nil {
 			s.logf("bots: workbench: withdraw a card: %v", err)
 		}
 	}
-	s.postInteractionCard(ctx, ix)
+	s.postInteractionCard(ctx, ix, askOrder{hint: hint, again: old})
 }

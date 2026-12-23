@@ -476,10 +476,8 @@ func TestBoardTakesADeployedTaskAndDropsItWhenPassed(t *testing.T) {
 	s.fleetUp.Store(true)
 	var mu sync.Mutex
 	var edits []string
-	f.answerApp(AppFeishu, FeishuStatusGet, func(json.RawMessage) (any, error) {
-		return FeishuStatus{Ready: true, Enabled: true, Owner: "ou_me", PublicURL: "https://hub.example.com",
-			Features: FeishuFeatures{Main: true, Cards: true, Reports: true, Board: true}}, nil
-	})
+	feishuAnswers(f, FeishuStatusGet, FeishuStatus{Ready: true, Enabled: true, Owner: "ou_me", PublicURL: "https://hub.example.com",
+		Features: FeishuFeatures{Main: true, Cards: true, Reports: true, Board: true}})
 	f.answerApp(AppFeishu, FeishuUpdateCard, func(p json.RawMessage) (any, error) {
 		var m struct {
 			MessageID string `json:"message_id"`

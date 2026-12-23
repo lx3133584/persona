@@ -112,9 +112,7 @@ func TestFeishuOversizeImageEntry(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			f, s, notes := bigFileHub(t)
-			f.answerApp(AppFeishu, FeishuResource, func(json.RawMessage) (any, error) {
-				return map[string]any{"too_large": true, "name": "img_large.png"}, nil
-			})
+			feishuAnswers(f, FeishuResource, map[string]any{"too_large": true, "name": "img_large.png"})
 			msgType, content := "post", `{"content":[[{"tag":"text","text":"Keep these accompanying words"},{"tag":"img","image_key":"img_large"}]]}`
 			if only {
 				msgType, content = "image", `{"image_key":"img_large"}`
@@ -184,9 +182,7 @@ func TestFeishuImageFailureMessages(t *testing.T) {
 func TestFeishuImageFallbackEmptySavedPath(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	f, s, notes := bigFileHub(t)
-	f.answerApp(AppFeishu, FeishuResource, func(json.RawMessage) (any, error) {
-		return map[string]any{"path": "", "name": "img_empty.jpg", "mime": "image/jpeg"}, nil
-	})
+	feishuAnswers(f, FeishuResource, map[string]any{"path": "", "name": "img_empty.jpg", "mime": "image/jpeg"})
 	deliverImageFallback(t, s, "post", `{"content":[[{"tag":"text","text":"Keep these words"},{"tag":"img","image_key":"img_empty"}]]}`)
 	if !strings.Contains(sendOnceText(f), "Keep these words") || len(sentImages(f)) != 0 || len(*notes) != 1 || !strings.Contains((*notes)[0], "img_empty.jpg") {
 		t.Fatalf("sent=%q images=%v notes=%v", sendOnceText(f), sentImages(f), *notes)

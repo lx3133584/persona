@@ -24,7 +24,7 @@ type Phase = "sending" | "processing" | "delivered" | "failed" | "unknown";
 interface Flight {
   mid: string; sid: string; id: string; scope: string; phase: Phase; feedback: SendFeedback;
   at?: string; echoed?: boolean; queuedAccepted?: boolean; settled?: boolean; stopped?: boolean; handoff?: boolean; retry?: boolean; retired?: boolean; text?: string;
-  since?: string; state?: string; failure?: string; work?: string; baseSeq?: number; queued: string[]; timer?: ReturnType<typeof setTimeout>;
+  since?: string; state?: string; failure?: string; work?: string; baseSeq?: number; takenSeq?: number; queued: string[]; timer?: ReturnType<typeof setTimeout>;
 }
 const observed = new Map<string, { scope: string; mid: string; sid: string; seq: number; done: boolean }>();
 const pages = new Map<string, { scope: string; seq: number }>();
@@ -65,9 +65,11 @@ function wait(e: Flight) {
   clearTimeout(e.timer);
   e.timer = setTimeout(() => {
     if (!current(e) || !e.feedback) return;
-    if (e.echoed) { e.settled = true; end(e); publish(); return; }
-    e.feedback = "unknown";
-    reconcile(e); // read the transcript; never retry a message on the strength of a receipt
+    if (!e.echoed && requests.get(key(e.mid, e.sid, e.id)) === e) { wait(e); return; } // unanswered: slow, not in doubt
+    // Answered and quiet since. A confirmed send never turns into "not sure"; one in doubt has its own bubble (outbox.ts).
+    if (!e.echoed) reconcile(e); // read the transcript; never retry a message on the strength of a receipt
+    e.settled = true;
+    end(e);
     publish();
   }, 60_000);
 }
@@ -180,6 +182,7 @@ export function resumeMessageHandoff(mid: string, sid: string, id: string, text?
   }
   if (e.phase === "failed") return;
   e.handoff = true;
+  e.takenSeq = pages.get(key(mid, sid, ""))?.seq; // what was written while it waited in the queue is not its copy
   e.state = row ? activityOf(row) : e.state;
   e.since = row?.state_since ?? e.since;
   e.work = row?.work?.phase ?? e.work;
@@ -269,6 +272,12 @@ export function observeMessageItems(mid: string, sid: string, items: Item[]) {
     if (current(e) && e.mid === mid && e.sid === sid && e.feedback && (scopedObservation(key(mid, sid, e.id), owner)?.done || (e.state !== "working" && input && assistant > input.seq))) { e.settled = true; end(e); changed = true; }
   }
   if (changed) publish();
+}
+/** Nothing was written in the conversation since it got the message, so the message's copy cannot be there in other words. */
+export function quietSince(mid: string, sid: string, id: string): boolean {
+  const e = flights.get(key(mid, sid, id)), page = pages.get(key(mid, sid, ""));
+  const from = e?.takenSeq ?? e?.baseSeq;
+  return Boolean(e && current(e) && from !== undefined && page?.scope === e.scope && page.seq <= from && !e.text?.startsWith("/"));
 }
 export function resetMessageFeedback() {
   managerGeneration++; requests.clear();

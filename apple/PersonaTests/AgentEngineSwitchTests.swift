@@ -588,9 +588,9 @@ struct AgentEngineSwitchTests {
         #expect(ids[1] == "shared-1")
     }
 
-    // MARK: - Recovery after refused retry rotation and uncertain offline drops
+    // MARK: - Recovery after a refused retry and uncertain offline drops
 
-    @Test func rotatedSwitchIntentRebindsClientMessageIDAndReleasesSlotOnCompletion() throws {
+    @Test func aRefusedSwitchSendGoesAgainUnderItsOwnID() throws {
         let scheduled = try decodeSession("""
         {
           "machine_id": "m1",
@@ -621,17 +621,12 @@ struct AgentEngineSwitchTests {
         _ = store.finishSend(scheduled.key, id: firstID, result: .refused(SwitchFailure(code: "input_draft"), restoreDraft: false))
         #expect(!store.isBusy(for: scheduled.key))
 
-        // Retry rotates the outbox UUID and re-encodes the persisted intent to the new ID.
-        let rotatedID = UUID()
-        let reboundIntent = initialIntent.rebinding(clientMessageID: ClientMsgID(rotatedID.uuidString))
-        #expect(reboundIntent.clientMessageID == ClientMsgID(rotatedID.uuidString))
-        #expect(reboundIntent.scheduled == initialIntent.scheduled)
+        // Resend keeps the message's id, so the persisted intent still names it.
+        let begin = store.beginSend(scheduled.key, intent: initialIntent, session: scheduled, hubFeatures: features)
+        #expect(begin == .postHandoff(initialIntent))
+        #expect(store.viewState(for: scheduled.key)?.sending == ClientMsgID(firstID.uuidString))
 
-        let begin = store.beginSend(scheduled.key, intent: reboundIntent, session: scheduled, hubFeatures: features)
-        #expect(begin == .postHandoff(reboundIntent))
-        #expect(store.viewState(for: scheduled.key)?.sending == ClientMsgID(rotatedID.uuidString))
-
-        _ = store.finishSend(scheduled.key, id: rotatedID, result: .accepted(queued: false, waitsOnComputer: false))
+        _ = store.finishSend(scheduled.key, id: firstID, result: .accepted(queued: false, waitsOnComputer: false))
         #expect(!store.isBusy(for: scheduled.key))
         #expect(store.viewState(for: scheduled.key)?.sending == nil)
     }

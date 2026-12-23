@@ -87,9 +87,11 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 			timing.mark("admission_started", true)
 		}
 		caller := principalOf(r.Context()).ID
-		op, claimed, err := h.store.BeginClientOp(r.Context(), db.ClientOp{
-			ID: id, DeviceID: caller, Kind: kind, Target: target, Digest: digest,
-		})
+		claim := db.ClientOp{ID: id, DeviceID: caller, Kind: kind, Target: target, Digest: digest}
+		op, claimed, err := h.store.BeginClientOp(r.Context(), claim)
+		if err == nil && op != nil && op.Digest != digest && op.DeviceID == caller && clientop.SameTarget(op.Target, target) && h.reopenMessageOp(r.Context(), op) {
+			op, claimed, err = clientop.Reclaim(context.WithoutCancel(r.Context()), h.store, claim) // its retry may ask for more than the first try did ("Clear and send")
+		}
 		timing.mark("admission_done", err == nil && op != nil)
 		if err != nil || op == nil {
 			writeErr(w, http.StatusServiceUnavailable, errors.New("operation receipt unavailable"))
@@ -110,7 +112,7 @@ func (h *Hub) withClientOp(kind string, next http.HandlerFunc) http.HandlerFunc 
 			return
 		}
 		var original *clientOpResult
-		if !claimed && !h.rerunClientOp(op) && !h.reopenMessageOp(op) {
+		if !claimed && !h.rerunClientOp(op) && !h.reopenMessageOp(r.Context(), op) {
 			original = h.reopenAssistantStart(r, op)
 			if original == nil {
 				h.waitClientOp(w, r, op)
@@ -194,18 +196,6 @@ func clientOpRetry(kind string, body []byte) bool {
 	return false
 }
 
-// Match messageSendState. Only failures that reached no session let the same client_msg_id run again.
-func messageTypedNothing(status int, body []byte) bool {
-	if status >= 200 && status < 300 {
-		return false
-	}
-	var reply struct {
-		Delivered string `json:"delivered"`
-	}
-	_ = json.Unmarshal(body, &reply)
-	return reply.Delivered != sendUnknown && reply.Delivered != "yes"
-}
-
 type assistantStartOpIDKey struct{}
 
 type clientOpReopener interface {
@@ -225,12 +215,13 @@ func (h *Hub) reopenAssistantStart(r *http.Request, op *db.ClientOp) *clientOpRe
 	return &res
 }
 
-func (h *Hub) reopenMessageOp(op *db.ClientOp) bool {
-	if op.Kind != "message" || (op.State != "failed" && op.State != "unknown") || len(op.Result) == 0 {
+// reopenMessageOp takes back the receipt of a message that went in nowhere, so that its retry runs under the same id.
+func (h *Hub) reopenMessageOp(ctx context.Context, op *db.ClientOp) bool {
+	if op.Kind != "message" || clientop.Delivery(ctx, h.store, op, h.logf) != proto.SendNotTaken || !h.reopenClientOp(op) {
 		return false
 	}
-	var res clientOpResult
-	return json.Unmarshal(op.Result, &res) == nil && res.Status != 0 && messageTypedNothing(res.Status, res.Body) && h.reopenClientOp(op)
+	h.sends.forget(op.ID, nil) // one its computer dropped later was answered as sent
+	return true
 }
 
 // Only the retry that atomically took the receipt back can contact the manager.
@@ -342,6 +333,12 @@ func (h *Hub) waitClientOp(w http.ResponseWriter, r *http.Request, op *db.Client
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
 	for {
+		if op.Kind == "message" {
+			if status, body, ok := clientop.Replay(op, clientop.Delivery(ctx, h.store, op, h.logf)); ok {
+				writeErrorBody(w, status, body)
+				return
+			}
+		}
 		switch op.State {
 		case "done", "failed":
 			var result clientOpResult
@@ -415,7 +412,7 @@ func (h *Hub) getClientOp(w http.ResponseWriter, r *http.Request) {
 		res.ReconcileStart = false
 		op.Result, _ = json.Marshal(res)
 	}
-	writeJSON(w, op)
+	writeJSON(w, clientop.Receipt(r.Context(), h.store, op, h.logf))
 }
 
 // clientOpsCleanupEvery bounds the periodic client_ops cleanup (var for tests).

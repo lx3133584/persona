@@ -781,32 +781,32 @@ func TestMultiMessageQueueRetriesAfterBackoffExpires(t *testing.T) {
 	}
 }
 
-// RPC not_found is classified as relayFailedGone (#17592): sendNotTaken returns true, queued approval-results and
-// main-conversation card answers leave the queue instead of staying forever, side-conversation card answers move to
-// the main conversation, conversation_send notifies the sender with handoverGone, and logical placeholders keep their
-// transient deferral.
+// RPC not_found is classified as relayFailedGone (#17592): sendNotTaken returns true. One such answer is no proof that a
+// conversation is gone for good: queued approval results and main-conversation card answers, which nobody else can take,
+// wait ever longer. Side-conversation card answers move to the main conversation, conversation_send notifies the sender
+// with handoverGone, and logical placeholders keep their transient deferral.
 func TestNotFoundClassifiedAsGoneAcrossRelayKinds(t *testing.T) {
 	notFound := &rpc.Error{Code: "not_found", Message: "conversation is unreadable"}
 	if !sendNotTaken(notFound) {
 		t.Fatal("sendNotTaken(not_found) = false, want true")
 	}
 
-	t.Run("approval result leaves queue immediately", func(t *testing.T) {
+	t.Run("approval result stays queued and backs off", func(t *testing.T) {
 		s, f, tries := relayRefusalEnv(t, notFound)
 		s.queueRelay("side1", relayMsg{From: approvalResultFrom + "ix1", FromTitle: "Approval result", Tool: askAnswerTool, Text: "Approval ix1 applied", At: time.Now().UTC()})
 		drainSettled(t, s, side1)
 		for range 3 {
 			drainSettled(t, s, side1)
 		}
-		if got := s.queuedFor("side1"); got != 0 {
-			t.Fatalf("approval result remained queued (%d) after not_found", got)
+		if got := s.queuedFor("side1"); got != 1 {
+			t.Fatalf("approval result after not_found: %d queued, want 1", got)
 		}
 		if got := len(triesOf(f, tries)); got != 1 {
 			t.Fatalf("tries = %d, want 1", got)
 		}
 	})
 
-	t.Run("main conversation card answer leaves queue instead of looping", func(t *testing.T) {
+	t.Run("main conversation card answer stays queued instead of looping", func(t *testing.T) {
 		s, f := newQuietService(t)
 		main := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
 		f.setSessions("server", main)
@@ -818,8 +818,8 @@ func TestNotFoundClassifiedAsGoneAcrossRelayKinds(t *testing.T) {
 		for range 3 {
 			drainSettled(t, s, main)
 		}
-		if got := s.queuedFor("conv1"); got != 0 {
-			t.Fatalf("main-chat card answer remained queued (%d) after not_found", got)
+		if got := s.queuedFor("conv1"); got != 1 {
+			t.Fatalf("main-chat card answer after not_found: %d queued, want 1", got)
 		}
 		if got := len(triesOf(f, tries)); got != 1 {
 			t.Fatalf("tries = %d, want 1", got)

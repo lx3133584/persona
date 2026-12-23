@@ -2,6 +2,9 @@
 {"kind":"notice","title":"Persona","relay_id":"relay-example"}
 </persona-context>
 🔔 你用 conversation_send 发给对话「Research」（side1）的消息没有送到：那段对话拒收了它（unheard_of），不会再自动重发。
-消息开头：please check the build
 （这是 Persona 的通知，不是用户发的消息，也不是那段对话发来的；这条消息只通知这一次。）
 还需要它，就自己接手，或者告诉用户为什么没送到；没什么要做的就不用回应。
+
+你发的原文：
+please check
+the build

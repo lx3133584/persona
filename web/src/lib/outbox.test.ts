@@ -262,7 +262,7 @@ describe("sending from another page", () => {
     expect(toast).toHaveBeenLastCalledWith(t("lib-outbox.relayed_old_plugin"), "info");
   });
 
-  it.each(retryPrompts)("keeps $kind after a refusal and retries as another operation without changing its intent", async ({ text }) => {
+  it.each(retryPrompts)("keeps $kind after a refusal and retries under the same id without changing its intent", async ({ text }) => {
     const fetcher = vi.fn()
       .mockResolvedValueOnce(response({ code: "input_draft", error: "draft", clearable: "old" }, 409))
       .mockResolvedValueOnce(response({ ok: true }));
@@ -274,7 +274,7 @@ describe("sending from another page", () => {
     const again = JSON.parse(fetcher.mock.calls[1][1].body);
     expect(again.launcher).toBe("claude");
     expect(splitSkillDraft(again.text)).toEqual(splitSkillDraft(text));
-    expect(again.client_msg_id).not.toBe(failed.id);
+    expect(again.client_msg_id).toBe(failed.id);
     expect(fetcher.mock.calls[1][1].headers.get("X-Persona-Op-Id")).toBe(again.client_msg_id);
     expect(again.clear_draft).toBe("old");
     discardOutbox("m", "s", again.client_msg_id);
@@ -323,7 +323,7 @@ describe("sending from another page", () => {
     expect(outbox()["m/s"][0]).toMatchObject({ id, state: "failed", newId: true, inDoubt: false });
     expect(await retryOutbox("m", "s", id)).toBe(true);
     const [retried] = outbox()["m/s"];
-    expect(retried.id).not.toBe(id);
+    expect(retried.id).toBe(id);
     expect(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get("X-Persona-Op-Id"))).toEqual([id, retried.id]);
   });
 
@@ -374,7 +374,7 @@ describe("sending from another page", () => {
       for (const [i, text] of ["first", "second", "second"].entries()) {
         expect(bodies[i]).toMatchObject({ text, launcher: "team-api", model: "claude-sonnet-5-5" });
       }
-      expect(bodies[2].client_msg_id).not.toBe(bodies[1].client_msg_id);
+      expect(bodies[2].client_msg_id).toBe(bodies[1].client_msg_id);
       expect(bodies[3]).toMatchObject({ text: "default" });
       expect(bodies[3]).not.toHaveProperty("launcher");
       expect(bodies[3]).not.toHaveProperty("model");
@@ -567,7 +567,7 @@ describe("checking an uncertain send", () => {
     fetcher.mockResolvedValueOnce(response({ ok: true }));
     expect(await retryOutbox("m", "s", id)).toBe(true);
     expect(fetcher.mock.calls[1][0]).toBe("/api/v1/sessions/m/s/messages");
-    expect(JSON.parse(fetcher.mock.calls[1][1].body).client_msg_id).not.toBe(id);
+    expect(JSON.parse(fetcher.mock.calls[1][1].body).client_msg_id).toBe(id);
   });
 
   it("a replacement view receives an in-flight Check without a second click", async () => {
@@ -1131,7 +1131,7 @@ describe("messages kept across a reload", () => {
       const fetcher = vi.fn().mockResolvedValueOnce(response({ ok: true }));
       vi.stubGlobal("fetch", fetcher);
       expect(await retryOutbox("m", "s", "fresh")).toBe(true);
-      expect(JSON.parse(fetcher.mock.calls[0][1].body).client_msg_id).not.toBe("fresh");
+      expect(JSON.parse(fetcher.mock.calls[0][1].body).client_msg_id).toBe("fresh");
       expect(outbox()["m/s"].find((e) => e.text === "Fresh refusal")?.state).toBe("sent");
     } finally {
       clock.mockRestore();
@@ -1168,7 +1168,7 @@ describe("messages kept across a reload", () => {
     const fetcher = vi.fn().mockResolvedValueOnce(response({ ok: true }));
     vi.stubGlobal("fetch", fetcher);
     expect(await retryOutbox("m", "s", "after")).toBe(true);
-    expect(JSON.parse(fetcher.mock.calls[0][1].body).client_msg_id).not.toBe("after");
+    expect(JSON.parse(fetcher.mock.calls[0][1].body).client_msg_id).toBe("after");
   });
 
   it("does not revive an echo settled before acceptance or overwrite another tab's cleanup", () => {
@@ -1256,11 +1256,10 @@ describe("messages kept across a reload", () => {
     expect(await retryOutbox("m", "s", id)).toBe(true);
     const retry = fetcher.mock.calls.at(-1)!;
     expect(retry[0]).toBe("/api/v1/sessions/m/s/messages");
-    expect(JSON.parse(retry[1].body)).toMatchObject({ text: "keep this uncertainty", client_msg_id: expect.not.stringMatching(id) });
-    expect(store.has(`outbox-msg:m/s/${id}`)).toBe(false);
+    expect(JSON.parse(retry[1].body)).toMatchObject({ text: "keep this uncertainty", client_msg_id: id });
     const retried = outbox()["m/s"][0];
     expect(retried).toMatchObject({ state: "sent", text: "keep this uncertainty" });
-    expect(retried.id).not.toBe(id);
+    expect(retried.id).toBe(id);
     const persisted = JSON.parse(store.get(`outbox-msg:m/s/${retried.id}`)!);
     expect(persisted).toMatchObject({ id: retried.id, state: "sent" });
     expect(persisted).not.toHaveProperty("newId");
@@ -1320,7 +1319,7 @@ describe("messages kept across a reload", () => {
     expect(await retryOutbox("m", "s", restored.id, restored.clearable)).toBe(true);
     const again = JSON.parse(fetcher.mock.calls[1][1].body);
     expect(again).toMatchObject({ text: "message from the web", clear_draft: "old terminal draft" });
-    expect(again.client_msg_id).not.toBe(failed.id);
+    expect(again.client_msg_id).toBe(failed.id);
     expect(restored.clearable).toBe("old terminal draft");
   });
 

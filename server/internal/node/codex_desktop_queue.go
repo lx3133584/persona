@@ -127,6 +127,7 @@ func (n *Node) sendOrHoldCodexDesktop(ctx context.Context, src codexSource, m co
 	if len(t.held) > 0 || working || t.recentlyStarted(mark) {
 		m.lang = i18n.From(ctx)
 		t.held = append(t.held, m)
+		n.echoes.queued(n.codexPublicID(src.home, src.thread), m.clientID, proto.EchoQueueHeld) // sendWithEcho tells the hub
 		if !t.waiting {
 			t.waiting = true
 			go n.deliverHeldCodexDesktop(t)
@@ -200,6 +201,7 @@ func (n *Node) deliverHeldCodexDesktop(t *codexDesktopThread) error {
 				t.send.Unlock()
 				return err
 			}
+			n.noteCodexHeld(t, msgs, "") // only now: a node that ends before looks for them when it runs again
 		}
 		t.send.Unlock()
 		return nil
@@ -217,13 +219,23 @@ func (n *Node) recordCodexHeldFailure(t *codexDesktopThread, msgs []codexDesktop
 		}
 		ctx := i18n.With(context.Background(), m.lang)
 		n.execution().Deliveries().Replace(m.clientID, codexDesktopDeliveryError(ctx, err))
-		if !maybeDelivered(err) {
-			if _, ok := n.echoes.record(id, m.clientID); ok {
-				n.echoes.forget(id, m.clientID)
-			}
-		}
+	}
+	if maybeDelivered(err) {
+		n.noteCodexHeld(t, msgs, proto.EchoQueueLost)
+	} else {
+		n.noteCodexHeld(t, msgs, proto.EchoQueueDropped)
 	}
 	n.notifyCodex()
+}
+
+// noteCodexHeld tells the hub where held messages stand now.
+func (n *Node) noteCodexHeld(t *codexDesktopThread, msgs []codexDesktopMessage, state proto.EchoQueue) {
+	id := n.codexPublicID(t.src.home, t.src.thread)
+	for _, m := range msgs {
+		if cur, ok := n.echoes.queued(id, m.clientID, state); ok {
+			n.notifyEcho(cur)
+		}
+	}
 }
 
 func codexDesktopDeliveryError(ctx context.Context, err error) error {

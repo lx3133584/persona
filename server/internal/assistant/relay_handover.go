@@ -7,6 +7,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 )
 
 // Hand-overs of the owner's words to and from a direction's lead (#11699, docs/assistant/unified-entry.md "Across a
@@ -142,10 +144,7 @@ func (s *Service) handoverFor(ctx context.Context, from, to, toTitle string, quo
 		MessageID: quote.MessageID, At: now, ChangedAt: now}
 	b := &s.handovers
 	b.mu.Lock()
-	if b.pending == nil {
-		b.pending = map[string]handover{}
-	}
-	b.pending[e.ID] = e
+	supervisequeue.Put(&b.pending, e.ID, e)
 	b.mu.Unlock()
 	return e.ID, func() {
 		b.mu.Lock()
@@ -336,10 +335,7 @@ func (s *Service) handoverToAnswer(from, to string) (string, func()) {
 		if claimed || e.State == handoverQueued && !inDoubt[e.ID] {
 			continue
 		}
-		if b.replying == nil {
-			b.replying = map[string]time.Time{}
-		}
-		b.replying[e.ID] = now
+		supervisequeue.Put(&b.replying, e.ID, now)
 		return e.ID, func() {
 			b.mu.Lock()
 			delete(b.replying, e.ID)

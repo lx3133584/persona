@@ -39,7 +39,8 @@ extension AppModel {
     }
 
     /// Records how a send went and returns what it recorded (nil: the message is no longer in its chat). A sent bubble
-    /// stays until its transcript copy arrives (a minute at most); one that keeps coming back waiting on a link that is
+    /// stays until its transcript copy arrives (a minute, longer while the agent works or the chat stays silent:
+    /// `sentWait`); one that keeps coming back waiting on a link that is
     /// up fails after `OutboxWait.connectedLimit`.
     @discardableResult
     func settleSend(_ key: SessionKey, _ id: UUID, _ outcome: SendOutcome) -> SendOutcome? {
@@ -66,15 +67,24 @@ extension AppModel {
         }
         if wait.outcome == .sent { _ = completeInboxHandOff(key, store.pending[i]) }
         saveOutbox()
+        sentRounds[id] = nil
         switch wait.outcome {
         case .sent:
+            let round = UUID()
+            sentRounds[id] = round
+            let sent = store.sendFeedback.flatMap { $0.id == id ? $0.afterSequence : nil } ?? store.items.last?.seq ?? 0
+            let command = store.pending[i].text.hasPrefix("/")
             Task {
                 // Normally the transcript shows it within a second or two. Behind a long turn it may only be written
-                // when that turn ends (Codex keeps its queue to itself): stay while the agent works, then go.
+                // when that turn ends (Codex keeps its queue to itself): stay while the agent works, then go. While the
+                // chat wrote nothing since (an agent still starting), its copy cannot be there in other words: stay too.
                 try? await clock.sleep(for: .seconds(60))
-                for _ in 0..<90 where store.pending.contains(where: { $0.id == id }) && session(key)?.status.isActive == true {
+                for _ in 0..<90 where sentRounds[id] == round && store.pending.contains(where: { $0.id == id })
+                    && (session(key)?.status.isActive == true || (!command && (store.items.last?.seq ?? 0) <= sent)) {
                     try? await clock.sleep(for: .seconds(10))
                 }
+                guard sentRounds[id] == round else { return }
+                sentRounds[id] = nil
                 store.pending.removeAll { $0.id == id }
             }
         case .waiting where linkUp, .effortWaiting where linkUp:
@@ -149,6 +159,7 @@ extension AppModel {
     /// first fetches its latest messages: one that did arrive before the link broke is in the transcript and drops
     /// out (ChatStore.apply).
     func flushOutbox() {
+        followDeliveries()
         let waiting = chats.compactMap { key, store in
             if store.checkingOutbox { store.resumeOutboxFlush = true }
             return outboxCanFlush(key, store) ? key : nil
@@ -189,11 +200,7 @@ extension AppModel {
                                 }
                                 continue
                             }
-                            store.pending[i].id = UUID()
-                            store.pending[i].refused = nil
-                            #if canImport(PersonaAgentSwitch)
-                            rebindSwitchIntentForRotatedID(&store.pending[i])
-                            #endif
+                            readyAgain(&store.pending[i])
                             saveOutbox()
                         }
                         store.pending[i].state = .sending

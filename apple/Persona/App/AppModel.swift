@@ -996,6 +996,11 @@ final class AppModel {
     }
     /// Per group: the one retry of its waiting messages due in a few seconds (`retryOutboxSoon`).
     @ObservationIgnored var outboxRetry: [String: Task<Void, Never>] = [:]
+    /// The messages whose delivery is being asked after (`followDelivery`): one run each.
+    @ObservationIgnored var followingDeliveries: Set<UUID> = []
+    /// By message: which time it was settled as sent. Its bubble goes a while after that, and stays when it failed or was
+    /// sent again since (`settleSend`).
+    @ObservationIgnored var sentRounds: [UUID: UUID] = [:]
     /// One selective shell-question resend per conversation; ordinary outbox flushing remains independent.
     @ObservationIgnored var resendingShellStarts = Set<SessionKey>()
     #if DEBUG
@@ -5408,7 +5413,10 @@ final class AppModel {
             #endif
             _ = (id, state)
         case .sendReceipt(let receipt):
-            guard let state = sendReceipts.received(receipt) else { break }
+            guard let state = sendReceipts.received(receipt) else {
+                messageLetGo(receipt)
+                break
+            }
             if receipt.key.kind == .todo {
                 // A to-do answer's final receipt settles its row while it was on its way (#25289).
                 DecisionAnswers.shared.received(receipt.key, state)
@@ -6246,16 +6254,7 @@ final class AppModel {
             }
             store.pending[i].state = .sending
             let refused = store.pending[i].refused == true
-            if refused {
-                // Refused with nothing typed: under its old id the hub would answer that refusal again without asking
-                // the computer, and Clear and Send's clear_draft would be another op on a used id (op_id_reused).
-                // Saved before it goes: an app killed meanwhile sends it again under the id it went with.
-                store.pending[i].id = UUID()
-                store.pending[i].refused = nil
-                #if canImport(PersonaAgentSwitch)
-                rebindSwitchIntentForRotatedID(&store.pending[i])
-                #endif
-            }
+            if refused { readyAgain(&store.pending[i]) }
             let retryingSwitch = !refused && store.pending[i].switchDispatched != true && (store.pending[i].switchIntent != nil || store.pending[i].waitsForSwitch == true)
             if retryingSwitch {
                 store.pending[i].switchIntent = nil
@@ -6273,29 +6272,28 @@ final class AppModel {
         chat(key).pending[i].state = .sending
         chat(key).beginSendFeedback(chat(key).pending[i])
         Task {
-            // First ask the hub what became of the old id (`GET /api/v1/ops/{id}`): done means it went, and a resend
-            // would type it twice; pending means the first try is still running: the same id again waits for its
-            // answer. Anything else (failed, still unknown, no receipt) is the user's call, which they made: as a new
-            // message (the old id would be answered from its first try).
-            let state = try? await api(key.group)?.opState(msg.id)
+            // First ask the hub what became of it (`GET /api/v1/ops/{id}`): delivered means it went, and a resend would
+            // type it twice; still running or still unknown means its outcome is read, not sent again. Only a message
+            // that surely went in nowhere, or that the hub never had, goes again, under the id it has. A receipt that
+            // could not be read says nothing.
+            var receipt: SendDelivery.Receipt?, read = false
+            if let api = api(key.group) {
+                do { (receipt, read) = (try await api.opReceipt(msg.id), true) } catch {}
+            }
+            guard chat(key).pending.contains(where: { $0.id == msg.id }) else { return }
+            if !read || receipt?.shows == .waiting || receipt?.shows == .inDoubt {
+                noteFailure(key, msg.id, Self.uncertainDelivery)
+                settleSend(key, msg.id, .failed)
+                followDelivery(key, msg.id)
+                return
+            }
+            if let receipt, receipt.shows == .sent || receipt.shows == .kept {
+                settleDelivery(key, msg.id, receipt)
+                return
+            }
             guard let j = chat(key).pending.firstIndex(where: { $0.id == msg.id }) else { return }
-            if state == "done" {
-                chat(key).pending[j].mayHaveArrived = nil
-                agentSwitch.noteSendEchoed(key, id: msg.id)
-                settleSend(key, msg.id, .sent)
-                return
-            }
-            if state == "pending" {
-                chat(key).pending[j].mayHaveArrived = nil
-                deliver(key, chat(key).pending[j], clearDraft: clearDraft)
-                return
-            }
             agentSwitch.clearUncertainSending(key, id: msg.id)
-            chat(key).pending[j].id = UUID()
-            chat(key).pending[j].mayHaveArrived = nil
-            #if canImport(PersonaAgentSwitch)
-            rebindSwitchIntentForRotatedID(&chat(key).pending[j])
-            #endif
+            readyAgain(&chat(key).pending[j])
             saveOutbox()
             deliver(key, chat(key).pending[j], clearDraft: clearDraft)
         }

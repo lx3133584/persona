@@ -143,3 +143,44 @@ func SortEntries(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
 	sort.SliceStable(list, func(i, j int) bool { return at(list[i]) < at(list[j]) })
 	return list
 }
+
+// MergeSameTodoAsks combines per-card entries of kind ask for the same task in one digest into a single numbered
+// entry while keeping each underlying signal independently queued and boundary-checked per card.
+func MergeSameTodoAsks(list []prompts.SuperviseEntry, ask string) []prompts.SuperviseEntry {
+	if len(list) < 2 {
+		return list
+	}
+	type askKey struct {
+		todoID string
+		detail string
+	}
+	idxByKey := make(map[askKey]int)
+	out := make([]prompts.SuperviseEntry, 0, len(list))
+	for _, e := range list {
+		if e.Kind != ask || e.ID == "" || len(e.Asks) == 0 {
+			out = append(out, e)
+			continue
+		}
+		k := askKey{todoID: e.ID, detail: e.Detail}
+		idx, ok := idxByKey[k]
+		if !ok {
+			e.Asks = slices.Clone(e.Asks)
+			idxByKey[k] = len(out)
+			out = append(out, e)
+			continue
+		}
+		dst := &out[idx]
+		for _, c := range e.Asks {
+			if !slices.ContainsFunc(dst.Asks, func(existing prompts.SuperviseAsk) bool { return existing.ID == c.ID }) {
+				dst.Asks = append(dst.Asks, c)
+			}
+		}
+		if dst.Session != e.Session {
+			dst.Session, dst.AgentID = "", ""
+		}
+		if dst.Machine != e.Machine {
+			dst.Machine = ""
+		}
+	}
+	return out
+}

@@ -12,10 +12,6 @@ public struct SwitchSendIntent: Codable, Equatable, Sendable {
         self.clientMessageID = clientMessageID
         self.scheduled = scheduled
     }
-
-    public func rebinding(clientMessageID: ClientMsgID) -> SwitchSendIntent {
-        SwitchSendIntent(session: session, clientMessageID: clientMessageID, scheduled: scheduled)
-    }
 }
 
 public struct SwitchState: Sendable {

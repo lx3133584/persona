@@ -823,7 +823,8 @@ only once it is true and never goes back, and each change is one log line:
 - `answered`: the receiver's first `conversation_send` back to the sender since the hand-over was delivered went into
   the sender, however much later, while the hand-over is kept.
 - `not_delivered`: the message will not be tried again; its code is the refusal's when it was refused for good after
-  it was queued, `gone` when it was dropped because the receiver is gone. The sender still gets the line that says so
+  it was queued, the last failure's when it was given up after hours of failed tries, `gone` when it was dropped because
+  the receiver is gone. The sender still gets the line that says so
   (`docs/assistant/assistant.md`, "Between conversations").
 
 A try in doubt that did go in starts the receiver's turn before any look finds it, so an answer sent in that turn

@@ -561,7 +561,7 @@ func TestRelayFailedReadWaitsForLateTranscript(t *testing.T) {
 	}
 }
 
-func TestRelayRetriesAfterBoundedUnreadableTranscript(t *testing.T) {
+func TestRelayIsNotSentAgainWhileItsTranscriptIsUnreadable(t *testing.T) {
 	s, f := newQuietService(t)
 	t.Cleanup(func() { stopRelayTimer(s, "conv1") })
 	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
@@ -575,15 +575,15 @@ func TestRelayRetriesAfterBoundedUnreadableTranscript(t *testing.T) {
 	f.mu.Lock()
 	f.failAssistant = nil
 	f.mu.Unlock()
-	for look := 1; look < relayLookLimit; look++ {
+	for _, look := range []int{1, 1, 1, 2} { // a failed read starts the count again
 		if got := triesOf(f, tries); len(got) != 1 {
-			t.Fatalf("retried before the look budget expired: %v", got)
+			t.Fatalf("sent again although nobody could read whether it went in: %v", got)
 		}
 		advanceRelayLook(t, s, "conv1", look)
 		drainRelayTest(t, s, idle)
 	}
 	if got := triesOf(f, tries); len(got) != 2 || got[0] == "" || got[0] != got[1] || s.queuedFor("conv1") != 0 {
-		t.Fatalf("fallback should send once under the same id: tries %v, queue depth %d", got, s.queuedFor("conv1"))
+		t.Fatalf("a readable transcript without its line should send it once more under the same id: tries %v, queue depth %d", got, s.queuedFor("conv1"))
 	}
 }
 

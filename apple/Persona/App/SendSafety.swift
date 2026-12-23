@@ -202,7 +202,7 @@ extension AppModel {
             return .failed
         }
         guard msg.mayHaveArrived != true else {
-            noteFailure(key, msg.id, String(localized: "It may have reached the computer already. Check the chat before sending it again."))
+            noteFailure(key, msg.id, Self.uncertainDelivery)
             return .failed
         }
         if let away = offlineAgent(session), !away.canHold {
@@ -234,10 +234,15 @@ extension AppModel {
             #endif
             let effectiveClearDraft = clearDraft ?? msg.editClearDraft
             let reply = try await OpRetry.untilDelivered(keepTrying: { socket?.takesWrites == true }) {
-                try await api.sendReply(key, text: msg.text, images: msg.images, launcher: delivery.launcher, model: delivery.model,
-                                        clientMsgID: msg.id.uuidString, clearDraft: effectiveClearDraft, via: msg.via, opID: msg.id,
-                                        holdsAgentMessages: holds, waitForEffort: session.agent == "claude", steer: delivery.steer,
-                                        editGroupID: msg.editGroupID, reuseImagesFromItemID: msg.reuseImagesFromItemID)
+                do {
+                    return try await api.sendReply(key, text: msg.text, images: msg.images, launcher: delivery.launcher, model: delivery.model,
+                                                   clientMsgID: msg.id.uuidString, clearDraft: effectiveClearDraft, via: msg.via, opID: msg.id,
+                                                   holdsAgentMessages: holds, waitForEffort: session.agent == "claude", steer: delivery.steer,
+                                                   editGroupID: msg.editGroupID, reuseImagesFromItemID: msg.reuseImagesFromItemID)
+                } catch let e as APIError where e.code == OpReceipt.pendingCode {
+                    // The first try still runs: its receipt is read until it is through, and nothing goes again.
+                    return try await self.outcome(of: msg.id, pending: e, api: api) { socket?.takesWrites == true }
+                }
             }
             if reply.kept {
                 // The manager kept it. Its row now carries its status to every device.
@@ -269,10 +274,11 @@ extension AppModel {
         } catch let e as APIError where e.fields["delivered"] == "unknown" || e.code == OpReceipt.unknownCode || e.code == "op_id_reused" {
             // op_id_reused: this id went once with other words (Clear and Send's clear_draft, then a resend of the
             // waiting message without it); what became of that try is the op's to say, as for an unknown outcome.
-            let reason = String(localized: "It may have reached the computer already. Check the chat before sending it again.")
+            let reason = Self.uncertainDelivery
             noteFailure(key, msg.id, reason)
             toast = Toast(reason, style: .error)
             if let i = chat(key).pending.firstIndex(where: { $0.id == msg.id }) { chat(key).pending[i].mayHaveArrived = true }
+            followDelivery(key, msg.id)
             return .failed
         } catch where error.isOffline || error.isTimeout || error.isGap {
             return .waiting
@@ -457,8 +463,16 @@ extension AppModel {
         if reason == nil { chat(key).pending[i].failureCode = nil }
     }
 
-    /// The hub answered this message's id with a refusal it keeps: the next try goes with a new id (`retry`).
-    private func markRefused(_ key: SessionKey, _ id: UUID, code: String? = nil) {
+    /// Readies a message for another try. It keeps its id: nothing of it went in, so the hub runs that id again, and a
+    /// copy that did go in after all is never typed twice. An Agent switch it carried starts over with it.
+    func readyAgain(_ msg: inout PendingMessage) {
+        msg.refused = nil
+        msg.mayHaveArrived = nil
+        msg.switchDispatched = nil
+    }
+
+    /// The hub answered that nothing of this message went in: the next try is another one (`retry`).
+    func markRefused(_ key: SessionKey, _ id: UUID, code: String? = nil) {
         if let i = chat(key).pending.firstIndex(where: { $0.id == id }) {
             chat(key).pending[i].refused = true
             chat(key).pending[i].failureCode = code

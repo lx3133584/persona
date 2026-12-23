@@ -20,11 +20,16 @@ const (
 )
 
 // ClaimSend records a message about to be sent. A client_msg_id seen before returns that send's state instead
-// (sending, delivered, unknown, or later). The empty string means this one is new and now recorded as sending.
+// (sending, delivered, unknown, or later). The empty string means this one is new and now recorded as sending. So is
+// one its computer let go of (proto.EchoQueueDropped). Of the try before only its time stays, a moment later: it turns
+// away what still comes in of that try (RecordEcho), and the new one's own notices are later.
 func (d *DB) ClaimSend(ctx context.Context, id, machine, session string) (string, error) {
 	// A restored outbox can retry much later. Expiring an unacknowledged operation makes an old retry execute again.
 	tag, err := d.pool.Exec(ctx, `INSERT INTO sent_messages (client_msg_id, machine_id, session_id, state)
-		VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`, id, machine, session, SendStateSending)
+		VALUES ($1, $2, $3, $4) ON CONFLICT (client_msg_id) DO UPDATE
+		SET machine_id = EXCLUDED.machine_id, session_id = EXCLUDED.session_id, state = EXCLUDED.state, created_at = EXCLUDED.created_at,
+			echo = jsonb_build_object('sent_at', (sent_messages.echo->>'sent_at')::timestamptz + interval '1 microsecond')
+		WHERE sent_messages.echo->>'queue' = 'dropped' AND coalesce(sent_messages.echo->>'line', '') = ''`, id, machine, session, SendStateSending)
 	if err != nil || tag.RowsAffected() == 1 {
 		return "", err
 	}
@@ -47,10 +52,36 @@ func (d *DB) SendState(ctx context.Context, id string) (string, error) {
 	return state, err
 }
 
-// SettleSend records how a send ended; "" forgets it (nothing was typed: a retry may send it).
+// SentMessage is what a send's own record says of the message: how the send ended, whether its computer found it in the
+// transcript since (Landed; not when the Agent took it back unanswered), and where it stands when that computer only
+// took it to put in later (Queue).
+type SentMessage struct {
+	State  string
+	Landed bool
+	Queue  proto.EchoQueue
+}
+
+// SentMessage returns the record of the send id, the zero value when there is none.
+func (d *DB) SentMessage(ctx context.Context, id string) (SentMessage, error) {
+	var m SentMessage
+	err := d.pool.QueryRow(ctx, `SELECT state, coalesce(echo->>'line', '') <> '' AND echo->>'withdrawn' IS NULL, coalesce(echo->>'queue', '')
+		FROM sent_messages WHERE client_msg_id = $1`, id).Scan(&m.State, &m.Landed, &m.Queue)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return SentMessage{}, nil
+	}
+	return m, err
+}
+
+// SettleSend records how a send ended; "" forgets it (nothing was typed: a retry may send it). The time of an earlier try
+// that its computer let go of stays, for that retry to claim (ClaimSend): what comes in late of it says nothing of the
+// tries after the one forgotten here either.
 func (d *DB) SettleSend(ctx context.Context, id, state string) error {
 	if state == "" {
-		_, err := d.pool.Exec(ctx, `DELETE FROM sent_messages WHERE client_msg_id = $1`, id)
+		tag, err := d.pool.Exec(ctx, `UPDATE sent_messages SET echo = jsonb_build_object('sent_at', echo->'sent_at', 'queue', 'dropped')
+			WHERE client_msg_id = $1 AND pg_input_is_valid(echo->>'sent_at', 'timestamptz')`, id)
+		if err == nil && tag.RowsAffected() == 0 {
+			_, err = d.pool.Exec(ctx, `DELETE FROM sent_messages WHERE client_msg_id = $1`, id)
+		}
 		return err
 	}
 	_, err := d.pool.Exec(ctx, `UPDATE sent_messages SET state = $2 WHERE client_msg_id = $1`, id, state)
@@ -109,7 +140,8 @@ func (d *DB) RecordEcho(ctx context.Context, id, machine string, echo json.RawMe
 	}
 	// Async notices can finish in a different order (#34483). For the same
 	// attempt a withdrawal wins over an earlier notice, unless a queued input
-	// has since landed on a real line. An older notice cannot replace a
+	// has since landed on a real line. So does a loss or a drop: a message lost
+	// or let go of is not held again in the same attempt. An older notice cannot replace a
 	// newer retry. Legacy notices without timestamps use the same-line rule.
 	_, err := d.pool.Exec(ctx, `UPDATE sent_messages SET echo = $3
 		WHERE client_msg_id = $1 AND machine_id = $2
@@ -118,7 +150,8 @@ func (d *DB) RecordEcho(ctx context.Context, id, machine string, echo json.RawMe
 			SELECT CASE
 				WHEN stored_at > incoming_at THEN false
 				WHEN stored_at < incoming_at THEN true
-				ELSE echo->>'withdrawn' IS NULL OR $3::jsonb->>'withdrawn' IS NOT NULL
+				ELSE (echo->>'withdrawn' IS NULL OR $3::jsonb->>'withdrawn' IS NOT NULL)
+						AND coalesce(array_position(ARRAY['lost', 'dropped'], $3::jsonb->>'queue'), 0) >= coalesce(array_position(ARRAY['lost', 'dropped'], echo->>'queue'), 0)
 					OR (coalesce(echo->>'line', '') = '' AND coalesce($3::jsonb->>'line', '') <> '')
 			END
 			FROM (SELECT

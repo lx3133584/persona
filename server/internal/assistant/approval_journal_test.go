@@ -165,7 +165,7 @@ func TestApprovalResultJournalStopsRetryingDeletedConversation(t *testing.T) {
 	}
 }
 
-func TestApprovalResultJournalStopsRetryingNotFoundConversation(t *testing.T) {
+func TestApprovalResultWaitsForAConversationNotFound(t *testing.T) {
 	ft := newFleetTest(t)
 	conv := proto.Session{MachineID: "mac", SessionID: "unreadable", Assistant: true, Agent: "antigravity", Status: proto.StatusIdle}
 	ft.f.setSessions("mac", conv)
@@ -178,15 +178,15 @@ func TestApprovalResultJournalStopsRetryingNotFoundConversation(t *testing.T) {
 		Result: "Approval ix_journal_not_found is approved.", UpdatedAt: time.Now().UTC()}
 	putApprovalJournal(t, ft, entry)
 
-	if err := ft.s.deliverApprovalResult(entry); !errors.Is(err, errApprovalConversationGone) {
-		t.Fatalf("not_found originating conversation error = %v, want errApprovalConversationGone", err)
+	if err := ft.s.deliverApprovalResult(entry); err != nil {
+		t.Fatalf("one not_found ended the result: %v", err)
 	}
 	ft.s.deliverApprovalResults()
 	if got := storedApprovalJournal(t, ft); len(got) != 0 {
-		t.Fatalf("permanently undeliverable not_found result was retained: %+v", got)
+		t.Fatalf("the journal kept a result the queue has: %+v", got)
 	}
-	if got := ft.s.queuedFor("unreadable"); got != 0 {
-		t.Fatalf("not_found approval result was queued (%d), want 0", got)
+	if got := ft.s.queuedFor("unreadable"); got != 1 {
+		t.Fatalf("%d results wait for the conversation to be back, want 1", got)
 	}
 }
 

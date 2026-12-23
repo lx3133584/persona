@@ -3,6 +3,7 @@ package agentdelivery
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -115,4 +116,14 @@ func ConfirmRelayTranscript(
 		beforeSeq = oldestSeq
 	}
 	return false, fmt.Errorf("transcript verification truncated before %s (has_more)", triedAt.Format(time.RFC3339))
+}
+
+// InReceiversQueue reports whether relay id waits in the receiving conversation's own input queue: its computer took the
+// message, and the conversation has not read it yet. The queue's last QueuedRelayed entries are the manager's own, not
+// sent to that computer. live is false when the row only says how it was: its process ended, its computer is away or the
+// conversation was archived. The message may then be lost or already in.
+func InReceiversQueue(row proto.Session, id string) (listed, live bool) {
+	own := max(len(row.Queued)-int(row.QueuedRelayed), 0)
+	listed = slices.ContainsFunc(row.Queued[:own], func(text string) bool { return prompts.RelayMessageID(text) == id })
+	return listed, listed && !row.Archived && row.Status != proto.StatusOffline && row.Status != proto.StatusUnknown
 }

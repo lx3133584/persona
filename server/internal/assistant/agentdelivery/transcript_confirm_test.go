@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -94,6 +95,29 @@ func TestRelayLookDistinguishesReadFailureFromAbsence(t *testing.T) {
 		)
 		if found || !errors.Is(err, readErr) {
 			t.Fatalf("read error %v: confirmed = %v, error = %v", readErr, found, err)
+		}
+	}
+}
+
+func TestInReceiversQueueCountsOnlyWhatThatComputerTook(t *testing.T) {
+	src := &proto.MessageSource{Kind: proto.SourceSupervision}
+	mine, other := prompts.RelayMessageText("a report", src, "relay-1"), prompts.RelayMessageText("a report", src, "relay-2")
+	for name, tc := range map[string]struct {
+		row          proto.Session
+		listed, live bool
+	}{
+		"no queue":                         {proto.Session{}, false, false},
+		"in it":                            {proto.Session{Queued: []string{"typed by hand", mine}, Status: proto.StatusWorking}, true, true},
+		"another message with these words": {proto.Session{Queued: []string{other, "a report"}}, false, false},
+		"still in the manager's own queue": {proto.Session{Queued: []string{"typed by hand", mine}, QueuedRelayed: 1}, false, false},
+		"more of the manager's than shown": {proto.Session{Queued: []string{mine}, QueuedRelayed: 3}, false, false},
+		// What a row last said of a queue nobody watches any more is no queue.
+		"its process ended":        {proto.Session{Queued: []string{mine}, Status: proto.StatusOffline}, true, false},
+		"its computer is away":     {proto.Session{Queued: []string{mine}, Status: proto.StatusUnknown}, true, false},
+		"an archived conversation": {proto.Session{Queued: []string{mine}, Status: proto.StatusIdle, Archived: true}, true, false},
+	} {
+		if listed, live := agentdelivery.InReceiversQueue(tc.row, "relay-1"); listed != tc.listed || live != tc.live {
+			t.Errorf("%s: listed %v, live %v, want %v, %v", name, listed, live, tc.listed, tc.live)
 		}
 	}
 }

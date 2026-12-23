@@ -142,16 +142,6 @@ extension AppModel {
         }
     }
 
-    /// Re-encodes a persisted `SwitchSendIntent` after a retry rotates `msg.id`, and clears `switchDispatched`
-    /// because the rotated UUID has not been posted to the hub yet.
-    func rebindSwitchIntentForRotatedID(_ msg: inout PendingMessage) {
-        guard let data = msg.switchIntent,
-              let intent = AgentSwitchAdapter.decodeIntent(data) else { return }
-        let rebound = intent.rebinding(clientMessageID: ClientMsgID(msg.id.uuidString))
-        msg.switchIntent = AgentSwitchAdapter.encodeIntent(rebound)
-        msg.switchDispatched = nil
-    }
-
     /// Re-evaluates a waiting message that was held locally for `.waitForSwitch` before dispatching.
     /// Returns `true` when the message is ready to dispatch now, `false` when the outbox loop should stop for this chat.
     func prepareWaitingSwitchMessage(_ key: SessionKey, at index: Int) async -> Bool {

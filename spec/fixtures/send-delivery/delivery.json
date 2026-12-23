@@ -1,0 +1,179 @@
+{
+  "version": 1,
+  "recheck_seconds": [2, 4, 8, 15, 30, 60],
+  "recheck_for_seconds": 600,
+  "quiet_after_seconds": 60,
+  "verdicts": [
+    {
+      "name": "answered",
+      "description": "The computer took the message, however long the answer was on its way (7.956 s and 12.496 s on 2026-12-23).",
+      "op": { "state": "done", "status": 200, "body": { "ok": true } },
+      "delivered": "yes"
+    },
+    {
+      "name": "queued_behind_a_turn",
+      "description": "A running Agent queued it: the computer has it, and it is not in the transcript yet.",
+      "op": { "state": "done", "status": 200, "body": { "ok": true, "queued": true } },
+      "send": { "state": "delivered", "queue": "held" },
+      "delivered": "queued"
+    },
+    {
+      "name": "queued_and_read_since",
+      "description": "The turn ended and the message went in.",
+      "op": { "state": "done", "status": 200, "body": { "ok": true, "queued": true } },
+      "send": { "state": "delivered", "landed": true, "queue": "held" },
+      "delivered": "yes"
+    },
+    {
+      "name": "queued_and_dropped",
+      "description": "The computer held it too long: it did not go in.",
+      "op": { "state": "done", "status": 200, "body": { "ok": true, "queued": true } },
+      "send": { "state": "delivered", "queue": "dropped" },
+      "delivered": "none"
+    },
+    {
+      "name": "queued_and_lost",
+      "description": "The node restarted while it waited, and its line is not there: nobody knows.",
+      "op": { "state": "done", "status": 200, "body": { "ok": true, "queued": true } },
+      "send": { "state": "delivered", "queue": "lost" },
+      "delivered": "unknown"
+    },
+    {
+      "name": "kept_by_the_manager",
+      "description": "Nothing went in; the conversation's manager keeps it and sends it by itself.",
+      "op": { "state": "done", "status": 202, "body": { "delivered": "later" } },
+      "delivered": "later"
+    },
+    {
+      "name": "still_on_its_way",
+      "description": "The first request still runs, 15 s or longer after the phone or page lost its connection.",
+      "op": { "state": "pending" },
+      "send": { "state": "sending" },
+      "delivered": "pending"
+    },
+    {
+      "name": "still_on_its_way_but_in_the_transcript",
+      "description": "The answer is not back, but the computer found the message in the transcript.",
+      "op": { "state": "pending" },
+      "send": { "state": "sending", "landed": true },
+      "delivered": "yes"
+    },
+    {
+      "name": "answer_lost",
+      "description": "The link to the computer dropped while it typed, and nothing has been seen of the message since.",
+      "op": { "state": "unknown", "status": 502, "body": { "code": "node_unreachable", "delivered": "unknown" } },
+      "send": { "state": "unknown" },
+      "delivered": "unknown"
+    },
+    {
+      "name": "answer_lost_then_found",
+      "description": "The same, and the message showed up in the transcript later.",
+      "op": { "state": "unknown", "status": 502, "body": { "code": "node_unreachable", "delivered": "unknown" } },
+      "send": { "state": "unknown", "landed": true },
+      "delivered": "yes"
+    },
+    {
+      "name": "hub_restarted_after_the_computer_took_it",
+      "description": "A restart lost the operation's answer; the send itself was recorded as delivered.",
+      "op": { "state": "unknown" },
+      "send": { "state": "delivered" },
+      "delivered": "yes"
+    },
+    {
+      "name": "hub_restarted_midway",
+      "description": "A restart lost the answer and nothing says how the send ended.",
+      "op": { "state": "unknown" },
+      "send": { "state": "sending" },
+      "delivered": "unknown"
+    },
+    {
+      "name": "refused",
+      "description": "The computer refused it before typing.",
+      "op": { "state": "failed", "status": 409, "body": { "code": "dialog_open", "delivered": "none" } },
+      "delivered": "none"
+    },
+    {
+      "name": "computer_offline",
+      "description": "The computer was away: nothing went out, although the operation's state is unknown.",
+      "op": { "state": "unknown", "status": 503, "body": { "code": "node_unreachable", "delivered": "none" } },
+      "delivered": "none"
+    },
+    {
+      "name": "taken_although_the_answer_failed",
+      "description": "The computer took it, and the request failed afterwards: the answer itself says so.",
+      "op": { "state": "unknown", "status": 502, "body": { "error": "the conversation did not start its turn", "delivered": "yes" } },
+      "delivered": "yes"
+    },
+    {
+      "name": "answered_that_nothing_went_in",
+      "description": "What the answer says of the message goes before how the request ended.",
+      "op": { "state": "done", "status": 200, "body": { "delivered": "none" } },
+      "delivered": "none"
+    },
+    {
+      "name": "refused_by_the_hub_itself",
+      "description": "The hub could not start the send: a failure that does not say otherwise typed nothing, and the same id runs again.",
+      "op": { "state": "unknown", "status": 503, "body": { "code": "node_unreachable" } },
+      "delivered": "none"
+    }
+  ],
+  "clients": [
+    { "name": "delivered", "receipt": { "state": "done", "delivered": "yes" }, "shows": "sent" },
+    { "name": "found_in_the_transcript", "receipt": { "state": "unknown", "delivered": "yes" }, "shows": "sent" },
+    { "name": "queued_behind_a_turn", "receipt": { "state": "done", "delivered": "queued" }, "shows": "sent" },
+    { "name": "queued_and_dropped", "receipt": { "state": "failed", "delivered": "none", "result": { "status": 200, "body": "eyJvayI6dHJ1ZSwicXVldWVkIjp0cnVlfQ==" } }, "shows": "failed" },
+    { "name": "kept_by_the_manager", "receipt": { "state": "done", "delivered": "later" }, "shows": "kept" },
+    { "name": "kept_and_delivered_since", "receipt": { "state": "done", "delivered": "yes", "result": { "status": 202, "body": "eyJkZWxpdmVyZWQiOiJsYXRlciJ9" } }, "shows": "sent" },
+    { "name": "still_on_its_way", "receipt": { "state": "pending", "delivered": "pending" }, "shows": "waiting" },
+    { "name": "nobody_knows", "receipt": { "state": "unknown", "delivered": "unknown" }, "shows": "in_doubt" },
+    { "name": "not_delivered", "receipt": { "state": "failed", "delivered": "none" }, "shows": "failed" },
+    { "name": "computer_offline", "receipt": { "state": "unknown", "delivered": "none" }, "shows": "failed" },
+    { "name": "an_answer_this_client_does_not_know", "receipt": { "state": "unknown", "delivered": "somehow" }, "shows": "in_doubt" },
+    { "name": "older_hub_done", "receipt": { "state": "done" }, "shows": "sent" },
+    { "name": "older_hub_failed", "receipt": { "state": "failed" }, "shows": "failed" },
+    { "name": "older_hub_pending", "receipt": { "state": "pending" }, "shows": "waiting" },
+    { "name": "older_hub_unknown", "receipt": { "state": "unknown" }, "shows": "in_doubt" },
+    { "name": "older_hub_unknown_but_its_answer_says_not_delivered", "receipt": { "state": "unknown", "result": { "status": 503, "body": "eyJlcnJvciI6Im9mZmxpbmUiLCJkZWxpdmVyZWQiOiJub25lIn0=" } }, "shows": "failed" },
+    { "name": "older_hub_unknown_but_its_answer_says_delivered", "receipt": { "state": "unknown", "result": { "status": 502, "body": "eyJlcnJvciI6Im5vIGFuc3dlciIsImRlbGl2ZXJlZCI6InllcyJ9" } }, "shows": "sent" },
+    { "name": "older_hub_unknown_and_so_says_its_answer", "receipt": { "state": "unknown", "result": { "status": 502, "body": "eyJlcnJvciI6Im5vIGFuc3dlciIsImRlbGl2ZXJlZCI6InVua25vd24ifQ==" } }, "shows": "in_doubt" },
+    { "name": "older_hub_done_but_its_answer_says_not_delivered", "receipt": { "state": "done", "result": { "status": 200, "body": "eyJkZWxpdmVyZWQiOiJub25lIn0=" } }, "shows": "failed" },
+    { "name": "what_the_hub_says_goes_before_the_answer", "receipt": { "state": "unknown", "delivered": "yes", "result": { "status": 502, "body": "eyJlcnJvciI6Im5vIGFuc3dlciIsImRlbGl2ZXJlZCI6Im5vbmUifQ==" } }, "shows": "sent" }
+  ],
+  "timelines": [
+    {
+      "name": "slow_answer_then_quiet",
+      "description": "2026-12-23: the send API answered 200 after 12.5 s and nothing else was heard for minutes.",
+      "answer": "delivered",
+      "receipts": [],
+      "shows": "sent"
+    },
+    {
+      "name": "cut_off_while_the_first_try_runs",
+      "description": "The connection broke; the same operation is still running, then done.",
+      "answer": "unknown",
+      "receipts": ["pending", "pending", "yes"],
+      "shows": "sent"
+    },
+    {
+      "name": "cut_off_and_found_later",
+      "description": "The answer was lost; the hub finds the message in the transcript later.",
+      "answer": "unknown",
+      "receipts": ["unknown", "unknown", "unknown", "yes"],
+      "shows": "sent"
+    },
+    {
+      "name": "cut_off_and_refused",
+      "description": "The connection broke and the computer refused the message.",
+      "answer": "unknown",
+      "receipts": ["pending", "none"],
+      "shows": "failed"
+    },
+    {
+      "name": "never_confirmed",
+      "description": "Nobody ever learns: the notice stays, and nothing is sent again.",
+      "answer": "unknown",
+      "receipts": ["unknown"],
+      "shows": "in_doubt"
+    }
+  ]
+}

@@ -2686,11 +2686,11 @@ nonisolated struct PendingMessage: Identifiable, Hashable, Codable, Sendable {
     /// When it was written, in whole seconds (it survives the outbox's JSON as it is); nil in outboxes saved before this
     /// was kept.
     var createdAt: Date? = Date(timeIntervalSince1970: Date().timeIntervalSince1970.rounded(.down))
-    /// The send broke off while the message was being typed (delivered: unknown): it may be on the computer. A resend
-    /// the user asks for goes with a new id, or the hub would answer it from the first one.
+    /// The send broke off while the message was being typed (delivered: unknown): it may be on the computer. The hub is
+    /// asked what became of it before a resend.
     var mayHaveArrived: Bool?
-    /// The hub refused it with nothing typed (delivered: none: a draft in the computer's input box, a dialog…) and
-    /// answers its id with that refusal from then on: Resend and Clear and Send go with a new id (#6425).
+    /// The hub refused it with nothing typed (delivered: none: a draft in the computer's input box, a dialog…). Resend
+    /// and Clear and Send go with the same id, which the hub runs again.
     var refused: Bool?
     /// When its sends started coming back waiting while its group's link was up (AppModel.settleSend, `OutboxWait`);
     /// in memory only: a relaunch starts the run again.

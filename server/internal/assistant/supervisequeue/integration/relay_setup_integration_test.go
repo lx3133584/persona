@@ -524,8 +524,7 @@ func TestRelaySetupFailureBackoffFakeClockNoTranscriptChecks(t *testing.T) {
 				8 * time.Minute,
 				16 * time.Minute,
 				32 * time.Minute,
-				supervisequeue.SetupBackoffMax, // 60m
-				supervisequeue.SetupBackoffMax, // capped at 60m
+				supervisequeue.SetupBackoffMax, // 60m, and the last try: it has failed for over StallGiveUpAfter
 			}
 			wantAttempts := 1
 			for idx, gap := range expectedGaps {
@@ -542,9 +541,15 @@ func TestRelaySetupFailureBackoffFakeClockNoTranscriptChecks(t *testing.T) {
 				wantAttempts++
 				trigger()
 				waitUntil(t, fmt.Sprintf("attempt %d settled after %v", wantAttempts, gap), func() bool {
-					return hub.attemptCount("conv_old") == wantAttempts && failedLogCount() == wantAttempts
+					return hub.attemptCount("conv_old") == wantAttempts && failedLogCount() >= wantAttempts
 				})
 			}
+
+			// Prove it is not tried for ever: the message left the queue, and its sender was told with its words.
+			waitUntil(t, "the sender to be told that the message was given up", func() bool {
+				told := hub.deliveredTo("conv_main")
+				return len(savedQueueHeads(st, "conv_old")) == 0 && len(told) == 1 && strings.Contains(told[0].Text, "status check") && strings.Contains(told[0].Text, tc.code)
+			})
 
 			// Prove zero transcript checks ran after setup failure cleared doubt, and no "no match after" log occurred.
 			if checks := hub.itemCheckCount("conv_old"); checks != 0 {
@@ -557,7 +562,7 @@ func TestRelaySetupFailureBackoffFakeClockNoTranscriptChecks(t *testing.T) {
 				t.Fatalf("unexpected transcript-check retry log after setup failure:\n%s", joinedLogs)
 			}
 
-			// Prove owner was notified ONCE across all 10 attempts, naming the conversation and missing launcher.
+			// Prove owner was notified ONCE across all attempts, naming the conversation and missing launcher.
 			pushes := hub.pushSnapshot()
 			if len(pushes) != 1 {
 				t.Fatalf("owner pushes = %d across %d attempts, want 1", len(pushes), wantAttempts)

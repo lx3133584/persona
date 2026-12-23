@@ -2599,8 +2599,37 @@ operation then read as accepted and the bubble waited for the transcript and wen
   | Supervision message | One try, then the owner's push ("Message could not be delivered"; with `assistant_supervision_runtime` it asks for a Claude Code or Codex supervisor, otherwise it says the follow-up was refused). It is not moved to another conversation, and its task stays open for review. Whether it should move to the main conversation's supervision route is decision 2 of #11393. |
   | The owner's answer to a card | It moves to the main conversation, as it does when the conversation that asked is gone (`askTarget`), and a turn the main conversation holds with its own question lets go for it, as for any message queued there. One the main conversation refuses as well stays queued there. |
   | Approval result | It stays queued for the conversation the approval came from: approval results have no fallback. One refused with `assistant_supervision_runtime` ends with the owner's push instead, as it did before. |
-  | Persona's notices: a task's notice or end, a spawned conversation's notice, a chat's reply, the line to a sender | They leave the queue. A quiet task's "needs you" notice sends the push of the card it stood for (`relayMsg.Card`), a "failed" one the failed start's push. Every other one sends the owner one push saying the conversation refused an update (with `assistant_supervision_runtime`, the push that code always had). A chat's reply refused for good counts as gone for the gap between the chat's batches, so later batches wait and merge into one, and its push is sent once per conversation until a chat reply goes into it again or the day-long reply window ends. |
+  | The line to a sender whose message was not delivered | It stays queued, for good if need be: it carries the message itself, whole. |
+  | Persona's notices: a task's notice or end, a spawned conversation's notice, a chat's reply | They leave the queue. A quiet task's "needs you" notice sends the push of the card it stood for (`relayMsg.Card`), a "failed" one the failed start's push. Every other one sends the owner one push saying the conversation refused an update (with `assistant_supervision_runtime`, the push that code always had). A chat's reply refused for good counts as gone for the gap between the chat's batches, so later batches wait and merge into one, and its push is sent once per conversation until a chat reply goes into it again or the day-long reply window ends. |
   | A message from another conversation (`conversation_send`, `conversation_new`) | It leaves the queue. The sending conversation gets one line saying the message was not delivered and will not be retried (`prompts/assistant/relay_refused.md`). A hand-over of the owner's words it was becomes `not_delivered` with the refusal's code (`docs/assistant/unified-entry.md`, "Across a relay"); the line is still the only thing the sender is told. |
+
+  A "not now" that lasts is not tried forever (`supervisequeue/relay_stall.go`). Each failed try of a message doubles its
+  wait, from 30 seconds to an hour; the count is saved with the queue, so a restart goes on from it. After 8 failed tries
+  over at least 2 hours the message leaves the queue as if refused for good, by its kind in the table above, with the last
+  failure's code: `origin_unattested` for a node that refuses to resume a conversation whose origin the manager did not
+  attest (the refusal itself stands). Not counted: the computer is offline, the conversation is busy or compacting, its
+  node restarts, another writer holds it. A change that may fix it (a launcher, the setup, the conversation's own process
+  running) tries again at once; one that does not name the conversation, such as a computer reporting its launchers, does
+  so 3 times an hour at most.
+
+  An approval result has nobody else to go to, and the line to a sender carries the only copy of its message. Neither is
+  ever given up: whatever it is refused with (an archived conversation, a computer that does not find it), it waits, up
+  to an hour between tries, and goes in once the conversation is back. It leaves only when that conversation was deleted;
+  an approval result also when the conversation's launcher or account cannot take supervision at all, which the owner is told.
+
+  Whether a try went in is decided in one place, for relays and for the hub's receipts alike (`proto.SendEvidence`). Its
+  line in the transcript says yes. A whole read of the transcript back to the first try without that line, 3 times 10
+  seconds apart, says no, and only then it is tried again, under the same `once_id`. A read that failed says nothing and
+  starts the count again: the message is looked for, ever more rarely, and not sent again. A receiver that has it and has not read it yet is waited
+  for: it is in the `queued` of a session row whose process runs, for as long as it is there, or the conversation is
+  compacting its context, up to 10 minutes. A row whose process ended, whose computer is away or that left the list proves
+  nothing, however long it lists the message. After 2 hours in which nobody could learn what became of it the message
+  leaves the queue with the code `unconfirmed`. A supervision message is confirmed the same way after every send, and the
+  third try without a match is reported as not confirmed, about a minute after the first.
+
+  Why a message ends is saved before anybody is told, and the line for its sender is queued in the same save that takes
+  the message off the queue: a manager that stops in between tells it afterwards, and one that could not save keeps the
+  message and says nothing. The line carries the whole message, since that is the sender's only copy.
 
   Each refusal for good is logged once; no work event records it yet (#11399), which is why Persona's own notices
   end with a push. A queued hand-over dropped because its receiver is gone becomes `not_delivered` with `gone`.

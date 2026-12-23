@@ -784,11 +784,13 @@ Once the server declares `client_ops`, clients may send `X-Persona-Op-Id: <UUID>
 
 Every session write either keeps a receipt or repeats harmlessly; `server/internal/hub/session_write_receipts_test.go` lists which and why, and a new session write route must be added to one of its lists.
 
-The UUID is case-insensitive. The hub builds a digest from the operation kind, path, normalized query parameters and JSON parameters, then claims the ID atomically. A repeated request reuses the receipt only for the same device, target and parameters; a conflict returns `409 {"code":"op_id_reused"}`. Message requests set `client_msg_id` to the operation UUID, overriding any value of that name in the body. Without the header or a route-specific body receipt ID, the old behavior stays, including old iOS's non-UUID `client_msg_id` and `sent_messages` dedup.
+The UUID is case-insensitive. The hub builds a digest from the operation kind, path, normalized query parameters and JSON parameters, then claims the ID atomically. A repeated request reuses the receipt only for the same device, target and parameters; a conflict returns `409 {"code":"op_id_reused"}`. A message whose `delivered` is `none` is the exception: the same ID to the same target runs again, also with other parameters (`clear_draft`), so a client resends under the ID the message has and never needs a new one. A repeated message request goes by the message's `delivered` too: it gets the first answer while that says the same, otherwise `200 {"ok":true,"delivered":"yes"}`, `202 {"delivered":"later"}` or, in doubt, `202 {"state":"unknown"}`. Message requests set `client_msg_id` to the operation UUID, overriding any value of that name in the body. Without the header or a route-specific body receipt ID, the old behavior stays, including old iOS's non-UUID `client_msg_id` and `sent_messages` dedup.
 
 For `/annotation-messages`, a paired full device and the UUID header are required. The body accepts `text`, optional `images`, and `client_msg_id` (set from the header). The hub admits only the exact machine and session in its current visible, writable view before entering the ordinary send path. This is a snapshot check, not a lock against changes on another process. A confirmed send returns `200 {"delivered":"yes","machine_id":"…","session_id":"…"}`; a queued or uncertain result is not confirmation. An older hub's 404 does not authorize retrying through `/messages` or selecting another destination.
 
 `GET /api/v1/ops/{id}` returns the record `{id,device_id,kind,target,digest,state,result,created_at,updated_at}`. `target` contains `path` / `query`. Once recorded, `result` is `{status,body,content_type?}`, where `body` is the base64 of the original HTTP response bytes. It returns 404 when the record doesn't exist or doesn't belong to the current device credential. The master token has no device ID, so its queries are not filtered by device ownership.
+
+For an operation that sends a message (`client_msg_id`), the reply also carries `delivered`, what the hub knows about the message itself, whatever became of the HTTP request: `yes`, it reached the conversation (the computer took it, or its text was found in the transcript later); `queued`, the computer has it and puts it in when the running turn ends; `later`, the hub keeps it and delivers it (#10194); `none`, nothing was delivered, also for a message the computer had queued and then let go of (it held it too long); `pending`, the send still runs; `unknown`, the hub cannot tell, also when its node restarted while it had the message queued. One rule makes this of all that is known (`proto.SendEvidence`), and the manager's relays between conversations go by the same one. For such an operation the reply's `state` follows `delivered` (`done` for `yes`, `queued` and `later`, `failed` for `none`; for `unknown` it stays as it was), so an app that reads only `state` learns it too. The field is absent for other operations and on older hubs; a client then reads `state` and `result`. The clients' rules for all combinations are data in `spec/fixtures/send-delivery/`, read by the hub's, the web app's and the iPhone app's tests.
 
 | `state` | Meaning and retry behavior |
 | --- | --- |
@@ -5527,6 +5529,15 @@ accepted the input. None of these alone proves that the model has begun answerin
   Keep the existing execution/delivery gate for Stop; no pending-send cancellation API is introduced here.
   Transcript echo may arrive before the
   final HTTP response; it must not resurrect an already acknowledged bubble or end a still-running turn.
+- A confirmed send (`delivered`, or a 2xx answer, however slow) never turns into the in-doubt notice because the
+  conversation stays silent: after a minute without a transcript echo its progress line goes, nothing more. Only a send
+  nobody can answer for shows the notice.
+- A client reads the receipt of a send in doubt again by itself (`GET /api/v1/ops/{id}`, 2, 4, 8, 15, 30, then every 60
+  seconds, ten minutes at most, and on reconnect) and shows what `delivered` says: the notice goes once the hub knows,
+  without **Check**. A 202 `pending` is followed the same way and shows no notice meanwhile. These are reads: a client
+  never sends a message again to learn whether it arrived.
+- `failed` can follow `delivered`: the computer had queued the message and let go of it without putting it in. The
+  receipt then says `none`; a client that still shows the message reads it and offers the resend.
 - This live event is not replayed on reconnect. A missing event does not prove failure: reconcile the original operation
   through its HTTP receipt or retry the same unchanged ID, as below. A concurrent retry joins the same send flight;
   completed HTTP replays do not broadcast an older terminal event over a newer attempt.
@@ -5785,6 +5796,11 @@ Now the node recognizes that line and tags each of its items with `client_msg_id
 - **Didn't land as a user line**: apart from `/compact`, sends with no corresponding line (other commands, discarded input) aren't matched, the items carry no field, and the App falls back as before; with two identical messages
   where the first didn't land as a user line, the second one's line gets claimed by the first (the bubble just collapses early).
 - **Node restart**: the node reports the expected and matched input in `session.echo`. The hub keeps send receipts in `sent_messages.echo`.
+  `queue` in it says where an input stands that the node answered as `queued` and holds in memory until the running turn
+  ends (Codex Desktop): `held`, `dropped` (let go of, it did not go in: the receipt says `none` and the id may run
+  again) or `lost` (nobody knows whether it went in: `unknown`). What a node's last process held is `lost` once it
+  starts again: a transcript without the line proves nothing. It looks for the line for a minute, and a line that
+  comes later is matched as usual. A `dropped` of an earlier try says nothing of one the id was sent with since.
   For an input recorded by a successful `session.start`, the node sets the optional `session_start` flag. The hub keeps that correlation
   in `session_start_echoes`, scoped to the machine, session and client message. The flag does not create a send claim or authorize a retry.
   A late expectation cannot clear a withdrawal. A confirmed user line can supersede an unmatched queue withdrawal.

@@ -66,8 +66,40 @@ func relayPermanentRPCError(err error) (string, bool) { return supervisequeue.Pe
 // approvalResultFrom starts the From of an approval result's relay message (approval_journal.go), which is otherwise a
 const approvalResultFrom = "approval-result-"
 
-// relayRefused is what becomes of message msg once conversation to refused it for good with err, by the message's
-func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (stays bool, then func(context.Context)) {
+func (msg *relayMsg) stall() *supervisequeue.Stall { return &msg.Stall }
+
+func (msg relayMsg) approvalResult() bool {
+	return msg.Tool == askAnswerTool && strings.HasPrefix(msg.From, approvalResultFrom)
+}
+
+// onlyCopy: msg says what nobody else has, an approval's result or a message given back to its sender. keepsTrying:
+// nobody could be told or take msg over, so it is never given up (supervisequeue.Stall).
+func (msg relayMsg) onlyCopy() bool    { return msg.approvalResult() || msg.Tool == relayRefusedTool }
+func (msg relayMsg) keepsTrying() bool { return msg.onlyCopy() || msg.standalonePermission() }
+
+// endRelay saves that msg, the head of conversation to's queue, is not sent any more and why, before anybody is told: a
+// manager that stops in between tells them once it runs again. False when that could not be saved: the message stays.
+func (s *Service) endRelay(to string, head, msg *relayMsg, code string) bool {
+	b := &s.relays
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	q := b.st.Queue[to]
+	if msg.Ended != "" || !b.loaded || len(q) == 0 || !sameRelayHeadContent(q[0], *head) && !relayDeliveryCoversHead(to, q[0], *head) {
+		return msg.Ended != ""
+	}
+	q[0].Ended = code
+	if err := s.saveRelayLocked(); err != nil {
+		q[0].Ended, b.loaded = "", false // the write may have gone through: read it again
+		return false
+	}
+	head.Ended, msg.Ended = code, code
+	return true
+}
+
+// relayRefused is what becomes of message msg once conversation to will not get it (err: refused for good, gone, given
+// up or never confirmed), by the message's kind: it stays queued, or it leaves and notice goes to its sender, or then
+// tells whoever has to hear of it. The caller tells nobody before the queue without it is saved.
+func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (stays bool, notice relayMsg, then func(context.Context)) {
 	code, _ := relayErrCode(err)
 	ctx := context.Background()
 	what := "it leaves the queue; the owner is told"
@@ -77,62 +109,68 @@ func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (sta
 	case msg.standalonePermission():
 		s.workEvent(machine, to, "ask_internal_delivery_failed", map[string]any{"id": msg.Card, "to": to, "code": code})
 		what = "the card can return to the app when its hold ends"
-		return false, nil
+		return false, notice, nil
 	case msg.Tool == superviseTool:
 		// One try and the owner's push; the task stays open for review. Whether it should move to the main
 		what = "delivery stopped; the owner is told"
-		return false, func(ctx context.Context) {
+		return false, notice, func(ctx context.Context) {
 			outcome := taskResultRetryable
-			if !msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero() {
+			if !msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero() || code == handoverGone {
 				outcome = taskResultUnconfirmed
 			}
 			s.markRelayTaskResultOutcome(ctx, msg, outcome)
-			push(ctx)
+			switch code {
+			case supervisequeue.CodeUnconfirmed:
+				s.endCarriedLater(ctx, laterCarrier{machine: machine, to: to, once: relayMsgID(to, msg)})
+				s.reportSupervisionUnconfirmed(ctx, machine, to)
+			case handoverGone: // the task's own checks go on
+			default:
+				push(ctx)
+			}
 		}
-	case msg.Tool == askAnswerTool && strings.HasPrefix(msg.From, approvalResultFrom):
+	case msg.onlyCopy():
 		// It waits for the conversation the approval came from: it has no fallback (deliverApprovalResults). A
-		if supervisionRefusalCode(code) {
-			return false, push
+		if msg.approvalResult() && supervisionRefusalCode(code) {
+			return false, notice, push
 		}
-		what = "an approval result stays queued"
-		return true, nil
+		what = "it stays queued, and leaves only with a deleted conversation"
+		_, deleted, err := s.deletedConversation(ctx, machine, to)
+		return err != nil || !deleted, notice, nil
 	case msg.Tool == askAnswerTool:
 		// The owner's answer to a card goes to the main conversation, as when the conversation that asked is gone
 		here := s.settings(ctx)
 		if here.Main == "" || here.Main == to {
 			what = "a card answer stays queued"
-			return true, nil
+			return true, notice, nil
 		}
-		if !s.moveRelay(here.Main, msg) {
+		if msg.Ended == "" && !s.moveRelay(here.Main, msg) { // one that ended has moved already
 			what = "a card answer stays queued: the main conversation's queue could not be saved"
-			return true, nil
+			return true, notice, nil
 		}
 		what = "a card answer moved to the main conversation"
-		return false, func(ctx context.Context) {
+		return false, notice, func(ctx context.Context) {
 			s.publish(ctx)
-			if c, ok := s.session(ctx, here.MachineID, here.Main); ok && c.Status != proto.StatusWorking && !c.Starting {
-				s.drainRelays(here.MachineID, []proto.Session{c})
-			}
+			s.drainIfIdle(ctx, here.mainRouteMachine(), here.Main)
 		}
 	case msg.Tool == "conversation_send" || msg.Tool == "conversation_new":
 		what = "its sender is told"
 		s.handoverEnded(msg.Handover, code) // a hand-over of the owner's words it carried (relay_handover.go)
-		return false, func(ctx context.Context) { s.tellRelayRefused(ctx, machine, to, msg, code) }
+		return false, s.refusedNotice(ctx, machine, to, msg, code), nil
 	case msg.Tool == noticeTool && (msg.State == "needs" || msg.State == "failed"):
 		what = "the push it stood for goes out"
-		return false, func(ctx context.Context) { s.quietNoticeRefused(ctx, msg) }
+		return false, notice, func(ctx context.Context) { s.quietNoticeRefused(ctx, msg) }
 	case msg.Tool == pushDeliveryFailedTool:
 		what = "it leaves the queue; push delivery failure already recorded"
-		return false, nil
+		return false, notice, nil
 	case msg.Tool == chatReplyTool:
 		// The chat's later batches wait the gap as after one that went in, and the owner is pushed once for this
 		if !s.chatReplyRefused(to, msg) {
 			what = "it leaves the queue; the owner was told of an earlier chat reply"
-			return false, nil
+			return false, notice, nil
 		}
 	}
 	// Persona's own notices: a quiet task's other notices, a task's end, a spawned conversation's notice, a chat's
-	return false, push
+	return false, notice, push
 }
 
 // moveRelay queues msg, which another conversation refused, for conversation to instead, once: a copy already
@@ -233,18 +271,21 @@ func relayRefusedBody(tool, code string) string {
 // relayRefusedTool marks the line that tells a conversation its message was refused for good (relayMsg.Tool);
 const relayRefusedTool = "relay_refused"
 
-// tellRelayRefused gives msg's sender one line saying its message to conversation to was not delivered and will not
-func (s *Service) tellRelayRefused(ctx context.Context, machine, to string, msg relayMsg, code string) {
+// refusedNotice tells msg's sender that conversation to does not get its message and why, with the whole of it.
+func (s *Service) refusedNotice(ctx context.Context, machine, to string, msg relayMsg, code string) relayMsg {
 	if msg.From == "" || msg.From == to {
-		return
+		return relayMsg{}
 	}
 	name := short(to)
 	if c, ok := s.session(ctx, machine, to); ok {
 		name = conversationName(c, s.settings(ctx).Main)
 	}
-	text := prompts.RenderRelayRefused(prompts.RelayRefused{Language: answerLanguage(s.hello(ctx).Locale), Tool: msg.Tool, ID: to, Title: name, Code: code, Excerpt: clip(oneLine(msg.Text), 120)})
-	s.relayOrQueue(ctx, msg.From, relayMsg{From: to, FromTitle: "对话「" + name + "」", Tool: relayRefusedTool, Text: text, // i18n-ignore: the queue's label, as the task notices'
-		At: time.Now().UTC()})
+	text := supervisequeue.GivenUpLine(s.lang(ctx), msg.Stall, msg.Tool, to, name, code)
+	if text == "" {
+		text = prompts.RenderRelayRefused(prompts.RelayRefused{Language: answerLanguage(s.hello(ctx).Locale), Tool: msg.Tool, ID: to, Title: name, Code: code})
+	}
+	now := time.Now().UTC()
+	return relayMsg{From: to, FromTitle: "对话「" + name + "」", Tool: relayRefusedTool, Text: supervisequeue.ReturnedText(s.lang(ctx), text, msg.Text), At: now, QueuedAt: now} // i18n-ignore: the queue's label, as the task notices'
 }
 
 // quietNoticeRefused: the conversation refused quiet task msg.From's notice for good, so the push the notice stood
@@ -337,9 +378,12 @@ func (s *Service) refusedDirect(ctx context.Context, machine, to string, msg rel
 	if !refusedForGood(err) {
 		return false
 	}
-	stays, then := s.relayRefused(machine, to, msg, err)
+	stays, notice, then := s.relayRefused(machine, to, msg, err)
 	if then != nil {
 		then(ctx)
+	}
+	if notice.Tool != "" {
+		s.relayOrQueue(ctx, msg.From, notice)
 	}
 	return !stays
 }

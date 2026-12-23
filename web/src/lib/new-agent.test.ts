@@ -108,7 +108,7 @@ describe("本地优先启动", () => {
     expect(getState().launches[id].attachments[0].file).toBe(gif);
   });
 
-  it("keeps the real session and attachments on a refused send, and retries under a new id", async () => {
+  it("keeps the real session and attachments on a refused send, and retries under its own id", async () => {
     const image = pickAttachment(new File(["image"], "figure.png", { type: "image/png" }));
     const fetcher = vi.fn().mockResolvedValueOnce(response({ session })).mockResolvedValueOnce(response({ code: "input_draft", error: "draft", delivered: "none", clearable: "existing" }, 409)).mockResolvedValueOnce(response({}));
     vi.stubGlobal("fetch", fetcher);
@@ -121,7 +121,7 @@ describe("本地优先启动", () => {
     const refused = fetcher.mock.calls[1][1].headers.get("X-Persona-Op-Id");
     await deliverLaunch(id, "existing");
     expect(fetcher.mock.calls.filter((c) => c[0] === "/api/v1/sessions")).toHaveLength(1);
-    expect(fetcher.mock.calls[2][1].headers.get("X-Persona-Op-Id")).not.toBe(refused);
+    expect(fetcher.mock.calls[2][1].headers.get("X-Persona-Op-Id")).toBe(refused);
     expect(JSON.parse(fetcher.mock.calls[2][1].body)).toMatchObject({ client_msg_id: fetcher.mock.calls[2][1].headers.get("X-Persona-Op-Id"), clear_draft: "existing" });
   });
 

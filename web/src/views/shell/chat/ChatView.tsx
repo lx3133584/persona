@@ -49,9 +49,9 @@ import { runStep, sameStep, turnDone, type RunStep } from "../../../lib/run-step
 import { stabilizeLines, stableValue } from "../../../lib/stable-lines";
 import { spawnedChild, workLineStyle } from "../../../lib/work-groups";
 import { echoed, taggedSeen, type Sent } from "../../../lib/echo";
-import { AGENT_MESSAGE_HOLD_FEATURE, assertDelivered, isKept, keptBubble, showKept, shownUndelivered, type KeptReply } from "../../../lib/undelivered";
+import { AGENT_MESSAGE_HOLD_FEATURE, isKept, keptBubble, settledReply, showKept, shownUndelivered, type KeptReply } from "../../../lib/undelivered";
 import { lazyPage } from "../../../lib/lazy-page";
-import { acceptOutgoing, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, outboxSent, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, settleOutbox, type DeliveryReply } from "../../../lib/outbox";
+import { acceptOutgoing, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, outboxSent, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, sentGrace, settleOutbox, type DeliveryReply } from "../../../lib/outbox";
 import { effectiveRequestedModel } from "../../../lib/model-change";
 import { apiOp } from "../../../lib/ops";
 import { beginMessageSend, markMessageQueued, observeMessageItems, resumeMessageHandoff, settleMessageEcho, settleMessageWithdrawn, useMessageFeedback } from "../../../lib/message-send";
@@ -1415,23 +1415,31 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deliveryEchoes, live.firstRead, refusedNoRow]);
 
+  // A message the computer took and then let go of is the outbox's from then on, as not sent (lib/outbox.ts).
+  useEffect(() => {
+    const back = new Set(outbox.filter((e) => e.state === "failed").map((e) => e.id));
+    if (pendingRef.current.some((p) => p.acceptedAt && back.has(p.id))) setPending((ps) => ps.filter((p) => !back.has(p.id)));
+  }, [outbox]);
+
   // Expire sends even when the transcript is quiet. QueuePanel reconciles authoritative rows in a layout
   // effect before this timer, so a queue projection can claim a send at the deadline.
   useEffect(() => {
+    // a queue row nothing ever listed leaves an idle chat after the minute; a message that went in waits for its copy
+    const expires = (p: Pending) => (p.acceptedAt ?? p.at) + (p.queued ? SENT_GRACE_MS : sentGrace(mid, sid, p.id));
     const deadlines = [
-      ...expiringPending.map((e) => (e.acceptedAt ?? e.at) + SENT_GRACE_MS),
-      ...outbox.filter((e) => e.state === "sent").map((e) => (e.acceptedAt ?? e.at) + SENT_GRACE_MS),
+      ...expiringPending.map(expires),
+      ...outbox.filter((e) => e.state === "sent").map((e) => (e.acceptedAt ?? e.at) + sentGrace(mid, sid, e.id)),
       ...outbox.filter((e) => e.state === "failed").map((e) => e.at + FAILED_RETENTION_MS),
     ];
     if (!deadlines.length) return;
     const timer = setTimeout(() => {
       settleOutbox(mid, sid, []);
-      const expired = new Set(expiringPending.filter((p) => Date.now() - (p.acceptedAt ?? p.at) >= SENT_GRACE_MS).map((p) => p.id));
+      const expired = new Set(expiringPending.filter((p) => Date.now() >= expires(p)).map((p) => p.id));
       for (const id of expired) forgetOutgoing(outboxKey(mid, sid), id);
       if (expired.size) setPending((ps) => ps.filter((p) => !expired.has(p.id)));
     }, Math.max(0, Math.min(...deadlines) - Date.now()));
     return () => clearTimeout(timer);
-  }, [mid, sid, expiringPending, outbox]);
+  }, [mid, sid, expiringPending, outbox, live.items]);
 
   // A message of this tab's that Claude Code took back before answering it (#24231): the chat no longer draws it
   // (lib/turns.ts), its send settled above by its client_msg_id, and its words, pictures and attachments go back into
@@ -2581,9 +2589,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         setPending((ps) => ps.filter((x) => x.id !== id));
       });
       try {
-        const reply = await inSendOrder(key, () => {
+        const reply = await inSendOrder(key, async () => {
           cancelBeforePost.current.delete(id);
-          if (!flight.current()) return Promise.resolve(undefined);
+          if (!flight.current()) return undefined;
           const latest = getSession(mid, sid);
           const sendPlan = followUpSendPlan(latest ?? row, {
             ...followUpOptionsRef.current,
@@ -2595,7 +2603,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
           const before = latest?.queued_relayed ? queued.slice(0, -latest.queued_relayed) : queued;
           setPending((ps) => ps.map((x) => x.id === id ? { ...x, before } : x));
           // the id is the op id too, including while a hub restart is waited out
-          return apiOp<({ session?: Session; waits_on_computer?: boolean } & DeliveryReply & KeptReply) | undefined>(`${sessionPath(mid, sid)}/messages`, {
+          return settledReply(id, await apiOp<({ session?: Session; waits_on_computer?: boolean } & DeliveryReply & KeptReply) | undefined>(`${sessionPath(mid, sid)}/messages`, {
             ...flight.request,
             method: "POST",
             opId: id,
@@ -2613,10 +2621,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
               edit_group_id: meta?.editGroupId || undefined,
               reuse_images_from_item_id: meta?.reuseImagesFromItemId || undefined,
             },
-          });
+          }), flight.current);
         });
         if (!flight.current()) return true;
-        assertDelivered(reply); // a bare operation receipt is no delivery: in doubt, with Check (#10194)
         if (isKept(reply)) {
           // it did not go in, and the assistant keeps it and sends it by itself: the row's bubble shows it from now on
           flight.finish("failed");
@@ -2661,14 +2668,14 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         flight.finish("failed");
         // An ultracode change waits for the turn (docs/protocol/protocol.md "Claude Code ultracode"): the node holds messages back
         // so the next turn cannot overtake it. The bubble stays and says so, the box is free (and its stop button there),
-        // and the message goes again once the change is through, with a new id (the hub keeps its answer to this one).
+        // and the message goes again once the change is through, under its id (the hub runs one that went in nowhere again).
         if (!assistant && isUltracodeQueued(e) && attempt < ULTRACODE_SEND_TRIES) {
           setPending((ps) => ps.map((x) => (x.id === id ? { ...x, waits: true } : x)));
           void ultracodeQueueDone(mid, sid).then((through) => {
             setPending((ps) => ps.filter((x) => x.id !== id));
             if (through) {
               forgetOutgoing(key, id);
-              void deliver(out, uuid(), clearDraft, attempt + 1, false, meta);
+              void deliver(out, id, clearDraft, attempt + 1, false, meta);
             } else failed(e, out, p, meta);
           });
           return true;

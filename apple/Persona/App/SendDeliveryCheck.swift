@@ -1,0 +1,102 @@
+import Foundation
+import PersonaWire
+
+// A message nobody answered for (`mayHaveArrived`): the hub is asked again by itself what became of it, on the same
+// schedule as the web app (Shared/SendDelivery.swift). Only reads: nothing here sends a message again.
+
+extension AppModel {
+    static var uncertainDelivery: String {
+        String(localized: "It may have reached the computer already. Check the chat before sending it again.")
+    }
+
+    /// The answer of a send whose first try still runs, read from its receipt. Throws what the send ended with, or
+    /// `OpReceipt.unknownCode` when nobody learns it; `pending` again once `keepTrying` says stop (the link is gone: the
+    /// message waits, and goes with the same id once it is back).
+    func outcome(of id: UUID, pending: APIError, api: APIClient, keepTrying: () -> Bool) async throws -> APIClient.SendReply {
+        var elapsed: TimeInterval = 0, n = 0
+        while let gap = SendDelivery.gap(n, elapsed: elapsed) {
+            try? await clock.sleep(for: .seconds(gap))
+            guard keepTrying(), !Task.isCancelled else { throw pending }
+            n += 1
+            elapsed += gap
+            guard let receipt = try? await api.opReceipt(id) else { continue }
+            switch receipt.shows {
+            case .waiting: continue
+            case .sent, .kept:
+                var reply = receipt.result?.body.flatMap { try? JSON.decoder.decode(APIClient.SendReply.self, from: $0) } ?? APIClient.SendReply()
+                // the hub's word goes before the first answer's: one the manager kept may have been delivered since
+                reply.delivered = receipt.shows == .kept ? "later" : "yes"
+                return reply
+            case .failed: throw receipt.refusal ?? APIError(status: 502, message: String(localized: "Not sent. Tap to resend"), fields: ["delivered": "none"])
+            case .inDoubt: throw APIError(status: 202, message: Self.uncertainDelivery, fields: ["code": OpReceipt.unknownCode])
+            }
+        }
+        throw APIError(status: 202, message: Self.uncertainDelivery, fields: ["code": OpReceipt.unknownCode])
+    }
+
+    /// `failed` for a message shown as sent: its computer had queued it, and let go of it without putting it in. The
+    /// hub's receipt says so, and settles it as not sent.
+    func messageLetGo(_ receipt: SendReceipt) {
+        guard receipt.state == .failed, case .session(let machineID, let sessionID) = receipt.target,
+              let id = UUID(uuidString: receipt.key.id) else { return }
+        let key = SessionKey(group: receipt.key.group, machineID: machineID, sessionID: sessionID)
+        guard let i = existingChat(key)?.pending.firstIndex(where: { $0.id == id && $0.state == .sent }) else { return }
+        chat(key).pending[i].mayHaveArrived = true
+        noteFailure(key, id, Self.uncertainDelivery)
+        settleSend(key, id, .failed)
+        followDelivery(key, id)
+    }
+
+    /// Every message still in doubt, once its hub's link is up (an app restart, a reconnect).
+    func followDeliveries() {
+        for (key, store) in chats where isLive(key.group) {
+            for msg in store.pending where msg.mayHaveArrived == true { followDelivery(key, msg.id) }
+        }
+    }
+
+    /// Asks after one message in doubt until the hub knows, the message is gone or resent, or its time is up. An engine
+    /// switch's hand-off is settled by the switch (`AgentSwitchCoordinator`), not here.
+    func followDelivery(_ key: SessionKey, _ id: UUID) {
+        func inDoubt() -> Bool {
+            chat(key).pending.contains { $0.id == id && $0.mayHaveArrived == true && $0.switchIntent == nil }
+        }
+        guard inDoubt(), followingDeliveries.insert(id).inserted else { return }
+        Task {
+            defer { followingDeliveries.remove(id) }
+            var elapsed: TimeInterval = 0, n = 0
+            while let gap = SendDelivery.gap(n, elapsed: elapsed) {
+                try? await clock.sleep(for: .seconds(gap))
+                guard !Task.isCancelled, inDoubt(), isLive(key.group), let api = api(key.group) else { return } // `flushOutbox` asks again once connected
+                n += 1
+                elapsed += gap
+                do {
+                    guard let receipt = try await api.opReceipt(id) else { return } // no such operation: Resend is the user's call
+                    guard inDoubt() else { return }
+                    if settleDelivery(key, id, receipt) { return }
+                } catch { continue }
+            }
+        }
+    }
+
+    /// Shows what the hub says became of a message in doubt. False: it does not know yet.
+    @discardableResult
+    func settleDelivery(_ key: SessionKey, _ id: UUID, _ receipt: SendDelivery.Receipt) -> Bool {
+        guard let i = chat(key).pending.firstIndex(where: { $0.id == id }) else { return true }
+        switch receipt.shows {
+        case .waiting, .inDoubt: return false
+        case .sent:
+            chat(key).pending[i].mayHaveArrived = nil
+            noteFailure(key, id, nil)
+            agentSwitch.noteSendEchoed(key, id: id)
+            settleSend(key, id, .sent)
+        case .kept:
+            keptUndelivered(key, id, nil)
+        case .failed:
+            chat(key).pending[i].mayHaveArrived = nil
+            markRefused(key, id, code: receipt.refusal?.code)
+            noteFailure(key, id, receipt.refusal.map { $0.shown ?? $0.localizedDescription } ?? String(localized: "Not sent. Tap to resend"))
+            settleSend(key, id, .failed)
+        }
+        return true
+    }
+}

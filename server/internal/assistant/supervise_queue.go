@@ -94,49 +94,8 @@ func (s *Service) renderQueuedDigest(ctx context.Context, to string, list []prom
 	if len(list) > 0 && !slices.ContainsFunc(list, func(e prompts.SuperviseEntry) bool { return e.Kind != sigParkedSummary }) {
 		level = supervisionInfo
 	}
-	list = sortEntries(mergeSameTodoAskEntries(joinTurnReports(list)))
+	list = sortEntries(supervisequeue.MergeSameTodoAsks(joinTurnReports(list), sigAsk))
 	return supervisequeue.RenderSuperviseDigest(level, list, leader, background, here.promptContextDedupOn(), fresh, to != here.Main && !leader, escalatedIn(list), askedIn(list), s.quietModeOn(ctx), int(askHoldFor.Minutes()), sigEscalated, sigLeaderStuck, sigOverdue, sigParkedDue, sigParkDecided, sigRecheck, sigUndecidable, sigOwnerCannot, sigCardlessWait, sigInbox)
-}
-
-// mergeSameTodoAskEntries combines per-card sigAsk entries for the same task in one digest into a single numbered
-// entry while keeping each underlying superviseSignal independently queued and boundary-checked per card.
-func mergeSameTodoAskEntries(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
-	if len(list) < 2 {
-		return list
-	}
-	type askKey struct {
-		todoID string
-		detail string
-	}
-	idxByKey := make(map[askKey]int)
-	out := make([]prompts.SuperviseEntry, 0, len(list))
-	for _, e := range list {
-		if e.Kind != sigAsk || e.ID == "" || len(e.Asks) == 0 {
-			out = append(out, e)
-			continue
-		}
-		k := askKey{todoID: e.ID, detail: e.Detail}
-		idx, ok := idxByKey[k]
-		if !ok {
-			e.Asks = slices.Clone(e.Asks)
-			idxByKey[k] = len(out)
-			out = append(out, e)
-			continue
-		}
-		dst := &out[idx]
-		for _, c := range e.Asks {
-			if !slices.ContainsFunc(dst.Asks, func(existing prompts.SuperviseAsk) bool { return existing.ID == c.ID }) {
-				dst.Asks = append(dst.Asks, c)
-			}
-		}
-		if dst.Session != e.Session {
-			dst.Session, dst.AgentID = "", ""
-		}
-		if dst.Machine != e.Machine {
-			dst.Machine = ""
-		}
-	}
-	return out
 }
 
 // joinTurnReports delegates to supervisequeue.JoinTurnReports.

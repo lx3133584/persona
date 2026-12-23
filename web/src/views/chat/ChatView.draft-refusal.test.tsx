@@ -132,8 +132,8 @@ describe("Clear and send after the computer's box refused a send (input_draft, #
     expect(posts()).toHaveLength(2);
     expect(retry.text).toBe("hello");
     expect(retry.clear_draft).toBe(TERMINAL_DRAFT);
-    // the hub answered the refused one: the retry is another operation
-    expect(retry.client_msg_id).not.toBe(first.client_msg_id);
+    // nothing of the refused one went in: the hub runs its id again, with what the retry adds
+    expect(retry.client_msg_id).toBe(first.client_msg_id);
     expect(outboxEntry("hub", "c1", retry.client_msg_id)?.state).toBe("sent");
     expect(dialogOpen()).toBe(false);
     expect(box().value).toBe("");

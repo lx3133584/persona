@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"maps"
 	"time"
 )
@@ -165,6 +166,7 @@ func mergeRelayQueueMapDelta(base, target, fresh map[string][]relayMsg) map[stri
 			}
 		}
 	}
+	supervisequeue.Untold(base, target, out, relayMsgID, func(m relayMsg) (tool, from string) { return m.Tool, m.From }, relayRefusedTool)
 	return out
 }
 

@@ -6,9 +6,11 @@ package clientop
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -103,6 +105,26 @@ func normalizedParams(raw []byte) any {
 	}
 	// Invalid JSON still gets a stable digest, allowing a deterministic 400 to be replayed.
 	return raw
+}
+
+// SameTarget reports whether two operations address the same thing: a stored target reads back spaced differently.
+func SameTarget(a, b json.RawMessage) bool {
+	var x, y map[string]string
+	return json.Unmarshal(a, &x) == nil && json.Unmarshal(b, &y) == nil && maps.Equal(x, y)
+}
+
+// Reclaim claims op anew over its reopened receipt, whose first request read differently.
+func Reclaim(ctx context.Context, store interface {
+	BeginClientOp(ctx context.Context, op db.ClientOp) (*db.ClientOp, bool, error)
+}, op db.ClientOp) (*db.ClientOp, bool, error) {
+	if f, ok := store.(interface {
+		ForgetClientOp(ctx context.Context, id string) error
+	}); ok {
+		if err := f.ForgetClientOp(ctx, op.ID); err != nil {
+			return nil, false, err
+		}
+	}
+	return store.BeginClientOp(ctx, op)
 }
 
 // State distinguishes a manager refusal from a possibly delivered write.

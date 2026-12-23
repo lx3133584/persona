@@ -78,12 +78,12 @@ struct InboxHandOffNewAgentAdversarialTests {
         let failed = try #require(app.chat(key).pending.first)
         #expect(failed.mayHaveArrived == true)
 
-        // Retry asks for the old operation's receipt before it replaces the id. Hold that answer long enough for the
+        // Retry asks for the operation's receipt before it sends that id again. Hold that answer long enough for the
         // delivery observer to see the real intermediate `sending` state, as it does on a slow hub.
         let opPath = "/api/v1/ops/\(failed.id.uuidString.lowercased())"
         hub.onAsync("GET", opPath) { _ in
             try await Task.sleep(for: .milliseconds(350))
-            return Data(#"{"state":"unknown"}"#.utf8)
+            return Data(#"{"state":"failed","delivered":"none"}"#.utf8)
         }
         app.retry(key, failed)
         try await until { hub.sent("GET", opPath).count == 1 }
@@ -91,7 +91,7 @@ struct InboxHandOffNewAgentAdversarialTests {
         #expect(calls.records.isEmpty)
 
         try await until {
-            app.chat(key).pending.first?.state == .waiting && app.chat(key).pending.first?.id != failed.id
+            app.chat(key).pending.first?.state == .waiting && app.chat(key).pending.first?.id == failed.id
         }
         app.flushOutbox()
         try await until { calls.records.count == 1 }

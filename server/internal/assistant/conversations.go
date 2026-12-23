@@ -297,10 +297,12 @@ type relayMsg struct {
 	// Due: past the relay rate it waits for the window (relayAdmit, #10400) and goes in no sooner than this, once.
 	Due time.Time `json:"due,omitzero"`
 	// TriedAt is the start of the earliest try that may have gone in. Save it before sending from the queue.
-	TriedAt      time.Time `json:"tried_at,omitzero"`
-	Looks        int       `json:"looks,omitempty"`
-	LookAfter    time.Time `json:"look_after,omitzero"`
-	ConfirmFails int       `json:"confirm_fails,omitempty"`
+	TriedAt      time.Time            `json:"tried_at,omitzero"`
+	Looks        int                  `json:"looks,omitempty"`
+	LookAfter    time.Time            `json:"look_after,omitzero"`
+	ConfirmFails int                  `json:"confirm_fails,omitempty"`
+	Stall        supervisequeue.Stall `json:"stall,omitzero"`  // failed tries in a row, or a long doubt: they space the next and end it
+	Ended        string               `json:"ended,omitempty"` // why it is not sent any more, saved before anybody is told (endRelay)
 	// DeliveryQueued records that the logical input queue or runtime accepted this exact send for later execution.
 	DeliveryQueued bool `json:"delivery_queued,omitempty"`
 	// Quote: the owner's message the sender carried (conversation_send / conversation_new quote), as the hub verified
@@ -396,6 +398,7 @@ type relayBook struct {
 	placeholderGone map[string]int
 	// permanentFails: by relayMsgID, consecutive permanent RPC failures (archived thread, missing rollout, -32600).
 	permanentFails map[string]int
+	endTold        sync.Map // by relayMsgID: whoever has to hear that it ended was told, and it is still to leave
 	// placeholderWait: by conversation, a retryable failure occurred while the receiver was a LogicalPlaceholder; when
 	placeholderWait map[string]bool
 	// ownerTurns: the conversations whose round the owner is on, in memory only (#6394). While one is set, every

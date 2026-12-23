@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/hub/clientop"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Where a sent message landed in the transcript (docs/protocol/protocol.md "Matching pending messages"). The node ties a send with a
@@ -30,7 +33,9 @@ func (h *Hub) echoes() echoStore {
 func (m *Machine) recordEcho(params json.RawMessage) {
 	s := m.hub.echoes()
 	var p struct {
-		ClientMsgID string `json:"client_msg_id"`
+		SessionID   string          `json:"session_id"`
+		ClientMsgID string          `json:"client_msg_id"`
+		Queue       proto.EchoQueue `json:"queue"`
 	}
 	if s == nil || json.Unmarshal(params, &p) != nil || p.ClientMsgID == "" {
 		return
@@ -40,6 +45,8 @@ func (m *Machine) recordEcho(params json.RawMessage) {
 		defer cancel()
 		if err := s.RecordEcho(ctx, p.ClientMsgID, m.cfg.ID, params); err != nil {
 			m.hub.logf("[%s] echo %s: %v", m.cfg.ID, p.ClientMsgID, err)
+		} else if p.Queue == proto.EchoQueueDropped && clientop.LetGo(ctx, m.hub.store, p.ClientMsgID) {
+			m.sayMessageSend(p.SessionID, p.ClientMsgID, proto.MessageSendFailed) // it was answered as sent when the node took it
 		}
 	}()
 }

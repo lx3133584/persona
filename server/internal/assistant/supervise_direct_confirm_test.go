@@ -487,23 +487,21 @@ func TestDirectSupervisionSendUnreadableTranscriptPreservesStateForRetry(t *test
 				return
 			}
 
-			// Look 2 still cannot read transcript.
-			advanceRelayLook(t, s, "conv2", 1)
-			drainRelayTest(t, s, conv2)
-			stopRelayTimer(s, "conv2")
-			if got := triesOf(f, tries); len(got) != 1 || s.queuedFor("conv2") != 1 {
-				t.Fatalf("retried before bounded unreadable checks completed: tries=%q queued=%d", got, s.queuedFor("conv2"))
+			for i, looks := range []int{1, 1, 1, 2} { // nobody can read it twice more, which proves nothing; then whole, without its line
+				if got := triesOf(f, tries); len(got) != 1 || s.queuedFor("conv2") != 1 {
+					t.Fatalf("sent again without proof: tries=%q queued=%d", got, s.queuedFor("conv2"))
+				}
+				if i == relayLookLimit {
+					f.mu.Lock()
+					f.omitSentItems = false // it goes again under the same once_id, and that send lands
+					f.mu.Unlock()
+				}
+				advanceRelayLook(t, s, "conv2", looks)
+				drainRelayTest(t, s, conv2)
+				stopRelayTimer(s, "conv2")
 			}
-
-			// Look 3 hits relayLookLimit and retries under the same once_id; transcript now succeeds.
-			f.mu.Lock()
-			f.omitSentItems = false
-			f.mu.Unlock()
-			advanceRelayLook(t, s, "conv2", 2)
-			drainRelayTest(t, s, conv2)
-			stopRelayTimer(s, "conv2")
 			if got := triesOf(f, tries); len(got) != 2 || got[0] != got[1] || s.queuedFor("conv2") != 0 {
-				t.Fatalf("bounded unreadable fallback: tries=%q queued=%d", got, s.queuedFor("conv2"))
+				t.Fatalf("readable without its line: tries=%q queued=%d", got, s.queuedFor("conv2"))
 			}
 		})
 	}

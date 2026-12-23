@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // A Codex App chat's rollout, with lines appended as the App writes them.
@@ -233,30 +234,121 @@ func TestSessionSendToAWorkingCodexAppChatAnswersQueuedAndDeliversOnce(t *testin
 	noTurn(t, bus, 300*time.Millisecond)
 }
 
-func TestSteerCodexDesktopWaitsForTurnEnd(t *testing.T) {
-	home, bus := startFakeCodexBus(t, "thread-steer")
-	path, write := appRollout(t, turnStarted)
-	n := remoteTestNode(t)
-	src := codexSource{home: home, thread: "thread-steer", path: path}
-	ctx, queued := withSendQueued(t.Context())
-	done := make(chan error, 1)
-	go func() {
-		done <- n.sendCodexDesktopFollowup(ctx, "session-steer", src, "next", nil, true)
-	}()
-	select {
-	case <-bus.stops:
-	case err := <-done:
-		t.Fatalf("send returned before interrupt: %v", err)
-	case <-time.After(5 * time.Second):
-		t.Fatal("no interrupt")
+// heldCodexChat is a Codex App chat that runs a turn, on a node that holds what is sent to it meanwhile.
+func heldCodexChat(t *testing.T) (n *Node, id string, bus *fakeCodexBus, write func(...string)) {
+	t.Helper()
+	fastCodexDesktopHold(t)
+	home, bus := startFakeCodexBus(t, appChat)
+	if err := os.WriteFile(filepath.Join(home, ".codex-global-state.json"), []byte(`{"projectless-thread-ids":["`+appChat+`"]}`), 0o600); err != nil {
+		t.Fatal(err)
 	}
+	path, write := appRollout(t, `{"type":"session_meta","payload":{"id":"`+appChat+`","originator":"Codex Desktop","source":"vscode"}}`, turnStarted)
+	n = remoteTestNode(t)
+	return n, n.registerCodex(home, appChat, path), bus, write
+}
+
+func waitEchoQueue(t *testing.T, n *Node, id, clientMsgID string, want proto.EchoQueue) {
+	t.Helper()
+	eventually(t, "the record of "+clientMsgID+" says \""+want.String()+"\"", func() bool {
+		r, ok := n.echoes.record(id, clientMsgID)
+		return ok && r.Queue == want
+	})
+}
+
+// A message held past the limit was answered as queued. Its record says that it was let go of, and the same id is taken
+// again.
+func TestHeldCodexMessageLetGoOfCanBeSentAgain(t *testing.T) {
+	limit := codexDesktopHoldMax
+	codexDesktopHoldMax = 300 * time.Millisecond
+	t.Cleanup(func() { codexDesktopHoldMax = limit })
+	n, id, bus, write := heldCodexChat(t)
+	send := func() {
+		t.Helper()
+		res, err := n.handle(t.Context(), "session.send", mustJSON(map[string]any{"session_id": id, "text": "check the logs", "client_msg_id": "m-1"}))
+		if m, _ := res.(map[string]any); err != nil || m["queued"] != true {
+			t.Fatalf("session.send answered %v, %v, want queued", res, err)
+		}
+	}
+	send()
+	waitEchoQueue(t, n, id, "m-1", proto.EchoQueueHeld)
+	waitEchoQueue(t, n, id, "m-1", proto.EchoQueueDropped)
 	noTurn(t, bus, 50*time.Millisecond)
+	codexDesktopHoldMax = time.Minute
+	send()
+	waitEchoQueue(t, n, id, "m-1", proto.EchoQueueHeld)
 	write(turnComplete)
-	if err := <-done; err != nil || *queued {
-		t.Fatalf("err %v, queued %v", err, *queued)
+	if got := oneTurn(t, bus); got != "check the logs" {
+		t.Fatalf("turn text = %q", got)
 	}
-	if text := oneTurn(t, bus); text != "next" {
-		t.Fatalf("turn text %q", text)
+	waitEchoQueue(t, n, id, "m-1", "")
+}
+
+// A node that starts again looks for lost messages in the background, also after the test that started it: set once.
+func init() { lostLooks, lostLookGap = 2, time.Millisecond }
+
+// Held messages live in the node's memory. One that started again finds them in the hub's records: one that had gone in
+// just before, one whose line is not there, which proves nothing (it may be written later), and one it cannot look for.
+func TestHeldCodexMessageOfAnEndedNode(t *testing.T) {
+	n, id, _, write := heldCodexChat(t)
+	now := time.Now()
+	said := func(item, text string) {
+		write(`{"timestamp":"` + now.Add(time.Second).UTC().Format(time.RFC3339Nano) + `","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"` + item + `","content":[{"type":"text","text":"` + text + `"}]}}}`)
 	}
-	noTurn(t, bus, 50*time.Millisecond)
+	said("um1", "went in just before")
+	held := func(session, id, text string) echoRecord {
+		return echoRecord{SessionID: session, ClientMsgID: id, Text: text, SentAt: now, In: echoInTranscript, Queue: proto.EchoQueueHeld}
+	}
+	kept := []echoRecord{held(id, "late", "is written later"), held(id, "went", "went in just before"), held("gone", "unseen", "nobody can look")}
+	n.restoreEchoes(kept)
+	waitEchoQueue(t, n, id, "late", proto.EchoQueueLost)
+	waitEchoQueue(t, n, "gone", "unseen", proto.EchoQueueLost)
+	tied := func(clientMsgID string) func() bool {
+		return func() bool {
+			if f, err := n.file(id); err == nil && n.refresh(id, f) == nil {
+				n.echoed(id, f, nil)
+			}
+			r, _ := n.echoes.record(id, clientMsgID)
+			return r.Line != ""
+		}
+	}
+	eventually(t, "the one that went in is tied to its line", tied("went"))
+	<-time.After(50 * time.Millisecond) // it is looked for no more
+	waitEchoQueue(t, n, id, "late", proto.EchoQueueLost)
+	said("um2", "is written later")
+	eventually(t, "the one written later is tied to its line", tied("late"))
+	// A reconnect alone changes nothing for a message this process still holds.
+	n.echoes.expect(held(id, "mine", "waits here"))
+	n.restoreEchoes([]echoRecord{held(id, "mine", "waits here")})
+	<-time.After(50 * time.Millisecond)
+	waitEchoQueue(t, n, id, "mine", proto.EchoQueueHeld)
+}
+
+// A message stays held until the App has answered the turn that carries it: a node that ends before then finds it so in
+// the hub's records, and looks for it.
+func TestHeldCodexMessageStaysSoUntilItsTurnBegan(t *testing.T) {
+	n, id, bus, write := heldCodexChat(t)
+	hub := withEchoHub(t, n)
+	bus.turns <- nil // the App does not get to the next turn yet
+	res, err := n.handle(t.Context(), "session.send", mustJSON(map[string]any{"session_id": id, "text": "check the logs", "client_msg_id": "m-1"}))
+	if m, _ := res.(map[string]any); err != nil || m["queued"] != true {
+		t.Fatalf("session.send answered %v, %v, want queued", res, err)
+	}
+	last := func() (queue proto.EchoQueue) {
+		echoes := hub.got()
+		if len(echoes) > 0 {
+			queue = echoes[len(echoes)-1].Queue
+		}
+		return queue
+	}
+	eventually(t, "the hub knows that it is held", func() bool { return last() == proto.EchoQueueHeld })
+	write(turnComplete)
+	<-time.After(500 * time.Millisecond) // its turn is asked for, and the App does not answer
+	if queue := last(); queue != proto.EchoQueueHeld {
+		t.Fatalf("the hub was told %q before the App answered", queue)
+	}
+	<-bus.turns
+	if got := oneTurn(t, bus); got != "check the logs" {
+		t.Fatalf("turn text = %q", got)
+	}
+	eventually(t, "the hub knows that it is no longer held", func() bool { return last() == "" })
 }

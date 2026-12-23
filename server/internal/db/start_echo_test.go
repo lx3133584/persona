@@ -170,3 +170,36 @@ func TestStartEchoReorderedWithdrawal(t *testing.T) {
 	send("u1", false)
 	check("u1", true)
 }
+
+// What a send's own record says of a message once nobody answered for it: how it ended, and whether its computer found it
+// in the transcript since, unless the Agent took it back.
+func TestSentMessageLandsOnceItsComputerFindsIt(t *testing.T) {
+	d, ctx := open(t), t.Context()
+	want := func(when string, m SentMessage) {
+		t.Helper()
+		if got, err := d.SentMessage(ctx, "lost"); err != nil || got != m {
+			t.Errorf("%s: %+v, %v, want %+v", when, got, err, m)
+		}
+	}
+	want("never sent", SentMessage{})
+	if _, err := d.ClaimSend(ctx, "lost", "box", "s"); err != nil {
+		t.Fatal(err)
+	}
+	want("on its way", SentMessage{State: SendStateSending})
+	if err := d.SettleSend(ctx, "lost", SendStateUnknown); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		when, echo string
+		landed     bool
+	}{
+		{"expected in the transcript", `{"session_id":"s","client_msg_id":"lost"}`, false},
+		{"found there", `{"session_id":"s","client_msg_id":"lost","line":"u1"}`, true},
+		{"taken back", `{"session_id":"s","client_msg_id":"lost","line":"u1","withdrawn":true}`, false},
+	} {
+		if err := d.RecordEcho(ctx, "lost", "box", json.RawMessage(step.echo)); err != nil {
+			t.Fatal(err)
+		}
+		want(step.when, SentMessage{State: SendStateUnknown, Landed: step.landed})
+	}
+}

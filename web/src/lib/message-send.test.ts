@@ -189,9 +189,10 @@ describe("per-message hub feedback", () => {
     expect(fake.send.mock.calls.every(([m]) => m.type === "subscribe")).toBe(true);
     settleMessageEcho("example", "chat", "message"); expect(feedback()).toBe("processing");
   });
-  it("bounds quiet feedback and checks the transcript after a minute", () => {
+  it("ends quiet feedback of a delivered message after a minute, checks the transcript, and never calls it unconfirmed", () => {
     const flight = beginMessageSend("example", "chat", "message"); flight.finish("delivered");
-    vi.advanceTimersByTime(60_000); expect(feedback()).toBe("unknown");
+    vi.advanceTimersByTime(59_999); expect(feedback()).toBe("processing");
+    vi.advanceTimersByTime(1); expect(feedback()).toBe("");
     expect(fake.send).toHaveBeenCalledTimes(2);
   });
   it("ends stopped feedback without pretending the message failed or the turn finished", () => {

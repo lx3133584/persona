@@ -187,7 +187,7 @@ struct InboxHandOffNewAgentDeliveryTests {
         let refused = try #require(app.chat(key).pending.first)
         app.retry(key, refused)
         try await until {
-            app.chat(key).pending.first?.state == .waiting && app.chat(key).pending.first?.id != message.id
+            app.chat(key).pending.first?.state == .waiting && app.chat(key).pending.first?.id == message.id
         }
         #expect(calls.records.isEmpty)
 
@@ -196,8 +196,8 @@ struct InboxHandOffNewAgentDeliveryTests {
         #expect(attempts == 2 && calls.finished == 1 && calls.records.count == 1)
         let requests = hub.sent("POST", path)
         #expect(requests.count == 2)
-        #expect(Set(requests.map { ($0.headers[OpRetry.header] ?? "").lowercased() }).count == 2,
-                "a refused message retries under a new id, while the hand-off record keeps its prepared client id")
+        #expect(Set(requests.map { ($0.headers[OpRetry.header] ?? "").lowercased() }).count == 1,
+                "a refused message goes again under its own id")
     }
 
     @Test func olderHubMessageOverridesSurviveRetryAndClearWithoutChangingAssistantConfig() async throws {
@@ -240,7 +240,7 @@ struct InboxHandOffNewAgentDeliveryTests {
         app.retry(key, refused)
         try await waitForRefreshTest {
             let retry = app.chat(key).pending.first { $0.text == "second" }
-            return retry?.state == .waiting && retry?.id != second.id
+            return retry?.state == .waiting && retry?.id == second.id
         }
         app.flushOutbox()
         try await waitForRefreshTest {

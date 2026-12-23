@@ -15,8 +15,10 @@ import { ultracodeErrorText, ultracodeRefused } from "./ultracode";
 import type { AgentLaunch } from "./new-agent";
 import type { Session } from "./types";
 
-function launchOpIds() {
-  return { startOpId: uuid(), startPromptOpId: uuid(), messageId: uuid() };
+/** A start the hub answered goes again as another one. The first message keeps its id: it goes in once, whatever was
+ *  answered before (lib/outbox.ts). */
+function newStartIds() {
+  return { startOpId: uuid(), startPromptOpId: uuid() };
 }
 
 /** One step of a start under its op id. A repeat can come back 202: the first try still running (ask again; the hub
@@ -182,13 +184,13 @@ export async function deliverLaunch(id: string, clearDraft?: string) {
     }
     // no answer: the same op id on Retry finds out whether the hub had it, so nothing starts or sends twice
     const gap = isTransient(e) || isAbort(e);
-    // the hub answered that it doesn't know, and its receipt would say so again: going on takes new ids and the person's word
+    // the hub answered that it doesn't know: starting again takes a new id and the person's word
     const uncertain = partial ? Boolean((launch.text || launch.attachments.length) && partial.first_message_delivered !== "none")
       : (creating || sending) && !gap && e instanceof ApiError && (e.body.delivered === "unknown" || (e.status >= 500 && e.body.delivered !== "none"));
     // the hub won't start it with ultracode here (an old node, a CLI or engine that can't take it): asking again would
     // get the same answer, so "Retry" starts it without, and the card says so (#3428)
     const noUltracode = creating && launch.ultracode === true && ultracodeRefused(e);
-    update({ phase: "failed", handoffAt: undefined, uncertain, repeatOnly: creating && (gap || launch.workSession === true), ...(gap ? {} : launchOpIds()),
+    update({ phase: "failed", handoffAt: undefined, uncertain, repeatOnly: creating && (gap || launch.workSession === true), ...(gap ? {} : newStartIds()),
       ...(noUltracode ? { ultracode: undefined } : {}),
       error: noUltracode ? t("lib-new-agent.start_refused", { error: ultracodeErrorText(e) }) : t(creating ? "lib-new-agent.start_failed" : sending ? "lib-new-agent.first_message_failed" : "lib-new-agent.attachments_failed", { error: errorText(e) }),
       clearable: e instanceof ApiError && e.code === "input_draft" && typeof e.body.clearable === "string" ? e.body.clearable : undefined,

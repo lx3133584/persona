@@ -425,10 +425,11 @@ func TestCodexDesktopHeldDeliveryFailureReplacesQueuedSuccess(t *testing.T) {
 			if err == nil || maybeDelivered(err) == timeout {
 				t.Fatalf("held failure=%v", err)
 			}
-			for _, id := range []string{clientID, secondID} {
-				retryErr := n.execution().Deliveries().Once(id, func() error { t.Fatal("held failure lost from original send receipt"); return nil })
-				if retryErr == nil || maybeDelivered(retryErr) == timeout {
-					t.Fatalf("held receipt for %s: %v", id, retryErr)
+			for _, id := range []string{clientID, secondID} { // one that may have gone in is not typed again; one that did not is
+				again := false
+				retryErr := n.execution().Deliveries().Once(id, func() error { again = true; return nil })
+				if again != timeout || maybeDelivered(retryErr) == timeout {
+					t.Fatalf("retry of %s: sent again %v, %v", id, again, retryErr)
 				}
 			}
 			if write != nil {

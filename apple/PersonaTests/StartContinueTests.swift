@@ -68,8 +68,8 @@ struct StartContinueTests {
 
         #expect(try texts(hub, path: path) == ["first", "third"])
         #expect(app.chat(key).pending.map(\.state) == [.sent, .failed, .sent, .failed, .waiting])
-        #expect(app.chat(key).pending[0].id != first.id)
-        #expect(app.chat(key).pending[2].id != third.id)
+        #expect(app.chat(key).pending[0].id == first.id)
+        #expect(app.chat(key).pending[2].id == third.id)
         #expect(app.chat(key).pending[1] == otherCode)
         #expect(app.chat(key).pending[3] == uncertain)
         #expect(app.chat(key).pending[4] == waiting)
@@ -99,7 +99,7 @@ struct StartContinueTests {
         #expect(app.chat(key).pending.count == 2)
         #expect(app.chat(key).pending[0].state == .failed)
         #expect(app.chat(key).pending[0].failureCode == TaskStartRemedy.shellWaiting)
-        #expect(app.chat(key).pending[0].id != first.id)
+        #expect(app.chat(key).pending[0].id == first.id)
         #expect(app.chat(key).pending[1] == second)
     }
 

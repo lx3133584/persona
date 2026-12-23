@@ -45,10 +45,7 @@ extension AppModel {
             chat(key).pending[index].failure = nil
             chat(key).pending[index].failureCode = nil
             chat(key).pending[index].stalledSince = nil
-            if chat(key).pending[index].refused == true {
-                chat(key).pending[index].id = UUID()
-                chat(key).pending[index].refused = nil
-            }
+            if chat(key).pending[index].refused == true { readyAgain(&chat(key).pending[index]) }
             saveOutbox()
             let message = chat(key).pending[index]
             chat(key).beginSendFeedback(message)

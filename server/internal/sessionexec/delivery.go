@@ -16,12 +16,17 @@ const (
 )
 
 // Replace records a late failure of an accepted, queued input. Readers of
-// the original receipt keep an immutable result.
+// the original receipt keep an immutable result. One that surely did not go in
+// is forgotten, as in Once: its retry runs again.
 func (l *Deliveries) Replace(id string, err error) {
 	r := &Receipt{at: time.Now(), done: make(chan struct{}), err: err}
 	close(r.done)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if ConfirmedNotDelivered(err) {
+		delete(l.sent, id)
+		return
+	}
 	if l.sent == nil {
 		l.sent = map[string]*Receipt{}
 	}

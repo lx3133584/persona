@@ -290,7 +290,7 @@ The default web `apiOp` creates the UUID outside its retry loop and reuses it on
 
 | Operation | HTTP route | Data and state contract | Source evidence |
 | --- | --- | --- | --- |
-| Read an operation receipt | `GET /api/v1/ops/{id}` | Returns `{id,device_id,kind,target,digest,state,result,created_at,updated_at}`. `result` stores the original HTTP status, body bytes, and optional content type. A different device cannot read it. | `server/internal/hub/http.go`, `server/internal/db/client_ops.go` |
+| Read an operation receipt | `GET /api/v1/ops/{id}` | Returns `{id,device_id,kind,target,digest,state,result,created_at,updated_at}`, and `delivered` for an operation that sent a message. `result` stores the original HTTP status, body bytes, and optional content type. A different device cannot read it. | `server/internal/hub/http.go`, `server/internal/db/client_ops.go` |
 
 Messages have a second boundary, `client_msg_id`. Concurrent sends with that ID join one in-process flight, while the
 durable `sent_messages` ledger records `sending`, `delivered`, or `unknown`; a definite no-send settlement releases

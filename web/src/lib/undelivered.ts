@@ -38,6 +38,14 @@ export function assertDelivered(reply: KeptReply | undefined): void {
   }
 }
 
+/** What a message's POST ended with. The hub may still work on the first try of it (202 `pending`, after a connection
+ *  broke): then its receipt is read until it is through, and the message stays on its way, never posted again. */
+export async function settledReply<T extends KeptReply>(id: string, reply: T | undefined, current: () => boolean): Promise<T | undefined> {
+  if (reply && !reply.delivered && reply.state === "pending") return (await import("./send-delivery")).awaitOutcome<T>(id, current);
+  assertDelivered(reply); // a bare operation receipt is no delivery (#10194)
+  return reply;
+}
+
 /** Shows a kept message on its row at once, before the hub's next list carries it. */
 export function showKept(mid: string, sid: string, kept: UndeliveredMessage | undefined): void {
   const row = getSession(mid, sid);

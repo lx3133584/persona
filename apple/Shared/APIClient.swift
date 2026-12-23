@@ -3489,16 +3489,18 @@ nonisolated struct APIClient: Sendable {
                               body: ["answers": answers])
     }
 
-    /// What the hub recorded for an op (`GET /api/v1/ops/{id}`): pending / done / failed / unknown; nil when it has no
-    /// such op (an older hub, or one past its 30 days).
-    func opState(_ id: UUID) async throws -> String? {
-        struct Op: Decodable { var state: String? }
+    /// What the hub recorded for an op (`GET /api/v1/ops/{id}`): its state, and for a message what became of it; nil when
+    /// it has no such op (an older hub, or one past its 30 days).
+    func opReceipt(_ id: UUID) async throws -> SendDelivery.Receipt? {
         do {
-            return try await get("/api/v1/ops/\(id.uuidString.lowercased())", as: Op.self).state
+            return try await get("/api/v1/ops/\(id.uuidString.lowercased())", as: SendDelivery.Receipt.self)
         } catch let e as APIError where e.status == 404 {
             return nil
         }
     }
+
+    /// The op's state alone: pending / done / failed / unknown.
+    func opState(_ id: UUID) async throws -> String? { try await opReceipt(id)?.state }
 
     struct DeviceBody: Encodable {
         var deviceID: String

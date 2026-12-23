@@ -152,6 +152,7 @@ type setupEntry struct {
 // Callers synchronize access under their relay queue mutex.
 type SetupTracker struct {
 	entries map[string]setupEntry
+	resumes map[string]broadResumes // early tries given by changes that name no conversation (relay_stall.go)
 }
 
 // Record notes a setup-class failure for conversation conv on machine with setup code at now, advancing its
@@ -202,6 +203,7 @@ func (t *SetupTracker) Len() int { return len(t.entries) }
 
 // Clear removes setup-failure backoff state for conv and reports whether an entry existed.
 func (t *SetupTracker) Clear(conv string) bool {
+	delete(t.resumes, conv)
 	if _, ok := t.entries[conv]; !ok {
 		return false
 	}

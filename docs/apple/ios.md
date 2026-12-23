@@ -3444,10 +3444,12 @@ Like Telegram: network trouble shows no banner; **the page title becomes "small 
     fails after a minute (`OutboxWait`), and one retry per group runs every 10 seconds until then; when the hub still does not list the chat, all its waiting messages fail with one toast.
     Waiting messages older than a week do not come back at launch.
   - **Op id**: messages carry `X-Persona-Op-Id` (the message id, equal to `client_msg_id`); each answer / approval tap gets one;
-    the hub executes it once (`docs/protocol/protocol.md` ("Operation receipts")). A duplicate request returning `202 {"state":"pending"|"unknown"}` is not success: pending keeps retrying, unknown is treated as "May already have been delivered".
-    Retrying a "May already have been delivered" message first checks `GET /api/v1/ops/{old id}`: `done` means sent, no resend; otherwise resend with a new id as before.
-    A message the hub refused with nothing typed (`delivered: "none"`: a draft in the computer's input box, a dialog open…) goes again under a new id too, on Resend and on Clear and Send:
-    the hub answers the refused id with that refusal without asking the computer again, so a Resend after clearing the box on the computer kept getting the old alert (#6425).
+    the hub executes it once (`docs/protocol/protocol.md` ("Operation receipts")). A duplicate request returning `202 {"state":"pending"|"unknown"}` is not success: for pending the app reads `GET /api/v1/ops/{id}` until the first send ended (nothing is posted again), unknown is treated as "May already have been delivered".
+    A "May already have been delivered" message settles by itself: the app reads its receipt again after 2, 4, 8, 15, 30, then every 60 seconds, ten minutes at most, and on reconnect, and shows it as sent, kept or not sent once the hub's `delivered` says so (`Shared/SendDelivery.swift`, `App/SendDeliveryCheck.swift`; the web's rules, `spec/fixtures/send-delivery/`).
+    A sent bubble without its transcript copy goes after a minute, or up to 16 minutes while the agent works or the chat has written nothing since.
+    Retrying a "May already have been delivered" message first checks `GET /api/v1/ops/{id}`: `delivered` `yes`, `queued` or `later` (on an older hub `done`) means sent, no resend; still running or still unknown keeps the notice, nothing is sent again.
+    Every resend keeps the message's id (`AppModel.readyAgain`): one the hub refused with nothing typed (`delivered: "none"`: a draft in the computer's input box, a dialog open…), on Resend and on Clear and Send, and one the hub never had.
+    The hub runs an id again only when nothing of its message went in, so a copy that did go in is never typed twice.
   - **Approve / answer**: if a request dies in transit (connection refused / reset, timeout, 502 / 503 / 504 not issued by the hub), keep the card submitted and retry with the same op id for at most 60 seconds (`OpRetry`), then restore the card and show a notice.
   - **Other one-shot actions**: never queue them (computer state may already have changed). Offline cards remain unchanged; failure restores the card,
     with a blue "Can't reach the hub / No network; that action did not take effect" notice (at most one per 4 seconds), not a red error.

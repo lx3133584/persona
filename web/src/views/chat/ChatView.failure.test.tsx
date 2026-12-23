@@ -48,10 +48,15 @@ vi.mock("../shell/chat/Composer", async (importOriginal) => ({
 // one transcript for every render: a new one each time would re-run the sending bubble's echo check forever
 const transcript = vi.hoisted(() => ({ items: [] as unknown[], loading: false, firstRead: true, error: "", hasMore: false, streaming: "", reload: vi.fn(), history: undefined as string | undefined, clearFloorSeq: undefined as number | undefined }));
 vi.mock("./useTranscript", () => ({ useTranscript: () => transcript }));
+const hubEvents = vi.hoisted(() => new Map<string, ((msg: Record<string, unknown>) => void)[]>()); // who listens to the hub
 vi.mock("../../lib/store", async (importOriginal) => {
   const store = await importOriginal<typeof import("../../lib/store")>();
   return {
     ...store,
+    onHubEvent: (type: string, l: (msg: Record<string, unknown>) => void) => {
+      hubEvents.set(type, [...(hubEvents.get(type) ?? []), l]);
+      return store.onHubEvent(type, l);
+    },
     getSession: () => captured.session,
     getState: () => (captured.features.length ? { ...store.getState(), features: captured.features } : store.getState()),
     // drawn again on every change, as the real one is (a failed message is kept in the store's outbox)
@@ -760,6 +765,25 @@ describe("a message that did not go, in an agent's chat (#1122)", () => {
     expect(host.querySelector('[data-testid="readiness-failure"]')).toBeNull(); // the bubble says why: no card over the box
   });
 
+  it("comes back as a failed bubble once the computer let go of a message it had queued", async () => {
+    const stop = startOutboxRechecks();
+    try {
+      act(() => root.render(<ChatView mid="hub" sid="c1" />));
+      await flush();
+      reply = () => json({ ok: true, queued: true });
+      await act(async () => void (await captured.onSend!({ text: "这一轮之后再看", images: [] })));
+      await flush();
+      expect(failed()).toBeNull();
+      const id = bodies[0].client_msg_id;
+      act(() => hubEvents.get("message_send_state")!.forEach((l) => l({ type: "message_send_state", machine_id: "hub", session_id: "c1", client_msg_id: id, state: "failed" })));
+      await flush();
+      expect(getState().outbox["hub/c1"]).toMatchObject([{ id, text: "这一轮之后再看", state: "failed", inDoubt: true }]); // its receipt is read next
+      expect(host.textContent!.split("这一轮之后再看")).toHaveLength(2); // drawn once
+    } finally {
+      stop();
+    }
+  });
+
   it("a Codex writer conflict keeps the follow-up and its recovery with Retry and Delete", async () => {
     act(() => root.render(<ChatView mid="hub" sid="c1" />));
     await flush();
@@ -773,7 +797,7 @@ describe("a message that did not go, in an agent's chat (#1122)", () => {
     expect(getState().outbox["hub/c1"]?.[0]).toMatchObject({ text: "继续上一次修改", state: "failed" });
   });
 
-  it("Retry sends it again, under a new id (the hub keeps its answer to the first), and the bubble waits for the transcript", async () => {
+  it("Retry sends it again, under its own id, and the bubble waits for the transcript", async () => {
     act(() => root.render(<ChatView mid="hub" sid="c1" />));
     await flush();
     reply = () => json({ error: "会话已结束" }, 400);
@@ -783,7 +807,7 @@ describe("a message that did not go, in an agent's chat (#1122)", () => {
     await act(async () => button("重试")!.click());
     await flush();
     expect(bodies.map((b) => b.text)).toEqual(["你好", "你好"]);
-    expect(bodies[1].client_msg_id).not.toBe(bodies[0].client_msg_id);
+    expect(bodies[1].client_msg_id).toBe(bodies[0].client_msg_id);
     expect(failed()).toBeNull();
     expect(host.querySelector("[data-outbox] [data-user-bubble]")?.getAttribute("data-send-state")).toBe("sent");
   });
@@ -906,6 +930,58 @@ describe("a send whose answer came back in doubt (the hub stopped waiting, the m
     expect(bodies).toHaveLength(1);
     expect(action(t("chat-outboxbubbles.check"))).toBeDefined();
     expect(action(t("chat-outboxbubbles.retry"))).toBeUndefined();
+  });
+
+  // The hub decides whether it arrived, the page asks by itself and only shows it (spec/fixtures/send-delivery).
+  it.each([
+    { name: "found later: the notice goes by itself and the message shows as sent", receipts: ["pending", "unknown", "yes"], stays: false },
+    { name: "never found: the notice stays", receipts: ["pending", "unknown"], stays: true },
+  ])("asks what became of it without a click, and never sends it again; $name", async ({ receipts, stays }) => {
+    await act(async () => root.render(<ChatView mid="hub" sid="c1" />)); await flush();
+    let sending!: Promise<boolean>;
+    act(() => { sending = captured.onSend!({ text: "自动核对，不重发", images: [] }); });
+    await flush();
+    const id = bodies[0].client_msg_id;
+    let asked = 0;
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/messages")) { bodies.push(JSON.parse(String(init?.body))); return Promise.resolve(json({})); }
+      if (!String(input).endsWith(`/ops/${id}`)) return Promise.resolve(json({}));
+      const delivered = receipts[Math.min(asked++, receipts.length - 1)];
+      return Promise.resolve(json({ id, kind: "message", target: { path: "/api/v1/sessions/hub/c1/messages" }, state: delivered === "pending" ? "pending" : "unknown", delivered }));
+    }));
+    vi.useFakeTimers();
+    const stop = startOutboxRechecks();
+    try {
+      await act(async () => { answer(inDoubt()); await vi.advanceTimersByTimeAsync(0); await sending; });
+      expect(host.textContent).toContain(t("lib-outbox.delivery_unknown"));
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(asked).toBeGreaterThanOrEqual(3);
+      expect(host.textContent!.includes(t("lib-outbox.delivery_unknown"))).toBe(stays);
+      expect(Boolean(failed())).toBe(stays);
+      expect(Boolean(action(t("chat-outboxbubbles.check")))).toBe(stays);
+      expect(host.textContent).toContain("自动核对，不重发"); // the message itself never leaves
+      expect(bodies).toHaveLength(1);
+    } finally { stop(); vi.useRealTimers(); }
+  });
+
+  it("a delivered message whose answer took 15 s never reads as unconfirmed, however long the chat stays silent", async () => {
+    transcript.items = [{ id: "u0", seq: 7, role: "assistant", kind: "text", text: "Earlier", ts: "2026-11-12T09:00:00Z" }];
+    await act(async () => root.render(<ChatView mid="hub" sid="c1" />)); await flush();
+    vi.useFakeTimers();
+    try {
+      let sending!: Promise<boolean>;
+      act(() => { sending = captured.onSend!({ text: "回得很慢", images: [] }); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+      expect(host.textContent).not.toContain(t("lib-outbox.delivery_unknown"));
+      await act(async () => { answer(json({ ok: true })); await vi.advanceTimersByTimeAsync(0); await sending; });
+      for (let i = 0; i < 10; i++) {
+        await act(async () => { await vi.advanceTimersByTimeAsync(30_000); });
+        expect(host.querySelector('[data-message-feedback="unknown"]')).toBeNull();
+        expect(host.textContent).not.toContain(t("lib-outbox.delivery_unknown"));
+        expect(host.textContent).toContain("回得很慢");
+      }
+      expect(bodies).toHaveLength(1);
+    } finally { vi.useRealTimers(); }
   });
 
   it("shows a lookup failure, then offers a same-ID retry when the hub confirms no operation", async () => {
@@ -1119,7 +1195,7 @@ describe("a message the node held back for an ultracode change (#3428)", () => {
     }));
   });
 
-  it("waits in its bubble saying so, leaves the box free, and goes again with a new id once the change is through", async () => {
+  it("waits in its bubble saying so, leaves the box free, and goes again under its own id once the change is through", async () => {
     act(() => root.render(<ChatView mid="hub" sid="c1" />));
     await flush();
     reply = () => json(HELD, 409);
@@ -1134,7 +1210,7 @@ describe("a message the node held back for an ultracode change (#3428)", () => {
     await act(async () => ultra.release!(true));
     await flush();
     expect(bodies.map((b) => b.text)).toEqual(["再看看测试", "再看看测试"]);
-    expect(bodies[1].client_msg_id).not.toBe(bodies[0].client_msg_id);
+    expect(bodies[1].client_msg_id).toBe(bodies[0].client_msg_id);
     expect(host.textContent).not.toContain("ultracode 切换生效后自动发送");
   });
 

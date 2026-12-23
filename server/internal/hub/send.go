@@ -77,10 +77,10 @@ func (l *sendLog) join(id string) (*sendFlight, bool) {
 	return f, true
 }
 
-// forget drops an id whose send typed nothing, so a retry sends it.
+// forget drops an id whose send typed nothing, so a retry sends it. f is its flight; nil for whichever it has.
 func (l *sendLog) forget(id string, f *sendFlight) {
 	l.mu.Lock()
-	if l.flights[id] == f {
+	if f == nil || l.flights[id] == f {
 		delete(l.flights, id)
 	}
 	l.mu.Unlock()
@@ -249,8 +249,7 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 		}
 		return
 	}
-	h.toSubscribers(m.cfg.ID, sid, proto.MessageSendState{Type: proto.MessageSendStateEventType, MachineID: wireids.MachineID(m.cfg.ID),
-		SessionID: wireids.SessionID(sid), ClientMsgID: wireids.ClientMsgID(id), State: proto.MessageSendProcessing, At: time.Now().UTC()})
+	m.sayMessageSend(sid, id, proto.MessageSendProcessing)
 	timing.mark("processing_sent", true) // the feedback latency ends here (telemetry's persona.message.feedback)
 	// Receipt is not durable delivery. Keep the original flight alive even when
 	// the HTTP caller disconnects during manager preparation.
@@ -263,8 +262,7 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 	var state proto.MessageSendStatus
 	var forget bool
 	state, f.body, forget = clientop.ConvergeSendResult(f.status, f.body)
-	h.toSubscribers(m.cfg.ID, sid, proto.MessageSendState{Type: proto.MessageSendStateEventType, MachineID: wireids.MachineID(m.cfg.ID),
-		SessionID: wireids.SessionID(sid), ClientMsgID: wireids.ClientMsgID(id), State: state, At: time.Now().UTC()})
+	m.sayMessageSend(sid, id, state)
 	close(f.done)
 	if !strict && forget {
 		h.sends.forget(id, f) // preparation or delivery typed nothing: retry remains safe
@@ -273,6 +271,11 @@ func (h *Hub) sendMessage(w http.ResponseWriter, r *http.Request, m *Machine) {
 		w.Header()[key] = values
 	}
 	writeRaw(w, f.status, f.body)
+}
+
+func (m *Machine) sayMessageSend(sid, id string, state proto.MessageSendStatus) {
+	m.hub.toSubscribers(m.cfg.ID, sid, proto.MessageSendState{Type: proto.MessageSendStateEventType, MachineID: wireids.MachineID(m.cfg.ID),
+		SessionID: wireids.SessionID(sid), ClientMsgID: wireids.ClientMsgID(id), State: state, At: time.Now().UTC()})
 }
 
 var reservedSendFields = []string{

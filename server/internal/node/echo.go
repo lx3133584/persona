@@ -60,6 +60,9 @@ type echoRecord struct {
 	// version reads: docs/protocol/rolling-upgrade-compatibility.md) and hands it back to a node that started again,
 	// which marks the message again without another look.
 	Withdrawn time.Time `json:"withdrawn,omitzero"`
+	// Queue: where it stands when the send was answered `queued` and the message waits in this process's memory
+	// (codex_desktop_queue.go). The hub goes by it (proto.SendEvidence): a message let go of was not delivered.
+	Queue proto.EchoQueue `json:"queue,omitempty"`
 	// scanned: lines through this seq were looked at for it and did not fit (a line stays as it was parsed).
 	scanned int
 }
@@ -141,6 +144,9 @@ func (l *echoLog) expect(r echoRecord) bool {
 		l.recs = map[string][]*echoRecord{}
 	}
 	list := l.recs[r.SessionID]
+	list = slices.DeleteFunc(list, func(o *echoRecord) bool { // sent again after this node let go of it
+		return o.ClientMsgID == r.ClientMsgID && o.dropped() && r.SentAt.After(o.SentAt)
+	})
 	for _, o := range list {
 		if o.ClientMsgID == r.ClientMsgID {
 			if o.Line == "" && r.Line != "" {
@@ -198,6 +204,23 @@ func (l *echoLog) accept(id, clientMsgID string) {
 			return
 		}
 	}
+}
+
+// dropped: the node took the message and let go of it. No line is its copy, whatever the words.
+func (r *echoRecord) dropped() bool { return r.Line == "" && r.Queue == proto.EchoQueueDropped }
+
+// queued notes where a message waiting in this process stands, and returns its record as it is now; false when it is in
+// the transcript, or nobody expects it. sentAt: only of the try sent then, not of one that took its place.
+func (l *echoLog) queued(id, clientMsgID string, state proto.EchoQueue, sentAt ...time.Time) (echoRecord, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, r := range l.recs[id] {
+		if r.ClientMsgID == clientMsgID && r.Line == "" && (len(sentAt) == 0 || r.SentAt.Equal(sentAt[0])) {
+			r.Queue = state
+			return *r, true
+		}
+	}
+	return echoRecord{}, false
 }
 
 // record is the session's record of clientMsgID as it is now.
@@ -273,7 +296,7 @@ func (l *echoLog) hasExpected(id, clientMsgID string) bool {
 	defer l.mu.Unlock()
 	for _, r := range l.recs[id] {
 		if r.ClientMsgID == clientMsgID {
-			return r.Line == "" && r.Withdrawn.IsZero() && time.Since(r.SentAt) <= echoWithin
+			return r.Line == "" && r.Withdrawn.IsZero() && !r.dropped() && time.Since(r.SentAt) <= echoWithin
 		}
 	}
 	return false
@@ -317,7 +340,7 @@ func (l *echoLog) waitingFrom(id, in string) (int, bool) {
 		switch {
 		case r.movesTo(in):
 			at = 0 // looked for from the start: its seq counted elsewhere
-		case r.Line != "" || time.Since(r.SentAt) > echoWithin:
+		case r.Line != "" || r.dropped() || time.Since(r.SentAt) > echoWithin:
 			continue
 		}
 		if !waiting || at < from {
@@ -373,7 +396,7 @@ func (l *echoLog) match(id, in string, items []proto.Item) []echoRecord {
 	// flush repairs a premature withdrawal instead of leaving the ID projected (#32509).
 	for _, withdrawnPass := range []bool{false, true} {
 		for i, r := range recs {
-			if r.Line != "" || r.Withdrawn.IsZero() == withdrawnPass || time.Since(r.SentAt) > echoWithin {
+			if r.Line != "" || r.dropped() || r.Withdrawn.IsZero() == withdrawnPass || time.Since(r.SentAt) > echoWithin {
 				continue
 			}
 			for _, ln := range lines {
@@ -510,7 +533,7 @@ func echoSpans(ln echoLine, first *echoRecord, later []*echoRecord) []echoSpan {
 		if len(recs) == echomatch.SpanSends {
 			break
 		}
-		if r.Line == "" && r.Withdrawn.IsZero() && time.Since(r.SentAt) <= echoWithin && r.mayBe(ln) {
+		if r.Line == "" && r.Withdrawn.IsZero() && !r.dropped() && time.Since(r.SentAt) <= echoWithin && r.mayBe(ln) {
 			recs = append(recs, r)
 		}
 	}
@@ -747,10 +770,44 @@ func (n *Node) echoed(id string, f *transcript.File, items []proto.Item) []proto
 	return items
 }
 
-// restoreEchoes takes back the records the hub kept (session.echoes, after the node started).
+// restoreEchoes takes back the records the hub kept (session.echoes, on every connect). This node may know more of one
+// than the hub (a notice lost with the link): the hub hears it again. A message that waited in the memory of a process
+// that has ended is looked for.
 func (n *Node) restoreEchoes(list []echoRecord) {
 	for _, r := range list {
-		n.echoes.expect(r)
+		restored := n.echoes.expect(r)
+		cur, ok := n.echoes.record(r.SessionID, r.ClientMsgID)
+		switch {
+		case !ok || cur.Line != "" && r.Line != "":
+		case cur.Queue == proto.EchoQueueLost || restored && cur.Queue == proto.EchoQueueHeld:
+			go n.lookForLost(cur)
+		case !restored && (cur.Line != r.Line || cur.Queue != r.Queue):
+			n.notifyEcho(cur)
+		}
+	}
+}
+
+// lostLooks and lostLookGap bound how long a node that just started looks for a lost message: its sessions may not be
+// listed yet.
+var lostLooks, lostLookGap = 6, 10 * time.Second
+
+// lookForLost looks for the line of a message that waited in the memory of a process that has ended. It may have gone in
+// just before, and a line that is not there yet is no proof that it did not: until it is found nobody can say.
+func (n *Node) lookForLost(r echoRecord) {
+	for i := range lostLooks {
+		if i > 0 {
+			time.Sleep(lostLookGap)
+		}
+		if f, err := n.file(r.SessionID); err == nil && n.refresh(r.SessionID, f) == nil {
+			n.echoed(r.SessionID, f, nil)
+		}
+		cur, ok := n.echoes.queued(r.SessionID, r.ClientMsgID, proto.EchoQueueLost, r.SentAt)
+		if !ok {
+			return // found, or sent again
+		}
+		if i == 0 {
+			n.notifyEcho(cur)
+		}
 	}
 }
 

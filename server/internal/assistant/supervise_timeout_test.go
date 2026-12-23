@@ -174,7 +174,7 @@ func TestSupervisorTimeoutLeavesUnresolvedDeliveries(t *testing.T) {
 
 			s.relays.mu.Lock()
 			queue := s.relays.st.Queue["conv2"]
-			unchanged := len(queue) == 1 && queue[0] == before
+			unchanged := len(queue) == 1 && sameRelayHeadContent(queue[0], before) && time.Since(queue[0].TriedAt) >= time.Minute // looked for, not tried again
 			s.relays.mu.Unlock()
 			if !unchanged || s.queuedFor("conv1") != 0 || len(f.notices()) != 0 {
 				t.Fatalf("unresolved delivery was rerouted: side=%+v main=%d notices=%q", queue, s.queuedFor("conv1"), f.notices())

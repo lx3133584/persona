@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"time"
 
@@ -41,8 +40,8 @@ func readParkWatch(w *parkWatch) error { return routinecheck.ValidateWatch(w) }
 
 // parkWatchAsk is who asks to watch a command and why: the task it would park, the conversation or Agent that asked
 // (Machine, Session; never its own reviewer), and what the watch waits for. Agent: an ordinary Agent reported the wait
-// (report_to_supervisor); its task's supervisor reviews the command. Otherwise a supervising conversation parked the
-// task (task_review) and the internal reviewer above it reviews the command.
+// (report_to_supervisor); its task's supervisor reviews the command. Otherwise a supervising conversation parks the
+// task (task_review): a command that needs approval raises no card there (approveParkWatchOrRecheck).
 type parkWatchAsk struct {
 	Todo                 Todo
 	Machine, Session     string
@@ -185,7 +184,8 @@ func (s *Service) preflightParkWatch(ctx context.Context, w *parkWatch) error {
 	return routinecheck.PreflightWatch(*w, result, err)
 }
 
-// approveParkWatchOrRecheck turns a validated watch into a timed external wait only when a new approval is needed.
+// approveParkWatchOrRecheck turns a validated watch into a timed external wait only when a new approval is needed:
+// always for a supervisor's park, for an Agent's wait only when it named source. The command never runs then.
 func (s *Service) approveParkWatchOrRecheck(ctx context.Context, ask parkWatchAsk, p *Parked, source *string, target, until string) error {
 	e := p.Evidence
 	if e == nil || e.Watch == nil {
@@ -195,20 +195,16 @@ func (s *Service) approveParkWatchOrRecheck(ctx context.Context, ask parkWatchAs
 		return nil
 	}
 	ask.Target, ask.Wake, ask.Reason = e.Target, e.Wake, p.Reason
-	ask.recheckOnApproval = source != nil
+	ask.recheckOnApproval = source != nil || !ask.Agent
 	if err := s.approveParkWatch(ctx, ask, e.Watch); err != errParkWatchApprovalRequired {
 		return err
 	}
-	url := strings.TrimSpace(*source)
-	switch {
-	case !parkwatch.SourceURL(url):
-		return errors.New("recheck_url_if_approval_required requires the external job's HTTP(S) source URL")
-	case strings.TrimSpace(target) == "":
-		return errors.New("a scheduled recheck requires an explicit external job target")
-	case strings.TrimSpace(until) == "" || !p.Until.After(time.Now()):
-		return errors.New("a scheduled recheck requires an explicit future until")
+	url, at, err := parkwatch.Recheck(ask.Agent, source, target, until, p.Until, time.Now(), unobservedExternalWait)
+	if err != nil {
+		return err
 	}
-	e.Kind, e.URL, e.Watch, e.WatchFallback = parkExternalEvent, url, nil, assistantwire.WatchFallbackApprovalRequired
+	s.logf("task %s: watch needs approval, timed recheck at %s instead: computer %s, command %q", ask.Todo.ID, at.Format(time.RFC3339), e.Watch.Machine, clip(e.Watch.Command, 500))
+	p.Until, e.Kind, e.URL, e.Watch, e.WatchFallback = at, parkExternalEvent, url, nil, assistantwire.WatchFallbackApprovalRequired
 	return nil
 }
 

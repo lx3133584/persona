@@ -117,8 +117,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
       "type": "string"
     },
     "recheck_url_if_approval_required": {
-      "type": "string",
-      "description": "job URL+until"
+      "type": "string"
     },
     "link": {
       "type": "string"
@@ -289,7 +288,7 @@ Review tasks. Replies: evidence.wake_on. Rules: persona-work references/task-rev
           }
         }
       },
-      "description": "owner=card ID/needs_user. ready=PR. Group wake_on needs from. reply=lark-cli IDs. watch: read-only check, match_regex=Go RE2, match={{template "shared/watch_match" .}}. max_wait_s/stall_after_s(same hash): 0=4h/90m,-1=off"
+      "description": "owner=card ID/needs_user. ready=PR. Group wake_on needs from. reply=lark-cli IDs. watch: read-only check (needs approval=timed recheck), match_regex=Go RE2, match={{template "shared/watch_match" .}}. max_wait_s/stall_after_s(same hash): 0=4h/90m,-1=off"
     }
   }
 }

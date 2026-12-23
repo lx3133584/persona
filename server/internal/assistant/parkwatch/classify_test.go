@@ -148,6 +148,44 @@ func TestPreflightAllowsPredicateStatusButRejectsMatchFailure(t *testing.T) {
 	}
 }
 
+// A supervisor's park falls back with or without a source URL and a time; an Agent's wait names both.
+func TestRecheck(t *testing.T) {
+	now := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+	const source = "https://example.com/jobs/42"
+	at, blank, root, url := now.Add(time.Hour), " ", "https://example.com/", source
+	for _, tc := range []struct {
+		name          string
+		agent         bool
+		source        *string
+		target, until string
+		at            time.Time
+		wantURL       string
+		want          time.Time
+		wantError     string
+	}{
+		{name: "supervisor without a source", target: "Job", until: "1h", at: at, want: at},
+		{name: "supervisor with a blank source", source: &blank, target: "Job", until: "1h", at: at, want: at},
+		{name: "supervisor with a source", source: &url, target: "Job", until: "1h", at: at, wantURL: source, want: at},
+		{name: "supervisor without a time", target: "Job", at: now.Add(24 * time.Hour), want: now.Add(2 * time.Hour)},
+		{name: "supervisor with a home page", source: &root, target: "Job", until: "1h", at: at, wantError: "source URL"},
+		{name: "supervisor without a target", until: "1h", at: at, wantError: "target"},
+		{name: "supervisor with a past time", target: "Job", until: "1h", at: now, wantError: "future until"},
+		{name: "agent with both", agent: true, source: &url, target: "Job", until: "1h", at: at, wantURL: source, want: at},
+		{name: "agent with a blank source", agent: true, source: &blank, target: "Job", until: "1h", at: at, wantError: "source URL"},
+		{name: "agent without a time", agent: true, source: &url, target: "Job", at: at, wantError: "future until"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gotURL, got, err := Recheck(tc.agent, tc.source, tc.target, tc.until, tc.at, now, 2*time.Hour)
+			if (err != nil) != (tc.wantError != "") || err != nil && !strings.Contains(err.Error(), tc.wantError) {
+				t.Fatalf("error = %v, want %q", err, tc.wantError)
+			}
+			if gotURL != tc.wantURL || !got.Equal(tc.want) {
+				t.Fatalf("recheck = %q at %s, want %q at %s", gotURL, got, tc.wantURL, tc.want)
+			}
+		})
+	}
+}
+
 func TestCheckUnwatchedMin(t *testing.T) {
 	now := time.Date(2026, 11, 10, 9, 0, 0, 0, time.UTC)
 	for wait, ok := range map[time.Duration]bool{5 * time.Minute: false, 29 * time.Minute: false, 30 * time.Minute: true, 2 * time.Hour: true} {

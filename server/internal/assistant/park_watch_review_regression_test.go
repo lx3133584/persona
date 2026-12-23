@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -187,36 +188,50 @@ func TestParkWatchPreflightRejectsParseErrorWithOutput(t *testing.T) {
 	}
 }
 
+// A watch whose command needs approval: a supervisor's park (task_review) always becomes a timed recheck, with or
+// without the recheck option; an Agent's wait_until only with it (waitError: what wait_until alone answers).
 func TestParkWatchApprovalRecheck(t *testing.T) {
 	const source = "https://github.com/example/project/issues/42"
 	for _, tool := range []string{"task_review", "wait_until"} {
 		for _, tc := range []struct {
-			name, command, recheckURL, wantError string
-			omitOption, omitTarget, omitUntil    bool
-			past, approved                       bool
-			cards                                int
+			name, command, recheckURL, wantError, waitError string
+			omitOption, omitTarget, omitUntil, past         bool
+			watched, approved                               bool
+			waitCards                                       int
 		}{
 			{name: "approval required", recheckURL: source},
 			{name: "forbidden", command: "rm example", recheckURL: source, wantError: "watch command refused"},
-			{name: "missing source", wantError: "recheck_url_if_approval_required"},
+			{name: "blank source", waitError: "recheck_url_if_approval_required"},
 			{name: "invalid source", recheckURL: "https://example.com/", wantError: "recheck_url_if_approval_required"},
 			{name: "missing target", recheckURL: source, omitTarget: true, wantError: "target"},
-			{name: "missing until", recheckURL: source, omitUntil: true, wantError: "until"},
+			{name: "missing until", recheckURL: source, omitUntil: true, waitError: "until"},
 			{name: "past until", recheckURL: source, past: true, wantError: "until"},
-			{name: "default requests approval", omitOption: true, wantError: "pending approval", cards: 1},
-			{name: "already approved keeps the watch", recheckURL: source, approved: true},
+			{name: "no option", omitOption: true, waitError: "pending approval", waitCards: 1},
+			{name: "no option or until", omitOption: true, omitUntil: true, waitError: "pending approval", waitCards: 1},
+			{name: "already approved keeps the watch", recheckURL: source, watched: true, approved: true},
+			{name: "already approved without the option", omitOption: true, watched: true, approved: true},
+			{name: "read-only keeps the watch", command: "gh run list", recheckURL: source, watched: true},
+			{name: "read-only without the option", command: "gh run list", omitOption: true, watched: true},
 		} {
 			t.Run(tool+"/"+tc.name, func(t *testing.T) {
 				const target = "Job 42"
 				const reason = "Job 42 reports a terminal result"
-				command := cmp.Or(tc.command, "example-cli jobs describe 42")
+				command, wantError, wantCards := cmp.Or(tc.command, "example-cli jobs describe 42"), tc.wantError, 0
+				if tool == "wait_until" {
+					wantError, wantCards = cmp.Or(wantError, tc.waitError), tc.waitCards
+				}
 				st := &parkWatchTestStore{memStore: &memStore{}, granted: map[string]bool{}}
 				if tc.approved {
 					st.granted = map[string]bool{"box\n" + command: true}
 				}
-				s, _, task := newSupervisedService(t)
+				s, f, task := newSupervisedService(t)
 				holdDigest(s)
 				s.setStore(func() Store { return st })
+				var ran atomic.Int32
+				f.answerNode(proto.MethodWatchCheck, func(string, json.RawMessage) (any, error) {
+					ran.Add(1)
+					return proto.RoutineCheckResult{OutputHash: strings.Repeat("a", 64)}, nil
+				})
 				setSettings(t, s, func(v *Settings) { v.Main, v.MainMachineID = "conv1", "server" })
 				enableWaitUntilForTest(t, s)
 				when := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
@@ -236,7 +251,9 @@ func TestParkWatchApprovalRecheck(t *testing.T) {
 				if !tc.omitTarget {
 					evidence["target"] = target
 				}
-				if !tc.omitUntil {
+				if tc.omitUntil {
+					when = time.Now().UTC().Add(unobservedExternalWait)
+				} else {
 					args["until"] = when.Format(time.RFC3339)
 				}
 				if !tc.omitOption {
@@ -252,28 +269,31 @@ func TestParkWatchApprovalRecheck(t *testing.T) {
 				s.askLaters.Lock()
 				cards := len(s.askLaters.List())
 				s.askLaters.Unlock()
-				if cards != tc.cards {
-					t.Errorf("approval cards = %d, want %d", cards, tc.cards)
+				if cards != wantCards || tool == "task_review" && len(laterFor(s, "conv1"))+len(queuedRelays(s, "conv1")) != 0 {
+					t.Errorf("approval cards = %d, want %d, and no conversation woken", cards, wantCards)
+				}
+				if (ran.Load() > 0) != tc.watched {
+					t.Errorf("the command ran %d time(s), want it to run: %v", ran.Load(), tc.watched)
 				}
 				if (len(st.granted) > 0) != tc.approved {
 					t.Errorf("command grants = %v", st.granted)
 				}
-				if tc.wantError != "" {
-					if !res.IsError || !strings.Contains(out, tc.wantError) || p != nil {
-						t.Fatalf("result = %q, park = %+v, want error containing %q", out, p, tc.wantError)
+				if wantError != "" {
+					if !res.IsError || !strings.Contains(out, wantError) || p != nil {
+						t.Fatalf("result = %q, park = %+v, want error containing %q", out, p, wantError)
 					}
 					return
 				}
-				if res.IsError || p == nil || p.Evidence == nil || !p.Until.Equal(when) {
+				if res.IsError || p == nil || p.Evidence == nil || p.Until.Sub(when).Abs() > time.Minute || !tc.omitUntil && !p.Until.Equal(when) {
 					t.Fatalf("result = %q, park = %+v, want park at %s", out, p, when)
 				}
-				if tc.approved {
+				if tc.watched {
 					if p.Evidence.Kind != "watch" || p.Evidence.Watch == nil || strings.Contains(out, "watch_fallback") {
 						t.Fatalf("approved watch replaced: %+v, %q", p.Evidence, out)
 					}
 					return
 				}
-				if p.Evidence.Kind != "external_event" || p.Evidence.Watch != nil || p.Evidence.Target != target || p.Evidence.URL != source || p.Evidence.Wake != reason {
+				if p.Evidence.Kind != "external_event" || p.Evidence.Watch != nil || p.Evidence.Target != target || p.Evidence.URL != tc.recheckURL || p.Evidence.Wake != reason {
 					t.Fatalf("scheduled recheck evidence = %+v", p.Evidence)
 				}
 				s.sweepParkWatches(t.Context(), when.Add(-time.Minute))
@@ -283,9 +303,21 @@ func TestParkWatchApprovalRecheck(t *testing.T) {
 				var receipt struct {
 					Until         time.Time `json:"until"`
 					WatchFallback string    `json:"watch_fallback"`
+					Instruction   string    `json:"instruction"`
 				}
-				if err := json.Unmarshal([]byte(out), &receipt); err != nil || receipt.WatchFallback != "approval_required" || !receipt.Until.Equal(when) {
+				if err := json.Unmarshal([]byte(out), &receipt); err != nil || receipt.WatchFallback != "approval_required" || !receipt.Until.Equal(p.Until) {
 					t.Fatalf("missing scheduled recheck receipt: %q (%v)", out, err)
+				}
+				if tool == "task_review" {
+					for _, want := range []string{"watch was not set up", "needs approval", "timed recheck at " + p.Until.In(s.location(t.Context())).Format(toolTimeLayout)} {
+						if !strings.Contains(receipt.Instruction, want) {
+							t.Errorf("receipt does not say %q: %s", want, receipt.Instruction)
+						}
+					}
+					_, early := parkedDueSignal(todoNow(s, task.ID), p.Until.Add(-time.Second))
+					if _, due := parkedDueSignal(todoNow(s, task.ID), p.Until); early || !due {
+						t.Errorf("the recheck is due early=%v, at its time=%v", early, due)
+					}
 				}
 				if tool == "wait_until" {
 					retry := s.mcpCall(t.Context(), machine, session, tool, raw, assistant)
@@ -295,30 +327,6 @@ func TestParkWatchApprovalRecheck(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-func TestParkWatchUnapprovedAdmissionDoesNotClaimSuccess(t *testing.T) {
-	s, _, task := newSupervisedService(t)
-	holdDigest(s)
-	st := &parkWatchTestStore{memStore: &memStore{}}
-	s.setStore(func() Store { return st })
-	setSettings(t, s, func(v *Settings) { v.Main = "conv1"; v.MainMachineID = "box" })
-	a := parkEvidenceArgs("external_event")
-	a["todo_id"] = task.ID
-	e := a["evidence"].(map[string]any)
-	e["kind"] = "watch"
-	delete(e, "url")
-	e["watch"] = map[string]any{"machine": "box", "command": "custom-cli get jobs", "trigger": "changed", "interval_s": 60, "timeout_s": 10}
-	raw, _ := json.Marshal(a)
-	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
-	defer cancel()
-	reply, err := s.toolTaskReview(ctx, "conv1", raw)
-	if err == nil || !strings.Contains(err.Error(), "pending approval") || !strings.Contains(err.Error(), "not parked") || strings.Contains(reply, "is parked") {
-		t.Fatalf("unapproved admission claimed success: %q %v", reply, err)
-	}
-	if todoNow(s, task.ID).Supervision.parking() != nil {
-		t.Fatal("unapproved watch persisted")
 	}
 }
 

@@ -437,17 +437,12 @@ func TestParkWatchReadOnlyQueryIsReviewedByTheSupervisorFirst(t *testing.T) {
 	}
 }
 
-// A supervising conversation's own watch goes to the reviewer above it; it cannot answer its own card, a reviewer's
-// decline authorizes nothing and never reaches the owner.
+// A card for a supervising conversation's own watch goes to the reviewer above it; it cannot answer its own card, a
+// reviewer's decline authorizes nothing and never reaches the owner.
 func TestParkWatchSupervisorWatchGoesAboveItAndADeclineAuthorizesNothing(t *testing.T) {
 	e, st := parkWatchRouteEnv(t)
-	a := parkEvidenceArgs("external_event")
-	a["todo_id"] = e.todo.ID
-	ev := a["evidence"].(map[string]any)
-	ev["kind"] = "watch"
-	delete(ev, "url")
-	ev["watch"] = map[string]any{"machine": "mac", "command": "kubectl get pods -n app", "trigger": "changed", "interval_s": 60, "timeout_s": 10}
-	if _, err := runJSON(t, e.s, "lead1", "task_review", a); err == nil || !strings.Contains(err.Error(), "pending approval") {
+	if err := e.s.approveParkWatch(t.Context(), parkWatchAsk{Todo: e.todo, Session: "lead1"},
+		&parkWatch{Machine: "mac", Command: "kubectl get pods -n app", Trigger: "changed"}); err == nil || !strings.Contains(err.Error(), "pending approval") {
 		t.Fatalf("unapproved watch: %v", err)
 	}
 	ix := pendingWatchCard(t, e)
@@ -518,13 +513,8 @@ func TestParkWatchReviewerTimeoutHandsTheCardToTheOwnersApp(t *testing.T) {
 // The conversation that asked can withdraw its own unapproved card; nobody else can, and the card leaves the apps.
 func TestParkWatchAskerWithdrawsItsOwnCard(t *testing.T) {
 	e, st := parkWatchRouteEnv(t)
-	a := parkEvidenceArgs("external_event")
-	a["todo_id"] = e.todo.ID
-	ev := a["evidence"].(map[string]any)
-	ev["kind"] = "watch"
-	delete(ev, "url")
-	ev["watch"] = map[string]any{"machine": "mac", "command": "custom-cli jobs get 9", "trigger": "changed", "interval_s": 60, "timeout_s": 10}
-	if _, err := runJSON(t, e.s, "lead1", "task_review", a); err == nil || !strings.Contains(err.Error(), "ask_user_withdraw") {
+	if err := e.s.approveParkWatch(t.Context(), parkWatchAsk{Todo: e.todo, Session: "lead1"},
+		&parkWatch{Machine: "mac", Command: "custom-cli jobs get 9", Trigger: "changed"}); err == nil || !strings.Contains(err.Error(), "ask_user_withdraw") {
 		t.Fatalf("unapproved watch does not say how to withdraw it: %v", err)
 	}
 	ix := pendingWatchCard(t, e)

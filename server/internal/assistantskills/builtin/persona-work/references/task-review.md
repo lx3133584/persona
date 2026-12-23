@@ -51,10 +51,10 @@
 ## `parked`
 
 - For queryable external status (config, releases, CI, PRs, approvals), prefer read-only `evidence.watch` (`kind: watch`). Example: `watch: {machine: "computer", command: "gh run view 42 --json status", trigger: "changed"}`.
-- To accept a timed recheck if the watch needs approval, set `recheck_url_if_approval_required` to the job's source URL and give an explicit `until`. The receipt has `watch_fallback: "approval_required"` and the recheck time.
+- If the watch command needs approval, the hub neither runs it nor raises a card: the park becomes a timed recheck at `until`, or in 2 hours without one. The receipt says so, with `watch_fallback: "approval_required"` and the recheck time. `recheck_url_if_approval_required` is optional: a source URL to keep with that recheck.
 
 - `reason` is required: the cause of the wait plus the PR link. `waiting_on` is required: `someone_else`, `external_event` or `date`; owner decisions use `needs_user`.
-- `until`: a duration (`3d`, `36h`, `90m`) or RFC 3339, 1 minute to 30 days; default 2 hours for unobserved external URLs, otherwise 24 hours. `date` requires RFC 3339.
+- `until`: a duration (`3d`, `36h`, `90m`) or RFC 3339, 1 minute to 14 days (`date` with an owner decision may be longer); default 2 hours for an unobserved external wait, otherwise 24 hours. `date` requires RFC 3339.
 - `evidence` is required; inspect the source first. `recorded_by` is output only; missing legacy evidence is unverified.
   - `kind`: `person_reply`, `merge_review`, `external_event`, `date` or `watch`. `target`: the person or external object (≤200). `wake`: the observable change that ends the wait (≤600).
   - `next_actor`: `external` (a third party, system or time, with no prior owner step) or `owner` (use `needs_user` instead).

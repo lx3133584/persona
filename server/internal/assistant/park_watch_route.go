@@ -18,7 +18,7 @@ import (
 // to the conversation or Agent that asked for it (docs/assistant/todos.md, "Command-backed parked waits"):
 //
 //   - the reviewer is the task's supervisor for an Agent's watch, or the reviewer above a supervising conversation
-//     (internalReviewer) for one that conversation set up itself;
+//     (internalReviewer) for a card of its own, which task_review no longer raises (approveParkWatchOrRecheck);
 //   - the reviewer may allow a read-only query (autonomy.ParkWatchReviewable); any other command only the owner allows, so the
 //     reviewer declines it or hands it to the owner with ask_escalate;
 //   - a reviewer's decline ends the card and authorizes nothing; a card the reviewer leaves past its hold becomes

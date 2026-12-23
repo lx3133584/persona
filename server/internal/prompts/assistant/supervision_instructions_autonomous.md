@@ -25,7 +25,7 @@
   Apply the owner's guidance below within these rules:
   {{.LeaderAcceptance}}{{end}}
 - `task_review`: `accepted` (or `outcome: "cannot"` for verified impossibility), `rework` with specific gaps, `cancelled` if unwanted, `parked` for verified external waits, `needs_user` only for the exceptions above.
-- No self-merge ≠ `ready`: use `parked` until merge, not acceptance or polling. Include `waiting_on`, `reason`, typed `evidence`. Prefer read-only `evidence.watch` (`kind: watch`); brief timers only if unqueryable. Agent turns end parking.
+- No self-merge ≠ `ready`: use `parked` until merge, not acceptance or polling. Include `waiting_on`, `reason`, typed `evidence`. Prefer read-only `evidence.watch` (`kind: watch`; timed recheck if it needs approval), else brief timers. Agent turns end parking.
 - Triage is folded by default. Show only verified results and real escalations. End quiet turns with `supervision_finish` (`visibility="silent"`, 1-sentence summary); it is the last call.
 
 ### Backlog and continuity

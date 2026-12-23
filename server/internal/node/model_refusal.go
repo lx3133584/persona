@@ -128,6 +128,6 @@ func (n *Node) turnRefused(id string, at time.Time) (turn nodeproto.TurnRefused,
 			return nodeproto.TurnRefused{}, whole.err
 		}
 	}
-	turn.Refused = turn.Refused || m.refused()
-	return turn, nil
+	stop := cmp.Or(transcript.PublicRefusalStop(m.refusalStop), &proto.RefusalStop{})
+	return nodeproto.TurnRefused{Refused: turn.Refused || m.refused(), Stood: turn.Stood, StopID: nodeproto.TurnStopID(stop.ID), Category: stop.Category, MovedOn: nodeproto.TurnMovedOnIf(n.stopCause(id).UserStopped() || n.assistantBusy(id))}, nil
 }

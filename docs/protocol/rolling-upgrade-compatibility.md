@@ -989,7 +989,7 @@ with no capability: the answer of an older node is an unknown method, which the 
 
 | Pair | What happens |
 | --- | --- |
-| New manager, older node | The session's row decides, as before: a refusal recorded in the seconds before the send can be missed. |
+| New manager, older node | The session's row decides, as before: a refusal recorded in the seconds before the send can be missed. An older node that answers without `stop_id` and `category`, without `moved_on`, or not at all, never has a refused conversation go on by itself: the owner is told instead. |
 | Older manager, new node | The method is never called; the node's own recovery asks itself all the same. |
 
 ### A computer's home terminal space (`pane_home_space`, #24420)

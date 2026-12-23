@@ -88,8 +88,8 @@ func reloadRetryDelay(wait, remaining time.Duration) time.Duration {
 // call retries only an explicit not-started refusal or a close before writing. An ambiguous dropped write is never
 // replayed. The retry budget bounds waiting, not the operation's original execution deadline after the node is ready.
 // When the budget or the caller's wait runs out between tries, the last try had not started: that is said
-// (rpc.NotSent), so a caller can tell it from a request that may have reached the node. Each call leaves a line in the
-// log when it fails (calllog.go).
+// (rpc.NotSent), so a caller can tell it from a request that may have reached the node; a call made with
+// devicewire.WithOneTry says so after its first try. Each call leaves a line in the log when it fails (calllog.go).
 func (m *Machine) call(ctx context.Context, method string, params any, out any) error {
 	return m.callWithSnapshot(ctx, method, params, out, nil)
 }
@@ -124,6 +124,11 @@ func (m *Machine) callWithSnapshot(ctx context.Context, method string, params an
 		}
 		tries++
 		err := m.callOnce(ctx, method, params, out, snapshot)
+		notSent := !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) &&
+			(errors.Is(err, errOffline) || errors.Is(err, rpc.ErrSuspended) || errors.Is(err, rpc.ErrClosed) && !errors.Is(err, rpc.ErrDropped))
+		if devicewire.OneTry(ctx) && (restartingError(err) || notSent) {
+			return reconnectingNotSent(err)
+		}
 		m.mu.Lock()
 		updateHandoff := m.updateHandoff
 		m.mu.Unlock()
@@ -133,8 +138,6 @@ func (m *Machine) callWithSnapshot(ctx context.Context, method string, params an
 		if devicewire.TaskExecutionWaitEnabled(ctx) && taskExecutionCall(method, params) && restartingError(err) {
 			return err // the scheduler's longer compatibility bound owns this pre-delivery wait
 		}
-		notSent := !errors.Is(err, context.DeadlineExceeded) && !errors.Is(err, context.Canceled) &&
-			(errors.Is(err, errOffline) || errors.Is(err, rpc.ErrSuspended) || errors.Is(err, rpc.ErrClosed) && !errors.Is(err, rpc.ErrDropped))
 		if isSwitchingQueuedMethod(method) && (restartingError(err) || notSent) && m.isSwitching() {
 			continue
 		}

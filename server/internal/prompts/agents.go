@@ -199,6 +199,29 @@ func RenderLimitFallbackContinue(language string) string {
 	return render("agents/limit_fallback_continue", struct{ Language string }{language})
 }
 
+// RefusalHandoff is what a conversation that a safety refusal stopped is told in the blank segment it goes on in
+// (agents/refusal_handoff, docs/integrations/claude-integration.md "Going on by itself after a refusal"): that a step was stopped,
+// under which category, and the open to-dos by id. There is no field for words of anyone's: a to-do's own title can be
+// the text that was refused.
+type RefusalHandoff struct {
+	Category   string
+	Dispatches bool // the conversation can hand work to other agents
+	Work       []RefusalHandoffWork
+	More       int // open to-dos not in Work
+}
+
+// RefusalHandoffWork is one open to-do.
+type RefusalHandoffWork struct {
+	ID            string
+	Met, Criteria int // done_when items
+	Waiting       bool
+}
+
+// RenderRefusalHandoff goes in front of the first input of that segment.
+func RenderRefusalHandoff(h RefusalHandoff) string {
+	return strings.TrimRight(render("agents/refusal_handoff", h), "\n")
+}
+
 // AgentAnswer is the user's answers to the hub's decision card, sent on to the agent (agents/answer).
 type AgentAnswer struct {
 	Language string // Owner language; empty preserves legacy Chinese bytes.

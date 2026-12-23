@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -302,4 +303,33 @@ func limitFallbackDue(state ConversationSwitchState) time.Time {
 		}
 	}
 	return due
+}
+
+// FallbackKeep is how long a finished fallback and its restore stay in the switch state.
+const FallbackKeep = 7 * 24 * time.Hour
+
+// PruneFallbacks forgets finished fallbacks older than FallbackKeep, with their restores once those settled. A batch
+// someone asked for is never pruned here.
+func (state *ConversationSwitchState) PruneFallbacks(now time.Time) bool {
+	old := map[string]bool{}
+	for _, b := range state.Batches {
+		if b.Fallback != nil && b.Fallback.Done && now.Sub(b.CreatedAt) > FallbackKeep {
+			old[b.ID] = true
+		}
+	}
+	if len(old) == 0 {
+		return false
+	}
+	settled := func(b ConversationSwitchBatch) bool {
+		return !slices.ContainsFunc(b.Items, func(item ConversationSwitchItem) bool { return item.Outcome != Switched && item.Outcome != Refused })
+	}
+	all := slices.Clone(state.Batches)
+	state.Batches = slices.DeleteFunc(state.Batches, func(b ConversationSwitchBatch) bool {
+		if b.RestoreOf != "" && old[b.RestoreOf] {
+			return settled(b)
+		}
+		// The restore of one that is still under way is kept, and so is the fallback it restores.
+		return old[b.ID] && !slices.ContainsFunc(all, func(r ConversationSwitchBatch) bool { return r.RestoreOf == b.ID && !settled(r) })
+	})
+	return len(state.Batches) != len(all)
 }

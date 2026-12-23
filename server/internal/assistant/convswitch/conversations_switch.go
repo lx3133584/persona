@@ -240,6 +240,19 @@ type LogicalSwitchRequest struct {
 	// FollowsDefault: a handoff of a conversation that follows the defaults onto their other kind of agent
 	// (follow_handoff.go). Manager-owned: the target segment then gets no model of its own.
 	FollowsDefault bool `json:"follows_default,omitempty"`
+	// ReadyHandoff is what the first input of a blank segment carries in place of the summary Carry leaves out, written by
+	// the manager from what it knows itself (safetyrefusal/refusalcontinue). Manager-owned: with it the main conversation
+	// and one whose process is gone may be moved too, and the segment keeps the permission mode of the one before.
+	ReadyHandoff string `json:"ready_handoff,omitempty"`
+}
+
+// BlankHandoff is the handoff of a segment that carries nothing over: what the manager wrote for it, if anything.
+func (r LogicalSwitchRequest) BlankHandoff() json.RawMessage {
+	raw, _ := json.Marshal(struct {
+		Clear bool   `json:"clear"`
+		Ready string `json:"ready,omitempty"`
+	}{true, r.ReadyHandoff})
+	return raw
 }
 
 // NeedsFreshSegmentExecution reports whether a fresh_segment request relies on server-first resolution

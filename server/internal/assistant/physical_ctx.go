@@ -26,6 +26,7 @@ type PhysicalCtx struct {
 	epoch int64
 	// lease is the execution lease a leased call runs under; its local validity is checked before dispatch.
 	lease *heldLease
+	last  func(context.Context) (context.Context, error) // asked after all that can wait here, for the context to call with; no call on an error
 }
 
 type physicalBasis struct{ kind uint8 }

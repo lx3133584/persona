@@ -9,6 +9,29 @@ const MethodTurnRefused = "assistant.turn_refused"
 // nothing).
 type TurnSessionID string
 
+// TurnStopID names one refusal of a session (the same value as proto.RefusalStopID).
+type TurnStopID string
+
+// TurnMovedOn is whether a session moved on from its latest turn. An older node leaves it out: that is not known then,
+// and not the same as "no".
+type TurnMovedOn string
+
+const (
+	TurnMovedOnNo  TurnMovedOn = "no"
+	TurnMovedOnYes TurnMovedOn = "yes"
+)
+
+// Valid reports whether m says which.
+func (m TurnMovedOn) Valid() bool { return m == TurnMovedOnNo || m == TurnMovedOnYes }
+
+// TurnMovedOnIf is the TurnMovedOn of moved.
+func TurnMovedOnIf(moved bool) TurnMovedOn {
+	if moved {
+		return TurnMovedOnYes
+	}
+	return TurnMovedOnNo
+}
+
 // TurnRefusedParams names the turn the session stood in at AtMS, and any after it; zero: its latest alone.
 type TurnRefusedParams struct {
 	SessionID TurnSessionID `json:"session_id"`
@@ -20,4 +43,11 @@ type TurnRefused struct {
 	// Stood: the session had a turn by AtMS (zero: has one at all). Without, a conversation of several sessions stood in the
 	// one before it.
 	Stood bool `json:"stood"`
+	// StopID and Category are those of the refusal's record when the latest turn ended on one, as the transcript has them now;
+	// empty when it did not, or when only the words it failed with say so.
+	StopID   TurnStopID `json:"stop_id,omitempty"`
+	Category string     `json:"category,omitempty"`
+	// MovedOn: the session does not stand on that turn any more, though its transcript may not show it: the user stopped it
+	// since, or it was given something to do.
+	MovedOn TurnMovedOn `json:"moved_on,omitempty"`
 }

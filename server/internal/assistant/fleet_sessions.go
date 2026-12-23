@@ -218,7 +218,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 		s.inOrder(func() { s.a2aRecipientIdle(context.Background(), ref) })
 	}
 	s.sessionsChanged(machine)
-	s.notifs.refusals.Observe(refusalHost{s, s}, machine, list)
+	s.notifs.refusals.Observe(refusalHost{s, s}, s.notifs.goesOn.For(refusalHost{s, s}), machine, list)
 	s.searchIndex().Wake() // the chat search index reads what changed (searchindex)
 	s.historyWake()
 	// Messages from other conversations, for those no longer running; the todos' links and herdr marks (newest list only).

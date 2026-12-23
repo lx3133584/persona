@@ -39,5 +39,7 @@
   "clear_signed_out_notice": "此电脑上的 {launcher} 未登录 Claude Code，无法开始新对话，清理后的对话改用 {fallback} 继续。",
   "switching": "这个对话正在切换到另一个启动器，暂时收不了消息。消息没有送达；切换完成后可以再发一次。切换卡住时会在几分钟内自动退回。",
   "target_unhealthy": "无法切换到 {launcher}：该启动器当前状态为 {state}{reason}。",
-  "target_unhealthy_alternatives": "无法切换到 {launcher}：该启动器当前状态为 {state}{reason}。请改用健康启动器：{alternatives}。"
+  "target_unhealthy_alternatives": "无法切换到 {launcher}：该启动器当前状态为 {state}{reason}。请改用健康启动器：{alternatives}。",
+  "refusal_continued": "上一轮被模型服务的安全检查拦下（类别：{category}）。Persona 在这个对话里换了一段空白的新会话，接着做没受影响的待办；被拦的那一步没有重发。模型、思考强度和权限不变，上面的记录都保留。",
+  "refusal_continued_elsewhere": "这个对话 24 小时内第 2 次被模型服务的安全检查拦下（类别：{category}）。Persona 换到 {launcher}（{model}）上的一段空白新会话，接着做没受影响的待办；被拦的那一步没有重发。上面的记录都保留，你随时可以换回来。"
 }

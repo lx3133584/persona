@@ -672,7 +672,7 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 		}
 	}
 	reconnecting := m.expectedReload()
-	if p == nil && ctx.Err() == nil && (m.waitWarm(ctx) || m.waitFirst(ctx)) {
+	if p == nil && ctx.Err() == nil && !devicewire.OneTry(ctx) && (m.waitWarm(ctx) || m.waitFirst(ctx)) {
 		m.mu.Lock()
 		p, info, ready = m.peer, m.info, m.sessionsReady
 		launchersReady = m.launchersReady

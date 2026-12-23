@@ -52,6 +52,26 @@ func HistorySegments(c *db.LogicalConversation, includeBeforeClear bool) []logwi
 	return segs
 }
 
+// readyFloorStore is the store that knows which segment a conversation went on in after a refusal (*db.DB).
+type readyFloorStore interface {
+	ConversationReadyFloor(ctx context.Context, machine, session string) (int, error)
+}
+
+var _ readyFloorStore = (*db.DB)(nil)
+
+// handoffSegments are the segments a handoff may be written from: what HistorySegments has, from the latest one that the
+// conversation went on in after a safety refusal. The refused turn is before it, and its text goes to no later segment;
+// the owner's own view of the conversation keeps it.
+func (s *Component) handoffSegments(ctx context.Context, c *db.LogicalConversation) ([]logwire.Segment, error) {
+	segs := HistorySegments(c, false)
+	st, ok := s.host.Store().(readyFloorStore)
+	if !ok || len(segs) < 2 {
+		return segs, nil
+	}
+	floor, err := st.ConversationReadyFloor(ctx, c.MachineID, c.SessionID)
+	return slices.DeleteFunc(segs, func(seg logwire.Segment) bool { return seg.Ordinal < floor }), err
+}
+
 // equivalentSourceHistoryStore is the optional narrow hook a store may implement to record
 // an equivalent transport-only source history token without rotating the logical
 // conversation's history. Stores without it simply ignore the equivalent observation on
@@ -152,7 +172,10 @@ func (s *Component) Call(ctx context.Context, st ports.LogicalConversationStore,
 		partial, summary := page.Partial, ""
 		var recent []prompts.HandoffTurn
 		if hs, ok := s.host.Store().(durablehistory.PageStore); ok {
-			segs := HistorySegments(c, false)
+			segs, e := s.handoffSegments(ctx, c)
+			if e != nil {
+				return nil, e
+			}
 			for i := len(segs) - 1; i >= 0; i-- {
 				seg := segs[i]
 				source, e := hs.ConversationHistory(ctx, seg.MachineID, seg.SessionID)
@@ -285,6 +308,12 @@ func (s *Component) HandoffPage(ctx context.Context, st ports.LogicalConversatio
 func (s *Component) page(ctx context.Context, st ports.LogicalConversationStore, c *db.LogicalConversation, p durablehistory.Params, handoff bool) (durablehistory.Page, error) {
 	page := durablehistory.Page{History: c.History, Items: []proto.Item{}, ClearFloorSeq: c.ClearFloorSeq}
 	segs := HistorySegments(c, p.IncludeBeforeClear)
+	if handoff {
+		var err error
+		if segs, err = s.handoffSegments(ctx, c); err != nil {
+			return page, err
+		}
+	}
 	floor := 0
 	if c.ClearFloorSeq != nil && !p.IncludeBeforeClear {
 		floor = *c.ClearFloorSeq

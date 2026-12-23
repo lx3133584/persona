@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal/refusalcontinue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -33,6 +34,27 @@ type fakeHost struct {
 	lost        bool // the manager stops after the push and before its record
 	skip, quiet bool
 	redact      bool
+	verdicts    []refusalcontinue.Verdict // GoOn's answers in turn, the last one from then on; none: tell
+	asked       []proto.RefusalStopID
+	left        *proto.RefusalStop // of session s1 on mac
+}
+
+func (h *fakeHost) GoOn(_ context.Context, _, _ string, stop proto.RefusalStop) (v refusalcontinue.Verdict) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.asked = append(h.asked, stop.ID)
+	if len(h.verdicts) > 0 {
+		v = h.verdicts[0]
+		h.verdicts = h.verdicts[min(1, len(h.verdicts)-1):]
+	}
+	return v
+}
+
+func (h *fakeHost) Unsettled(_ context.Context, each func(machine, session string, stop proto.RefusalStop)) error {
+	if h.left != nil {
+		each("mac", "s1", *h.left)
+	}
+	return nil
 }
 
 func (h *fakeHost) Told(context.Context) ([]assistantwire.NotificationRecord, error) {
@@ -74,7 +96,7 @@ func (h *fakeHost) list(c *Component, rows ...proto.Session) {
 		h.rows[s.SessionID] = s
 	}
 	h.mu.Unlock()
-	c.Observe(h, "mac", rows)
+	c.Observe(h, h, "mac", rows)
 	<-time.After(2 * time.Second)
 	synctest.Wait()
 }
@@ -153,7 +175,7 @@ func TestAStopThatGoesOnIsNotTold(t *testing.T) {
 		on.Status = proto.StatusWorking
 		on.SetRefusalStop(nil)
 		h.rows = map[string]proto.Session{"s1": on}
-		c.Observe(h, "mac", []proto.Session{s})
+		c.Observe(h, h, "mac", []proto.Session{s})
 		<-time.After(2 * time.Second)
 		synctest.Wait()
 		if len(h.told) != 0 {
@@ -262,6 +284,83 @@ func TestAFailedRingDoesNotCount(t *testing.T) {
 		h.list(c, stopped("s1", "r2", "frontier_llm"))
 		if len(h.told) != 2 || h.told[1].n.Level != assistantwire.LevelP0 {
 			t.Fatalf("told %+v, want the second stop to ring", h.told)
+		}
+	})
+}
+
+// A conversation that goes on by itself is not told of; one that could not is, with why.
+func TestGoingOnComesBeforeTelling(t *testing.T) {
+	later := refusalcontinue.Later()
+	for _, tc := range []struct {
+		name     string
+		verdicts []refusalcontinue.Verdict
+		moved    bool   // its row shows the new segment by the time it is known
+		says     string // the reason
+	}{
+		{name: "it went on", verdicts: []refusalcontinue.Verdict{later, refusalcontinue.Gone()}, moved: true},
+		{name: "it may not", verdicts: []refusalcontinue.Verdict{refusalcontinue.Left(refusalcontinue.ReasonSpent)}, says: refusalcontinue.ReasonSpent},
+		{name: "it did not work", verdicts: []refusalcontinue.Verdict{later, later, refusalcontinue.Tried(refusalcontinue.ReasonFailed)}, says: refusalcontinue.ReasonFailed},
+		{name: "nobody knows, in the new segment", verdicts: []refusalcontinue.Verdict{later, refusalcontinue.Tried(refusalcontinue.ReasonUnsure)}, moved: true, says: refusalcontinue.ReasonUnsure},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, c := newHost(t), &Component{}
+				h.verdicts = tc.verdicts
+				h.list(c, stopped("s1", "r1", "frontier_llm"))
+				if waits := tc.verdicts[0] == later; waits && len(h.told) != 0 {
+					t.Fatalf("told while it is under way: %+v", h.told)
+				}
+				if tc.moved {
+					h.mu.Lock()
+					h.rows["s1"] = proto.Session{SessionID: "s1", Title: "Sample work", Status: proto.StatusIdle}
+					h.mu.Unlock()
+				}
+				<-time.After(3 * retryAfter)
+				synctest.Wait()
+				if tc.says == "" {
+					if len(h.told) != 0 {
+						t.Fatalf("told: %+v", h.told)
+					}
+				} else if len(h.told) != 1 || !strings.HasPrefix(h.told[0].n.Body, refusalcontinue.Left(tc.says).Why(h.Lang(t.Context()))+"\n") || !strings.Contains(h.told[0].n.Body, "frontier_llm") {
+					t.Fatalf("told: %+v", h.told)
+				}
+				if n := len(h.asked); n != len(tc.verdicts) {
+					t.Errorf("asked %d times, want %d", n, len(tc.verdicts))
+				}
+			})
+		})
+	}
+}
+
+// A stop its owner was told of is theirs: it is not gone on from afterwards, also by a manager started since.
+func TestToldIsNotGoneOnFrom(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHost(t)
+		s := stopped("s1", "r1", "frontier_llm")
+		h.list(&Component{}, s)
+		h.list(&Component{}, s)
+		if len(h.told) != 1 || len(h.asked) != 1 {
+			t.Fatalf("told %d times, asked %d times", len(h.told), len(h.asked))
+		}
+	})
+}
+
+// What a manager left under way when it ended is asked about by the next one, though no row shows the stop any more.
+func TestWhatWasUnderWayIsTakenUpAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		h := newHost(t)
+		h.left = &proto.RefusalStop{ID: "r1", Category: "frontier_llm", At: time.Now()}
+		h.verdicts = []refusalcontinue.Verdict{refusalcontinue.Tried(refusalcontinue.ReasonUnsure)}
+		c := &Component{}
+		h.list(c)
+		if len(h.asked) != 1 || len(h.told) != 0 {
+			t.Fatalf("asked %v, told %+v before its computer was listed", h.asked, h.told)
+		}
+		h.list(c, proto.Session{SessionID: "s1", Title: "Sample work", Status: proto.StatusIdle})
+		<-time.After(retryAfter)
+		synctest.Wait()
+		if len(h.told) != 1 || h.told[0].n.SessionID != "s1" || !strings.HasPrefix(h.told[0].n.Body, refusalcontinue.Left(refusalcontinue.ReasonUnsure).Why(h.Lang(t.Context()))+"\n") {
+			t.Fatalf("told: %+v", h.told)
 		}
 	})
 }

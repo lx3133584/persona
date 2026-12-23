@@ -24,6 +24,12 @@
   "refusal_stop_title": "Stopped by a safety check: {title}",
   "refusal_stop": "The model service refused this turn (category: {category}). Persona will not send it again. Open the conversation to see where it stopped, then go on in a new conversation, or switch models and continue.",
   "refusal_stop_unknown": "The model service refused this turn and did not say clearly why. Persona will not send it again. Open the conversation to see where it stopped, then go on in a new conversation, or switch models and continue.",
+  "refusal_stop_changed": "Persona was about to go on in a new session of this conversation, but it no longer stood where the safety check stopped it, or that could not be confirmed. Persona left it as it is.",
+  "refusal_stop_failed": "Persona tried to go on in a new session of this conversation, and that did not work.",
+  "refusal_stop_no_model": "This is the second stop within 24 hours, and none of your backup launchers can take over: that takes one on the same computer that works, runs another vendor's model, and offers at least the same effort and the same permission mode.",
+  "refusal_stop_no_work": "This conversation has no open to-do to go on with, so Persona did not continue by itself.",
+  "refusal_stop_spent": "This conversation was stopped more than twice within 24 hours, so Persona does not go on by itself and waits for you.",
+  "refusal_stop_unsure": "Persona tried to go on in a new session of this conversation and could not confirm how that ended, so it did not try again.",
   "private_card": "Persona needs your answer. Open Persona to see it.",
   "registration_required": "This device is no longer registered for notifications. Open Settings › Notifications in Persona to see why.",
   "sealed_fallback": "New message"

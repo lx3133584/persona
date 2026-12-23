@@ -208,9 +208,19 @@ func (s *Service) logicalPhysical(pc PhysicalCtx, machine, method string, params
 		}
 		var text string
 		_ = json.Unmarshal(payload["text"], &text)
-		payload["text"], _ = json.Marshal(renderLogicalHandoff(h.language, h.handoff, text))
+		if h.ready != "" {
+			text = h.ready + "\n" + text
+		} else {
+			text = renderLogicalHandoff(h.language, h.handoff, text)
+		}
+		payload["text"], _ = json.Marshal(text)
 		raw, err = json.Marshal(payload)
 		if err != nil {
+			return nil, err
+		}
+	}
+	if pc.last != nil {
+		if ctx, err = pc.last(ctx); err != nil {
 			return nil, err
 		}
 	}

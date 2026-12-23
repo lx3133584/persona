@@ -849,7 +849,7 @@ func TestLimitFallbackBookkeeping(t *testing.T) {
 		}
 	})
 	t.Run("prune", func(t *testing.T) {
-		old := now.Add(-limitFallbackKeep - time.Hour)
+		old := now.Add(-convswitch.FallbackKeep - time.Hour)
 		state := convswitch.ConversationSwitchState{Batches: []convswitch.ConversationSwitchBatch{
 			{ID: "old", CreatedAt: old, Items: item(convswitch.Switched), Fallback: fb(true, true, old)},
 			{ID: "old-back", RestoreOf: "old", CreatedAt: old, Items: item(convswitch.Switched), FirstTurn: true},
@@ -858,7 +858,7 @@ func TestLimitFallbackBookkeeping(t *testing.T) {
 			{ID: "new", CreatedAt: now, Items: item(convswitch.Switched), Fallback: fb(true, true, now)},
 			{ID: "asked", CreatedAt: old, Items: item(convswitch.Switched)},
 		}}
-		if !pruneLimitFallbacks(&state, now) {
+		if !state.PruneFallbacks(now) {
 			t.Fatal("nothing pruned")
 		}
 		var kept []string

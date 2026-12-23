@@ -510,7 +510,10 @@ go server/internal/assistant/routinecheck core
 go server/internal/assistant/rulebooks core
 go server/internal/assistant/runtimebusy core
 go server/internal/assistant/safetyrefusal core
+go server/internal/assistant/safetyrefusal/refusalcontinue core
+go server/internal/assistant/safetyrefusal/refusalcontinue/integration core
 go server/internal/assistant/safetyrefusal/refusalstop core
+go server/internal/assistant/safetyrefusal/refusedturn core
 go server/internal/assistant/saved core
 go server/internal/assistant/savedplaces core
 go server/internal/assistant/sceneuse core

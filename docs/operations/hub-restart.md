@@ -211,7 +211,7 @@ The assistant's claude no longer belongs to a single hub connection:
   (`systemctl --user kill -s HUP --kill-who=main`; on the Mac `launchctl kill SIGHUP`). The node checks the replacement, then waits until no chat or admitted RPC is busy.
   It reaps idle chat processes **while Attach still serves**, including the SIGKILL fallback. Immediately before exec it announces `node.restarting` and fences
   the manager's old requests with `state.load {restart_barrier:true}`: the manager stops sending new calls and acknowledges only after its pending replies arrived.
-  Calls refused before execution with `node_restarting`, or suspended before writing, wait and retry; an ambiguous `rpc.ErrDropped` is never replayed.
+  Calls refused before execution with `node_restarting`, or suspended before writing, wait and retry; an ambiguous `rpc.ErrDropped` is never replayed. A call that is right only at the moment it is made (`devicewire.WithOneTry`) does not wait: it ends as not sent.
   The attach listener and run lock are handed through exec as close-on-exec descriptors made inheritable only under the fork lock. The replacement consumes and seals
   the PID-bound descriptor ticket, validates the socket/lock identity, and accepts the same socket's queued connections. Existing connections still reconnect in this
   stage; it is not the later slot prepare/commit handover. The PID stays the same, and idle chats `--resume` on their next message. Older resident nodes without this

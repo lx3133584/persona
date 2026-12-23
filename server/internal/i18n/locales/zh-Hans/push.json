@@ -24,6 +24,12 @@
   "refusal_stop_title": "被安全检查拦下：{title}",
   "refusal_stop": "模型服务拒绝了这一轮（类别：{category}），Persona 不会自动重发。打开对话看它停在哪里，再新开对话接着做，或换个模型继续。",
   "refusal_stop_unknown": "模型服务拒绝了这一轮，没有说清原因，Persona 不会自动重发。打开对话看它停在哪里，再新开对话接着做，或换个模型继续。",
+  "refusal_stop_changed": "Persona 正要换一段新会话接着做时，发现这个对话已经有了变化（比如你按了停止或发了新消息），或者没能再次确认这次拦截，所以没有继续。",
+  "refusal_stop_failed": "Persona 试过在这个对话里换一段新会话接着做，没有成功。",
+  "refusal_stop_no_model": "这是 24 小时内第 2 次被拦，备用启动器里没有能接手的：需要在同一台电脑上、当前可用、不是 Claude 的模型，思考强度不低于现在，权限模式也一样。",
+  "refusal_stop_no_work": "这个对话没有可以接着做的待办，所以 Persona 没有自动继续。",
+  "refusal_stop_spent": "这个对话 24 小时内被拦超过 2 次，Persona 不再自动接着做，停下等你。",
+  "refusal_stop_unsure": "Persona 试过在这个对话里换一段新会话接着做，但没能确认结果，所以没有再试。",
   "private_card": "Persona 需要你回复，打开 Persona 查看。",
   "registration_required": "这台设备的通知登记已失效。打开 Persona 的「设置 › 通知」查看原因。",
   "sealed_fallback": "有新消息"

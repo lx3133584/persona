@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck"
 	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal/refusalcontinue"
 	"github.com/nwverse/persona/server/internal/assistant/segmentrotate"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/turnresume"
@@ -51,6 +52,7 @@ type logicalInput struct {
 type segmentHandoff struct {
 	mainHandoff
 	Clear               bool   `json:"clear,omitempty"`
+	Ready               string `json:"ready,omitempty"` // logicalSwitchRequest.ReadyHandoff
 	PreparedSupervision string `json:"prepared_supervision,omitempty"`
 }
 
@@ -360,8 +362,8 @@ func (s *Service) beginLogicalSwitchWithBinding(ctx context.Context, machine, id
 	if p.Carry.Valid() {
 		cfg := s.settings(ctx)
 		_, guest, guestErr := s.guestOf(ctx, machine, id)
-		if guestErr != nil || guest || id == cfg.Main || id == cfg.BackgroundSupervisor || row.Archived || row.IsDeleted() || row.LogicalPlaceholder ||
-			row.Status == proto.StatusUnknown || row.Status == proto.StatusOffline {
+		if guestErr != nil || guest || p.ReadyHandoff == "" && (id == cfg.Main || row.Status == proto.StatusOffline) || id == cfg.BackgroundSupervisor || row.Archived || row.IsDeleted() || row.LogicalPlaceholder ||
+			row.Status == proto.StatusUnknown {
 			return nil, logicalRefusal(ctx, "unavailable")
 		}
 	}
@@ -669,10 +671,10 @@ func (s *Service) logicalSwitchNoticeContext(ctx context.Context, c *db.LogicalC
 			source = a.Launcher
 		}
 	}
-	if main := s.settings(ctx).Main; main != "" {
+	if main := s.settings(ctx).Main; main != "" && p.ReadyHandoff == "" { // of Persona's own move after a refusal, refusalstop tells
 		targets = append(targets, main)
 	}
-	if !slices.Contains(targets, c.SessionID) {
+	if p.ReadyHandoff == "" && !slices.Contains(targets, c.SessionID) {
 		targets = append(targets, c.SessionID)
 	}
 	return title, cmp.Or(p.Launcher, "?"), cmp.Or(source, "?"), targets
@@ -879,7 +881,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			}
 		} else if len(handoff) == 0 && p.Carry == assistantwire.SegmentCarryNone {
 			// Keep the visible segment history, but never forward even a pending zero-turn handoff.
-			if err = st.PutConversationHandoff(ctx, c.MachineID, c.SessionID, op.OperationID, json.RawMessage(directionClearHandoff)); err != nil {
+			if err = st.PutConversationHandoff(ctx, c.MachineID, c.SessionID, op.OperationID, p.BlankHandoff()); err != nil {
 				return err
 			}
 		} else if len(handoff) == 0 {
@@ -994,7 +996,12 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			if p.AllowOfflineSource && method == "assistant.segment.prepare" && !s.machineFallbackReady(ctx, c, p) {
 				return s.cancelMachineFallback(ctx, st, c)
 			}
-			raw, err := s.logicalPhysical(switchProtocolPhysical(ctx, c.Epoch), p.MachineID, method, params)
+			pc := switchProtocolPhysical(ctx, c.Epoch)
+			pc.last = s.notifs.goesOn.For(refusalHost{s, s}).Confirms(c)
+			raw, err := s.logicalPhysical(pc, p.MachineID, method, params)
+			if errors.Is(err, refusalcontinue.ErrYields) {
+				return s.rejectLogicalSwitchPreparation(context.WithoutCancel(ctx), st, c, op, clear, "preparation unavailable", err)
+			}
 			// A failed receipt lookup leaves the earlier prepare unconfirmed. Only
 			// a definite failure of the initial prepare can reject it here.
 			if err != nil && method == "assistant.segment.prepare" && logicalNotTaken(err) {
@@ -1113,7 +1120,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			// Standing memory is pinned by public identity, which survives the rotation.
 			s.live.standing.Reset(c.MachineID, c.SessionID)
 		}
-		if isMainSession(s.settings(ctx), c.MachineID, c.SessionID) {
+		if p.ReadyHandoff == "" && isMainSession(s.settings(ctx), c.MachineID, c.SessionID) {
 			s.retireOpenPlans(ctx, c.SessionID)
 		}
 		retiredEpoch := c.Epoch
@@ -1234,8 +1241,8 @@ func (s *Service) beginZeroTurnRecoverySwitch(ctx context.Context, st logicalCon
 type deferredRoutedWakeKey struct{}
 type deferredInputHandoffKey struct{}
 type deferredInputHandoff struct {
-	method, language string
-	handoff          mainHandoff
+	method, language, ready string
+	handoff                 mainHandoff
 }
 
 func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation) (retErr error) {
@@ -1381,7 +1388,10 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 			agent := s.models().LauncherAgent(models.WithUnhidden(ctx, a.Launcher), a.MachineID, a.Launcher)
 			useDefault = agent == "" || agent == "claude"
 		}
-		if useDefault && a.Ordinal != c.ClearFloorOrdinal {
+		if h.Ready != "" { // it goes on as it was: a mode other than the default stays the conversation's own choice
+			queued.Params[assistantwire.PermissionModeExplicitParam] = a.PermissionMode != "" && a.PermissionMode != defaultMode
+			delete(queued.Params, assistantwire.DefaultPermissionModeParam)
+		} else if useDefault && a.Ordinal != c.ClearFloorOrdinal {
 			delete(queued.Params, "permission_mode")
 		} else {
 			delete(queued.Params, assistantwire.DefaultPermissionModeParam)
@@ -1390,9 +1400,9 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	preparedApplied := false
 	if hasHandoff {
 		preparedApplied = h.applyPreparedLeadPolicy(queued.Params, s.supervisionRoleOf(ctx, c.SessionID).IsLeader())
-		if !h.Clear {
+		if !h.Clear || h.Ready != "" {
 			ctx = context.WithValue(ctx, deferredInputHandoffKey{}, deferredInputHandoff{
-				method: queued.Method, language: string(s.lang(ctx)), handoff: h.mainHandoff,
+				method: queued.Method, language: string(s.lang(ctx)), handoff: h.mainHandoff, ready: h.Ready,
 			})
 		}
 	}
@@ -1462,7 +1472,18 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 				return err
 			}
 		}
-		if active.Ordinal > 1 {
+		if refusalcontinue.Sends(input.ClientMsgID) { // it marks the segment itself, in one step with its last look
+			if err := s.notifs.goesOn.Go(lease.ctx, st, current, *input); err != nil {
+				if !errors.Is(err, safetyrefusal.ErrRefused) {
+					err = errors.Join(errTurnUnread, err) // its switch stands
+				}
+				if !refusalcontinue.Withdrawn(err) {
+					return err
+				}
+				dispatched, sendErr = true, err
+				return nil
+			}
+		} else if active.Ordinal > 1 {
 			marker, ok := s.store().(logicalSegmentInputStore)
 			if !ok {
 				return logicalRefusal(ctx, "unavailable")
@@ -1662,23 +1683,16 @@ func (s *Service) handoffOpenTodos(ctx context.Context, sid string) string {
 	return s.segmentTodos(ctx, sid, s.settings(ctx).MachineID, "")
 }
 
-func (s *Service) segmentTodos(ctx context.Context, sid, machine, summary string) string {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	lang := string(s.lang(ctx))
-	receipts := ""
-	if s.promiseCheckEligible(ctx, machine, sid) {
-		receipts = promisecheck.Recovery(ctx, s.store(), machine, sid, lang)
+// conversationTodos are the to-dos conversation sid works on or watches over, and the private seats whose own are left out.
+func (s *Service) conversationTodos(ctx context.Context, sid string) (todos []Todo, hidden map[string]bool, err error) {
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return nil, nil, err
 	}
-	if sid == "" || s.ensureTodosLoaded(ctx) != nil {
-		return receipts
-	}
-	var todos []Todo
-	hidden := s.privateSeats(ctx, sid)
-	if hidden == nil {
-		return receipts
+	if hidden = s.privateSeats(ctx, sid); sid == "" || hidden == nil {
+		return nil, nil, errors.New("whose to-dos these are cannot be told now")
 	}
 	s.todos.mu.RLock()
+	defer s.todos.mu.RUnlock()
 	for _, t := range s.todos.todos {
 		sup := ""
 		if t.Supervision != nil {
@@ -1688,7 +1702,21 @@ func (s *Service) segmentTodos(ctx context.Context, sid, machine, summary string
 			todos = append(todos, copyTodoLocked(t))
 		}
 	}
-	s.todos.mu.RUnlock()
+	return todos, hidden, nil
+}
+
+func (s *Service) segmentTodos(ctx context.Context, sid, machine, summary string) string {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	lang := string(s.lang(ctx))
+	receipts := ""
+	if s.promiseCheckEligible(ctx, machine, sid) {
+		receipts = promisecheck.Recovery(ctx, s.store(), machine, sid, lang)
+	}
+	todos, hidden, err := s.conversationTodos(ctx, sid)
+	if err != nil {
+		return receipts
+	}
 	waits := truth.Read(ctx, waitHost{s, todos, machine, sid, nil, hidden, nil})
 	waits.AuditSummary(summary, s.logf)
 	var ptrs []segmentrotate.OpenTodoPointer
@@ -1778,7 +1806,7 @@ func (s *Service) logicalSwitchHandoff(ctx context.Context, st logicalSwitchStor
 	h.Summary = ""
 	addTailTools := func() {
 		if segmentrotate.NeedsTrailingToolHandoff(row) {
-			if tailPage, err := s.logicalHistory().Page(ctx, st, c, historyParams{Limit: 40, LazyImages: true}); err == nil {
+			if tailPage, err := s.logicalHistory().HandoffPage(ctx, st, c, historyParams{Limit: 40, LazyImages: true}); err == nil {
 				appendTrailingToolTurns(&h, tailPage.Items)
 			}
 		}

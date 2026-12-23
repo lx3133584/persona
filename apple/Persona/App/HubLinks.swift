@@ -136,10 +136,15 @@ final class HubLink: Identifiable {
         questionReads = pairings.isEmpty ? nil : ChatQuestionReads { [weak self] in self?.api }
     }
     #endif
-    var assistantModelPanels = AssistantModelPanelStore()
+    let assistantModelPanels = AssistantModelPanelStore()
     /// Where requests go when the socket has not picked a hub yet: the group's first hub.
     @ObservationIgnored var fallback: ServerConfig
     @ObservationIgnored let snapshotRefresh = CoalescedRefresh()
+    /// The reads of the pending interactions (`AppModel.rereadInteractions`), by number: the last asked, the one whose
+    /// answer is shown, and the last asked itself while it is out.
+    @ObservationIgnored var interactionsAsked = 0
+    @ObservationIgnored var interactionsShown = 0
+    @ObservationIgnored var interactionsRead: Task<Void, any Error>?
     @ObservationIgnored var countsHello: (generation: Int, key: String)?
     @ObservationIgnored var routePreferences = HubRoute.Preferences()
     @ObservationIgnored var routeRechecks: Task<Void, Never>?
@@ -168,6 +173,9 @@ final class HubLink: Identifiable {
         #endif
         live.usesUIPlacements = true
     }
+
+    /// Whose answers the group holds: the hub's that said hello last, before any hello the one the socket is for.
+    var answeredOn: ServerConfig { surfaceCapabilitiesConfig ?? config }
 
     /// The hub requests go to: the one the socket is on.
     var config: ServerConfig { live.currentConfig ?? fallback }
@@ -548,12 +556,12 @@ extension AppModel {
         }
         // Groups merged or split: the groups that are gone take their lists with them (the group that stays lists
         // the same computers), and the new ones connect.
-        let before = Set(groupIDs)
+        let before = links
         buildLinks()
-        let gone = before.subtracting(groupIDs)
+        let gone = Set(before.map(\.group)).subtracting(groupIDs)
         // A merged-away group's push key stays: its hubs may still seal to it until the phone registers again.
         if !gone.isEmpty { forgetGroups(gone, keepingPushKeys: true) }
-        for l in links where !before.contains(l.group) { l.live.connect(l.fallback) }
+        for l in links where !before.contains(where: { $0 === l }) { l.live.connect(l.fallback) }
         pushWatchConfigs()
     }
 
@@ -792,11 +800,13 @@ extension AppModel {
         guard registry.members(hub.group).count > 1 else { removeGroup(hub.group); return }
         closeTunnels(id)
         updateHeldRetryReceipts { receipts in receipts.filter { $0.target.pairing != id } }
+        let before = link(hub.group)
         var r = registry
         r.hubs.removeAll { $0.id == id }
         registry = r
         saveRegistry(r)
         buildLinks()
+        if let link = link(hub.group), link !== before { link.live.connect(link.fallback) }
         // A socket on that hub's credential moves to the group's other hubs: at its address, or at an address only the
         // mesh listed (those go with the first hub's credential). Disconnect This Hub has revoked it (HubSignOut.swift).
         if let link = link(hub.group), let on = link.live.currentConfig,

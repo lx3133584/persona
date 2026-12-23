@@ -77,7 +77,7 @@ import PersonaWire
         #expect(result.pinnedAgents.map(\.key) == [pinned.key])
         #expect(!result.unpinned.contains { $0.key == pinned.key })
         #expect(result.filterCounts[.unread] == 0)
-        #expect(result.filterCounts[.needsYou] == 1)
+        #expect(result.filterCounts[.needsYou] == 0, "a muted Agent waits outside Needs You, as in its section and the badge")
         let rows = try #require(result.rows.values.first)
         #expect(rows.busy.flatMap(\.sessions).contains { $0.key == held.key })
     }

@@ -69,6 +69,9 @@ import PersonaWire
         return (native, presentation, now)
     }
 
+    private static let mutedWaiting: Set = ["spaces_pin_busy_muted_quiet", "quick_spaces_use_updated_time",
+                                            "rank_all_states_and_mutes", "mute_allow_and_explicit_override"]
+
     @Test func swiftProjectionReplaysAllThirtyAgentsListFixtures() throws {
         let fixtures = try ProjectionFixture.cases(in: "sort", operation: "agents_list")
         // The original #9058 corpus has 30 cases; later additions stay in this same comparison.
@@ -77,9 +80,15 @@ import PersonaWire
             do {
                 let snapshot = try nativeSnapshot(fixture)
                 let input = snapshot.input
-                let native = AgentSortComparable(native: input, presentation: snapshot.presentation, now: snapshot.now)
+                var native = AgentSortComparable(native: input, presentation: snapshot.presentation, now: snapshot.now)
                 let core = try ProjectionFixture.project(fixture.input, fixture.name, using: PersonaCoreProjections.sort)
                 let coreComparable = try AgentSortComparable(core: try JSONDecoder().decode(AgentSortCoreProjection.self, from: Data(PersonaCoreProjections.sort(inputJSON: AgentSortProjectionAdapter.coreInput(input, presentation: snapshot.presentation, now: snapshot.now)).utf8)), input: input, presentation: snapshot.presentation)
+                // On a hub without views iOS leaves a muted Agent out of Needs You's number, as its section and badge do
+                // (spec/fixtures/needs-you-counted); the core still counts it. Each of these cases has one such Agent.
+                if Self.mutedWaiting.contains(fixture.name) {
+                    #expect(native.filterCounts["needsYou"] == 0 && coreComparable.filterCounts["needsYou"] == 1, "\(fixture.name)")
+                    native.filterCounts["needsYou"] = 1
+                }
                 var differences = AgentSortComparable.differences(native: native, core: coreComparable)
                 // iOS goes first with the five phases (#15397, P5b): By Status's sections and their order are the view's
                 // (`AgentView.rank`), while the core and these shared cases still draw the six-state sections. Only how
@@ -87,14 +96,7 @@ import PersonaWire
                 if input.settings.grouping == "state" {
                     differences.removeAll { Self.fivePhaseSections.contains($0) }
                 }
-                let known: [String: Set<String>] = [:]
-                if let expected = known[fixture.name], expected == Set(differences) {
-                    withKnownIssue("Tracked core discrepancy for \(fixture.name)") {
-                        #expect(differences == [], "\(fixture.name)")
-                    }
-                } else {
-                    #expect(differences == [], "\(fixture.name)")
-                }
+                #expect(differences == [], "\(fixture.name)")
                 try ProjectionFixture.assertEqual(core, fixture.expected, "\(fixture.name)")
             } catch {
                 Issue.record("\(fixture.name): \(error)")

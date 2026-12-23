@@ -521,13 +521,23 @@ struct FetchHint: Equatable {
         put(parent, ChildSessions.merge(held: heldNow[parent] ?? [], changes: [child], removals: [], baseline: false))
     }
 
+    /// What `group`'s hub answered, as before the first read.
+    func forget(_ group: String) {
+        heldNow = heldNow.filter { $0.key.group != group }
+        if held.keys.contains(where: { $0.group == group }) { held = heldNow }
+        seen = seen.filter { $0.key.group != group }
+        revision = revision.filter { $0.key.group != group }
+        loaded = loaded.filter { $0.group != group }
+    }
+
     /// One read of the parent's children. `since` follows the checkpoint. A 409 `revision_expired` reads once more
     /// from the start. Any other failure keeps the checkpoint. No timer: the caller asks on `sessions_list`.
-    func refresh(parent: SessionKey, api: APIClient, transform: ([Session]) -> [Session] = { $0 }) async {
+    /// `transform` makes the rows to hold; nil: the answer is not this parent's any more, and nothing of it is held.
+    func refresh(parent: SessionKey, api: APIClient, transform: ([Session]) -> [Session]? = { $0 }) async {
         await refresh(parent: parent, api: api, retry: true, transform: transform)
     }
 
-    private func refresh(parent: SessionKey, api: APIClient, retry: Bool, transform: ([Session]) -> [Session]) async {
+    private func refresh(parent: SessionKey, api: APIClient, retry: Bool, transform: ([Session]) -> [Session]?) async {
         let since = revision[parent]
         do {
             var cursor: String?
@@ -545,7 +555,8 @@ struct FetchHint: Equatable {
             }
             let merged = ChildSessions.merge(held: heldNow[parent] ?? [], changes: changes, removals: removals,
                                              baseline: since == nil)
-            put(parent, transform(merged))
+            guard let rows = transform(merged) else { return }
+            put(parent, rows)
             if let next { revision[parent] = next }
             loaded.insert(parent)
         } catch let error as APIError where retry && error.status == 409 && error.code == "revision_expired" {

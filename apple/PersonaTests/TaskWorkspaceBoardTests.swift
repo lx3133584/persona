@@ -470,7 +470,9 @@ struct TaskWorkspaceBoardTests {
                 return ["id": task["id"] ?? "", "manager": "assistant", "title": task["title"] ?? "",
                         "phase": phases[section] ?? section, "updated_at": "2026-12-01T10:00:00Z"]
             }
-            let list = try JSONSerialization.data(withJSONObject: ["tasks": tasks])
+            let list = try JSONSerialization.data(withJSONObject: [
+                "tasks": tasks, "counts": ["open": tasks.count, "closed": 0, "needs_you": 0],
+            ] as [String: Any])
 
             let mock = MockHTTP()
             await mock.on("GET", "/api/v1/managers", json: Self.mixedRosterJSON)

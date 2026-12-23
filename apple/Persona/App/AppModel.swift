@@ -377,6 +377,7 @@ final class AppModel {
     }
 
     func forgetListedRows() { lastListedRows = [:] }
+    func forgetListedRows(_ group: String) { lastListedRows[group] = nil }
 
     /// Kept rows as the counts read them for waiting sessions: through the cards' resolver, without the ones the hub no
     /// longer has or that are directory-hidden.
@@ -459,13 +460,14 @@ final class AppModel {
             if lookup.answered || lookup.tries >= 4 { continue }
             if lookup.nextAt > now { wake = min(wake ?? lookup.nextAt, lookup.nextAt); continue }
             cardLookupsOut.insert(key)
+            let asked = link(key.group)
             Task { [weak self] in
                 let answer: Session??
                 do { answer = .some(try await api.sessionListDetail(key, title: "")) } catch { answer = nil }
                 guard let self else { return }
                 self.cardLookupsOut.remove(key)
                 let stale = self.cardLookupsStale.remove(key) != nil
-                guard self.visibilityWatchedSessions.contains(key) else { return self.lookUpCardSessions() }
+                guard self.link(key.group) === asked, self.visibilityWatchedSessions.contains(key) else { return self.lookUpCardSessions() }
                 if let answer {
                     self.cardLookups[key] = CardLookup(answered: !stale, nextAt: Date().addingTimeInterval(5))
                     self.cardSessionRows[key] = answer
@@ -1287,22 +1289,22 @@ final class AppModel {
         hubSelectionDefaults.set(group, forKey: Self.hubGroupKey)
     }
 
-    /// One link per group of the registry, keeping the ones that are already there (their sockets stay open).
+    /// One link per group of the registry, keeping the ones that are already there (their sockets stay open) as long as
+    /// the credential their hub answers on is one of the group's. A link goes with that credential, and with it all it
+    /// answered (`forgetAnswers`): the group gets a new link, which the caller connects, and an answer still on its way
+    /// to the old one finds it gone (`link(group) === link`).
     func buildLinks() {
-        let wanted = registry.groups
-        var out: [HubLink] = []
+        let wanted = registry.groups, shown = hub?.group
+        var out: [HubLink] = [], replaced: Set<String> = []
         for g in wanted {
             guard let primary = registry.primary(g) else { continue }
             let link: HubLink
-            if let had = links.first(where: { $0.group == g && !$0.isDemo }) {
-                // A replacement pairing can reuse the group. A known device-token upgrade keeps the account.
-                let previous = DeviceCredentialTrade.current(had.fallback, traded: tradedTokens)
-                if previous.token != primary.config.token {
-                    had.assistantModelPanels = AssistantModelPanelStore()
-                }
+            let had = links.first { $0.group == g && !$0.isDemo }
+            if let had, isPaired(had.answeredOn, in: g) {
                 had.fallback = primary.config
                 link = had
             } else {
+                if had != nil { replaced.insert(g) }
                 link = makeLink(g, primary.config)
             }
             #if os(iOS)
@@ -1315,6 +1317,7 @@ final class AppModel {
             gone.live.disconnect()
         }
         links = out
+        forgetAnswers(replaced, hubLevel: shown.map(replaced.contains) ?? false)
         for link in links where !link.isDemo { link.live.route = routePicker(link.group) }
         arrangeAddresses()
         if link(hubGroup) == nil, let first = links.first { rememberHubGroup(first.group) }
@@ -1330,6 +1333,11 @@ final class AppModel {
         #endif
     }
 
+    /// Whether `config`'s credential is a pairing's of `group`. A token traded for this device's own is the same credential.
+    private func isPaired(_ config: ServerConfig, in group: String) -> Bool {
+        let token = DeviceCredentialTrade.current(config, traded: tradedTokens).token
+        return registry.members(group).contains { DeviceCredentialTrade.current($0.config, traded: tradedTokens).token == token }
+    }
 
     #if DEBUG
     /// The hub link as each open chat saw it, in DEBUG and UI test builds (`ChatTrace`, #25684): `group`'s socket state, or
@@ -1991,6 +1999,7 @@ final class AppModel {
         LiveActivityController.shared.endAll() // its buttons would talk to a hub we no longer know
         // No key may open a push any more: the notification extension tries every key left (PushCrypto.allKeys).
         for g in Set(registry.groups).union(PushCrypto.allKeys().map(\.group)) { PushCrypto.removeKey(group: g) }
+        forgetAnswers(Set(groupIDs), hubLevel: true) // the next hub paired takes the first group again
         links = []
         registry = HubRegistry()
         syncCountsPairings()
@@ -2007,10 +2016,7 @@ final class AppModel {
         applyPersonaPalette()
         forgetDeviceCredentials()
         machines = []
-        sessionsByMachine = [:]
         sessionLists.forget()
-        pendingSessions = [:] // a burst from the hub left before this
-        interactions = [:]
         muteWhileDesktop = false
         for chat in chats.values { chat.stopCaching() }
         cancelAllItemsAutoRetries()
@@ -2215,7 +2221,8 @@ final class AppModel {
         guard let api else { return }
         let generation = assistantPageGeneration
         let settingsRead = beginAssistantSettingsRead()
-        func isCurrent() -> Bool { generation == assistantPageGeneration && showsPage(of: api) }
+        let asked = link(api.group)
+        func isCurrent() -> Bool { generation == assistantPageGeneration && link(api.group) === asked && showsPage(of: api) }
         do {
             var st = try await api.assistant(includingDeleted: true)
             guard isCurrent() else { return } // another group or manager was picked meanwhile
@@ -3404,12 +3411,14 @@ final class AppModel {
         #else
         let switchEpoch: UInt64 = 0
         #endif
+        let asked = link(key.group)
         do {
             // Not in the list: there is no detail to add. This runs on its own whenever a chat opens, so a session the
             // list does not have (hidden from it, or gone) is not a chat error. A transcript that cannot be read is
             // still reported, by the read of the transcript itself. The composer still needs a reason when the row
             // stays missing (#8748). A retained row the hub no longer has must leave the index so that reason shows.
             let answer = try await api.sessionListDetailAnswer(key, title: latest(key)?.title ?? "", includingArchived: true)
+            guard link(key.group) === asked else { return }
             detailAt[key] = answer.revision
             guard let full = answer.row else {
                 if retainedSessionKeys.contains(key) { dropRetainedSessionRow(key) }
@@ -3427,7 +3436,9 @@ final class AppModel {
                 // A folded child does not join the root window while its parent row exists.
                 childIndex.hold(full)
                 childRowsRead(parentKey)
-                if let parent = await parentRow(parentKey, api: api) {
+                let parent = await parentRow(parentKey, api: api)
+                guard link(key.group) === asked else { return }
+                if let parent {
                     if session(parent.key) == nil {
                         applySessions([parent.machineRef: Self.replacing(parent, in: sessionsByMachine[parent.machineRef] ?? [])])
                     }
@@ -3520,18 +3531,24 @@ final class AppModel {
             return
         }
         childHints[key] = gate
+        let asked = link(key.group)
         childRefreshTasks[key] = Task { [weak self] in
-            await self?.drainChildRefresh(key, initialAPI: api)
+            await self?.drainChildRefresh(key, link: asked, initialAPI: api)
         }
         await waitForChildRefresh(key)
     }
 
-    private func drainChildRefresh(_ key: SessionKey, initialAPI: APIClient) async {
+    private func drainChildRefresh(_ key: SessionKey, link: HubLink?, initialAPI: APIClient) async {
         while true {
             let api = childRefreshAPIs[key] ?? initialAPI
             await childIndex.refresh(parent: key, api: api) { [weak self] rows in
-                guard let self else { return rows }
+                guard let self, self.link(key.group) === link else { return nil }
                 return self.seenOutbox.landRows(rows, at: Date())
+            }
+            guard self.link(key.group) === link else {
+                // Ended by `forgetChildren` already (cancelled), and the key may have a new link's read by now.
+                if !Task.isCancelled { finishChildRefresh(for: key) }
+                return
             }
             childRowsRead(key)
             var gate = childHints[key] ?? FetchHint()
@@ -3576,6 +3593,17 @@ final class AppModel {
         guard (parent?.children?.sidesUnread ?? 0) > 0 else { return }
         if childIndex.isLoaded(key), childIndex.knownNow(key).contains(where: SideFold.isSideRow) { return }
         await runChildRefresh(key, api: api, hint: nil, force: false)
+    }
+
+    /// The children read for `group`'s open chats go, with the pages still out.
+    private func forgetChildren(_ group: String) {
+        for (key, task) in childRefreshTasks where key.group == group {
+            task.cancel()
+            childHints[key] = nil
+            childForceQueued.remove(key)
+            finishChildRefresh(for: key)
+        }
+        childIndex.forget(group)
     }
 
     private func finishChildRefresh(for key: SessionKey) {
@@ -4536,12 +4564,29 @@ final class AppModel {
         guard plan.refetch else { return }
         // Questions answered on the computer while the socket was down are gone from the hub: drop their cards.
         Task {
-            defer { connection.caughtUp(Self.interactionsPart(group)) }
-            let asked = Date.now
-            guard let ixs = try? await api(group)?.interactions() else { return }
-            replaceInteractions(group, ixs, askedAt: asked)
+            try? await rereadInteractions(link)
+            guard self.link(group) === link else { return } // the group's new link catches up by itself
             summariesChanged()
+            connection.caughtUp(Self.interactionsPart(group))
         }
+    }
+
+    /// `link`'s pending interactions as its hub has them now; nothing once the link is no longer its group's. Two reads of
+    /// a link can be out at once, and an answer asked before the one shown does not replace it. `sharing`: the read that is
+    /// out will do, as for a snapshot, which a new link's first hello asks for along with the catch-up.
+    func rereadInteractions(_ link: HubLink, sharing: Bool = false) async throws {
+        if sharing, let out = link.interactionsRead { return try await out.value }
+        link.interactionsAsked += 1
+        let read = link.interactionsAsked, asked = Date.now
+        let task = Task {
+            defer { if read == link.interactionsAsked { link.interactionsRead = nil } }
+            let ixs = try await link.api.interactions()
+            guard self.link(link.group) === link, read > link.interactionsShown else { return }
+            link.interactionsShown = read
+            replaceInteractions(link.group, ixs, askedAt: asked)
+        }
+        link.interactionsRead = task
+        try await task.value
     }
 
     private func occurrence(_ ix: Interaction) -> InteractionOccurrence {
@@ -7516,8 +7561,7 @@ final class AppModel {
         toolResults.forget(groups: gone)
         PortForwarder.shared.close(groups: gone)
         machines = machines.filter { !gone.contains($0.group) }
-        sessionsByMachine = sessionsByMachine.filter { !gone.contains($0.key.group) }
-        interactions = interactions.filter { !gone.contains($0.value.group) }
+        forgetAnswers(gone, hubLevel: false) // the hub-level pages follow the group picked instead (`hubChanged`)
         AgentSync.stopDiskPulls(in: gone)
         for key in chats.keys where gone.contains(key.group) { dropChat(key) }
         for group in gone { ChatCache.queueRemoval(group: group, in: stateFolder) }
@@ -7531,14 +7575,12 @@ final class AppModel {
         if let k = openChat, gone.contains(k.group) { openChat = nil }
         if let k = assistantCurrent, gone.contains(k.group) { assistantCurrent = nil }
         for g in gone {
-            StateCache.remove(Self.snapshotName(g), in: stateFolder)
             PinsStore.forget(suffix: g)
             AgentsDisplayStore.forget(group: g, in: stateFolder)
             assistantPicks[g] = nil
             managerRosters[g] = nil
             rostersKept.remove(g)
             managerRosterUnsupported.remove(g)
-            inboxNeedsYou[g] = nil
             defaultAssistantReads.remove(g)
             assistantItemManagers = assistantItemManagers.filter { $0.key.group != g }
             InboxHandOffMemory.forget(group: g)
@@ -7770,11 +7812,39 @@ final class AppModel {
 
     /// One read of the hub-level hub's sessions in Needs You; a failed one keeps the last.
     func readNeedsYou() async {
-        guard let group = hub?.group, countsAgentsItself(in: group),
-              let api = api(group), let rows = try? await api.sessionsNeedingYou() else { return }
-        guard group == hub?.group, countsAgentsItself(in: group) else { return }
+        guard let group = hub?.group, countsAgentsItself(in: group), let api = api(group) else { return }
+        let connection = link(group)
+        guard let rows = try? await api.sessionsNeedingYou() else { return }
+        guard group == hub?.group, connection === link(group), countsAgentsItself(in: group) else { return }
         needsYou = (group, rows)
         countBadges()
+    }
+
+    /// What the hubs of `groups` answered goes with the credential they answered on: none of the last account's sessions,
+    /// cards and counts is listed, counted or read back at the next launch while the new one's are on their way
+    /// (`NavigationCounts.updatePairings` does the same for the counts views). The assistants stay as after a launch,
+    /// until the new hub answers its own. `hubLevel`: the Inbox and the To-dos are one of these hubs' and go too, with
+    /// the reads of them still out.
+    private func forgetAnswers(_ groups: Set<String>, hubLevel: Bool) {
+        guard !groups.isEmpty else { return }
+        pendingSessions = pendingSessions.filter { !groups.contains($0.key.group) } // a burst from before this
+        for group in groups {
+            sessionLists.forget(group)
+            forgetChildren(group) // before the sessions: a side read for an open chat would be listed on its own
+            inboxNeedsYou[group] = nil
+            if managerRosters[group] != nil { rostersKept.insert(group) }
+            StateCache.removeInWriteOrder(Self.snapshotName(group), in: stateFolder)
+        }
+        if let read = needsYou, groups.contains(read.group) { needsYou = nil }
+        sessionsByMachine = sessionsByMachine.filter { !groups.contains($0.key.group) }
+        interactions = interactions.filter { !groups.contains($0.value.group) }
+        if hubLevel {
+            InboxStore.shared.forget()
+            TodoStore.shared.forget()
+        }
+        // The roster is a kept one now: when the hub answers the same again, the lists are still to be asked by assistant.
+        if let group = hub?.group, groups.contains(group) { followScope() }
+        summariesChanged()
     }
 
     /// Muting an agent or a space takes its questions off the Agents badge (each group's hub keeps its own mutes); a task
@@ -8225,18 +8295,16 @@ final class AppModel {
     /// One group's machines, sessions and interactions.
     private func readSnapshot(_ link: HubLink) async {
         let api = link.api, group = link.group
-        let asked = Date.now
         let removalRevision = machineRemovalRevision[group]
         do {
             async let m = api.machines()
             let page = sessionLists.list(link, model: self)
             async let s: Void = page.refresh()
-            async let i = api.interactions()
-            let (machines, _, ixs) = try await (m, s, i)
+            async let i: Void = rereadInteractions(link, sharing: true)
+            let (machines, _, _) = try await (m, s, i)
             guard self.link(group) === link else { return } // removed meanwhile
             if removalRevision == machineRemovalRevision[group] { replaceMachines(group, machines) }
-            // refresh() already reconciles the loaded paging window and its counts.
-            replaceInteractions(group, ixs, askedAt: asked)
+            // refresh() already reconciles the loaded paging window and its counts, and the interactions land by themselves.
             link.live.ensureConnected()
         } catch {
             // The title says Waiting for Network / Connecting…; with several groups one unreachable is not an error to show.

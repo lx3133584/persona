@@ -373,6 +373,8 @@ struct UndeliveredTests {
         model.registry = HubRegistry(hubs: [PairedHub(id: "other-pair", config: ServerConfig(url: hub.url, token: "other-device"), deviceID: "phone")])
         model.buildLinks()
         model.link("")?.received(HubHello(features: ["agent_message_hold", "sessions_lookup"]))
+        #expect(model.session(key) == nil, "the last pairing's rows go with it")
+        model.applySessions([ref: [try agent(heldJSON)]])
         #expect(!model.heldRetryDisabled(try visibleOffer(model)))
         await model.retryUndelivered(key, "x", shown: original)
         #expect(hub.sent("POST", retryPath).count == 1)

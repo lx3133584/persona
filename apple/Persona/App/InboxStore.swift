@@ -51,7 +51,7 @@ final class InboxStore {
     @ObservationIgnored private var marks = InboxMarks()
     /// The list on disk paints a cold start: written at most once a minute (3.3 MB on a busy hub, #4740), and when the
     /// app leaves. The cursor travels in this same record only while the items are exactly the hub list it names.
-    @ObservationIgnored private let saver = Throttle(gap: .seconds(60))
+    @ObservationIgnored let saver = Throttle(gap: .seconds(60))
     private static let stateName = "inbox-items"
     nonisolated struct Saved: Codable, Sendable {
         let items: [InboxItem]
@@ -320,6 +320,9 @@ final class InboxStore {
         storedSources = nil
         error = nil
         save()
+        // Not left to that write, a minute away at most: the app may be ended before it, and start with this list again.
+        // In line with the writes, so that one of this list still on its way does not bring it back.
+        StateCache.removeInWriteOrder(Self.stateName, in: cacheFolder)
     }
 
     /// The Inbox widget's Needs You count includes the current assistant's read and unread open action items.
@@ -508,7 +511,7 @@ final class InboxStore {
     private func save() {
         let saved = Self.makeSaved(items: items, cursor: cursor, cursorRevision: cursorRevision,
                                    itemsRevision: itemsRevision, marksEmpty: marks.isEmpty, owner: cacheOwner())
-        saver.run { [cacheFolder] in StateCache.save(Self.stateName, saved, in: cacheFolder) }
+        saver.run { [cacheFolder] in StateCache.saveIfChanged(Self.stateName, saved, in: cacheFolder) }
     }
 
     private func apply(_ list: [InboxItem]) {

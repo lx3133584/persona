@@ -78,8 +78,6 @@ extension AppModel {
         screenTrails[key]?.walkTo = nil
         forgetEndedInteraction(ix)
         toast = Toast(String(localized: "The terminal didn't move to another question. Check it with View Terminal."), style: .error)
-        let asked = Date.now
-        guard let ixs = try? await api(ix.group)?.interactions() else { return }
-        replaceInteractions(ix.group, ixs, askedAt: asked)
+        if let link = link(ix.group) { try? await rereadInteractions(link) }
     }
 }

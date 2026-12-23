@@ -92,7 +92,8 @@ import Observation
         self.model = model
         if let list = lists[link.group] { return list }
         let group = link.group
-        let list = SessionListModel<Session>(id: { $0.id }, removalID: { SessionListIdentity.runtime($0, group: group)?.path },
+        let query = bases[group].map { managed($0, group: group) } ?? SessionListQuery()
+        let list = SessionListModel<Session>(query: query, id: { $0.id }, removalID: { SessionListIdentity.runtime($0, group: group)?.path },
             fetch: { [weak link] query, cursor, since in
                 guard let link else { throw CancellationError() }
                 var api = link.api
@@ -342,7 +343,7 @@ import Observation
         guard aggregate(scope) == nil, let model, let link = model.link(scope.hub), lists[scope.hub]?.paged == true else { return }
         let query = selected
         let counts = try? await link.api.sessionListCounts(scope.query)
-        guard selected == query else { return }
+        guard selected == query, model.link(scope.hub) === link else { return }
         aggregates[scope] = counts
     }
 
@@ -399,6 +400,22 @@ import Observation
         bases = [:]
         model?.forgetListedRows() // an older pairing's or query's rows are no hub's list any more
         model = nil
+    }
+
+    /// What `group`'s hub listed on a credential the group no longer has: its rows and counts, and the reads still out.
+    /// What the pages ask for stays (`bases`): the group's next link is asked it.
+    func forget(_ group: String) {
+        countsReads.removeValue(forKey: group)?.cancel()
+        countsWindows.removeValue(forKey: group)
+        countsHints.removeValue(forKey: group)
+        unreadAtCounts[group] = nil
+        lists.removeValue(forKey: group)?.cancel()
+        for (scope, page) in sections where scope.hub == group {
+            page.cancel()
+            sections[scope] = nil
+        }
+        for scope in aggregates.keys where scope.hub == group { aggregates[scope] = nil }
+        model?.forgetListedRows(group)
     }
 }
 

@@ -26,7 +26,7 @@ import Observation
     /// keeps it until the next answer: the order is the computers' and has no revision, so the spaces do not fall back to
     /// the app's own order in between and jump.
     private(set) var spaceOrder: SpaceOrder?
-    private(set) var query = SessionListQuery()
+    private(set) var query: SessionListQuery
     /// The rows are the whole collection with a checkpoint (a legacy query on a paging hub), not a window.
     @ObservationIgnored private(set) var complete = false
     @ObservationIgnored private(set) var revision: String?
@@ -57,10 +57,11 @@ import Observation
     /// to-do's new agent was missing and shown as Follow Up while it worked).
     @ObservationIgnored var outside: (([Row]) -> Void)?
 
-    init(id: @escaping (Row) -> String, removalID: @escaping (String) -> String?,
+    init(query: SessionListQuery = SessionListQuery(), id: @escaping (Row) -> String, removalID: @escaping (String) -> String?,
          fetch: @escaping Fetch, counts: @escaping @MainActor (SessionListQuery) async throws -> SessionListCounts,
          waitForHints: @escaping @MainActor () async throws -> Void = { try await Task.sleep(for: .milliseconds(150)) },
          hintWindow: HintWindow = HintWindow(length: { .zero })) {
+        self.query = query
         self.id = id
         self.removalID = removalID
         self.fetch = fetch

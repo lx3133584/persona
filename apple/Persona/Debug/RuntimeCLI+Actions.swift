@@ -130,14 +130,15 @@ extension RuntimeCLI {
     private static func scroll(_ a: Args) -> Reply {
         AgentsFeed.pagingProbe?.reader.cancel()
         var views: [UIScrollView] = []
+        let page = { (v: UIScrollView) in v.accessibilityFrame.size } // the chat's list runs on above the page (`OldestEndRoom`)
         func collect(_ v: UIView) {
-            if let s = v as? UIScrollView, !s.isHidden, s.window != nil, s.contentSize.height > s.bounds.height + 1, drawn(s) {
+            if let s = v as? UIScrollView, !s.isHidden, s.window != nil, s.contentSize.height > page(s).height + 1, drawn(s) {
                 views.append(s)
             }
             v.subviews.forEach(collect)
         }
         windows.forEach(collect)
-        let area = { (v: UIScrollView) in v.bounds.width * v.bounds.height }
+        let area = { (v: UIScrollView) in page(v).width * page(v).height }
         let picked: UIScrollView?
         if let at = a["at"] as? [Double], at.count == 2 {
             let point = CGPoint(x: at[0], y: at[1])
@@ -152,10 +153,10 @@ extension RuntimeCLI {
         switch a["to"] as? String {
         case "top": y = top
         case "bottom": y = bottom
-        default: y += CGFloat(a["pages"] as? Double ?? 1) * s.bounds.height * 0.8
+        default: y += CGFloat(a["pages"] as? Double ?? 1) * page(s).height * 0.8
         }
         s.setContentOffset(CGPoint(x: s.contentOffset.x, y: min(bottom, max(top, y))), animated: false)
-        let f = s.convert(s.bounds, to: nil)
+        let f = s.accessibilityFrame
         return ["offset": Double(s.contentOffset.y), "contentHeight": Double(s.contentSize.height),
                 "frame": [f.minX, f.minY, f.width, f.height].map { Double($0) }]
     }

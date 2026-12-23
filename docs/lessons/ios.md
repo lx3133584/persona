@@ -1179,6 +1179,14 @@ Use an invalidation revision as the task key and handle the flag after completio
   Likely repeated estimated positioning and real-height measurement of offscreen lazy rows (SwiftUI internals were not inspected). Topic groups use `VStack` (`LarkChatStack`),
   with `onScrollVisibilityChange` for on-screen-only work. Upstream row-based position holding (`scrollTargetLayout`, `LarkHistoryHold`) later made this test pass alone,
   but still hang after others in the suite (11/04 evening), so it is not sufficient. This does not contradict the preceding warning: topic pages start at 40 and add 40; hundreds are needed to hit it.
+- A `LazyVStack` makes and takes away the same rows for ever near its far end once an accessibility client has read the app (VoiceOver, Voice Control, any UI test, `idb ui describe-all`),
+  main thread at 100 % (2026-12-23, dragging a short chat with a draft card into its history; iOS 26.5, read out of the lazy cache with lldb). It then makes one more page of rows, down to about
+  `content height + margin at that end - page`, and the content height counts unmade rows at the average of the made ones: a tall row raises it, the short last rows are made, the measured
+  height drops, they are past the limit and go. `sample` shows `LazySubviewPlacements.updateValue` under `GraphHost.flushTransactions`; whatever else is laid out each time (here the composer) is not the cause.
+  - It does not end when the last row's height plus that margin is under a page. `OldestEndRoom` gives the end a page more margin and runs the list on by as much off the page: same viewport, landings and VoiceOver pages.
+  - Tried without effect: dropping `scrollPosition`, `scrollTargetLayout` or the visibility callbacks, size-change anchors, `scrollContentOffsetAdjustmentBehavior`, a wrapper `Layout` holding the height.
+    `.environment(\.accessibilityEnabled, false)` on the stack ends it and takes every message out of VoiceOver: compare the element tree, not only the screen.
+  - Reproduce it with a client attached: the same drag is fine without one. Stepping the offset by 2 pt over the whole range hits it every time; a finger missed it once in five.
 - SwiftUI `onScrollPhaseChange` enters `.animating` for incoming content and programmatic offsets too; to respond only to users, check `.tracking` / `.interacting`.
 - Finger-following collapse / expansion (Safari-style bars) is not "toggle state + animation": put 0…1 `progress` in a separate `@Observable` read only by that small view,
   write it per scroll `frame`, and overlay the moving piece rather than changing content frames (which relayout the entire page and jump messages). Snap on release.

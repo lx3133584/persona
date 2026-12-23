@@ -29,6 +29,13 @@ import SwiftUI
         }
         attachment = owner
         self.list = list
+        // Read as its part on the page, not with what runs on above it: what a UI test swipes and measures.
+        list.accessibilityFrameBlock = { [weak self, weak list] in
+            guard let list else { return .zero }
+            var shown = list.bounds
+            shown.size.height -= self?.past ?? 0
+            return UIAccessibility.convertToScreenCoordinates(shown, in: list)
+        }
     }
 
     func detach(owner: ObjectIdentifier) {
@@ -71,6 +78,11 @@ import SwiftUI
     var toggled: ((_ closing: Bool) -> (keep: Bool, rise: Bool))?
     /// Set by the chat: how high on screen (window y) a held row may rise, just under the top bar.
     var riseTop: CGFloat = 0
+    /// How far the list runs on above the page (`OldestEndRoom`).
+    var past: CGFloat {
+        get { jumps.past }
+        set { jumps.past = newValue }
+    }
     /// Set by the chat: a kept hold whose header the list could not keep where it was (a work line folded at the newest
     /// end, `glide`) took the list to the newest end. The chat follows again from there (#1173).
     var landed: (() -> Void)?

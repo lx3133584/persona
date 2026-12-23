@@ -28,6 +28,8 @@ import UIKit
     private var done: (() -> Void)?
     private var landing: Task<Void, Error>?
     private(set) var generation: UInt = 0
+    /// How far the list runs on above the page (`OldestEndRoom`): no part of a screen of it.
+    var past: CGFloat = 0
 
     /// One position request owns the list until a new request, a real drag or a presentation change.
     func land(_ action: @escaping @MainActor () async throws -> Void) {
@@ -74,7 +76,7 @@ import UIKit
         let target = Self.target(list, goal)
         if goal == .newest {
             // Past the newest end (a rubber band) is there already, as it always was for ↓.
-            switch ChatJump.plan(gap: list.contentOffset.y - target, screen: list.bounds.height) {
+            switch ChatJump.plan(gap: list.contentOffset.y - target, screen: list.bounds.height - past) {
             case .none:
                 put(list, target)
                 return done()
@@ -85,7 +87,7 @@ import UIKit
                 seconds = s
             }
         } else {
-            let path = ChatJump.path(from: list.contentOffset.y, to: target, screen: list.bounds.height)
+            let path = ChatJump.path(from: list.contentOffset.y, to: target, screen: list.bounds.height - past)
             put(list, path.start)
             guard path.seconds > 0 else { return done() }
             seconds = path.seconds

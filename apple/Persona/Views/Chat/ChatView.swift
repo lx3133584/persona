@@ -2497,7 +2497,7 @@ struct ChatView: View {
         scratch.startMends += 1
         #endif
         let savedGap = max(0, pin.measuredNewestGap ?? scratch.newestGap)
-        let viewportHeight = max(pin.list?.bounds.height ?? 0, scratch.listFrame.height)
+        let viewportHeight = max((pin.list?.bounds.height ?? 0) - pin.past, scratch.listFrame.height)
         let anchorID = ChatLines.misplacedStartAnchorID(
             savedGap: savedGap,
             viewportHeight: viewportHeight,
@@ -2538,7 +2538,7 @@ struct ChatView: View {
         let oldList = pin.list
         let savedGap = max(0, pin.measuredNewestGap ?? scratch.newestGap)
         let wasFollowing = follow.follows
-        let viewportHeight = max(oldList?.bounds.height ?? 0, scratch.listFrame.height)
+        let viewportHeight = max((oldList?.bounds.height ?? 0) - pin.past, scratch.listFrame.height)
         scratch.startY = 0
         scratch.newestLineSpan = nil
         scratch.beforeNewestSpan = nil
@@ -4683,6 +4683,7 @@ struct ChatView: View {
             #endif
         }
         .flippedBack() // the scroll view itself upside down; every row above is flipped back
+        .modifier(OldestEndRoom(room: headerRoom + 10, pin: pin))
         .coordinateSpace(.named(CodeBarTop.list)) // the list's frame, margins and all: where a pinned code bar's line starts
         // Safe areas would land on the wrong ends of a flipped scroll view: ignore them and add the room ourselves.
         // (Content top = the composer side on screen, content bottom = the navigation side.) The newest end has the
@@ -4693,7 +4694,6 @@ struct ChatView: View {
         // Where the list runs on behind the footer (`underFooter`) its newest end has that much more room: every message
         // rests where it would on a list ending at the footer, and the offset past the inset (`newestGap`) is the same.
         .contentMargins(.top, Self.endRoom + under, for: .scrollContent)
-        .contentMargins(.bottom, headerRoom + 10, for: .scrollContent)
         .scrollIndicators(.hidden)
         // iOS 26's soft edge blur works out its region on the unflipped view and fogged the whole list.
         .scrollEdgeEffectHiddenWhenSupported(true, for: .all)
@@ -4744,7 +4744,7 @@ struct ChatView: View {
         .onScrollGeometryChange(for: ListScroll.self, of: {
             ListScroll(offset: $0.contentOffset.y, height: $0.containerSize.height - under, x: $0.contentOffset.x,
                        top: $0.contentInsets.top, content: $0.contentSize.height,
-                       shown: $0.containerSize.height + $0.contentInsets.top + $0.contentInsets.bottom - under,
+                       shown: $0.containerSize.height + $0.contentInsets.top + $0.contentInsets.bottom - pin.past - under,
                        farthest: $0.contentSize.height - $0.containerSize.height - $0.contentInsets.top)
         }) { old, new in
             guard scratch.presentationActive else { return }

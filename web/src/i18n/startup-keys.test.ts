@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { startupMatcher } from "./startup-keys";
 import startup from "./startup-namespaces.json";
+import early from "./early-namespaces.json";
 import modelIdMessages from "./locales/en/lib-model-id.json";
 import emptyResponseMessages from "./locales/en/chat-empty-response.json";
 import hubSettingsMessages from "./locales/en/settings-hubsettings.json";
@@ -178,6 +179,25 @@ describe("startupMatcher", () => {
       "new_main_done_carried", "new_main_done", "new_main_failed", "new_main_title", "new_main", "new_main_body",
       "carry_summary", "carry_summary_hint", "new_main_elsewhere", "open_archived",
     ]) expect(configured(`assistant-assistantchat.${key}`), key).toBe(false);
+  });
+
+  it("keeps what a Direction's chat draws eager and defers the clear run's questions and results", () => {
+    const configured = startupMatcher(startup);
+    for (const key of ["direction_handoff_ellipsis", "direction_show_earlier", "direction_clear_working"]) {
+      expect(configured(`assistant-assistantchat.${key}`), key).toBe(true);
+    }
+    for (const key of ["done", "confirm_title", "confirm_body", "confirm", "expired", "turn_changed", "current_turn", "pending", "check"]) {
+      expect(configured(`assistant-assistantchat.direction_clear_${key}`), key).toBe(false);
+    }
+  });
+
+  it("keeps a gone card's notice eager and leaves a queued answer's states to the cards' early catalog", () => {
+    const configured = startupMatcher(startup), inEarly = startupMatcher(early);
+    expect(configured("chat-interactions.answer_gone")).toBe(true);
+    for (const key of ["queued", "unconfirmed", "draft", "dialog", "pending", "wait_working", "wait_elapsed", "wait_claude_hook"]) {
+      expect(configured(`chat-interactions.answer_${key}`), key).toBe(false);
+      expect(inEarly(`chat-interactions.answer_${key}`), key).toBe(true);
+    }
   });
 
   it("keeps notification copy out of the first-screen startup catalog", () => {

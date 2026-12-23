@@ -5,7 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { catalogFallbacks, catalogFiles, catalogModule, i18nCatalogs, i18nTestCatalogs } from "./i18n-catalogs";
+import { catalogFallbacks, catalogFiles, catalogModule, columnsExpression, i18nCatalogs, i18nTestCatalogs } from "./i18n-catalogs";
 import { flatten } from "./src/i18n/locales/flatten";
 import startupNamespaces from "./src/i18n/startup-namespaces.json";
 import earlyNamespaces from "./src/i18n/early-namespaces.json";
@@ -126,6 +126,29 @@ describe("i18n catalogs under Vitest", () => {
   }
 });
 
+/** A catalog module's default export, evaluated as a bundle would. */
+function evaluated(code: string): Record<string, string> {
+  return new Function(`${code.replace(/^export default /m, "const d = ").replace(/^export const fallbacks = /m, "const f = ")}\nreturn d;`)() as Record<string, string>;
+}
+
+describe("columnsExpression", () => {
+  const round = (catalog: Record<string, string>) => new Function(`return ${columnsExpression(catalog)};`)() as Record<string, string>;
+
+  it("gives back every key and text in order, whatever characters a text holds", () => {
+    const catalog = {
+      "chat.a": "plain", "chat.b_other": "{count} 件\n二行目", "chat-x.a": "", "ui.path": "C:\\dir\\n and \\t", "ui.code": "`${x}` \"q\" 'q'",
+      "chat.c": "a namespace that comes back", "ui.sep": "a/b c|d\u2028e", "ui.dotted.name+1": "絵文字 👩‍💻",
+    };
+    expect(JSON.stringify(round(catalog))).toBe(JSON.stringify(catalog));
+    expect(round({})).toEqual({});
+  });
+
+  it("refuses a text or key its separators would split", () => {
+    expect(() => columnsExpression({ "a.b": "one\ttwo" })).toThrow(/a\.b.*tab/);
+    for (const key of ["a.b c", "a.b/c", "a.b\tc", "nodot", ".b", "a."]) expect(() => columnsExpression({ [key]: "x" }), key).toThrow(/key/);
+  });
+});
+
 describe("catalogModule", () => {
   const meta = fileURLToPath(new URL("./src/i18n/locales/en/_meta.json", import.meta.url));
 
@@ -142,7 +165,15 @@ describe("catalogModule", () => {
   it("emits a single module without imports when inlined", () => {
     const code = catalogModule(meta, "admin", true);
     expect(code).not.toMatch(/^import /m);
-    expect(code).toMatch(/^export default JSON\.parse\(/);
+    expect(code.split("\n")).toHaveLength(2);
+    expect(code).toMatch(/^export default \(\(\) => \{/);
+  });
+
+  it("writes a namespace once in the inline form, however many keys it has", () => {
+    const code = catalogModule(meta, "client-startup", true);
+    const keys = Object.keys(evaluated(code)).filter((key) => key.startsWith("chat-chatview."));
+    expect(keys.length).toBeGreaterThan(50);
+    expect(code.split("chat-chatview").length - 1).toBe(1);
   });
 
   it("reads the inlined catalog from a file under Vitest", () => {
@@ -151,8 +182,8 @@ describe("catalogModule", () => {
     const file = /readFileSync\(("[^"]+"), "utf8"\)/.exec(code)?.[1];
     expect(file).toBeDefined();
     expect(code).toMatch(/^import \{ readFileSync \} from "node:fs";$/m);
-    // the same JSON and the same fallbacks as the inline form
-    expect(readFileSync(JSON.parse(file!) as string, "utf8")).toBe(JSON.parse(/^export default JSON\.parse\((".*")\);$/m.exec(inline)![1]));
+    // the same strings in the same order, and the same fallbacks, as the inline form
+    expect(readFileSync(JSON.parse(file!) as string, "utf8")).toBe(JSON.stringify(evaluated(inline)));
     expect(code.split("\n").at(-1)).toBe(inline.split("\n").at(-1));
   });
 

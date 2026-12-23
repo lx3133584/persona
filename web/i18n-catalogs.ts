@@ -149,14 +149,35 @@ export function catalogFallbacks(dir: string, kind: Kind): Record<string, Catalo
   return Object.fromEntries(fallbackLangs(dir).map((l) => [l, fallbackEntries(own, readCatalog(join(dirname(dir), l), kind))]));
 }
 
+/**
+ * An expression that builds `catalog`, for the inline form: one string of tab-separated fields, first the keys
+ * ("ns a b/ns2 c"), then each key's text in the same order, and the code that puts them together again. Keys beside
+ * keys and texts beside texts, with each namespace written once, compress better than `"ns.a":"…"` pairs: the startup
+ * catalog, which is on the first screen, is 1.5 to 2.1 KB smaller in brotli, by language. The code is in each catalog
+ * rather than in a module they share, so that a catalog still loads as one file and changes only with its own strings.
+ * Throws on a key or a text that holds a separator.
+ */
+export function columnsExpression(catalog: Catalog): string {
+  const groups: string[][] = [];
+  for (const [key, text] of Object.entries(catalog)) {
+    const [, ns, name] = /^([^\s/.]+)\.([^\s/]+)$/.exec(key) ?? [];
+    if (!ns) throw new Error(`i18n-catalogs: the key ${JSON.stringify(key)} is not "namespace.name" without spaces or slashes`);
+    if (text.includes("\t")) throw new Error(`i18n-catalogs: the text of ${key} holds a tab, which separates the texts in a built catalog`);
+    if (groups.at(-1)?.[0] === ns) groups.at(-1)!.push(name);
+    else groups.push([ns, name]);
+  }
+  const fields = [groups.map((group) => group.join(" ")).join("/"), ...Object.values(catalog)].join("\t");
+  return `(() => { const [keys, ...texts] = ${JSON.stringify(fields)}.split("\\t"), out = {}; let i = 0; `
+    + `for (const group of keys.split("/")) { const [ns, ...names] = group.split(" "); for (const name of names) out[ns + "." + name] = texts[i++]; } return out; })()`;
+}
+
 // The import form imports every namespace JSON, so the dev server treats each as its own module and an edit to one
 // reloads only it. The inline form (the build and tests) reads and flattens them here into one module holding one
-// JSON.parse of a string: in the bundle that is about 26 KB smaller gzipped per language than ~300 object literals
-// (each key's namespace prefix repeated, and per-module wrapping), and engines parse JSON faster than the same object
-// as code; under Vitest every test file loads the catalogs, and ~300 JSON modules per language through the module
-// runner were most of the suite's setup time.
+// string (columnsExpression), far smaller in the bundle than ~300 object literals (each key's namespace prefix
+// repeated, and per-module wrapping) and faster to evaluate; under Vitest every test file loads the catalogs, and ~300
+// JSON modules per language through the module runner were most of the suite's setup time.
 //
-// The file form (Vitest) holds the same JSON in a file the module reads: every test file is a fresh worker that
+// The file form (Vitest) holds the same strings as JSON in a file the module reads: every test file is a fresh worker that
 // fetches and runs the catalog modules again (src/i18n/test-setup.ts), and a module holding client-rest as one
 // ~0.8 MB string literal took about 70 ms of each file's ~100 ms setup, where reading and parsing the file takes a few.
 export function catalogModule(metaPath: string, kind: Kind, inline: boolean | "file" = false): string {
@@ -167,7 +188,7 @@ export function catalogModule(metaPath: string, kind: Kind, inline: boolean | "f
     return [`import { readFileSync } from "node:fs";`, `export default JSON.parse(readFileSync(${JSON.stringify(file)}, "utf8"));`, fallbacks].join("\n");
   }
   if (inline) {
-    return [`export default JSON.parse(${JSON.stringify(JSON.stringify(readCatalog(dir, kind)))});`, fallbacks].join("\n");
+    return [`export default ${columnsExpression(readCatalog(dir, kind))};`, fallbacks].join("\n");
   }
   const path = (file: string) => JSON.stringify(file.replace(/\\/g, "/"));
   const namespaces = catalogFiles(metaPath, kind);

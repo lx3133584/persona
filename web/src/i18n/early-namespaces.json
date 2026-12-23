@@ -149,6 +149,7 @@
   "chat-interactions.allow",
   "chat-interactions.already_answered",
   "chat-interactions.always_scope_",
+  "chat-interactions.answer_",
   "chat-interactions.answered",
   "chat-interactions.approve",
   "chat-interactions.bash_source",

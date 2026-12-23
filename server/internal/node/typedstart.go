@@ -300,11 +300,7 @@ func (n *Node) closeNewTab(ctx context.Context, launch host.Launcher, created *h
 	if !ok || adoptedPane(ctx) != nil {
 		return false
 	}
-	space := created.SpaceID
-	if space == "" {
-		space = ws
-	}
 	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	return org.Close(cctx, created.Pane, space, created.SlotID) == nil
+	return host.Reap(cctx, org, created, ws) == nil
 }

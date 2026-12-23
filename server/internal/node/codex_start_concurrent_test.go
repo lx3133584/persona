@@ -95,7 +95,7 @@ func TestCodexStartsInSameDirectoryRunConcurrently(t *testing.T) {
 				return map[string]any{"tab": map[string]any{"tab_id": fmt.Sprintf("w1:t%d", next)}, "root_pane": map[string]any{"pane_id": fmt.Sprintf("w1:p%d", next)}}
 			})
 			if cleanupFails {
-				f.reply("tab.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
+				f.reply("pane.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
 			}
 			waiting := make(chan string, 2)
 			seen := map[string]bool{}
@@ -163,7 +163,7 @@ func TestCodexStartsInSameDirectoryRunConcurrently(t *testing.T) {
 				t.Fatalf("pending cleanups = %d, want %d", pending, want)
 			}
 			if cleanupFails {
-				f.reply("tab.close", map[string]any{})
+				f.reply("pane.close", map[string]any{})
 				if err := n.closeAbandonedCodex(context.Background(), key); err != nil {
 					t.Fatal(err)
 				}

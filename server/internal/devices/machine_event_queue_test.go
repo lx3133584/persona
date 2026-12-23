@@ -251,7 +251,7 @@ func TestEventQueueStrictPerMachineOrder(t *testing.T) {
 }
 
 // TestEventQueueStateLoadFlushBarrier verifies that state.load waits for all prior queued events
-// (including a state.put queued behind a slower claude.dirs event) to finish and flush through
+// (a state.put sent after a slower claude.dirs event among them) to finish and flush through
 // nodeStateWriter before reading NodeSessions.
 func TestEventQueueStateLoadFlushBarrier(t *testing.T) {
 	st := newBlockingSettingsStore()
@@ -274,7 +274,7 @@ func TestEventQueueStateLoadFlushBarrier(t *testing.T) {
 		t.Fatal("claude.dirs did not enter Store")
 	}
 
-	// 2. Enqueue state.put right behind claude.dirs; it cannot run until claude.dirs unblocks.
+	// 2. state.put comes right after claude.dirs; it goes to the state writer at once.
 	m.dispatchPeerEvent(nil, "state.put", json.RawMessage(`{"session_id":"s-barrier","state":{"launcher":"claude","cwd":"/work/barrier"}}`))
 
 	// 3. Issue state.load on a separate goroutine (matching Peer.Serve's request dispatch).
@@ -288,14 +288,14 @@ func TestEventQueueStateLoadFlushBarrier(t *testing.T) {
 		loaded <- loadResult{out: out, err: err}
 	}()
 
-	// state.load must stay behind the flush barrier while claude.dirs (and thus state.put) is still pending.
+	// state.load must stay behind the flush barrier while claude.dirs is still pending.
 	select {
 	case r := <-loaded:
 		t.Fatalf("state.load bypassed flush barrier before prior state.put completed: %+v (err=%v)", r.out, r.err)
 	case <-time.After(150 * time.Millisecond):
 	}
 
-	// Release claude.dirs; state.put now runs, commits to Store, and state.load must see it.
+	// Release claude.dirs; state.load must see the state.
 	st.stallSetting.Store(false)
 	release()
 

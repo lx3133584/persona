@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/osproc/osproctest"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
+	"github.com/nwverse/persona/server/internal/testkit"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -38,6 +39,7 @@ type fakeHerdr struct {
 	hooks  []func(c herdrCall)
 	// replyLimit simulates herdr's partial socket write; zero sends complete replies.
 	replyLimit int
+	front      testkit.HerdrFront // what pane.process_info says when it has no handler
 }
 
 // herdrCall is one recorded request.
@@ -181,6 +183,7 @@ func (f *fakeHerdr) serveConn(c net.Conn) {
 	if h != nil {
 		result = h(req.Params)
 	}
+	result = f.front.Reply(req.Method, str(req.Params["pane_id"]), h != nil, result)
 	// Hooks run after the answer is chosen: a send_keys that changes the screen shows on the next read.
 	for _, hook := range hooks {
 		hook(call)
@@ -216,6 +219,7 @@ func (f *fakeHerdr) handle(method string, fn func(p map[string]any) any) {
 
 // reply answers method with a fixed result.
 func (f *fakeHerdr) reply(method string, result any) {
+	f.front.Reply(method, "", true, result)
 	f.handle(method, func(map[string]any) any { return result })
 }
 

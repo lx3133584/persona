@@ -547,9 +547,9 @@ func TestResumeInTerminalPreLaunchFailureClosesTabAndLeavesNoBinding(t *testing.
 			if tc.wantNoSend && len(f.trace("pane.send_input")) != 0 {
 				t.Fatalf("pane.send_input called despite refused shell: %v", f.trace("pane.send_input"))
 			}
-			closed := f.trace("tab.close")
-			if len(closed) != 1 || !strings.Contains(closed[0], `"tab_id":"w1:t2"`) {
-				t.Fatalf("fresh tab w1:t2 was not closed on failure: tab.close=%v", closed)
+			closed := f.trace("pane.close", "tab.close")
+			if len(closed) != 1 || !strings.Contains(closed[0], `"pane_id":"w1:p2"`) {
+				t.Fatalf("fresh pane w1:p2 was not closed on failure: %v", closed)
 			}
 			n.mu.Lock()
 			bound := n.panes["w1:p2"]

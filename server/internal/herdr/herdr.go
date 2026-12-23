@@ -899,23 +899,18 @@ func (c *Client) PaneSplit(ctx context.Context, pane, direction, cwd string) (st
 	return res.Pane.ID, nil
 }
 
-// TabPanes counts the panes in a tab (a split tab holds more than the agent's own).
-func (c *Client) TabPanes(ctx context.Context, workspace, tab string) (int, error) {
+// OnlyPane: the server lists pane, and nothing else, in workspace right now. An answer without that pane proves nothing.
+func (c *Client) OnlyPane(ctx context.Context, workspace, pane string) (bool, error) {
 	var res struct {
 		Panes []struct {
-			TabID string `json:"tab_id"`
+			ID        string `json:"pane_id"`
+			Workspace string `json:"workspace_id"`
 		} `json:"panes"`
 	}
 	if err := c.call(ctx, "pane.list", map[string]any{"workspace_id": workspace}, &res, "pane", "list", "--workspace", workspace); err != nil {
-		return 0, err
+		return false, err
 	}
-	n := 0
-	for _, p := range res.Panes {
-		if p.TabID == tab {
-			n++
-		}
-	}
-	return n, nil
+	return len(res.Panes) == 1 && res.Panes[0].ID == pane && res.Panes[0].Workspace == workspace, nil
 }
 
 // PaneRun types command and presses enter.

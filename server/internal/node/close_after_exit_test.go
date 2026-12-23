@@ -266,8 +266,10 @@ func TestExplicitCloseAfterExitUsesNamedSessionDirectly(t *testing.T) {
 				}
 				closesNothing(t, fs.build)
 			}
-			if len(own.calls()) != 0 || len(fs.review.calls()) != 0 {
-				t.Fatalf("called another session: own=%v review=%v", own.calls(), fs.review.calls())
+			for _, c := range append(own.calls(), fs.review.calls()...) {
+				if c.Method != "session.snapshot" { // which Agents run is one list over every session
+					t.Fatalf("called another session: own=%v review=%v", own.calls(), fs.review.calls())
+				}
 			}
 			fs.assertUntouched(t)
 		})

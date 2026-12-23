@@ -155,7 +155,7 @@ func TestHerdrStartOnAnUnknownDialogReportsItsScreen(t *testing.T) {
 	if got := f.trace("pane.send_keys"); len(got) != 0 {
 		t.Errorf("pressed keys on an unknown dialog: %v", got)
 	}
-	if got := f.trace("tab.close"); len(got) != 0 {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 0 {
 		t.Errorf("closed the tab: %v", got)
 	}
 }
@@ -276,8 +276,8 @@ func TestHerdrStartExternalImports(t *testing.T) {
 				!strings.Contains(err.Error(), "Allow external CLAUDE.md file imports?") {
 				t.Fatalf("ordinary workspace start = %v", err)
 			}
-			if len(keys) != 0 || len(f.trace("tab.close")) != 0 {
-				t.Errorf("ordinary workspace dialog was handled: keys %v, closes %v", keys, f.trace("tab.close"))
+			if len(keys) != 0 || len(f.trace("pane.close", "tab.close")) != 0 {
+				t.Errorf("ordinary workspace dialog was handled: keys %v, closes %v", keys, f.trace("pane.close", "tab.close"))
 			}
 		})
 	}
@@ -362,7 +362,7 @@ func TestHerdrStartStopsAnsweringPersistentAutoCompactOffer(t *testing.T) {
 	if data := refusalData(t, err); !strings.Contains(data, "Keep 1M") || !strings.Contains(data, `"kept_until":`) {
 		t.Errorf("expected the kept pane and prompt screen: %s", data)
 	}
-	if got := f.trace("tab.close"); len(got) != 0 {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 0 {
 		t.Errorf("closed the tab: %v", got)
 	}
 }

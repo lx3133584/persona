@@ -743,7 +743,7 @@ func TestHerdrStartWaitsForASlowShell(t *testing.T) {
 	if s := decodeSessions(t, []any{res["session"]})[0]; s.PaneID != "w1:p2" {
 		t.Errorf("session %+v", s)
 	}
-	if got := f.trace("tab.close"); len(got) != 0 {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 0 {
 		t.Errorf("a started tab was closed: %v", got)
 	}
 }
@@ -762,7 +762,7 @@ func TestHerdrStartThatNeverRunsClaudeClosesItsTab(t *testing.T) {
 	if err == nil {
 		t.Fatal("a start whose shell never ran claude succeeded")
 	}
-	if got := f.trace("tab.close"); len(got) != 1 || got[0] != call("tab.close", map[string]any{"tab_id": "w1:t2"}) {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 1 || got[0] != call("pane.close", map[string]any{"pane_id": "w1:p2"}) {
 		t.Errorf("closed %v", got)
 	}
 }
@@ -789,7 +789,7 @@ func TestHerdrStartThatNeverGetsReady(t *testing.T) {
 		!strings.Contains(data, `"kept_until":`) {
 		t.Errorf("data %s", data)
 	}
-	if got := f.trace("tab.close"); len(got) != 0 {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 0 {
 		t.Errorf("closed the tab of a claude that stopped: %v", got)
 	}
 }
@@ -823,7 +823,7 @@ func TestHerdrStartWhoseClaudeExitsFailsAtOnce(t *testing.T) {
 	if d := time.Since(began); d > 15*time.Second {
 		t.Errorf("waited %s for a claude that had exited", d)
 	}
-	if got := f.trace("tab.close"); len(got) != 1 {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 1 {
 		t.Errorf("closed %v", got)
 	}
 }
@@ -1100,7 +1100,7 @@ func TestHerdrClose(t *testing.T) {
 			return herdrFail{Code: "internal", Message: "boom"}
 		}
 		return map[string]any{"panes": []any{
-			map[string]any{"tab_id": "w1:t1"}, map[string]any{"tab_id": "w1:t1"}, map[string]any{"tab_id": "w1:t2"}}}
+			map[string]any{"pane_id": "w1:p1", "tab_id": "w1:t1"}, map[string]any{"pane_id": "w1:p3", "tab_id": "w1:t1"}, map[string]any{"pane_id": "w1:p2", "tab_id": "w1:t2"}}}
 	})
 	for _, id := range []string{sidA, sidB, sidC} {
 		if _, err := request(t, n, "session.close", map[string]any{"session_id": id}); err != nil {
@@ -1111,7 +1111,7 @@ func TestHerdrClose(t *testing.T) {
 		sendKeys("w1:p1", "ctrl+c"), sendKeys("w1:p1", "ctrl+c"),
 		call("pane.close", map[string]any{"pane_id": "w1:p1"}), // the split tab's other pane stays
 		sendKeys("w1:p2", "ctrl+c"), sendKeys("w1:p2", "ctrl+c"),
-		call("tab.close", map[string]any{"tab_id": "w1:t2"}),
+		call("pane.close", map[string]any{"pane_id": "w1:p2"}),
 		sendKeys("w2:p1", "ctrl+c"), sendKeys("w2:p1", "ctrl+c"),
 		call("pane.close", map[string]any{"pane_id": "w2:p1"}), // pane count unknown: only the pane
 	})

@@ -452,6 +452,12 @@ func (m *Machine) dispatchPeerEvent(peer *rpc.Peer, event string, params json.Ra
 		m.runPeerEventSync(peer, event, params)
 		return
 	}
+	if event == "state.put" {
+		// The state writer has its own queue, which never waits on the Store here. Behind the other events, each handled
+		// with its own database reads, a stop state could wait past the node's read-back of it (awaitStopState).
+		m.onEvent(event, params)
+		return
+	}
 	q := m.ensureEventQueue()
 	if q.enqueue(peer, event, params) {
 		return

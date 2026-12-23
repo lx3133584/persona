@@ -396,19 +396,20 @@ func TestRuntimeRetireRetriesFailedUserClose(t *testing.T) {
 		"caps": map[string]any{"start": true, "send": true, "interrupt": true, "close": true},
 	})
 	const id = "paseo-user-retry"
-	if err := rt.peer.Notify("runtime.sessions", map[string]any{
-		"sessions": []proto.Session{{SessionID: id, Title: "Retry runtime", Cwd: "/work", Status: proto.StatusIdle}},
-	}); err != nil {
-		t.Fatal(err)
+	become := func(status string) {
+		_ = rt.peer.Notify("runtime.sessions", map[string]any{
+			"sessions": []proto.Session{{SessionID: id, Title: "Retry runtime", Cwd: "/work", Status: status}},
+		})
+		waitFor(t, "the runtime row", func() bool { s, _, _ := n.runtimes.rowOf(id); return s.Status == status })
 	}
-	waitFor(t, "the runtime row", func() bool {
-		h, _, known := n.runtimes.belongs(id)
-		return h != nil && known
-	})
+	become(proto.StatusIdle)
+	n.state.put(id, sessionState{Cwd: "/work"}) // Persona's: its stop is saved first
+	saving := proto.StatusWorking               // what it does meanwhile
 	hub.answer = func(method string, _ json.RawMessage) (any, error, bool) {
 		if method != "state.load" {
 			return nil, nil, false
 		}
+		become(saving)
 		st, _ := n.state.get(id)
 		return map[string]any{"sessions": map[string]sessionState{id: st}}, nil, true
 	}
@@ -424,6 +425,11 @@ func TestRuntimeRetireRetriesFailedUserClose(t *testing.T) {
 		return map[string]any{"ok": true}, nil
 	}
 	params := map[string]any{"session_id": id, "close_terminal": true, "stop_cause": proto.StopUser}
+	if _, err := nodeCall(t, n, "session.retire", params); err == nil || calls != 0 || n.stopCause(id) != proto.StopUnknown {
+		t.Fatalf("closed a session that went on working during the save: %v, %d closes, stopped by %q", err, calls, n.stopCause(id))
+	}
+	saving = proto.StatusIdle
+	become(saving)
 	if _, err := nodeCall(t, n, "session.retire", params); err == nil {
 		t.Fatal("failed user close reported success")
 	}

@@ -182,47 +182,45 @@ func (n *Node) tabSpace(ctx context.Context, launch host.Launcher, cwd, asked st
 
 // A classic herdr workspace disappears when its last tab closes. An allocated task worktree still exists on disk.
 // Before any command was typed, retry placement by the exact checkout directory on the same herdr server.
-func (n *Node) reopenWorktreeTab(ctx context.Context, h *herdrHost, staleID, cwd, tabName string) (*host.Created, error) {
+// ws is the workspace the tab is in: created names one only when it was made here (host.Host.Reap).
+func (n *Node) reopenWorktreeTab(ctx context.Context, h *herdrHost, staleID, cwd, tabName string) (ws string, created *host.Created, err error) {
 	target, err := h.Target(ctx, staleID)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	dir, err := filepath.EvalSymlinks(cwd)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	info, err := os.Stat(dir)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	if !info.IsDir() {
-		return nil, errors.New("the task's worktree path is no longer a directory")
+		return "", nil, errors.New("the task's worktree path is no longer a directory")
 	}
 	defer n.execution().Writes().Take("herdr-worktree:" + target.SessionName() + "\x00" + dir)()
 	spaces, err := target.Client().Workspaces(ctx)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 	for _, space := range spaces {
 		if (space.Cwd != "" && realPath(space.Cwd) == dir) ||
 			(space.Worktree != nil && space.Worktree.CheckoutPath != "" && realPath(space.Worktree.CheckoutPath) == dir) {
 			id := target.Qualify(space.ID)
-			created, err := createStartSlotWithDir(ctx, h, n.dir, id, cwd, tabLabel(tabName, n.tabLabels(ctx, h, id)))
-			if err == nil && created.SpaceID == "" {
-				created.SpaceID = id
-			}
-			return created, err
+			created, err = createStartSlotWithDir(ctx, h, n.dir, id, cwd, tabLabel(tabName, n.tabLabels(ctx, h, id)))
+			return id, created, err
 		}
 	}
 	c, err := target.Client().WorkspaceCreate(ctx, cwd, filepath.Base(cwd), startShellEnvAt(ctx, n.dir, cwd)...)
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
-	created := fromHerdrCreated(target.SessionName(), c)
+	created = fromHerdrCreated(target.SessionName(), c)
 	if created.SlotID != "" {
 		_ = renameSlot(ctx, h, created.SlotID, tabLabel(tabName, nil))
 	}
-	return created, nil
+	return created.SpaceID, created, nil
 }
 
 const (

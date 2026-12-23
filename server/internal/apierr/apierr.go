@@ -867,6 +867,7 @@ var rpcFailureKeys = map[string]string{
 	"agent_stopped":      "rpc-errors.agent_stopped",
 	"resume_not_allowed": "rpc-errors.resume_not_allowed",
 	"stop_not_saved":     "rpc-errors.stop_not_saved",
+	"stop_save_pending":  "rpc-errors.stop_save_pending",
 	"omp_options":        "rpc-errors.omp_options",
 	// a call that would drive an agy conversation an agy in a terminal has open (node/agypresence.go, #13603)
 	"agy_in_terminal": "rpc-errors.agy_in_terminal",

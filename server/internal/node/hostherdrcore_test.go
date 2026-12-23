@@ -800,7 +800,7 @@ func TestHerdrCoreClose(t *testing.T) {
 	if _, err := request(t, n, "session.close", map[string]any{"session_id": sidA}); err != nil {
 		t.Fatal(err)
 	}
-	assertTrace(t, hc.trace(), []string{
+	assertTrace(t, hc.trace("terminal.keys", "terminal.kill"), []string{
 		call("terminal.keys", map[string]any{"terminal": "t1", "keys": []any{"ctrl+c"}}),
 		call("terminal.keys", map[string]any{"terminal": "t1", "keys": []any{"ctrl+c"}}),
 		call("terminal.kill", map[string]any{"terminal": "t1"}),

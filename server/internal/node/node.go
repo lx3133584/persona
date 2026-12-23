@@ -387,7 +387,7 @@ type Node struct {
 	ccPlugins ccPluginRegistry
 	// uncertainResumes: resumes whose outcome was uncertain, which the assistant's next resume waits out
 	// (stop_provenance.go).
-	uncertainResumes resumeStarts
+	uncertainResumes sessionexec.UncertainResumes
 	// freshForks: branches nothing has started yet, which a message may start (stopped.go); a stopped agent may not.
 	freshForks     map[string]bool
 	starts         startLog           // sessions starting in the background (starting.go)
@@ -2591,15 +2591,22 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 				return nil, err
 			}
 		}
-		if n.effectiveStopCause(p.ResumeSessionID).AllowsSupervisorResume() {
+		if cause := n.effectiveStopCause(p.ResumeSessionID); cause.AllowsSupervisorResume() {
 			// Consume the old stop before starting: a failed/interrupted resume is not another confirmed idle stop.
 			if err := n.saveStopCause(ctx, p.ResumeSessionID, proto.StopUnknown); err != nil {
 				return nil, err
 			}
+			if p.ResumeAutomatic { // the terminal it left can have been closed or taken meanwhile
+				st, _ := n.state.get(p.ResumeSessionID)
+				if err := cmp.Or(n.lookAgain(ctx, st.Pane), n.leftTerminal(p.ResumeSessionID, cause)); err != nil {
+					n.state.stopped(p.ResumeSessionID, cause)
+					return nil, err
+				}
+			}
 		}
 		if p.ResumeSessionID != "" {
-			// The owner's resume too: an uncertain start of either holds off the assistant's next one (resumeSettle).
-			id, done := p.ResumeSessionID, n.uncertainResumes.begin(p.ResumeSessionID, time.Now())
+			// The owner's resume too: an uncertain start of either holds off the assistant's next one (ResumeSettle).
+			id, done := p.ResumeSessionID, n.uncertainResumes.Begin(p.ResumeSessionID, time.Now())
 			automatic := p.ResumeAutomatic
 			defer func() {
 				done(resultErr)
@@ -4242,7 +4249,11 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		defer release()
 		unlock := n.execution().Writes().Take(p.SessionID)
 		defer unlock()
-		return ok(n.close(withCloseTerminalToken(ctx, closeParams.TerminalToken), p.SessionID))
+		var still func(bool) error
+		if closeParams.Force {
+			still = func(live bool) error { return n.stillClosable(ctx, p.SessionID, live, true) }
+		}
+		return ok(n.closeWithCauseChecked(withCloseTerminalToken(ctx, closeParams.TerminalToken), p.SessionID, proto.StopUser, nil, still))
 	case "session.archive", "session.unarchive": // the tool's own archive (archive.go); a runtime's answers above
 		if method == "session.archive" {
 			n.forgetCacheWarm(p.SessionID)

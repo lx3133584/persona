@@ -42,11 +42,11 @@ func TestCodexStalledStartClosesBeforeRetry(t *testing.T) {
 	}
 	var lifecycle []string
 	for _, c := range f.calls() {
-		if c.Method == "tab.create" || c.Method == "tab.close" {
+		if c.Method == "tab.create" || strings.HasSuffix(c.Method, ".close") {
 			lifecycle = append(lifecycle, c.Method)
 		}
 	}
-	if got := strings.Join(lifecycle, ","); got != "tab.create,tab.close,tab.create,tab.close" {
+	if got := strings.Join(lifecycle, ","); got != "tab.create,pane.close,tab.create,pane.close" {
 		t.Fatalf("a retry opened beside an abandoned pane: %s", got)
 	}
 	if len(n.codexAbandoned) != 0 {
@@ -56,7 +56,7 @@ func TestCodexStalledStartClosesBeforeRetry(t *testing.T) {
 
 func TestCodexStalledCleanupFailureBlocksAnotherTab(t *testing.T) {
 	n, f := stalledCodexNode(t)
-	f.reply("tab.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
+	f.reply("pane.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
 	for range 2 {
 		_, err := request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "codex", "prompt": "do the task"})
 		if code, _ := refusalOf(t, err); code != proto.CodeAgentStartStalled || !strings.Contains(err.Error(), "terminal unavailable") {
@@ -66,7 +66,7 @@ func TestCodexStalledCleanupFailureBlocksAnotherTab(t *testing.T) {
 	if got := len(f.trace("tab.create")); got != 1 {
 		t.Fatalf("opened %d tabs while cleanup was failing", got)
 	}
-	f.reply("tab.close", map[string]any{})
+	f.reply("pane.close", map[string]any{})
 	_, _ = request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "codex", "prompt": "do the task"})
 	if got := len(f.trace("tab.create")); got != 2 || len(n.codexAbandoned) != 0 {
 		t.Fatalf("cleanup did not release retry: %d tabs, %d pending", got, len(n.codexAbandoned))
@@ -87,7 +87,7 @@ func TestCodexCancelledWaitStillCloses(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation lost: %v", err)
 	}
-	if len(f.trace("tab.close")) != 1 || len(n.codexAbandoned) != 0 {
+	if len(f.trace("pane.close", "tab.close")) != 1 || len(n.codexAbandoned) != 0 {
 		t.Fatal("cancelled request prevented cleanup")
 	}
 }
@@ -96,9 +96,9 @@ func TestCodexRetryAfterAbandonedPaneWasRemoved(t *testing.T) {
 	for _, missing := range []string{"pane_not_found", "tab_not_found", "workspace_not_found"} {
 		t.Run(missing, func(t *testing.T) {
 			n, f := stalledCodexNode(t)
-			f.reply("tab.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
+			f.reply("pane.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
 			_, _ = request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "codex", "prompt": "do the task"})
-			f.reply("tab.close", herdrFail{Code: missing, Message: "already gone"})
+			f.reply("pane.close", herdrFail{Code: missing, Message: "already gone"})
 			_, _ = request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "codex", "prompt": "do the task"})
 			if len(f.trace("tab.create")) != 2 || len(n.codexAbandoned) != 0 {
 				t.Fatalf("gone pane blocked retry: %d tabs, %d pending", len(f.trace("tab.create")), len(n.codexAbandoned))
@@ -111,9 +111,9 @@ func TestCodexCleanupNeedsFreshProofPaneIsGone(t *testing.T) {
 	for _, state := range []string{"unreachable", "moved"} {
 		t.Run(state, func(t *testing.T) {
 			n, f := stalledCodexNode(t)
-			f.reply("tab.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
+			f.reply("pane.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
 			_, _ = request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "codex", "prompt": "do the task"})
-			f.reply("tab.close", herdrFail{Code: "tab_not_found", Message: "old tab is gone"})
+			f.reply("pane.close", herdrFail{Code: "tab_not_found", Message: "old tab is gone"})
 			if state == "unreachable" {
 				f.reply("session.snapshot", herdrFail{Code: "unavailable", Message: "no fresh layout"})
 			} else {

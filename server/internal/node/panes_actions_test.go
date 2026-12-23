@@ -42,7 +42,7 @@ func TestTabCloseNamesAListedTabOnly(t *testing.T) {
 	if _, err := request(t, n, "tabs.close", map[string]any{"tab_id": "w1:t2"}); err != nil {
 		t.Fatal(err)
 	}
-	assertTrace(t, f.trace("tab.close"), []string{call("tab.close", map[string]any{"tab_id": "w1:t2"})})
+	assertTrace(t, f.trace("pane.close", "tab.close"), []string{call("tab.close", map[string]any{"tab_id": "w1:t2"})})
 
 	f.reset()
 	for _, id := range []string{"", "w9:t9", "--help"} {
@@ -76,18 +76,17 @@ func TestTabRenameTrimsAndBoundsTheName(t *testing.T) {
 	}
 }
 
-// A shell's pane closes with its tab when it is the tab's only pane and alone when the tab is split; a pane the host
-// does not list is never closed.
+// A shell's pane is closed alone, in a tab of its own as in a split one; a pane the host does not list is never closed.
 func TestPaneCloseShells(t *testing.T) {
 	n, f, _ := actionNode(t)
-	f.reply("pane.list", map[string]any{"panes": []any{map[string]any{"tab_id": "w1:t2"}}})
+	f.reply("pane.list", map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p2", "tab_id": "w1:t2"}}})
 	if _, err := request(t, n, "panes.close", map[string]any{"pane": "w1:p2"}); err != nil {
 		t.Fatal(err)
 	}
-	assertTrace(t, f.trace("pane.close", "tab.close"), []string{call("tab.close", map[string]any{"tab_id": "w1:t2"})})
+	assertTrace(t, f.trace("pane.close", "tab.close"), []string{call("pane.close", map[string]any{"pane_id": "w1:p2"})})
 
 	f.reset()
-	f.reply("pane.list", map[string]any{"panes": []any{map[string]any{"tab_id": "w1:t3"}, map[string]any{"tab_id": "w1:t3"}}})
+	f.reply("pane.list", map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p3", "tab_id": "w1:t3"}, map[string]any{"pane_id": "w1:p4", "tab_id": "w1:t3"}}})
 	if _, err := request(t, n, "panes.close", map[string]any{"pane": "w1:p4"}); err != nil {
 		t.Fatal(err)
 	}
@@ -105,12 +104,12 @@ func TestPaneCloseShells(t *testing.T) {
 // An agent's pane is closed the way "Close Agent" does: asked to quit first, then closed.
 func TestPaneCloseAnAgentQuitsItFirst(t *testing.T) {
 	n, f, _ := actionNode(t)
-	f.reply("pane.list", map[string]any{"panes": []any{map[string]any{"tab_id": "w1:t1"}}})
+	f.reply("pane.list", map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p1", "tab_id": "w1:t1"}}})
 	if _, err := request(t, n, "panes.close", map[string]any{"pane": "w1:p1"}); err != nil {
 		t.Fatal(err)
 	}
 	got := f.trace("pane.send_keys", "pane.close", "tab.close")
-	if len(got) != 3 || !strings.Contains(got[0], "ctrl+c") || !strings.Contains(got[1], "ctrl+c") || got[2] != call("tab.close", map[string]any{"tab_id": "w1:t1"}) {
+	if len(got) != 3 || !strings.Contains(got[0], "ctrl+c") || !strings.Contains(got[1], "ctrl+c") || got[2] != call("pane.close", map[string]any{"pane_id": "w1:p1"}) {
 		t.Errorf("calls = %v", got)
 	}
 }

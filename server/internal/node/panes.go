@@ -464,26 +464,10 @@ func (n *Node) paneForegrounds(ctx context.Context, out *proto.PanesResponse) {
 				slots <- struct{}{}
 				defer func() { <-slots }()
 				if names, err := fg.PaneForeground(ctx, n.hosts.Ref(p.Pane)); err == nil {
-					p.Foreground = frontProgram(names)
+					p.Foreground = host.FrontProgram(names)
 				}
 			}()
 		}
 	}
 	wg.Wait()
-}
-
-// frontProgram is the program a pane shows in front: the first that is not a shell, else its shell, without a login
-// shell's leading "-" or a directory.
-func frontProgram(names []string) string {
-	pick := ""
-	for _, name := range names {
-		if !shellProgram(name) {
-			pick = name
-			break
-		}
-		if pick == "" {
-			pick = name
-		}
-	}
-	return filepath.Base(strings.TrimPrefix(pick, "-"))
 }

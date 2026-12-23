@@ -818,9 +818,9 @@ func (n *Node) paneProcessStopped(ctx context.Context, id, pane string) bool {
 		return herdr.IsPaneNotFound(err) || errors.Is(err, host.ErrNotRunning) || errors.Is(err, errTerminalFinished)
 	}
 	if !live {
-		return len(names) > 0 && allShells(names)
+		return len(names) > 0 && host.AllShells(names)
 	}
-	if len(names) == 0 || !allShells(names) {
+	if len(names) == 0 || !host.AllShells(names) {
 		return false
 	}
 	text, readErr := n.readPane(ctx, pane, "visible", 60)

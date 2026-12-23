@@ -1246,7 +1246,7 @@ func (n *Node) shellAfterQuit(ctx context.Context, id, engine string, a host.Age
 		names, err := f.PaneForeground(ctx, ref)
 		switch {
 		case err != nil:
-		case len(names) == 0 || !allShells(names):
+		case len(names) == 0 || !host.AllShells(names):
 			err = fmt.Errorf("%q runs in front of %s", names, a.PaneID)
 		default:
 			if err = n.quitStillOpen(id, engine); err == nil {
@@ -1300,7 +1300,7 @@ func (n *Node) clearPaneFor(ctx context.Context, id, engine string, a host.Agent
 	}
 	atShell := func() bool {
 		names, err := f.PaneForeground(ctx, ref)
-		return err == nil && len(names) > 0 && allShells(names)
+		return err == nil && len(names) > 0 && host.AllShells(names)
 	}
 	for round := 0; round < stopRounds && !atShell(); round++ {
 		_ = n.sendKeys(ctx, a.PaneID, "ctrl+c")

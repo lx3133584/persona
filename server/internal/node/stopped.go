@@ -170,7 +170,7 @@ func (n *Node) inKeptTerminal(ctx context.Context, id, cwd string) context.Conte
 		return ctx
 	}
 	names, err := f.PaneForeground(ctx, ref)
-	if err != nil || len(names) == 0 || !allShells(names) {
+	if err != nil || len(names) == 0 || !host.AllShells(names) {
 		return ctx // something else is in front: someone is using it
 	}
 	if cwd != "" && !keptShellIn(launch, paneDir(p), cwd) {
@@ -192,16 +192,6 @@ func keptShellIn(launch host.Launcher, dir, cwd string) bool {
 		return isInsideOrEqual(orcaLaunchPath(cwd), orcaLaunchPath(dir))
 	}
 	return filepath.Clean(dir) == filepath.Clean(cwd)
-}
-
-// allShells: every program in front of a pane is a shell.
-func allShells(names []string) bool {
-	for _, name := range names {
-		if !shellProgram(name) {
-			return false
-		}
-	}
-	return true
 }
 
 // finishedTerminal is a terminal a stopped agent left, as panes.close_finished lists it.
@@ -278,43 +268,27 @@ func (n *Node) closeFinished(ctx context.Context, only string, preview bool) (ma
 				kept = append(kept, t)
 				return
 			}
-			org, ok2 := c.h.(host.Organizer)
-			if !ok2 {
-				t.Why = "this engine cannot close it from here"
-				kept = append(kept, t)
-				return
-			}
+			org, _ := c.h.(host.Organizer) // ShellAtRest refuses a host that is none
 			ref := n.hosts.Ref(c.p.PaneID)
-			var idle bool
-			switch h := c.h.(type) {
-			case restingShell:
-				rest, err := h.PaneShellAtRest(ctx, ref)
-				idle = err == nil && rest
-			case host.ForegroundNamer:
-				names, err := h.PaneForeground(ctx, ref)
-				idle = err == nil && len(names) > 0 && allShells(names)
-			default:
-				t.Why = "this engine cannot close it from here"
-				kept = append(kept, t)
-				return
+			err := host.ShellAtRest(ctx, c.h, ref)
+			if err == nil && !preview {
+				if err = n.saveStopCause(ctx, t.SessionID, proto.StopUser); err == nil {
+					defer n.state.stopped(t.SessionID, proto.StopUser)
+					c.p, err = n.stillLeft(ctx, c.p, t.SessionID)
+				}
+				if err == nil {
+					err = host.ShellAtRest(ctx, c.h, ref) // the save can take long
+				}
+				if err == nil {
+					err = org.Close(ctx, ref, c.p.WorkspaceID, c.p.TabID)
+				}
 			}
-			if !idle {
-				t.Why = "something runs in it" // the user is using it
+			if err != nil {
+				t.Why = err.Error()
 				kept = append(kept, t)
 				return
 			}
 			if !preview {
-				if err := n.saveStopCause(ctx, t.SessionID, proto.StopUser); err != nil {
-					t.Why = err.Error()
-					kept = append(kept, t)
-					return
-				}
-				defer n.state.stopped(t.SessionID, proto.StopUser)
-				if err := org.Close(ctx, ref, c.p.WorkspaceID, c.p.TabID); err != nil {
-					t.Why = err.Error()
-					kept = append(kept, t)
-					return
-				}
 				log.Printf("finished terminal %s (session %s): closed by the user", c.p.PaneID, t.SessionID)
 			}
 			closed = append(closed, t)

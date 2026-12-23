@@ -65,7 +65,7 @@ func TestAutomaticRetirementRechecksRunningAgent(t *testing.T) {
 				"session_id": sidA, "retire": true, "stop_cause": tc.cause, "close_terminal": tc.closeTerminal,
 			})
 			if tc.afterKey == 0 {
-				if err != nil || out["closed"] != true || len(f.trace("tab.close")) != 1 {
+				if err != nil || out["closed"] != true || len(f.trace("pane.close", "tab.close")) != 1 {
 					t.Fatalf("idle Agent's terminal was not closed: %v, %v", out, err)
 				}
 				return

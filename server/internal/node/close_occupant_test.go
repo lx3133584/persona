@@ -131,6 +131,16 @@ func TestCloseAfterExitClosesAConfirmedOccupant(t *testing.T) {
 				[]any{claudeAgent(sidB, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "Crash analysis")},
 				[]any{shellPane("w1:p1", "w1:t1", "w1", cwd, sidA)}))
 		}, 2},
+		{"another conversation that quits at once", func(f *fakeHerdr, cwd string) {
+			f.reply("session.snapshot", snapshot(nil, nil, []any{claudeAgent(sidB, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "")},
+				[]any{shellPane("w1:p1", "w1:t1", "w1", cwd, sidA)}))
+			f.reply("pane.process_info", herdrForeground(map[string]any{"pid": os.Getpid(), "name": "claude"}))
+			f.after(func(c herdrCall) {
+				if c.Method == "pane.send_keys" { // herdr still lists it for a moment
+					f.reply("pane.process_info", herdrForeground(zsh))
+				}
+			})
+		}, 1},
 		{"a program", func(f *fakeHerdr, cwd string) {
 			f.reply("pane.process_info", herdrForeground(zsh, map[string]any{"pid": 2, "name": "vim", "argv0": "vim"}))
 		}, 0},
@@ -163,7 +173,7 @@ func TestCloseAfterExitClosesAConfirmedOccupant(t *testing.T) {
 // A token closes only what it described: a wrong one, or a terminal that changed since, is refused again with what
 // it holds now.
 func TestCloseAfterExitRefusesAStaleConfirmation(t *testing.T) {
-	for _, scenario := range []string{"wrong token", "started working", "another conversation came", "changed while confirming"} {
+	for _, scenario := range []string{"wrong token", "started working", "another conversation came", "changed while confirming", "changed at the first key"} {
 		t.Run(scenario, func(t *testing.T) {
 			n, f, cwd := closeAfterExitFixture(t)
 			idle := snapshot(nil, nil,
@@ -180,18 +190,15 @@ func TestCloseAfterExitRefusesAStaleConfirmation(t *testing.T) {
 				changed = snapshot(nil, nil,
 					[]any{claudeAgent(sidB, proto.StatusWorking, "w1:p1", "w1:t1", "w1", cwd, "Crash analysis")},
 					[]any{shellPane("w1:p1", "w1:t1", "w1", cwd, sidA)})
-			case "another conversation came", "changed while confirming":
+			case "another conversation came", "changed while confirming", "changed at the first key":
 				changed = snapshot(nil, nil,
 					[]any{claudeAgent(sidC, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "Other work")},
 					[]any{shellPane("w1:p1", "w1:t1", "w1", cwd, sidA)})
 			}
-			if scenario == "changed while confirming" {
-				reads := 0
+			if at := map[string]string{"changed while confirming": "session.snapshot", "changed at the first key": "pane.send_keys"}[scenario]; at != "" {
 				f.after(func(c herdrCall) {
-					if c.Method == "session.snapshot" {
-						if reads++; reads == 1 {
-							f.reply("session.snapshot", changed)
-						}
+					if c.Method == at {
+						f.reply("session.snapshot", changed)
 					}
 				})
 			} else if changed != nil {
@@ -199,6 +206,12 @@ func TestCloseAfterExitRefusesAStaleConfirmation(t *testing.T) {
 			}
 			f.reset()
 			_, err = request(t, n, "session.close", map[string]any{"session_id": sidA, "terminal_token": token})
+			if scenario == "changed at the first key" {
+				if code, _ := refusalOf(t, err); code != "agent_busy" || len(f.trace("pane.send_keys", "pane.close")) != 1 {
+					t.Errorf("answered %v after %v", err, f.trace("pane.send_keys", "pane.close"))
+				}
+				return
+			}
 			data := occupiedRefusalOf(t, err)
 			if fresh, _ := data["close_token"].(string); fresh == "" || fresh == token {
 				t.Errorf("refusal does not describe the terminal anew: %v", data)

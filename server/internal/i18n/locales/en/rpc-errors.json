@@ -98,6 +98,7 @@
   "agent_stopped": "This agent has stopped. Its conversation and terminal stay; it doesn’t take messages, and nothing was sent. To run it again, use Resume on its terminal page.",
   "resume_not_allowed": "This agent cannot be resumed automatically. Use Resume on its terminal page.",
   "stop_not_saved": "The stop state could not be saved. Nothing was started, stopped or closed; try again.",
+  "stop_save_pending": "The Persona server is busy and has not saved the stop state yet. Nothing was started, stopped or closed; try again in a minute.",
   "shell_waiting": "The new terminal tab stopped on a question before the agent could start, so this message wasn't sent. Where Persona lists the question's answers, pick one and the message goes out once the agent is up; or answer it in the tab on the computer and start the agent again. The tab stays open for a few minutes.",
   "start_line_rejected": "The new terminal tab didn't take the start command, twice. Nothing ran; check what that shell does when it starts, then try again.",
   "start_tab_gone": "That terminal tab isn't waiting any more: it was closed after a few minutes, or an agent runs there now. Nothing was typed; start the agent again.",

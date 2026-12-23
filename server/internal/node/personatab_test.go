@@ -183,9 +183,8 @@ func TestHerdrArchiveAndCloseClosesTheTerminal(t *testing.T) {
 	if err != nil || res["closed"] != true {
 		t.Fatalf("retire = %v, %v", res, err)
 	}
-	assertTrace(t, withoutAgentReports(f.trace("pane.send_keys", "pane.list", "tab.close")), []string{
+	assertTrace(t, withoutAgentReports(f.trace("pane.send_keys", "pane.close", "tab.close")), []string{
 		sendKeys("w1:p1", "ctrl+c"), sendKeys("w1:p1", "ctrl+c"),
-		call("pane.list", map[string]any{"workspace_id": "w1"}),
-		call("tab.close", map[string]any{"tab_id": "w1:t1"}),
+		call("pane.close", map[string]any{"pane_id": "w1:p1"}),
 	})
 }

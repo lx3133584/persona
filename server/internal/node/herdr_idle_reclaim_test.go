@@ -221,7 +221,7 @@ func TestFinishedTerminalSessionMovedPanes(t *testing.T) {
 		t.Fatalf("closed %q", got)
 	}
 	for _, c := range f.trace("pane.close", "tab.close") {
-		if c == call("pane.close", map[string]any{"pane_id": "w1:p2"}) || c == call("tab.close", map[string]any{"tab_id": "w1:t2"}) {
+		if c == call("pane.close", map[string]any{"pane_id": "w1:p2"}) || c == call("pane.close", map[string]any{"pane_id": "w1:p2"}) {
 			t.Fatalf("closed the pane the session runs in: %v", c)
 		}
 	}

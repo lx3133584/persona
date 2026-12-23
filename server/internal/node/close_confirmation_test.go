@@ -31,11 +31,11 @@ func TestForceCloseTerminalConfirmation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got := f.trace("pane.send_keys", "tab.close")
+			got := f.trace("pane.send_keys", "pane.close", "tab.close")
 			if len(got) < 3 || got[0] != sendKeys("w1:p1", "ctrl+c") || got[1] != sendKeys("w1:p1", "ctrl+c") {
 				t.Fatalf("close did not cancel: %v", got)
 			}
-			if !strings.Contains(strings.Join(got, "\n"), "tab.close") {
+			if !strings.Contains(strings.Join(got, "\n"), "pane.close") {
 				t.Fatalf("terminal stayed open: %v", got)
 			}
 		})
@@ -80,7 +80,7 @@ func TestForceCloseDialogHerdrCallsIdle(t *testing.T) {
 				if code, _ := refusalOf(t, err); code != "agent_busy" {
 					t.Fatalf("working close: %v", err)
 				}
-				if all := strings.Join(got, "\n"); strings.Contains(all, "send_keys") || strings.Contains(all, "tab.close") {
+				if all := strings.Join(got, "\n"); strings.Contains(all, "send_keys") || strings.Contains(all, ".close") {
 					t.Fatalf("working Agent touched: %v", got)
 				}
 				return
@@ -95,7 +95,7 @@ func TestForceCloseDialogHerdrCallsIdle(t *testing.T) {
 					cancels++
 				}
 			}
-			if cancels != 2 || !strings.Contains(all, "tab.close") {
+			if cancels != 2 || !strings.Contains(all, "pane.close") {
 				t.Fatalf("terminal stayed open or was not cancelled twice: %v", got)
 			}
 			if strings.Contains(all, "enter") {
@@ -139,7 +139,7 @@ func TestForceCloseDialogAfterUnacceptedAllowOrLostPrompt(t *testing.T) {
 					cancels++
 				}
 			}
-			if cancels != 2 || !strings.Contains(all, "tab.close") || strings.Contains(all, "enter") {
+			if cancels != 2 || !strings.Contains(all, "pane.close") || strings.Contains(all, "enter") {
 				t.Fatalf("forced close did not cancel twice and close without Enter: %v", got)
 			}
 		})
@@ -159,7 +159,7 @@ func TestForceCloseStaleAllowNeedsCurrentDialog(t *testing.T) {
 	if code, _ := refusalOf(t, err); code != "agent_busy" {
 		t.Fatalf("stale allow close: %v", err)
 	}
-	if got := strings.Join(f.trace(), "\n"); strings.Contains(got, "send_keys") || strings.Contains(got, "tab.close") {
+	if got := strings.Join(f.trace(), "\n"); strings.Contains(got, "send_keys") || strings.Contains(got, ".close") {
 		t.Fatalf("stale allow touched the terminal: %s", got)
 	}
 }
@@ -175,7 +175,7 @@ func TestForceCloseIdleWithoutDialog(t *testing.T) {
 	if code, _ := refusalOf(t, err); code != "agent_busy" {
 		t.Fatalf("idle close without a dialog: %v", err)
 	}
-	if got := strings.Join(f.trace(), "\n"); strings.Contains(got, "tab.close") {
+	if got := strings.Join(f.trace(), "\n"); strings.Contains(got, ".close") {
 		t.Fatalf("idle Agent closed: %s", got)
 	}
 }
@@ -185,7 +185,8 @@ func TestForceCloseRestingHerdrCodexHooksReview(t *testing.T) {
 	a := n.agents[cxID]
 	a.WorkspaceID, a.TabID = "w1", "w1:t1"
 	n.agents[cxID] = a
-	f.reply("pane.list", map[string]any{"panes": []map[string]any{{"id": cxPane, "tab_id": a.TabID}}})
+	f.reply("pane.list", map[string]any{"panes": []map[string]any{{"pane_id": cxPane, "tab_id": a.TabID}}})
+	f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", cxID, proto.StatusIdle, cxPane, a.TabID, "w1", a.Cwd, "")}, nil))
 	f.setScreen(cxPane, codexHooksReviewScreen)
 
 	if _, err := request(t, n, "session.close", map[string]any{"session_id": cxID, "force": true}); err != nil {
@@ -194,7 +195,7 @@ func TestForceCloseRestingHerdrCodexHooksReview(t *testing.T) {
 	want := []string{
 		sendKeys(cxPane, "ctrl+c"),
 		sendKeys(cxPane, "ctrl+c"),
-		call("tab.close", map[string]any{"tab_id": a.TabID}),
+		call("pane.close", map[string]any{"pane_id": cxPane}),
 	}
 	got := f.trace("pane.send_keys", "pane.send_text", "pane.send_input", "tab.close", "pane.close", "workspace.close")
 	if !slices.Equal(got, want) {
@@ -227,7 +228,7 @@ func TestForceCloseHerdrCodexHooksReviewFollowsTurnOver(t *testing.T) {
 		a := n.agents[cxID]
 		a.WorkspaceID, a.TabID = "w1", "w1:t1"
 		n.agents[cxID] = a
-		f.reply("pane.list", map[string]any{"panes": []map[string]any{{"id": cxPane, "tab_id": a.TabID}}})
+		f.reply("pane.list", map[string]any{"panes": []map[string]any{{"pane_id": cxPane, "tab_id": a.TabID}}})
 		f.setScreen(cxPane, codexHooksReviewScreen)
 
 		n.sessionList(t.Context(), false)
@@ -250,13 +251,14 @@ func TestForceCloseHerdrCodexHooksReviewFollowsTurnOver(t *testing.T) {
 		})
 
 		f.reset()
+		f.reply("session.snapshot", snapshot(nil, nil, []any{agentOf("codex", cxID, proto.StatusWorking, cxPane, a.TabID, "w1", a.Cwd, "")}, nil))
 		if _, err := request(t, n, "session.close", map[string]any{"session_id": cxID, "force": true}); err != nil {
 			t.Fatalf("force close with hooks review after turn completion: %v", err)
 		}
 		want := []string{
 			sendKeys(cxPane, "ctrl+c"),
 			sendKeys(cxPane, "ctrl+c"),
-			call("tab.close", map[string]any{"tab_id": a.TabID}),
+			call("pane.close", map[string]any{"pane_id": cxPane}),
 		}
 		got := f.trace("pane.send_keys", "pane.send_text", "pane.send_input", "tab.close", "pane.close", "workspace.close")
 		if !slices.Equal(got, want) {

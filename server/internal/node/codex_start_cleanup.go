@@ -147,12 +147,8 @@ func closeCodexStart(ctx context.Context, start codexAbandonedStart) error {
 	if !ok {
 		err = host.ErrUnsupported
 	} else {
-		space := start.created.SpaceID
-		if space == "" {
-			space = start.workspace
-		}
 		cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-		err = org.Close(cleanup, start.created.Pane, space, start.created.SlotID)
+		err = host.Reap(cleanup, org, start.created, start.workspace)
 		var he *herdr.Error
 		if errors.As(err, &he) {
 			switch he.Code {

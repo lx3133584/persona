@@ -191,8 +191,8 @@ func TestLiveMenuActions(t *testing.T) {
 	if err != nil || split == "" || split == root {
 		t.Fatalf("split = %q, %v", split, err)
 	}
-	if n, err := c.TabPanes(ctx, ws, tab); err != nil || n != 2 {
-		t.Fatalf("panes after split = %d, %v", n, err)
+	if n := tabPanes(t, c, tab); n != 2 {
+		t.Fatalf("panes after split = %d", n)
 	}
 	down, err := c.PaneSplit(ctx, split, "down", "")
 	if err != nil || down == "" {
@@ -201,17 +201,17 @@ func TestLiveMenuActions(t *testing.T) {
 	if err := c.PaneClose(ctx, down); err != nil {
 		t.Fatalf("close pane: %v", err)
 	}
-	if n, _ := c.TabPanes(ctx, ws, tab); n != 2 {
+	if n := tabPanes(t, c, tab); n != 2 {
 		t.Fatalf("panes after closing one = %d", n)
 	}
 	if err := c.TabClose(ctx, tab); err != nil {
 		t.Fatalf("close tab: %v", err)
 	}
 	closed = true
-	if n, _ := c.TabPanes(ctx, ws, tab); n != 0 {
+	if n := tabPanes(t, c, tab); n != 0 {
 		t.Fatalf("panes after closing the tab = %d", n)
 	}
-	// Closing a tab's only pane closes the tab: the node's Close relies on it when it cannot count the panes (#4873).
+	// Closing a tab's only pane closes the tab: the node closes nothing but the pane and relies on it (#4873).
 	lone, err := c.TabCreate(ctx, ws, dir, "menu-live-lone")
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +220,7 @@ func TestLiveMenuActions(t *testing.T) {
 		_ = c.TabClose(ctx, lone.Tab.ID)
 		t.Fatalf("close the only pane: %v", err)
 	}
-	if n, _ := c.TabPanes(ctx, ws, lone.Tab.ID); n != 0 {
+	if n := tabPanes(t, c, lone.Tab.ID); n != 0 {
 		_ = c.TabClose(ctx, lone.Tab.ID)
 		t.Fatalf("panes after closing a tab's only pane = %d: the tab stayed", n)
 	}
@@ -273,4 +273,19 @@ func TestLiveControlMouse(t *testing.T) {
 	// a click outside Visual mode and a right click elsewhere does not break the session
 	press("down", "right", 10, 10, 0)
 	press("up", "right", 10, 10, 0)
+}
+
+// tabPanes counts the panes the server lists in tab.
+func tabPanes(t *testing.T, c *Client, tab string) (n int) {
+	t.Helper()
+	snap, err := c.Snapshot(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range snap.Panes {
+		if p.TabID == tab {
+			n++
+		}
+	}
+	return n
 }

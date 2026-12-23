@@ -150,7 +150,7 @@ func TestHerdrStartSaysWhenHerdrDoesNotRecogniseClaude(t *testing.T) {
 				strings.Contains(err.Error(), "had not run it yet") {
 				t.Fatalf("start: %v", err)
 			}
-			if got := f.trace("tab.close"); len(got) != 1 || got[0] != call("tab.close", map[string]any{"tab_id": "w1:t2"}) {
+			if got := f.trace("pane.close", "tab.close"); len(got) != 1 || got[0] != call("pane.close", map[string]any{"pane_id": "w1:p2"}) {
 				t.Errorf("closed %v", got)
 			}
 			if got := f.trace("agent.rename", "pane.report_agent_session"); len(got) != 0 {

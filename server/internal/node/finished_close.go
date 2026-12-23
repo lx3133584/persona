@@ -28,7 +28,7 @@ import (
 //   - no Agent is in it: the engine lists none there, no session the node tracks is bound to it, no failed start keeps
 //     it for a retry and no Codex waits for its thread there;
 //   - only a shell is in front (herdr: pane.process_info), or, on Orca, Orca proves the shell at rest with nothing
-//     else in the terminal (terminal.inspectProcess, restingShell); an engine that cannot say has nothing closed;
+//     else in the terminal (terminal.inspectProcess, host.RestingShell); an engine that cannot say has nothing closed;
 //   - no client has its terminal open;
 //   - its screen has not changed for the whole grace period; any change starts the clock again.
 //
@@ -106,13 +106,6 @@ func (n *Node) agentTerminalOpened(launch host.Launcher, pane host.PaneRef, id s
 	}
 	n.agentTerms[pane.String()] = id
 	n.mu.Unlock()
-}
-
-// restingShell is a host that can say a pane holds its shell at rest and nothing else: the shell in front, no job
-// behind it or stopped, no output since it looked (Orca: terminal.inspectProcess's idleShellProven). The grace-period
-// close asks it instead of the programs in front, which say nothing of the jobs behind the shell (#17039).
-type restingShell interface {
-	PaneShellAtRest(ctx context.Context, pane host.PaneRef) (bool, error)
 }
 
 // closeFinishedLoop closes finished Agents' terminals after the grace period until ctx ends.
@@ -395,7 +388,7 @@ func readFinishedScreen(ctx context.Context, h host.Host, ref host.PaneRef) ([32
 
 // finishedAtRest says whether c's pane holds only its shell, and hashes its screen; restBusy when a non-shell program
 // or background job runs (restarts the clock), restUnknown on a transient read or RPC error (never closes, keeps an
-// existing clock intact). An engine that can prove its shell at rest (restingShell: herdr, Orca) is asked that; else
+// existing clock intact). An engine that can prove its shell at rest (host.RestingShell: herdr, Orca) is asked that; else
 // the programs in front must all be shells. "No agent process carries the pane" is not asked: a dev server, an editor
 // or a CLI Persona does not know is none either (#17039).
 func (n *Node) finishedAtRest(ctx context.Context, c finishedPane) (screen [32]byte, state finishedRestState) {
@@ -409,7 +402,7 @@ func (n *Node) finishedAtRest(ctx context.Context, c finishedPane) (screen [32]b
 	}
 	ref := n.hosts.Ref(c.p.PaneID)
 	switch h := c.h.(type) {
-	case restingShell:
+	case host.RestingShell:
 		rest, err := h.PaneShellAtRest(ctx, ref)
 		if err != nil {
 			if errors.Is(err, errTerminalFinished) || herdr.IsPaneNotFound(err) {
@@ -428,7 +421,7 @@ func (n *Node) finishedAtRest(ctx context.Context, c finishedPane) (screen [32]b
 			}
 			return screen, restUnknown
 		}
-		if len(names) == 0 || !allShells(names) {
+		if len(names) == 0 || !host.AllShells(names) {
 			return screen, restBusy
 		}
 	default:

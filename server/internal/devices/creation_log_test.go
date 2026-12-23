@@ -92,7 +92,7 @@ func TestShareCreationLogAsyncStateWriterSuppressesNonCreationRefresh(t *testing
 	w.enqueue("synthetic-refresh", db.NodeSession{Cwd: "/workspace"})
 	w.enqueue("synthetic-created", db.NodeSession{Cwd: "/workspace", CreationID: "c1", Incarnation: "i1"})
 	w.enqueue("synthetic-partial", db.NodeSession{Cwd: "/workspace", CreationID: "c2"})
-	if !w.flushed(t.Context()) {
+	if !w.flushed(t.Context(), "") {
 		t.Fatal("writer did not flush")
 	}
 	cancel()

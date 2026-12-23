@@ -314,7 +314,7 @@ func TestStartLeavesAStartupQuestionAndKeepsTheTab(t *testing.T) {
 	if got := sent(f, "w1:p2"); len(got) != 0 {
 		t.Errorf("typed into a shell asking a question: %v", got)
 	}
-	if got := f.trace("tab.close"); len(got) != 0 {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 0 {
 		t.Errorf("closed the tab someone should answer in: %v", got)
 	}
 	n.mu.Lock()
@@ -324,11 +324,11 @@ func TestStartLeavesAStartupQuestionAndKeepsTheTab(t *testing.T) {
 		t.Fatal("tab not kept")
 	}
 	n.expireKeptStart("w1:p2", kept.until.Add(-time.Second)) // an older keep of the same pane: not this one
-	if got := f.trace("tab.close"); len(got) != 0 {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 0 {
 		t.Errorf("an old timer closed it: %v", got)
 	}
 	n.expireKeptStart("w1:p2", kept.until)
-	if got := f.trace("tab.close"); len(got) != 1 || got[0] != call("tab.close", map[string]any{"tab_id": "w1:t2"}) {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 1 || got[0] != call("pane.close", map[string]any{"pane_id": "w1:p2"}) {
 		t.Errorf("expired: closed %v", got)
 	}
 }
@@ -351,7 +351,7 @@ func TestKeptStartTabWithAnAgentStays(t *testing.T) {
 	n.agents["later"] = host.Agent{Agent: "claude", PaneID: "w1:p2"}
 	n.mu.Unlock()
 	n.expireKeptStart("w1:p2", until)
-	if got := f.trace("tab.close"); len(got) != 0 {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 0 {
 		t.Errorf("closed a tab with an agent: %v", got)
 	}
 }
@@ -486,7 +486,7 @@ func TestStartTypesARejectedLineAgain(t *testing.T) {
 	if got := sent(f, "w1:p2"); len(got) != 2 || got[0] != got[1] {
 		t.Errorf("typed %q", got)
 	}
-	if got := f.trace("tab.close"); len(got) != 0 {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 0 {
 		t.Errorf("closed %v", got)
 	}
 }
@@ -517,7 +517,7 @@ func TestStartLineRejectedTwiceClosesTheTab(t *testing.T) {
 	if got := sent(f, "w1:p2"); len(got) != 2 {
 		t.Errorf("typed %q", got)
 	}
-	if got := f.trace("tab.close"); len(got) != 1 {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 1 {
 		t.Errorf("closed %v", got)
 	}
 }

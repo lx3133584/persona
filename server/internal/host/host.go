@@ -161,8 +161,14 @@ type EnvLauncher interface {
 type Organizer interface {
 	RenameSpace(ctx context.Context, space, name string) error
 	RenameSlot(ctx context.Context, slot, name string) error
-	// Close closes a pane in the given space / slot: the whole slot when the pane is its only one.
+	// Close closes a pane in the given space / slot, and nothing else: only the host itself, or a look at it after the
+	// close, says that this left the slot or the space empty.
 	Close(ctx context.Context, pane PaneRef, space, slot string) error
+}
+
+// Reaper takes back the terminal a failed start opened, where that needs more than Close (Reap).
+type Reaper interface {
+	Reap(ctx context.Context, created *Created) error
 }
 
 // SlotCloser closes a whole slot (herdr: a tab) with every pane in it, whatever runs there.

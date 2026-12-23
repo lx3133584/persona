@@ -1225,7 +1225,7 @@ func (n *Node) paneAtShell(ctx context.Context, pane string) bool {
 		return false
 	}
 	names, err := f.PaneForeground(ctx, ref)
-	return err == nil && len(names) > 0 && allShells(names)
+	return err == nil && len(names) > 0 && host.AllShells(names)
 }
 
 // carryTodo hands the to-do the agent in pane ref works on to whatever starts there next, best effort: the pane's

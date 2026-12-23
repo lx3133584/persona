@@ -64,7 +64,7 @@ func TestCodexSignInCleanupFailureKeepsItsCode(t *testing.T) {
 	n, f := stalledCodexNode(t)
 	codexStartWait = time.Minute
 	f.setScreen("w1:p2", codexSignIn)
-	f.reply("tab.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
+	f.reply("pane.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
 	_, err := request(t, n, "session.start", map[string]any{"cwd": "~/proj", "launcher": "codex", "prompt": "do the task"})
 	if code, _ := refusalOf(t, err); code != proto.CodeCodexNotLoggedIn || !strings.Contains(err.Error(), "terminal unavailable") {
 		t.Fatalf("refusal %q: %v", code, err)

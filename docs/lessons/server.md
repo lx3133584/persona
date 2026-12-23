@@ -814,6 +814,33 @@ next and keep that order. Here `state.load`, a request rpc already serves on its
 (`flushed`) for at most one Store call budget, so the read loop still never waits on the Store
 (`server/internal/devices/stateload_fence_test.go`).
 
+A bounded wait that gives up and answers anyway turns a slow hub into a wrong answer. The later event queue put
+`state.put` behind every other event of the node, each handled with its own database reads, and `state.load` waited ten
+seconds for that queue, then read the row from before the stop: stops, closes and resumes failed with `stop_not_saved`
+although the write went through moments later. `state.put` now goes to the state writer straight from the read loop (it
+only parses and enqueues), and the read-back of a stop (`awaitStopState`) waits for that session's write alone and
+answers with an error when it is still unwritten: `stop_save_pending` (still under way, try again) or a failed write
+(`stop_not_saved`), never the old row. Only the session's own failed write counts: one writer serves the whole computer,
+and the last error it saw may be another session's.
+
+A longer wait also makes what was checked before it older. A forced close asked whether the Agent waits on the user,
+saved the stop for up to fifteen seconds, then pressed Ctrl+C in an Agent the user had meanwhile answered at the
+computer: what allows the close is asked again after the wait, just before the first key. Asking again is not enough
+when the answer is thrown away: the close then checked the pane as it was now and closed the tab it had been in before,
+which by then held only somebody else's pane. What is acted on has to be what the second look returned. Two rules came
+out of the fixes that still missed it. A command that takes more than its target with it (a tab, a workspace) is not a
+way to close the target, however sure the look before it was: a list without the target counted as proof, a pane opened
+right after the list went too, and a refused close was retried on more. And one look covers one act: a second Ctrl+C
+half a second later went to whoever had the terminal by then, so every key and the close each ask first, in the one
+function that all closes share. What they ask is the terminal's front process, not only the host's list: a real herdr
+0.9.5 still listed the quit Agent under its old session while another Agent or an editor was already in front (0.1 to
+0.3 seconds with a bare shell, until the next report otherwise), which a scripted host that changes its list at once
+does not show. The first look is held to the same proof as the later ones: whatever it found in front was taken for the
+Agent and only had to stay, so a close asked for after the Agent had quit went to the editor there, and a host that
+answered with no process at all let every later one pass. Also, a refusal has to undo what the attempt recorded: a resume whose save failed left its stop consumed
+on the node, so the next one started without a save (`server/internal/devices/stopstate_test.go`,
+`server/internal/node/stopconfirmtest/stop_confirm_test.go`).
+
 ## App connection bookkeeping uses ordered background snapshots (2026-11-15, #6889)
 
 `client_hello` and `register_phone` also waited in the app connection's read loop: `hub.client_apps` did a settings

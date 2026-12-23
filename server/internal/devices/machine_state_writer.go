@@ -2,11 +2,14 @@ package devices
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // PR-1 (issue #17251): a node's single rpc read loop used to call PutNodeSession synchronously for every state.put.
@@ -43,6 +46,7 @@ type nodeStatePending struct {
 	// state.load's mark). inflight is the version of the call under way (0: none) and after the sequence number of the
 	// first state coalesced while it ran, which becomes oldest when that call succeeds without removing the entry.
 	oldest, inflight, after uint64
+	err                     error // why the last call with this stop (StopCauseAt) failed; nil until one has
 }
 
 type nodeStateWriter struct {
@@ -114,6 +118,9 @@ func (w *nodeStateWriter) enqueue(session string, state db.NodeSession) bool {
 	w.seq++
 	if p := w.pending[session]; p != nil {
 		mergePendingNodeState(&state, p.state)
+		if state.StopCauseAt != p.state.StopCauseAt {
+			p.err = nil // a newer stop, not tried yet
+		}
 		p.state = state
 		p.version = w.seq
 		if p.inflight != 0 && p.after == 0 {
@@ -164,15 +171,15 @@ func (w *nodeStateWriter) progressLocked() {
 	w.written = make(chan struct{})
 }
 
-// flushed waits until every state enqueued before the call is in the Store, the writer has stopped, or ctx ends, and
-// reports whether they all are. It does no Store I/O and never delays enqueue.
-func (w *nodeStateWriter) flushed(ctx context.Context) bool {
+// flushed waits until every state enqueued before the call (session's alone, unless it is "") is in the Store, the
+// writer has stopped, or ctx ends, and reports whether they all are. It does no Store I/O and never delays enqueue.
+func (w *nodeStateWriter) flushed(ctx context.Context, session string) bool {
 	w.mu.Lock()
 	mark := w.seq
 	for {
 		done := true
-		for _, p := range w.pending {
-			if p.oldest <= mark {
+		for id, p := range w.pending {
+			if p.oldest <= mark && (session == "" || id == session) {
 				done = false
 				break
 			}
@@ -261,6 +268,7 @@ func (w *nodeStateWriter) writeHead(failures *int) (stop bool) {
 		}
 		return false
 	}
+	w.failed(session, state.StopCauseAt, err)
 	devicewire.ShareCreationLog(w.logf, session, "manager_persist", "store_error")
 	// The pending head is retained with the newest coalesced state: a recovered Store writes it on retry.
 	delay := w.backoffDelay(*failures)
@@ -287,6 +295,15 @@ func (w *nodeStateWriter) head() (string, uint64, db.NodeSession) {
 	p := w.pending[session]
 	p.inflight, p.after = p.version, 0
 	return session, p.version, p.state
+}
+
+// failed notes why a session's stop could not be written, unless a newer one came in during the call.
+func (w *nodeStateWriter) failed(session string, stopAt int64, err error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if p := w.pending[session]; p != nil && p.state.StopCauseAt == stopAt {
+		p.err = err
+	}
 }
 
 // committed removes the head only when no newer state was coalesced while its call was in flight; otherwise the
@@ -471,5 +488,46 @@ func (m *Machine) awaitQueuedStates(ctx context.Context) {
 	}
 	wctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
-	w.flushed(wctx)
+	w.flushed(wctx, "")
+}
+
+// awaitStopState holds a node's read-back of a stop state (state.load with stop_session_id) until that state is in the
+// Store. The node stops, closes or resumes an Agent on the answer, so a state still unwritten is an error, never the row
+// from before it. It waits half a Store call budget past the first call: one that ran out of time is tried again. That
+// stays inside the node's own wait (stateLoadTimeout), so the node hears which of the two it was: this session's own
+// write failed, or it is still to come. Sessions are written one after another, so one whose write keeps failing holds
+// back those behind it; that is no failure of theirs.
+func (m *Machine) awaitStopState(ctx context.Context, session string) error {
+	m.stateWriterMu.Lock()
+	w := m.stateWriter
+	m.stateWriterMu.Unlock()
+	if w == nil {
+		return nil
+	}
+	wait := m.storeWait
+	if wait <= 0 {
+		wait = nodeStoreWait
+	}
+	start := time.Now()
+	wctx, cancel := context.WithTimeout(ctx, wait+wait/2)
+	defer cancel()
+	if w.flushed(wctx, session) {
+		return nil
+	}
+	own := "pending"
+	w.mu.Lock()
+	waiting := len(w.order)
+	if p := w.pending[session]; p != nil && errors.Is(p.err, context.DeadlineExceeded) {
+		own = "timed out"
+	} else if p != nil && p.err != nil {
+		own = "failed"
+	}
+	w.mu.Unlock()
+	// The kind of failure only: the store's own words can quote the row.
+	m.d.logf("[%s] session %s: stop state still in the state writer after %s (its own write: %s, sessions waiting: %d)",
+		m.cfg.ID, session, time.Since(start).Round(time.Millisecond), own, waiting)
+	if own == "failed" {
+		return errors.New("the stop state could not be written")
+	}
+	return &rpc.Error{Code: nodeproto.CodeStopSavePending, Message: "the stop state is not written yet"}
 }

@@ -111,7 +111,7 @@ func TestHerdrStartThePaneRefusesClosesItsTab(t *testing.T) {
 	if data["retryable"] != true || data["delivered"] != deliveredNone {
 		t.Errorf("data %s", re.Data)
 	}
-	if got := f.trace("tab.close"); len(got) != 1 || got[0] != call("tab.close", map[string]any{"tab_id": "w1:t2"}) {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 1 || got[0] != call("pane.close", map[string]any{"pane_id": "w1:p2"}) {
 		t.Errorf("closed %v", got)
 	}
 	if left, _ := filepath.Glob(filepath.Join(n.dir, startScriptPrefix+"*")); len(left) != 0 {

@@ -53,7 +53,9 @@ func TestStopRPCPersistsItsProvenance(t *testing.T) {
 			}
 			n.agents[sidA] = host.Agent{Agent: "claude", PaneID: "w1:p1", TabID: "w1:t1",
 				WorkspaceID: "w1", AgentStatus: status}
-			quitsOn(f, "w1:p1", sidA, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, sidA))
+			f.reply("session.snapshot", snapshot(nil, nil, []any{claudeAgent(sidA, status, "w1:p1", "w1:t1", "w1", cwd, "")}, nil))
+			quitsOn(f, "w1:p1", sidA, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, sidA),
+				func() { f.reply("pane.process_info", foreground([2]string{"zsh", "-zsh"})) })
 			tc.params["session_id"] = sidA
 			if _, err := request(t, n, tc.method, tc.params); err != nil {
 				t.Fatal(err)
@@ -78,6 +80,7 @@ func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 		{"saved user close", "session.close", ""},
 		{"user close store failed", "session.close", "stale"},
 		{"resume consume store failed", "session.start", "stale"},
+		{"user stop during a failed resume consume", "session.start", "newer"},
 		{"missing row", "session.stop", "missing"},
 		{"same cause older timestamp", "session.stop", "timestamp"},
 		{"concurrent running observation", "session.stop", "running"},
@@ -91,6 +94,7 @@ func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 			initial := sessionState{Launcher: "claude", Cwd: cwd, Pane: "w1:p1", StopCause: proto.StopIdle, StopCauseAt: 1}
 			n.state.put(sidA, initial)
 			n.agents[sidA] = host.Agent{Agent: "claude", PaneID: "w1:p1", TabID: "w1:t1", WorkspaceID: "w1"}
+			f.reply("session.snapshot", snapshot(nil, nil, []any{claudeAgent(sidA, proto.StatusIdle, "w1:p1", "w1:t1", "w1", cwd, "")}, nil))
 			var logs strings.Builder
 			n.logger = log.New(&logs, "", 0)
 			var mu sync.Mutex
@@ -109,6 +113,8 @@ func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 					row.StopCauseAt--
 				case "running":
 					n.recordRunning(sidA)
+				case "newer":
+					n.state.stopped(sidA, proto.StopUser)
 				case "error":
 					return nil, errors.New("store unavailable")
 				}
@@ -140,6 +146,10 @@ func TestStopChangesNeedDurableProvenanceBeforeTouchingTerminal(t *testing.T) {
 				}
 				if code, _ := refusalOf(t, err); code != "stop_not_saved" {
 					t.Fatalf("unexpected persistence failure: %v", err)
+				}
+				want := map[string]proto.StopCause{"stale": proto.StopIdle, "newer": proto.StopUser}[tc.failure]
+				if got := n.stopCause(sidA); tc.method == "session.start" && got != want {
+					t.Fatalf("the refused resume left the session stopped by %s, want %s", got, want)
 				}
 				if len(f.trace("pane.send_input", "pane.send_key", "pane.close", "tab.close", "tab.create")) != 0 {
 					t.Fatal("failed provenance write still touched the terminal")
@@ -412,31 +422,10 @@ func TestSupervisorResumesAnUnknownStop(t *testing.T) {
 	}
 }
 
-// An uncertain resume holds off the assistant's next one for resumeSettle, unless the Agent was seen running since or
-// a stop was recorded after it; a resume that ran nothing for sure does not.
-func TestResumeStartsSettle(t *testing.T) {
-	var r resumeStarts
-	at := time.Date(2026, 11, 23, 14, 0, 0, 0, time.UTC)
-	r.begin("uncertain", at)(errors.New("no answer"))
-	if !r.settling("uncertain", at.Add(resumeSettle-time.Second)) || r.settling("uncertain", at.Add(resumeSettle)) {
-		t.Fatal("an uncertain resume did not settle after resumeSettle")
-	}
-	r.begin("ran", at)(nil)
-	if !r.settling("ran", at.Add(time.Second)) {
-		t.Fatal("a resume that returned held nothing off until its Agent was seen")
-	}
-	r.seen("ran")
-	if r.settling("ran", at.Add(time.Second)) {
-		t.Fatal("an Agent seen running still held the next resume off")
-	}
-	r.begin("refused", at)(refusal("start_refused", "refused", map[string]any{"delivered": deliveredNone}))
-	if r.settling("refused", at.Add(time.Second)) {
-		t.Fatal("a start that ran nothing held the next resume off")
-	}
-
+func TestUncertainResumeHoldsOffTheAssistant(t *testing.T) {
 	n, _, _ := keptAgent(t)
 	provenanceHerdr(n)
-	n.uncertainResumes.begin(sidA, time.Now())(errors.New("no answer"))
+	n.uncertainResumes.Begin(sidA, time.Now())(errors.New("no answer"))
 	n.state.stopped(sidA, proto.StopUnknown)
 	if err := n.supervisorResumeAllowed(sidA, "", ""); err == nil {
 		t.Fatal("the assistant's resume went while an uncertain one was settling")

@@ -19,8 +19,7 @@ var paneClosers = map[string]string{
 	"closePane":               "panes.close: the user closes a pane or tab",
 	"retire":                  "session.retire with close_terminal: the user's Archive and close, or the owner's close-on-end setting (#10355)",
 	"close":                   "n.close itself",
-	"closeWithCause":          "n.close with the stop cause it records: the user's, or close-on-end's automatic one (#10355)",
-	"closeWithCauseChecked":   "the same Close with the automatic caller's activity check before interrupting or closing",
+	"closeWithCauseChecked":   "n.close with the stop cause it records (#10355) and its caller's activity check before interrupting or closing",
 	"closeExited":             "session.retire with after_exit: the owner's close-on-end setting, once the Agent quit (#10355)",
 	"closeIdleTerminal":       "the owner's close-on-end setting after a guarded task stop, with a final activity check (#6819, #10355)",
 	"closeExitedChecked":      "an already exited Agent's marked shell, with the automatic caller's final activity check",
@@ -38,7 +37,7 @@ var paneClosers = map[string]string{
 	"closeStalledTab":         "the user's retry of a stalled Orca start: its kept tab, with no agent in it, whose one launch is used (#9534)",
 	"closeWorktreeShells":     "the empty first shell of an Agent's worktree, no Agent in it, once that Agent's own tab is open there (personatab.go)",
 }
-var nCloseMethods = []string{"close", "closeAfterExit", "closeWithCause", "closeWithCauseChecked", "closeExited", "closeIdleTerminal", "closeExitedChecked"}
+var nCloseMethods = []string{"close", "closeAfterExit", "closeWithCauseChecked", "closeExited", "closeIdleTerminal", "closeExitedChecked"}
 
 func TestOnlyUserActionsClosePanes(t *testing.T) {
 	files, err := filepath.Glob("*.go")
@@ -85,7 +84,8 @@ func TestOnlyUserActionsClosePanes(t *testing.T) {
 				recv, _ := sel.X.(*ast.Ident)
 				closes := recv != nil && recv.Name == "n" && slices.Contains(nCloseMethods, sel.Sel.Name) ||
 					(sel.Sel.Name == "PaneClose" || sel.Sel.Name == "PaneCloseIf") && nodeMethod || sel.Sel.Name == "CloseVerified" ||
-					sel.Sel.Name == "guardedClose" && (nodeMethod || keptClaimMethod) || sel.Sel.Name == "Close" && len(c.Args) == 4 // host.Organizer.Close(ctx, pane, workspace, tab)
+					sel.Sel.Name == "guardedClose" && (nodeMethod || keptClaimMethod) || sel.Sel.Name == "Close" && len(c.Args) == 4 || // host.Organizer.Close(ctx, pane, workspace, tab)
+					recv != nil && recv.Name == "host" && sel.Sel.Name == "Reap" // of a start's own new terminal, its workspace too
 				if closes && !slices.Contains(found, fn.Name.Name) {
 					found = append(found, fn.Name.Name)
 				}

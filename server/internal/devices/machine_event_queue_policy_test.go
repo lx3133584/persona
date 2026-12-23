@@ -82,8 +82,9 @@ func TestEventQueueOverflowStateLoadReadsPersistedWrite(t *testing.T) {
 			t.Fatal("worker did not reach the fake Store gate")
 		}
 		m.dispatchPeerEvent(nil, "state.put", json.RawMessage(`{"session_id":"A","state":{"launcher":"claude","cwd":"/work/a"}}`))
-		// Droppable session telemetry must be discarded rather than evicting state.put.
+		// state.put takes no place here: the first session telemetry fills the queue and the second is discarded.
 		m.dispatchPeerEvent(nil, "sessions.revs", json.RawMessage(`{"revs":{"A":2}}`))
+		m.dispatchPeerEvent(nil, "sessions.revs", json.RawMessage(`{"revs":{"A":3}}`))
 		// Health readings live in their own latest-wins lane: they keep state.put intact AND survive (#32292).
 		sample := json.RawMessage(fmt.Sprintf(`{"sample":{"t":%d}}`, time.Now().Unix()))
 		m.dispatchPeerEvent(nil, "metrics", sample)

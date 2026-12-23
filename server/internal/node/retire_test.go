@@ -239,6 +239,7 @@ func TestRetireUsesSessionHostWithRuntimeDefault(t *testing.T) {
 					n.runtimes.known[sidB] = knownSession{runtime: proto.EnginePaseo, label: "Paseo", at: time.Now()}
 					n.agents[sidB] = host.Agent{Agent: "claude", PaneID: "w1:p9", AgentStatus: proto.StatusDone}
 					n.state.put(sidB, sessionState{Pane: "w1:p9"}) // stale terminal state cannot override runtime ownership
+					f.reply("session.snapshot", snapshot(nil, nil, []any{claudeAgent(sidA, proto.StatusDone, "w1:p1", "w1:t1", "w1", cwd, "")}, nil))
 					if !closeTerminal {
 						quitsOn(f, "w1:p1", sidA, nil, shellPane("w1:p1", "w1:t1", "w1", cwd, sidA))
 					}
@@ -247,7 +248,7 @@ func TestRetireUsesSessionHostWithRuntimeDefault(t *testing.T) {
 						t.Fatalf("herdr session: %v, %v", res, err)
 					}
 					if closeTerminal {
-						if got := f.trace("tab.close"); len(got) != 1 || !strings.Contains(got[0], `"tab_id":"w1:t1"`) {
+						if got := f.trace("pane.close", "tab.close"); len(got) != 1 || !strings.Contains(got[0], `"pane_id":"w1:p1"`) {
 							t.Fatalf("herdr close calls: %v", got)
 						}
 					} else {
@@ -258,7 +259,7 @@ func TestRetireUsesSessionHostWithRuntimeDefault(t *testing.T) {
 					if code, _ := refusalOf(t, err); code != notRetirable {
 						t.Fatalf("Paseo session: %v", err)
 					}
-					if got := f.trace("pane.send_keys", "tab.close"); len(got) != 0 {
+					if got := f.trace("pane.send_keys", "pane.close", "tab.close"); len(got) != 0 {
 						t.Fatalf("Paseo retirement touched terminals: %v", got)
 					}
 				})
@@ -293,7 +294,7 @@ func TestRetireHerdrCoreWithRuntimeDefault(t *testing.T) {
 			if err != nil || res["closed"] != true {
 				t.Fatalf("herdr-core retirement: %v, %v", res, err)
 			}
-			if got := hc.trace("terminal.keys"); len(got) != 2 {
+			if got := hc.trace("terminal.keys"); len(got) != 2 && !closeTerminal || len(got) != 1 && closeTerminal { // it quits at the first
 				t.Fatalf("interrupt calls: %v", got)
 			}
 			kills := hc.trace("terminal.kill")
@@ -432,7 +433,7 @@ func TestHerdrRetireGuardedActivityVersion(t *testing.T) {
 	if err != nil || res["closed"] != true || res["guard_verified"] != true {
 		t.Fatalf("matching guarded retire: %v, %v", res, err)
 	}
-	if got := f.trace("tab.close"); len(got) != 1 || !strings.Contains(got[0], `"tab_id":"w1:t1"`) {
+	if got := f.trace("pane.close", "tab.close"); len(got) != 1 || !strings.Contains(got[0], `"pane_id":"w1:p1"`) {
 		t.Fatalf("expected tab.close after matching guard, got %v", got)
 	}
 }
@@ -555,7 +556,7 @@ func TestHerdrRetireGuardedNamedSessionRefusesCachedFallback(t *testing.T) {
 	if err != nil || res["closed"] != true || res["guard_verified"] != true {
 		t.Fatalf("fresh matching named session retire: %v, %v", res, err)
 	}
-	if got := fs.build.trace("tab.close"); len(got) != 1 || !strings.Contains(got[0], `"tab_id":"w4:t1"`) {
+	if got := fs.build.trace("pane.close", "tab.close"); len(got) != 1 || !strings.Contains(got[0], `"pane_id":"w4:p1"`) {
 		t.Fatalf("expected tab.close on build session, got %v", got)
 	}
 	if got := f.trace("tab.close", "pane.close"); len(got) != 0 {

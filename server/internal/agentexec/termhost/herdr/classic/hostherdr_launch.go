@@ -47,6 +47,9 @@ func (h *Host) CreateSlotEnv(ctx context.Context, space, cwd, label string, env 
 		return nil, host.Mark(err, host.ErrNotDelivered)
 	}
 	c, err := t.c.TabCreate(ctx, t.id, cwd, label, env...)
+	if c != nil {
+		c.Workspace = nil // it was there before, whatever the reply says of it: not this start's to close (Reap)
+	}
 	return FromHerdrCreated(t.session, c), err
 }
 
@@ -98,33 +101,33 @@ func (h *Host) RenameSlot(ctx context.Context, slot, name string) error {
 	return t.c.TabRename(ctx, t.id, name)
 }
 
-// Close closes the pane when its tab is split, else the whole tab. When the panes cannot be counted it closes only the
-// pane: herdr closes the tab itself when that was its last pane, and a split tab keeps its other panes (#4873).
-//
-// A classic herdr workspace refuses to close its only tab ("cannot close the last tab in a workspace",
-// tab_close_failed). A start that owns such a workspace must still be reaped, or the failed close stays in
-// Node.codexAbandoned and blocks every later start for the same key (#21297): close the whole workspace then.
+// Close closes the pane and only the pane, whatever space and slot it is in and however it fails: herdr itself drops
+// the tab, and the workspace, that this empties (#4873, checked on 0.9.5). Looking at who else is in a tab and closing
+// the tab are two calls, and a pane opened between them would go too.
 func (h *Host) Close(ctx context.Context, pane host.PaneRef, space, slot string) error {
-	t, ids, err := h.Targets(ctx, pane.ID, space, slot)
+	t, _, err := h.Targets(ctx, pane.ID, space, slot) // all of one server's
 	if err != nil {
 		return err
 	}
-	space, slot = ids[0], ids[1]
-	panes, err := t.c.TabPanes(ctx, space, slot)
-	if err != nil || panes > 1 {
-		if err := t.c.PaneClose(ctx, t.id); err != nil && IsLastTabCloseError(err) && space != "" {
-			return t.c.WorkspaceClose(ctx, space)
-		} else {
-			return err
-		}
-	}
-	if err := t.c.TabClose(ctx, slot); err != nil {
-		if IsLastTabCloseError(err) && space != "" {
-			return t.c.WorkspaceClose(ctx, space)
-		}
+	return t.c.PaneClose(ctx, t.id)
+}
+
+// Reap closes the pane a failed start had just opened. An older herdr (0.7.5) refuses to close a workspace's only tab
+// (tab_close_failed), and a start left open blocks every later one for the same key (Node.codexAbandoned, #21297). Only
+// then the workspace goes, and only one this very start made (created.SpaceID; empty for a tab in somebody's) in which
+// the server lists that pane alone.
+func (h *Host) Reap(ctx context.Context, created *host.Created) error {
+	t, ids, err := h.Targets(ctx, created.Pane.ID, created.SpaceID)
+	if err != nil {
 		return err
 	}
-	return nil
+	err = t.c.PaneClose(ctx, t.id)
+	if space := ids[0]; space != "" && IsLastTabCloseError(err) {
+		if own, listErr := t.c.OnlyPane(ctx, space, t.id); listErr == nil && own {
+			return t.c.WorkspaceClose(ctx, space)
+		}
+	}
+	return err
 }
 
 // IsLastTabCloseError reports herdr's refusal to close a workspace's only tab. The code is stable; the message

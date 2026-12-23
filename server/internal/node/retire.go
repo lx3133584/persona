@@ -110,10 +110,38 @@ func (n *Node) retire(ctx context.Context, id string, closeTerminal, afterExit b
 			return false, nil
 		}
 	}
-	if err := n.closeWithCause(ctx, id, cause); err != nil {
+	var still func(bool) error
+	if cause == proto.StopUser { // saved first: the Agent can have gone on working by then
+		still = func(live bool) error {
+			if guard.Active {
+				if _, err := n.verifyRetireActivityGuardLocked(ctx, id, guard); err != nil {
+					return err
+				}
+			}
+			return n.stillClosable(ctx, id, live, false)
+		}
+	}
+	if err := n.closeWithCauseChecked(ctx, id, cause, nil, still); err != nil {
 		return false, err
 	}
 	return true, nil
+}
+
+// stillClosable is asked once a close's stop is saved, just before its first key, with session id's Agent live in its
+// pane or not: it is, and waits on the user for a forced close or is at rest for any other.
+func (n *Node) stillClosable(ctx context.Context, id string, live, force bool) error {
+	code, why := notRetirable, "the agent left its terminal"
+	if force {
+		code, why = "agent_busy", "the Agent is no longer waiting for confirmation"
+	}
+	a, _ := n.agent(id)
+	switch {
+	case !live || force && !n.waitsOnUser(ctx, id):
+		return refusal(code, why, nil)
+	case !force && (a.AgentStatus == proto.StatusWorking || a.AgentStatus == proto.StatusBlocked):
+		return refusal(code, "the agent is "+a.AgentStatus, nil)
+	}
+	return nil
 }
 
 // runtimeCanClose is a runtime row the owner's close-on-end setting may release: it runs outside a terminal, is not
@@ -185,6 +213,10 @@ func (n *Node) closeRuntimeWithCause(ctx context.Context, h *runtimeConn, id str
 	if cause == proto.StopUser {
 		if err := n.runtimeStopCause(ctx, h, id, proto.StopUser, true); err != nil {
 			return false, err
+		}
+		if now, ok := n.runtimeCloseTarget(id); !ok || now != h { // the save can take long: it can work again by now
+			_ = n.runtimeStopCause(ctx, h, id, proto.StopUnknown, false)
+			return false, refusal(notRetirable, "the agent is no longer idle", nil)
 		}
 		defer h.setStopCause(id, proto.StopUser)
 	} else {
@@ -332,7 +364,7 @@ func (n *Node) closeIdleTerminal(ctx context.Context, id string, cause proto.Sto
 	}
 	if running {
 		defer unlock()
-		err = n.closeWithCauseChecked(ctx, id, cause, before)
+		err = n.closeWithCauseChecked(ctx, id, cause, before, nil)
 		stopped, closed = err == nil, err == nil
 	} else {
 		closed, err = n.closeExitedChecked(ctx, id, before)
@@ -1117,12 +1149,9 @@ func (n *Node) newTab(ctx context.Context, launch host.Launcher, cwd, ws, tabNam
 		var missing *herdr.Error
 		if h, ok := launch.(*herdrHost); ok && ctx.Value(reopenWorktreeWorkspaceKey{}) == true &&
 			errors.As(err, &missing) && missing.Code == "workspace_not_found" {
-			created, err = n.reopenWorktreeTab(ctx, h, ws, cwd, tabName)
+			ws, created, err = n.reopenWorktreeTab(ctx, h, ws, cwd, tabName)
 		}
 		if err == nil {
-			if ts != nil && created != nil && created.SpaceID == "" {
-				created.SpaceID = ws
-			}
 			n.closeWorktreeShells(ctx, launch, cmp.Or(created.SpaceID, ws), created.Pane.String()) // the Agent's tab is the worktree's tab now
 		}
 	}
@@ -1130,7 +1159,7 @@ func (n *Node) newTab(ctx context.Context, launch host.Launcher, cwd, ws, tabNam
 		return nil, hostFailure(ctx, "terminal_open_failed", err)
 	}
 	n.forgetPane(created.Pane.String()) // a new tab: whatever ran in a pane of its id before, nothing runs in it yet
-	ts.opened(created.SpaceID)
+	ts.opened(cmp.Or(created.SpaceID, ws))
 	n.markPersonaTab(ctx, launch, created.Pane, id)
 	markTaskTerminal(ctx, launch, created.Pane)
 	if h, ok := launch.(*orcaHost); ok {

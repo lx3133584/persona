@@ -481,8 +481,8 @@ func TestBackendWorkspaceCodexStartupFailureRecoveryAndFailClosed(t *testing.T) 
 		if err == nil || !strings.Contains(err.Error(), "codex not found in PATH") {
 			t.Fatalf("want codex startup error, got %v", err)
 		}
-		if len(f.trace("tab.close")) != 1 {
-			t.Fatalf("expected failed codex tab to close once, got %v", f.trace("tab.close"))
+		if len(f.trace("pane.close", "tab.close")) != 1 {
+			t.Fatalf("expected failed codex tab to close once, got %v", f.trace("pane.close", "tab.close"))
 		}
 		if insp := workspaceCall(t, n, "inspect", req); insp.Launch != nil {
 			t.Fatalf("confirmed closed codex failure kept Launch receipt: %+v", insp.Launch)
@@ -557,7 +557,7 @@ func TestBackendWorkspaceCodexStartupFailureRecoveryAndFailClosed(t *testing.T) 
 			"tab":       map[string]any{"tab_id": "w-codex-fc:t1"},
 			"root_pane": map[string]any{"pane_id": "w-codex-fc:p1"},
 		})
-		f.reply("tab.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
+		f.reply("pane.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
 		f.after(func(c herdrCall) {
 			if c.Method == "pane.send_input" && str(c.Params["pane_id"]) == "w-codex-fc:p1" {
 				f.setScreen("w-codex-fc:p1", codexStartError+" codex not found in PATH\n$ ")

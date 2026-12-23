@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -946,47 +947,54 @@ func (n *Node) sessionFor(id string, a host.Agent) *proto.Session {
 	return s
 }
 
-// close quits any Claude running in the machine's engine (started by Persona or by hand) and closes its pane: herdr
-// closes its tab, or in a split tab only its own pane, so the other panes survive; herdr-core ends its terminal.
+// close quits any Claude running in the machine's engine (started by Persona or by hand) and closes its pane, no more:
+// herdr itself drops a tab this empties, and herdr-core ends its terminal.
 // Its user-action callers hold the recovery and typing locks, including retire's already-checked turn.
 func (n *Node) close(ctx context.Context, id string) error {
-	return n.closeWithCause(ctx, id, proto.StopUser)
+	return n.closeWithCauseChecked(ctx, id, proto.StopUser, nil, nil)
 }
 
-// closeWithCause is close recording cause: the user's (saved and read back before anything is closed), or an
+// closeWithCauseChecked is close recording cause: the user's (saved and read back before anything is closed), or an
 // automatic one (idle, task_completed: #10355), which is recorded only once the close went through, as an automatic
-// stop's is (retire.go).
-func (n *Node) closeWithCause(ctx context.Context, id string, cause proto.StopCause) (err error) {
-	return n.closeWithCauseChecked(ctx, id, cause, nil)
-}
-
-func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto.StopCause, before func() error) (err error) {
+// stop's is (retire.go). It asks before ahead of every key and of the close, and still just ahead of the first of them:
+// may the Agent be closed, now that it is live in its pane or has left it? The user's stop is saved by then, which can
+// take long: nothing seen before that is used after it. When it may not, the session is recorded as not stopped by anyone.
+func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto.StopCause, before func() error, still func(live bool) error) (err error) {
 	if err := n.switchingRefusal(id); err != nil { // a launcher switch, maybe on the last connection's Node
 		return err
 	}
-	a, live := n.agent(id)
-	st, mine := n.state.get(id)
-	if host.ParsePane(st.Pane).Kind == host.Orca {
-		if h := n.hosts.Get(host.Orca); h != nil {
-			// An Agent that just quit can still be in the poll cache. Do not
-			// send interrupts to its shell or close it as a live Agent.
-			if err := n.refreshHosts(ctx, h); err != nil {
-				return err
-			}
-			a, live = n.agent(id)
-			st, mine = n.state.get(id)
+	a, live := host.Agent{}, false
+	look := func() error {
+		a, live = n.agent(id)
+		if route, routed := sessionRouteFrom(ctx); routed && route.Kind == proto.SessionRouteTerminal &&
+			(!live || a.PaneID == "" || a.AgentStatus == proto.StatusOffline || terminalRouteID(a.PaneID) != route.ID) {
+			return routeUnavailable(route)
+		}
+		return nil
+	}
+	if st, _ := n.state.get(id); host.ParsePane(st.Pane).Kind == host.Orca {
+		// An Agent that just quit can still be in the poll cache: its shell is not interrupted or closed as a live one.
+		if err := n.lookAgain(ctx, st.Pane); err != nil {
+			return err
 		}
 	}
-	if route, routed := sessionRouteFrom(ctx); routed && route.Kind == proto.SessionRouteTerminal &&
-		(!live || a.PaneID == "" || a.AgentStatus == proto.StatusOffline || terminalRouteID(a.PaneID) != route.ID) {
-		return routeUnavailable(route)
+	if err := look(); err != nil {
+		return err
 	}
-	paneGone := false
+	pane, paneGone := a.PaneID, false
+	was, itself := n.agentInFront(ctx, id, a, 0) // its host lists it a while longer when something else took its place
 	if cause == proto.StopUser {
 		if err := n.saveStopCause(ctx, id, proto.StopUser); err != nil {
 			return err
 		}
-		defer n.state.stopped(id, proto.StopUser)
+		defer func() { n.state.stopped(id, cause) }()
+		if err = look(); err == nil && live && pane != "" && a.PaneID != pane {
+			err = terminalChangedRefusal()
+		}
+		if err != nil {
+			cause = proto.StopUnknown
+			return err
+		}
 	} else {
 		n.state.stopped(id, proto.StopUnknown) // an automatic close that fails grants no recovery
 		defer func() {
@@ -996,19 +1004,19 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 		}()
 	}
 	if !live {
-		if mine {
+		if still != nil {
+			cause = proto.StopUnknown
+			return still(false)
+		}
+		if st, mine := n.state.get(id); mine {
 			_, err := n.closeAfterExit(ctx, id, st, before)
 			return err
 		}
 		return failure("close_not_in_terminal", i18n.T(i18n.From(ctx), "rpc-errors.close_not_in_terminal"), nil)
 	}
-	org, ref, err := paneCap[host.Organizer](n, a.PaneID) // a host that cannot close it is not interrupted first
+	org, ref, err := paneCap[host.Organizer](n, pane) // a host that cannot close it is not interrupted first
 	if err != nil {
 		return err
-	}
-	confirmGone := func() error {
-		paneGone = true
-		return n.confirmHerdrPaneGone(ctx, id, a.PaneID)
 	}
 	if before != nil {
 		if err := before(); err != nil {
@@ -1016,41 +1024,95 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 		}
 	}
 	if ref.Kind == host.Herdr {
-		if err := n.saveFinishedTerminalTail(ctx, n.hosts.Get(host.Herdr), ref, id); err != nil {
-			if herdr.IsPaneNotFound(err) {
-				return confirmGone()
-			}
+		if err := n.saveFinishedTerminalTail(ctx, n.hosts.Get(host.Herdr), ref, id); err != nil && !herdr.IsPaneNotFound(err) {
 			return err
 		}
 	}
-	if before != nil {
-		if err := before(); err != nil {
-			return err
+	gone, err := host.QuitThenClose(func(touched bool) (p host.Agent, live bool, err error) {
+		if before != nil {
+			err = before()
 		}
-	}
-	if err := n.sendKeys(ctx, a.PaneID, "ctrl+c"); herdr.IsPaneNotFound(err) {
-		return confirmGone()
-	}
-	time.Sleep(200 * time.Millisecond)
-	if before != nil {
-		if err := before(); err != nil {
-			return err
+		if err == nil {
+			p, live, err = n.paneHolder(ctx, pane, []string{id}, func(host.Agent) (host.Agent, bool) {
+				a, live := n.agent(id)
+				_, still := n.agentInFront(ctx, id, a, was)
+				return a, live && itself && still && a.PaneID == pane
+			})
 		}
-	}
-	if err := n.sendKeys(ctx, a.PaneID, "ctrl+c"); herdr.IsPaneNotFound(err) {
-		return confirmGone()
-	}
-	time.Sleep(500 * time.Millisecond)
-	if before != nil {
-		if err := before(); err != nil {
-			return err
+		if still != nil && !touched {
+			err = still(live)
 		}
+		if err != nil && !touched && !herdr.IsPaneNotFound(err) {
+			cause = proto.StopUnknown
+		}
+		return p, live, err
+	}, func() error { return n.sendKeys(ctx, pane, "ctrl+c") },
+		func(p host.Agent) error { return org.Close(ctx, ref, p.WorkspaceID, p.TabID) }, herdr.IsPaneNotFound)
+	if gone {
+		paneGone = true
+		return n.confirmHerdrPaneGone(ctx, id, pane)
 	}
-	err = org.Close(ctx, ref, a.WorkspaceID, a.TabID)
-	if herdr.IsPaneNotFound(err) {
-		return confirmGone()
+	if err == nil {
+		_ = n.lookAgain(ctx, pane) // the next list would still show it running, which clears why it stopped
 	}
 	return err
+}
+
+// agentInFront is host.AgentInFront for session id's Agent a. Claude's own session file says whose a claude is, but for
+// one showing a parked session's background job (claudebg.go); without that, the process recorded for the session is its.
+func (n *Node) agentInFront(ctx context.Context, id string, a host.Agent, was int) (int, bool) {
+	h, ref, err := n.paneHost(a.PaneID)
+	if err != nil || a.PaneID == "" {
+		return 0, false
+	}
+	own, _ := n.agentProcess(id)
+	return host.AgentInFront(ctx, h, ref, a.Agent, was, windowsHerdrFront && ref.Kind == host.Herdr, func(pid int) (mine, known bool) {
+		c, ok := n.liveClaudeForPID(pid)
+		known = ok && c.ParkedJobID == ""
+		return known && c.SessionID == id || !known && pid == own, known
+	}, processArgv)
+}
+
+// paneHolder reads pane's host again and says who is in it: the Agent being closed, which ours recognizes, or only the
+// shell that one left (live false). sessions: whose close it is, and that Agent's own; the host may still list them once
+// it quit. Another session's Agent is refused at once. So is, once stopWait has not settled it (an Agent takes a moment
+// to go), whatever is not known to be that shell: a program, a sessionless Agent, another's marked pane, a silent host.
+func (n *Node) paneHolder(ctx context.Context, pane string, sessions []string, ours func(p host.Agent) (host.Agent, bool)) (p host.Agent, live bool, err error) {
+	h, ref, err := n.paneHost(pane)
+	if err != nil {
+		return p, false, err
+	}
+	for end := time.Now().Add(stopWait); ; time.Sleep(stopWait / 10) {
+		if n.refreshHostForPaneStrict(ctx, h, pane) == nil {
+			listed, mark := false, ""
+			n.mu.Lock()
+			for _, row := range n.layouts[h.Kind()].panes {
+				if row.PaneID == pane {
+					p, listed, mark = row, true, n.personaTabLocked(row)
+				}
+			}
+			n.mu.Unlock()
+			in := n.sessionOfPane(pane)
+			if validID(in) && !slices.Contains(sessions, in) {
+				return p, false, terminalChangedRefusal()
+			}
+			if a, is := ours(p); is {
+				return a, true, nil
+			}
+			if !listed && in == "" {
+				return p, false, &herdr.Error{Code: "pane_not_found", Message: "pane " + pane + " is gone"}
+			}
+			if (in == "" || slices.Contains(sessions, in)) && (!validID(mark) || slices.Contains(sessions, mark)) {
+				err := host.ShellAtRest(ctx, h, ref)
+				if err == nil || errors.Is(err, host.ErrCannotTell) && in == "" && p.Agent == "" {
+					return p, false, nil
+				}
+			}
+		}
+		if ctx.Err() != nil || !time.Now().Before(end) {
+			return p, false, terminalChangedRefusal()
+		}
+	}
 }
 
 // exitCommand: the message is Claude's or Codex's own command to quit (/exit, /quit).

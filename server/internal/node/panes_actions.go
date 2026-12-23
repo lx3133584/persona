@@ -131,7 +131,7 @@ func (n *Node) renameTab(ctx context.Context, kind, tab, label string) error {
 }
 
 // closePane closes a pane: an agent's goes through the session close (it is asked to quit first), a shell's is closed
-// as it is. In a tab with more panes only the pane goes; in a tab with one, the tab (the host's own rule).
+// as it is. Only the pane is closed; a tab this leaves empty goes by the host's own rule.
 func (n *Node) closePane(ctx context.Context, pane string) error {
 	p, err := n.listedPane(ctx, pane)
 	if err != nil {
@@ -154,6 +154,9 @@ func (n *Node) closePane(ctx context.Context, pane string) error {
 			return err
 		}
 		defer n.state.stopped(mark, proto.StopUser)
+		if p, err = n.stillLeft(ctx, p, mark); err != nil {
+			return err
+		}
 	}
 	org, ref, err := paneCap[host.Organizer](n, pane)
 	if err != nil {
@@ -164,6 +167,22 @@ func (n *Node) closePane(ctx context.Context, pane string) error {
 	}
 	_ = n.refreshHosts(ctx)
 	return nil
+}
+
+// stillLeft is the terminal session id left as its host has it now, after the wait for a stop to be saved: in whichever
+// tab it was moved to, and refused when an Agent has started in it since or it is gone.
+func (n *Node) stillLeft(ctx context.Context, was host.Agent, id string) (host.Agent, error) {
+	h := n.hosts.Get(host.ParsePane(was.PaneID).Kind)
+	if h != nil && n.refreshHostForPaneStrict(ctx, h, was.PaneID) == nil && n.sessionOfPane(was.PaneID) == "" {
+		n.mu.Lock()
+		defer n.mu.Unlock()
+		for _, p := range n.layouts[h.Kind()].panes {
+			if p.PaneID == was.PaneID && p.Agent == was.Agent && n.personaTabLocked(p) == id {
+				return p, nil
+			}
+		}
+	}
+	return host.Agent{}, terminalChangedRefusal()
 }
 
 // sessionOfPane is the agent session bound to a pane ("" for a plain shell); the same one every time when two claim it.

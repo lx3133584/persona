@@ -262,7 +262,7 @@ func TestCodexTerminalControlsWithAppServerLease(t *testing.T) {
 			"session_id": remoteRaw, "force": true,
 			"route": proto.SessionRouteRef{Kind: proto.SessionRouteTerminal, ID: "herdr:missing"},
 		})
-		if refusalCode(err) != codeRouteUnavailable || len(h.trace("pane.send_keys", "tab.close")) != 0 {
+		if refusalCode(err) != codeRouteUnavailable || len(h.trace("pane.send_keys", "pane.close", "tab.close")) != 0 {
 			t.Fatalf("close accepted a missing pane: %v, calls=%v", err, h.trace())
 		}
 	})
@@ -277,8 +277,8 @@ func TestCodexTerminalControlsWithAppServerLease(t *testing.T) {
 		if got := h.trace("pane.send_keys"); !slices.Equal(got, []string{sendKeys(pane, "ctrl+c"), sendKeys(pane, "ctrl+c")}) {
 			t.Fatalf("closing should cancel only the original pane: %v", got)
 		}
-		if got := h.trace("tab.close"); len(got) != 1 || !strings.Contains(got[0], tab) {
-			t.Fatalf("original tab was not closed: %v", got)
+		if got := h.trace("pane.close", "tab.close"); len(got) != 1 || got[0] != call("pane.close", map[string]any{"pane_id": pane}) {
+			t.Fatalf("original pane was not closed: %v", got)
 		}
 	})
 	t.Run("app-server-only thread stays read-only for terminal controls", func(t *testing.T) {
@@ -297,7 +297,7 @@ func TestCodexTerminalControlsWithAppServerLease(t *testing.T) {
 				t.Errorf("%s after the pane left: %v", method, err)
 			}
 		}
-		if got := h.trace("pane.send_keys", "pane.send_text", "tab.close"); len(got) != 0 {
+		if got := h.trace("pane.send_keys", "pane.send_text", "pane.close", "tab.close"); len(got) != 0 {
 			t.Fatalf("app-server-only thread touched a pane: %v", got)
 		}
 	})

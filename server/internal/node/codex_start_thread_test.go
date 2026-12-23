@@ -647,7 +647,7 @@ func TestCodexStartsWithEffortOnSharedDaemon(t *testing.T) {
 				if err == nil || !strings.Contains(err.Error(), "Failed to resume session") || time.Since(began) > 10*time.Second {
 					t.Fatalf("resume failure was not returned promptly: %v after %s", err, time.Since(began))
 				}
-				if rf.count("thread/unsubscribe") != 1 || rf.count("thread/archive") != 1 || rf.count("turn/start") != 0 || len(f.trace("tab.close")) != 1 {
+				if rf.count("thread/unsubscribe") != 1 || rf.count("thread/archive") != 1 || rf.count("turn/start") != 0 || len(f.trace("pane.close", "tab.close")) != 1 {
 					t.Fatalf("failed launch retained its pane, subscription or rollout: %v", err)
 				}
 				if err := remote.refresh(); err != nil {
@@ -1044,7 +1044,7 @@ func TestCodexPreparedBackendLaunchFailureRecoveryAndFailClosed(t *testing.T) {
 			"tab":       map[string]any{"tab_id": "w-prep-fc:t1"},
 			"root_pane": map[string]any{"pane_id": "w-prep-fc:p1"},
 		})
-		f.reply("tab.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
+		f.reply("pane.close", herdrFail{Code: "unavailable", Message: "terminal unavailable"})
 		f.after(func(c herdrCall) {
 			if c.Method == "pane.send_input" && strings.Contains(str(c.Params["text"]), "codex-start") {
 				f.setScreen(str(c.Params["pane_id"]), "Error: Failed to resume session from rollout.jsonl: no rollout found\n$ ")

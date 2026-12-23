@@ -7,6 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	repository "github.com/nwverse/persona/server/internal/repositorywire"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 	"github.com/nwverse/persona/server/internal/taskworkspace"
 	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
@@ -95,7 +96,7 @@ func (localWorkspaceHost) DesktopLauncher(launcher string) bool {
 	return isDesktopLauncher(launcher) || isCodexAppLauncher(launcher)
 }
 
-func (localWorkspaceHost) StartFailed(err error) bool { return startFailedForSure(err) }
+func (localWorkspaceHost) StartFailed(err error) bool { return sessionexec.StartFailedForSure(err) }
 func (h localWorkspaceHost) LaunchStopped(ctx context.Context, root, id string, confirmed bool) bool {
 	return h.n.workspaceLaunchStopped(ctx, root, id, confirmed)
 }

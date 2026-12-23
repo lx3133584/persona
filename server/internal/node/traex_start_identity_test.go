@@ -115,7 +115,7 @@ func TestTraexFreshStartReportsUnknownDialog(t *testing.T) {
 		!strings.Contains(data, `"kept_until":`) || !strings.Contains(data, "Enter to confirm") {
 		t.Errorf("missing kept tab or dialog screen: %s", data)
 	}
-	if got := f.trace("pane.send_keys", "tab.close"); len(got) != 0 {
+	if got := f.trace("pane.send_keys", "pane.close", "tab.close"); len(got) != 0 {
 		t.Errorf("acted on an unknown dialog: %v", got)
 	}
 }

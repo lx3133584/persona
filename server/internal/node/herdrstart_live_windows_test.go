@@ -373,7 +373,7 @@ func TestLiveWindowsHerdrStart(t *testing.T) {
 			if sent := log.sentSince(before); len(sent) != 0 {
 				t.Errorf("typed into the cmd.exe pane: %q", sent)
 			}
-			if !log.calledSince(before, "tab.close") {
+			if !log.calledSince(before, "pane.close") {
 				t.Errorf("the new tab was not closed")
 			}
 			checkNoStartFiles(t, n.dir)

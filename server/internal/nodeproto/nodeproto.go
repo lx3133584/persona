@@ -15,6 +15,11 @@ const (
 	CodeRestarting  = "node_restarting"
 )
 
+// CodeStopSavePending answers a node's read-back of a stop state (state.load with stop_session_id) whose write is still
+// under way or waiting its turn: it is expected to go through, unlike one the store refused. An older node takes any
+// error as not saved.
+const CodeStopSavePending = "stop_save_pending"
+
 // MethodConfigure hands startup settings or a partial update to the node.
 const MethodConfigure = "node.configure"
 

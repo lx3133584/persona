@@ -191,7 +191,7 @@ func TestCloseFinishedTerminals(t *testing.T) {
 	if b, _ := json.Marshal(res["closed"]); err != nil || !strings.Contains(string(b), `"pane":"w1:p1"`) {
 		t.Fatalf("close = %v, %v", res, err)
 	}
-	if got := f.trace("tab.close", "pane.close"); len(got) != 1 || !strings.Contains(got[0], "w1:t1") {
+	if got := f.trace("tab.close", "pane.close"); len(got) != 1 || !strings.Contains(got[0], "w1:p1") {
 		t.Errorf("closed %q", got)
 	}
 }

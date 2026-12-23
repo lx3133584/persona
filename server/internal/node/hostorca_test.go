@@ -714,7 +714,7 @@ func TestOrcaClose(t *testing.T) {
 	if _, err := request(t, n, "session.close", map[string]any{"session_id": sidA}); err != nil {
 		t.Fatal(err)
 	}
-	assertTrace(t, o.Trace(), []string{
+	assertTrace(t, o.Trace("terminal.send", "terminal.close"), []string{
 		orcarttest.SendCall("term_1", map[string]any{"text": "\x03"}),
 		orcarttest.SendCall("term_1", map[string]any{"text": "\x03"}),
 		`terminal.close {"terminal":"term_1"}`,

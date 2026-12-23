@@ -253,13 +253,11 @@ func TestFinishedTerminalScreenChangeRestartsClock(t *testing.T) {
 func TestFinishedTerminalCloseFailureRetries(t *testing.T) {
 	n, f, _ := keptAgent(t)
 	fail := herdrFail{Code: "internal_error", Message: "busy"}
-	f.reply("tab.close", fail)
 	f.reply("pane.close", fail)
 	t0 := time.Now()
 	if got := rounds(t, n, t0, 0, testGrace); len(got[1]) != 0 {
 		t.Fatalf("reported a failed close as closed: %q", got)
 	}
-	f.handle("tab.close", func(map[string]any) any { return map[string]any{"type": "ok"} })
 	f.handle("pane.close", func(map[string]any) any { return map[string]any{"type": "ok"} })
 	if got := rounds(t, n, t0, testGrace+time.Minute); !slices.Equal(got[0], []string{"w1:p1"}) {
 		t.Fatalf("retry closed %q", got)
@@ -341,7 +339,7 @@ func TestResumeAfterFinishedTerminalClosedOpensNewTab(t *testing.T) {
 }
 
 // fakeOrca is an Orca-like host for the in-memory ownership: no metadata marks, no foreground names; whether a pane
-// holds its shell at rest (restingShell) by pane, unknown (an error) for the others. An agent process (procs) is no
+// holds its shell at rest (host.RestingShell) by pane, unknown (an error) for the others. An agent process (procs) is no
 // answer either way: the grace close never asks it (#17039).
 type fakeOrca struct {
 	host.Host

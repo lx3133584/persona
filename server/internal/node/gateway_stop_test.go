@@ -85,7 +85,7 @@ func testGatewayStoppedProvenance(t *testing.T) {
 			}
 			// Consuming a previous resume cannot grant a second start from the old failure: the cause stays unknown, and
 			// the uncertain start holds the assistant's next resume off (resumeSettle).
-			n.uncertainResumes.begin(sidA, time.Now())(errors.New("no answer"))
+			n.uncertainResumes.Begin(sidA, time.Now())(errors.New("no answer"))
 			n.state.stopped(sidA, proto.StopUnknown)
 			row.Capabilities = nil
 			n.markStopped(&row)

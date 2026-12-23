@@ -181,7 +181,7 @@ func TestStartTabFailedBackendLaunchClearOnlyOnConfirmedClose(t *testing.T) {
 			created := &host.Created{SpaceID: "w1", SlotID: "w1:t2", Pane: host.PaneRef{Kind: host.Herdr, ID: "w1:p2"}}
 			f.setScreen("w1:p2", "claude exited during startup\n$ ")
 			if tc.closeFail {
-				f.reply("tab.close", herdrFail{Code: "unavailable", Message: "close failed"})
+				f.reply("pane.close", herdrFail{Code: "unavailable", Message: "close failed"})
 			}
 			ctx := b.Context(t.Context())
 			if tc.adopted {

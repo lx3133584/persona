@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/histguard"
 	"github.com/nwverse/persona/server/internal/conversationlog/logread"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devices"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -105,6 +106,10 @@ func (s *Component) sweepQuiet(ctx context.Context, st PageStore, machine, alias
 		if errors.Is(err, ErrGenerationUnavailable) || IsConversationDeleted(err) {
 			s.quietMarkDone(k, c.Rev) // nothing of it can be stored at this revision
 			continue
+		}
+		if devices.HeldBack(err) {
+			s.quietRequeue(machine, c)
+			return // its reads are paused: the next sweep goes on
 		}
 		if source == "" || err != nil {
 			continue // read nothing, or failed: the next scan looks again

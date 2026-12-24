@@ -41,6 +41,13 @@ describe("NotLivePill", () => {
     expect(onReload).toHaveBeenCalledTimes(1);
   });
 
+  it("says in the hub's words that the computer can't be read right now", () => {
+    act(() => root.render(<NotLivePill onReload={() => {}} paused="Studio can’t be read right now." error="refused" />));
+    const text = host.querySelector("[data-testid=\"chat-not-live\"] span") as HTMLElement;
+    expect(text.textContent).toBe("Studio can’t be read right now.");
+    expect(text.title).toBe("Studio can’t be read right now.");
+  });
+
   it("disables the button and shows reloading feedback while reloading", () => {
     const onReload = vi.fn();
     act(() => root.render(<NotLivePill onReload={onReload} reloading lower error="timeout" />));

@@ -18,10 +18,11 @@ import (
 // The hub's calls to a node are its hot path (a task's session.start, the apps' reads): until #7509 none of them
 // left a line in the log, and a start that failed with "context deadline exceeded" or "rpc: connection closed" could
 // not be told apart from a busy node afterwards. The log records the machine, method, duration and result.
-// Calls canceled before 2 seconds are skipped. All other failures are logged, with offline calls limited to one
-// line per minute per machine and tracked coded refusals to one per minute per machine, method and code. Session
-// starts bypass both limits. The next matching line reports how many calls were skipped. Successful calls are
-// logged if they took at least 2 seconds, started a session, or hit the one-in-200 sample of other successes.
+// Calls canceled before 2 seconds and conversation reads held back by a pause are skipped. All other failures are
+// logged, with offline calls limited to one line per minute per machine and tracked coded refusals to one per minute
+// per machine, method and code. Session starts bypass both limits. The next matching line reports how many calls were
+// skipped. Successful calls are logged if they took at least 2 seconds, started a session, or hit the one-in-200
+// sample of other successes.
 
 // Result kinds of a call, as the log line's result= field says them.
 const (
@@ -30,6 +31,7 @@ const (
 	callCanceled = "canceled" // the caller stopped waiting
 	callClosed   = "closed"   // the connection closed with the call out, or before it could be written
 	callOffline  = "offline"  // no connection to the machine to send it on
+	callPaused   = "paused"   // a conversation read held back while the machine leaves them unanswered (items_backoff.go)
 	callError    = "error"    // the node answered with an error, or the hub refused before sending (an outdated node)
 )
 
@@ -47,6 +49,8 @@ func callResult(err error) string {
 	switch {
 	case err == nil:
 		return callOK
+	case HeldBack(err):
+		return callPaused
 	case errors.Is(err, apierr.ErrReconnecting):
 		return callClosed
 	case errors.Is(err, context.DeadlineExceeded):
@@ -91,6 +95,8 @@ func (m *Machine) shouldLogCall(method, result, code string, took time.Duration,
 		return took >= callSlow || devicewire.IsSessionStart(method) || m.callCount.Add(1)%callLogSample == 0, 0
 	case callCanceled:
 		return took >= callSlow, 0
+	case callPaused:
+		return false, 0 // counted by who asked instead (items_reads.go)
 	case callOffline:
 		if devicewire.IsSessionStart(method) {
 			return true, 0

@@ -381,6 +381,45 @@ describe("ChatView /items load error visibility and recovery", () => {
     expect(host.textContent).toContain("Here is your weekly summary.");
   });
 
+  // A computer that stopped answering reads: one plain sentence naming it and that the page asks again by itself, no
+  // spinner, no HTTP status or request id, and the page fills in once the computer answers.
+  it("says in one sentence that the computer can't be read right now, and fills in by itself", async () => {
+    hub = new FailingItemsHub(syncCase(), "web");
+    FakeSocket.hub = hub;
+    let itemsCalls = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (isNewestPageRead(url) && ++itemsCalls <= 5) {
+        return new Response(JSON.stringify({
+          error: "这台电脑暂时读不到，聊天记录没有丢。", code: "node_reads_paused", delivered: "none", retryable: true, retry_after_ms: 30_000,
+          machine_name: "Devbox", user_message: "Devbox 暂时读不到，聊天记录没有丢。",
+        }), { status: 503, headers: { "Content-Type": "application/json", "Retry-After": "30", "X-Request-Id": "req-paused" } });
+      }
+      return hub.fetch(input, init);
+    });
+
+    store.connect();
+    await settle();
+    root = createRoot(host);
+    await act(async () => root.render(<ChatView mid={MID} sid={SID} assistant />));
+    await settle(100);
+    for (let i = 1; i <= 5; i++) {
+      expect(itemsCalls).toBe(i);
+      expect(banner()?.getAttribute("data-error-kind")).toBe("paused");
+      const said = banner()!.textContent!;
+      expect(said).toContain("Devbox 暂时读不到，聊天记录没有丢。");
+      expect(said).toContain(t("chat-chatview.items_auto_retrying"));
+      expect(said).not.toContain("HTTP");
+      expect(said).not.toContain("req-paused");
+      expect(host.querySelector('[data-testid="chat-items-load-error-detail"]')).toBeNull();
+      expect(retryBtn()?.getAttribute("aria-busy")).not.toBe("true");
+      hub.push({ type: "pong" }); // the socket is alive: the store's own look at it, on the real clock, must not reconnect and read
+      await settle(30_000);
+    }
+    expect(banner()).toBeNull();
+    expect(host.textContent).toContain("Here is your weekly summary.");
+  });
+
   it("shows unavailable notice without auto-retry on 404/401 errors", async () => {
     hub = new FailingItemsHub(syncCase(), "web");
     FakeSocket.hub = hub;

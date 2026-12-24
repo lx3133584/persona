@@ -17,7 +17,8 @@ export function ItemsLoadErrorNotice({
   autoRetryPending?: boolean;
   onRetry: () => void;
 }) {
-  const headline = t(
+  // The hub's own sentence names the computer that can't be read right now: nothing to add to it.
+  const headline = kind === "paused" && error ? error : t(
     kind === "timeout"
       ? "chat-chatview.items_load_timeout"
       : kind === "unavailable"

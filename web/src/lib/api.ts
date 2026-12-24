@@ -815,6 +815,8 @@ export function errorText(e: unknown): string {
     // Prefer the hub's localized, computer-named explanation when provided (5xx computer calls & mode refusals),
     // keeping HTTP status and X-Request-Id as secondary detail on 5xx.
     const um = typeof e.body.user_message === "string" ? e.body.user_message.trim() : "";
+    // A computer's reads on hold for a moment: the page asks again by itself, there is nothing to look up or report.
+    if (um && e.code === "node_reads_paused") return um;
     if (um) return e.status >= 500 && e.status < 600 ? `${um} (HTTP ${e.status}${e.requestId ? `, ${e.requestId}` : ""})` : um;
     const business = businessFailureText(e);
     if (business) return business;

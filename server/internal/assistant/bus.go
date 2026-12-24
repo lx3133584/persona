@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/dbpools"
 	"github.com/nwverse/persona/server/internal/assistant/logicalhistory"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -1067,10 +1068,10 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			// The caller's time bounds the manager's own steps before the node call too (#18578): a database that
 			// cannot answer the checks below answers CodeDeadline in time instead of holding the caller past its own
 			// timeout. The node call (d.Request) applies it again after any hold, as before.
-			pre := ctx
+			pre := devicewire.WithReadSource(ctx, p.ReadSource)
 			if p.TimeoutMS > 0 {
 				var cancel context.CancelFunc
-				pre, cancel = context.WithTimeout(ctx, time.Duration(p.TimeoutMS)*time.Millisecond)
+				pre, cancel = context.WithTimeout(pre, time.Duration(p.TimeoutMS)*time.Millisecond)
 				defer cancel()
 			}
 			machine := d.Canonical(p.MachineID)
@@ -1085,11 +1086,11 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			if conversationWrite(p.Method) {
 				leave, err := s.admitConversationWrite(pre, p.Params, check)
 				if err != nil {
-					return nil, entryDeadline(pre, err)
+					return nil, callerror.ForHub(pre, err)
 				}
 				defer leave()
 			} else if err := check(); err != nil {
-				return nil, entryDeadline(pre, err)
+				return nil, callerror.ForHub(pre, err)
 			}
 			if devicewire.IsSessionStart(p.Method) {
 				finish := s.beginPlacementBind(ctx, machine, p.Params)
@@ -1097,7 +1098,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 			}
 			if p.Method == assistantwire.DeviceSessionRewind && pre.Value(logicalhistory.RewindInnerKey{}) == nil {
 				out, err := s.logicalHistory().Rewind(pre, machine, p)
-				return out, entryDeadline(pre, err)
+				return out, callerror.ForHub(pre, err)
 			}
 			if logicalSendMethod(p.Method) {
 				s.logicalHistory().NoteSendEditGroup(machine, p.Params)
@@ -1128,7 +1129,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				if err == nil && p.Method == DeviceSessionItems {
 					out = s.logicalHistory().OverlayBranches(pre, machine, p.Params, out)
 				}
-				return out, entryDeadline(pre, err)
+				return out, callerror.ForHub(pre, err)
 			}
 			if out, handled, err := s.historyCall(pre, machine, p.Method, p.Params); handled {
 				if err != nil && p.Method == assistantwire.DeviceSessionItem {
@@ -1142,7 +1143,7 @@ func (b *BusHub) request(ctx context.Context, method string, params json.RawMess
 				if err == nil && p.Method == DeviceSessionItems {
 					out = s.logicalHistory().OverlayBranches(pre, machine, p.Params, out)
 				}
-				return out, entryDeadline(pre, err)
+				return out, callerror.ForHub(pre, err)
 			}
 		}
 		if out, ok, err := d.Request(ctx, method, params); ok { // devices.* (devices.go)
@@ -1536,18 +1537,6 @@ func (b *BusHub) HubBuild(ctx context.Context) (version, commit string, err erro
 		return "", "", err
 	}
 	return h.Version, h.Commit, nil
-}
-
-// entryDeadline codes err as the bus's CodeDeadline when it is the call's own time running out before the node answered.
-func entryDeadline(ctx context.Context, err error) error {
-	if err == nil || ctx.Err() == nil || !errors.Is(err, context.DeadlineExceeded) {
-		return err
-	}
-	var re *rpc.Error
-	if errors.As(err, &re) {
-		return err
-	}
-	return &rpc.Error{Code: devicewire.CodeDeadline, Message: err.Error()}
 }
 
 // ServingBuild reads only the configured hub's public health identity, never a caller-supplied URL.

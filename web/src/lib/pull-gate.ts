@@ -31,6 +31,8 @@ interface Gate {
   notBefore: number;
   /** Timeouts in a row. */
   timeouts: number;
+  /** Why the hub refused the last ask without asking the computer, in its words. */
+  paused?: string;
 }
 
 const gates = new Map<string, Gate>();
@@ -70,8 +72,10 @@ export function startPull(key: string, now: number): number {
 }
 
 /** Ends the ask startPull started. An aborted one (the view went away) neither resets nor counts; a timeout is a
- *  failure that also counts towards stopping (pullStopped). */
-export function endPull(key: string, outcome: "ok" | "failed" | "timeout" | "aborted", now: number): void {
+ *  failure that also counts towards stopping (pullStopped). One the hub refused for `wait` ms without asking the
+ *  computer (`paused`, for the reason `why`) is asked again after just that: it does not count, so the page is not
+ *  minutes behind when the computer answers again. */
+export function endPull(key: string, outcome: "ok" | "failed" | "timeout" | "aborted" | "paused", now: number, wait = 0, why?: string): void {
   const g = gate(key);
   g.busy = false;
   if (outcome === "ok") {
@@ -80,9 +84,23 @@ export function endPull(key: string, outcome: "ok" | "failed" | "timeout" | "abo
   } else if (outcome === "failed" || outcome === "timeout") {
     g.failures++;
     g.notBefore = now + retryDelay(g.failures);
+  } else if (outcome === "paused") {
+    g.notBefore = now + wait;
   }
+  if (outcome !== "aborted") g.paused = why;
   if (outcome !== "aborted") g.timeouts = outcome === "timeout" ? g.timeouts + 1 : 0;
-  if (!g.busy && g.failures === 0 && g.timeouts === 0) gates.delete(key);
+  if (g.failures === 0 && g.timeouts === 0 && g.notBefore <= now) gates.delete(key);
+}
+
+/** Why the hub refused the last ask for key (endPull's `why`), for every view of it, not only the one that asked. */
+export function pullPaused(key: string): string {
+  return gates.get(key)?.paused ?? "";
+}
+
+/** The computer was read some other way: what the hub said of it no longer holds. */
+export function clearPullPaused(key: string): void {
+  const g = gates.get(key);
+  if (g) g.paused = undefined;
 }
 
 /** Automatic asks for key have stopped: the last PULL_TIMEOUTS_TO_STOP timed out. */

@@ -10,9 +10,11 @@ import (
 	"errors"
 	"io"
 	"maps"
+	"math"
 	"net"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 
@@ -315,7 +317,8 @@ func callStatus(err error) int {
 				status = http.StatusBadRequest
 			case "internal", "node_unreachable", "timeout", "delivery_unknown":
 				status = http.StatusBadGateway
-			case "node_reconnecting", proto.CodeTerminalNotReady: // the connection is reconnecting or the new tab would not take the start command; nothing ran
+			case "node_reconnecting", proto.CodeTerminalNotReady, // the connection is reconnecting or the new tab would not take the start command; nothing ran
+				proto.CodeNodeReadsPaused: // the computer left the last conversation reads unanswered; this one was not made
 				status = http.StatusServiceUnavailable
 			case "deadline":
 				status = http.StatusGatewayTimeout
@@ -488,7 +491,11 @@ func NodeSendError(w http.ResponseWriter, err error) (int, map[string]any) {
 // CallStatus writes err, a node call's error, as Call does but with status: for a route whose clients already read
 // Call's status as something else (a to-do's accept, where every app takes a 409 for "already handled", #7343).
 func CallStatus(w http.ResponseWriter, status int, err error) {
-	WriteBody(w, status, CallStatusBody(w, status, err))
+	body := CallStatusBody(w, status, err)
+	if ms, ok := body["retry_after_ms"].(float64); ok && body["code"] == proto.CodeNodeReadsPaused {
+		w.Header().Set("Retry-After", strconv.Itoa(max(1, int(math.Ceil(ms/1000)))))
+	}
+	WriteBody(w, status, body)
 }
 
 // CallStatusBody is the body CallStatus writes, for a caller that adds to it (a to-do's answer says delivered on
@@ -600,6 +607,8 @@ func callUserMessage(l i18n.Lang, status int, code string, err error, body map[s
 		base = "apierr-apierr.computer_partial_failed"
 	case code == "node_reconnecting" || errors.Is(err, ErrReconnecting) || errors.Is(err, rpc.ErrSuspended):
 		base = "apierr-apierr.computer_reconnecting"
+	case code == proto.CodeNodeReadsPaused:
+		base = "apierr-apierr.computer_reads_paused"
 	case errors.Is(err, ErrOffline) || (code == "node_unreachable" && body["delivered"] == "none"):
 		base = "apierr-apierr.computer_offline"
 	case code == "node_unreachable":
@@ -739,6 +748,7 @@ var rpcFailureKeys = map[string]string{
 	"skill_unavailable":            "rpc-errors.skill_unavailable",
 	"timeout":                      "rpc-errors.timeout",
 	"node_reconnecting":            "rpc-errors.reconnecting",
+	proto.CodeNodeReadsPaused:      "rpc-errors.reads_paused",
 	"node_unreachable":             "rpc-errors.unreachable",
 	"data_dir_too_long":            "rpc-errors.data_dir_too_long", // no directory holds the runner's socket names (node/assistant_runner.go)
 	"internal":                     "rpc-errors.failed",

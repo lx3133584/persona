@@ -95,6 +95,9 @@ type Machine struct {
 	spooled   spoolSeen        // spool_ids of what a resident node replayed (spooldedupe.go)
 	readSched readPriorityGate // per-machine foreground read/watch priority over bulk backfill
 
+	itemsPause itemsBackoff // holds session.items back while the computer leaves them unanswered (items_backoff.go)
+	itemsReads itemsReads   // session.items by who asked, for the log (items_reads.go)
+
 	mu   sync.Mutex
 	peer *rpc.Peer
 	info proto.NodeInfo
@@ -973,7 +976,12 @@ func (m *Machine) callOnce(ctx context.Context, method string, params any, out a
 	if dial, ok := params.(devicewire.PortDial); method == devicewire.MethodPortDial && ok && dial.ID != "" {
 		return m.callPortDial(ctx, p, dial, out)
 	}
-	err := p.Call(ctx, method, params, out)
+	var err error
+	if method == methodSessionItems {
+		err = m.callItems(ctx, p, params, out)
+	} else {
+		err = p.Call(ctx, method, params, out)
+	}
 	if err != nil && errors.Is(err, rpc.ErrNotSent) && !errors.Is(err, context.Canceled) && (p.Lost() || m.expectedReload()) {
 		return reconnectingNotSent(err)
 	}

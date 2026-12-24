@@ -4566,7 +4566,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   useEffect(() => (assistant || embedded ? undefined : provideBackgroundChat(mid, sid, { stopLoop, jumpToCall: jump, hasCall })), [assistant, embedded, mid, sid, stopLoop, jump, hasCall]);
   // cached content stays up when a read fails: the pill says so, the pinned load-error notice covers unanchored/empty failures
   const refreshFailed = tr.items.length > 0 && !showItemsLoadError ? tr.error || refreshError : undefined;
-  const showNotLivePill = !showItemsLoadError && Boolean(tr.notLive || refreshFailed);
+  const showNotLivePill = !showItemsLoadError && Boolean(tr.notLive || tr.readsPaused || refreshFailed);
   // The top-edge pills stack cleanly without overlapping (ReturnPill / ReadingPositionPill, NotLivePill, CollapseEarlierPill, cache-updating).
   const readingPlacePill = Boolean(returnPlace && !search.open && !picked);
   const cacheUpdatingPill = readingPlacePill || Boolean(picked && !search.open) ? 1 : 0;
@@ -5443,6 +5443,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         {showNotLivePill && (
           <NotLivePill
             error={refreshFailed}
+            paused={tr.readsPaused}
             reloading={Boolean(tr.reloading)}
             onReload={() => {
               if (tr.reloading) return;
@@ -5805,17 +5806,17 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
 }
 
 /** Over the chat's top edge when the page keeps getting its items by asking for them, not by push (lib/stale-page.ts). */
-export function NotLivePill({ onReload, lower, error, reloading = false }: { onReload: () => void; /** The search's return pill is at the same edge: under it. */ lower?: boolean; error?: string; reloading?: boolean }) {
+export function NotLivePill({ onReload, lower, error, paused, reloading = false }: { onReload: () => void; /** The search's return pill is at the same edge: under it. */ lower?: boolean; error?: string; /** The computer can't be read right now, in the hub's words. */ paused?: string; reloading?: boolean }) {
   return (
-    <div role="status" data-testid="chat-not-live" className={lower ? "absolute top-14 left-1/2 z-20 -translate-x-1/2" : "absolute top-3 left-1/2 z-20 -translate-x-1/2"} style={{ animation: "fade-up 150ms ease-out both" }}>
+    <div role="status" data-testid="chat-not-live" className={cx("absolute left-1/2 z-20 w-max max-w-[calc(100%-1.5rem)] -translate-x-1/2", lower ? "top-14" : "top-3")} style={{ animation: "fade-up 150ms ease-out both" }}>
       <div className="flex h-8 items-center gap-2 rounded-full border border-line bg-surface px-3 text-label leading-none whitespace-nowrap text-ink-2 shadow-raised">
-        <span title={error}>{t(error ? "chat-chatview.refresh_failed" : "chat-chatview.not_live")}</span>
+        <span className="min-w-0 truncate leading-normal" title={paused || error}>{paused || t(error ? "chat-chatview.refresh_failed" : "chat-chatview.not_live")}</span>
         <button
           type="button"
           disabled={reloading}
           aria-busy={reloading || undefined}
           onClick={onReload}
-          className="touch-hit inline-flex cursor-pointer items-center gap-1.5 font-medium text-accent-ink hover:underline disabled:cursor-wait disabled:opacity-60 disabled:no-underline"
+          className="touch-hit inline-flex shrink-0 cursor-pointer items-center gap-1.5 font-medium text-accent-ink hover:underline disabled:cursor-wait disabled:opacity-60 disabled:no-underline"
         >
           {reloading ? t("chat-chatview.not_live_reloading") : t("chat-chatview.not_live_reload")}
         </button>

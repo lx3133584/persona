@@ -19,6 +19,8 @@ import (
 	"github.com/nwverse/persona/server/internal/conversationlog/logread"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devices"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -190,6 +192,7 @@ func agyHistorySession(sid string) bool {
 
 // Generation reads the current source token without ingesting a page.
 func (c *Component) Generation(ctx context.Context, machine, sid string, through int) (string, error) {
+	ctx = devicewire.WithReadSource(ctx, devicewire.ReadSourceSync)
 	var result struct {
 		History string `json:"history"`
 	}
@@ -213,7 +216,7 @@ func (c *Component) Generation(ctx context.Context, machine, sid string, through
 }
 
 func (c *Component) historyAfter(ctx context.Context, machine, sid string, after int) (Page, error) {
-	read, cancel := context.WithTimeout(ctx, historyPersistTimeout)
+	read, cancel := context.WithTimeout(devicewire.WithReadSource(ctx, devicewire.ReadSourceSync), historyPersistTimeout)
 	defer cancel()
 	var page Page
 	err := c.Source(read, machine, assistantwire.DeviceSessionItems, map[string]any{
@@ -536,14 +539,23 @@ func (c *Component) SharedRead(ctx context.Context, machine string, params map[s
 		return page, c.Source(ctx, machine, assistantwire.DeviceSessionItems, params, &page)
 	}
 	sid, _ := params["session_id"].(string)
-	return c.history.reads.Do(ctx, c.host.RunCtx(), string(key), machine+"\x00"+sid, func(readCtx context.Context) (read Page, err error) {
-		readCtx, _ = devicelist.LiveContext(readCtx)
-		err = c.Source(readCtx, machine, assistantwire.DeviceSessionItems, params, &read)
-		return read, err
-	}, func(shared Page) Page {
-		shared.Items = slices.Clone(shared.Items) // folded and stripped per request afterwards
-		return shared
-	})
+	for {
+		mine := false // this reader's own read, not one it shares
+		page, err = c.history.reads.Do(ctx, c.host.RunCtx(), string(key), machine+"\x00"+sid, func(readCtx context.Context) (read Page, err error) {
+			mine = true
+			readCtx, _ = devicelist.LiveContext(readCtx)
+			err = c.Source(readCtx, machine, assistantwire.DeviceSessionItems, params, &read)
+			return read, err
+		}, func(shared Page) Page {
+			shared.Items = slices.Clone(shared.Items) // folded and stripped per request afterwards
+			return shared
+		})
+		if !devices.HeldBack(err) || mine || devicewire.ReadSourceOf(ctx) != devicewire.ReadSourcePhone || ctx.Err() != nil {
+			return page, err
+		}
+		// A phone shared another reader's, which was held back and never went out; its own would not be. It asks for
+		// the page again, as a read others share in turn.
+	}
 }
 
 // historyRememberLater stores a page a reader fetched from the source in the background and returns a channel closed
@@ -1385,6 +1397,7 @@ func (s *Component) Sweep(ctx context.Context, st PageStore) {
 	}
 	shadowed := s.host.Shadows(ctx)
 	quiet := quietBudget{reads: quietReadsPerSweep, checks: quietChecksPerSweep}
+machines:
 	for _, machine := range s.host.DeviceList(ctx) {
 		if !machine.Online && !machine.Reachable {
 			continue
@@ -1401,7 +1414,9 @@ func (s *Component) Sweep(ctx context.Context, st PageStore) {
 			if !c.Assistant || c.PaneID != "" || c.IsDeleted() || shadowed(machine.ID, c.SessionID) {
 				continue
 			}
-			s.sweepConversation(ctx, st, machine.ID, aliases, c)
+			if _, err := s.sweepConversation(ctx, st, machine.ID, aliases, c); devices.HeldBack(err) {
+				continue machines // all of its reads are paused: the next sweep asks again
+			}
 		}
 		s.sweepQuiet(ctx, st, machine.ID, aliases, list, &quiet)
 	}
@@ -1461,7 +1476,8 @@ func (s *Component) sweepConversation(ctx context.Context, st PageStore, machine
 	// A concurrent switch can hold the logical row briefly. Observation keeps
 	// its NOWAIT fence; contention is not a durable-history failure and needs
 	// neither an error log nor a one-minute backoff before the normal sweep.
-	if errors.Is(err, db.ErrConversationSwitchBusy) {
+	// Nor is a read held back while the computer's reads are paused: it was never made.
+	if errors.Is(err, db.ErrConversationSwitchBusy) || devices.HeldBack(err) {
 		return source, err
 	}
 	if err != nil && !errors.Is(err, db.ErrConversationHistoryChanged) && ctx.Err() == nil {

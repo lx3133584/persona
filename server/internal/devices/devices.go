@@ -862,6 +862,10 @@ func (d *Devices) callNode(ctx context.Context, p devicewire.NodeCall) (json.Raw
 	var err error
 	var routeMeta routeWriteMeta
 	invoked := false
+	ctx = devicewire.WithReadSource(ctx, p.ReadSource)
+	if err := m.refuseItems(ctx, p.Method); err != nil {
+		return nil, err
+	}
 	if p.Method == "session.items" && isBackfillItemsParams(params) {
 		release, acqErr := d.acquireBackfillRead(ctx, m)
 		if acqErr != nil {
@@ -958,6 +962,7 @@ func isTransportError(err error) bool {
 // wireError codes an error for the bus: what the hub turns back into its own. What may have reached the node (its
 // connection dropped with the call out, the time ran out) is coded apart from what never left (offline or reconnecting).
 func wireError(err error) error {
+	err = CodeReadsPaused(err)
 	var re *rpc.Error
 	switch {
 	case errors.As(err, &re):
@@ -1339,6 +1344,9 @@ func (d *Devices) CallNode(ctx context.Context, id, method string, params json.R
 	}
 	actor := devicewire.ModeActorOf(ctx)
 	sid, from, to, record := m.modeSetFrom(devicewire.NodeCall{Method: method, Actor: actor}, params)
+	if err := m.refuseItems(ctx, method); err != nil {
+		return nil, err
+	}
 	if method == "session.items" && isBackfillItemsParams(params) {
 		release, err := d.acquireBackfillRead(ctx, m)
 		if err != nil {

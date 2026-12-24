@@ -3,6 +3,7 @@ package hub
 import (
 	"cmp"
 	"crypto/sha256"
+	"errors"
 	"fmt"
 	"net/http"
 	"runtime"
@@ -10,6 +11,10 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // trafficLog keeps bounded minute totals keyed by route templates and opaque identity hashes.
@@ -63,6 +68,24 @@ func trafficPlatform(platform string) string {
 	default:
 		return "unknown"
 	}
+}
+
+// readSourceOf is who a conversation read asked for by a client on platform (trafficPlatform) is counted for.
+func readSourceOf(platform string) devicewire.ReadSource {
+	switch platform {
+	case "web":
+		return devicewire.ReadSourceWeb
+	case "ios", "watchos", "visionos", "android", "harmony":
+		return devicewire.ReadSourcePhone
+	default:
+		return devicewire.ReadSourceOther
+	}
+}
+
+// readsPaused reports whether err is the manager holding a conversation read back (proto.CodeNodeReadsPaused).
+func readsPaused(err error) bool {
+	var re *rpc.Error
+	return errors.As(err, &re) && re.Code == proto.CodeNodeReadsPaused
 }
 
 func (h *Hub) recordTraffic(key trafficKey, bytes int64, elapsed time.Duration) {

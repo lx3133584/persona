@@ -10,6 +10,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/devices"
+	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
@@ -478,7 +480,7 @@ func (c *Component) syncActiveConversationDelta(k searchKey) {
 	if c.history.pressure.Holding(c.historyNow()) {
 		return
 	}
-	res := c.catchUpHistoryDelta(ctx, st, k.machine, k.session, h)
+	res := c.catchUpHistoryDelta(devicewire.WithReadSource(ctx, devicewire.ReadSourceSync), st, k.machine, k.session, h)
 	switch res.kind {
 	case deltaPersisted:
 		if res.updated == nil {
@@ -515,7 +517,7 @@ func (c *Component) syncActiveConversationDelta(k searchKey) {
 }
 
 func (c *Component) noteDeltaFailure(k searchKey, listed proto.Session, err error) {
-	if err == nil || errors.Is(err, context.Canceled) {
+	if err == nil || errors.Is(err, context.Canceled) || devices.HeldBack(err) { // held back: it stays dirty for the sweep
 		return
 	}
 	now := c.historyNow()

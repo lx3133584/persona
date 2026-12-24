@@ -62,6 +62,9 @@ func (b *busNode) Call(ctx context.Context, method string, params, out any) erro
 	if method == "session.interrupt" {
 		attachNodeCaller(ctx, &p)
 	}
+	if method == "session.items" { // the manager counts who reads a computer's conversations
+		p.ReadSource = devicewire.ReadSourceOf(ctx)
+	}
 	if method == "session.modes" { // the manager records who changed a mode (#10297)
 		p.Actor = modesActor(ctx)
 	}

@@ -126,6 +126,21 @@ func WriteDelayRemaining(err error) (time.Duration, bool) {
 	return 0, false
 }
 
+type noReplyError struct {
+	error
+	waited time.Duration
+}
+
+func (e noReplyError) Unwrap() error { return e.error }
+
+// NoReply reports a deadline that ran out after the whole request was written, with no reply read back, and how long
+// after the write it did. The error still matches context.DeadlineExceeded; a caller's own cancellation is none.
+func NoReply(err error) (waited time.Duration, ok bool) {
+	var e noReplyError
+	ok = errors.As(err, &e)
+	return e.waited, ok
+}
+
 // Limits sets optional transport budgets before Serve. Zero preserves legacy behavior.
 type Limits struct{ FrameBytes, ConcurrentRequests, PendingCalls int }
 
@@ -849,6 +864,9 @@ func (p *Peer) call(ctx context.Context, method string, params, out any, grace t
 	cause := ctx.Err()
 	if deadline, ok := ctx.Deadline(); ok && method == "ping" && errors.Is(cause, context.DeadlineExceeded) {
 		obs.observePingDrain(deadline)
+	}
+	if writeErr == nil && errors.Is(cause, context.DeadlineExceeded) {
+		cause = noReplyError{cause, obs.remaining}
 	}
 	if obs.delayed {
 		return writeDelayedError{taggedCause{cause, ErrWriteDelayed}, obs.remaining}

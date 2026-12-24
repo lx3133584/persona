@@ -474,6 +474,9 @@ type NodeCall struct {
 	// messages (no Hold) is refused, nothing written, while older ones of its session are held, instead of overtaking
 	// them (codeHeldAhead, delivered none). Nil from an older hub; an older manager ignores it.
 	Ordered bool `json:"ordered,omitempty"`
+	// ReadSource (session.items only) says who asked for the read: counted, never trusted and never sent to the node.
+	// Empty from an older hub and on every other call.
+	ReadSource ReadSource `json:"read_source,omitempty"`
 }
 
 const (

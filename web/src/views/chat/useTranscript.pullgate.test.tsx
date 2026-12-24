@@ -131,6 +131,35 @@ describe("the stale pull on a slow link (#13677)", () => {
     expect(after).toBe(failed + 1); // one ask brought it; nothing more to ask about
   });
 
+  // The hub kept an older copy, or the chat was already open, when the computer stopped answering reads: the page says
+  // which computer it is, keeps asking at the hub's pace, and is not minutes behind once the computer answers again.
+  it("says the computer can't be read and catches up soon after it can", async () => {
+    pageHandler = async () => ({ items: [item(100)], to_seq: 100, history: "h1", has_more: true, fallback: true, partial: true }) as ItemsPage;
+    pullHandler = async () => {
+      throw new ApiError(503, "not answering", { code: "node_reads_paused", retryable: true, retry_after_ms: 30_000, user_message: "Studio can’t be read right now." }, true, "req-1");
+    };
+    let views: ReturnType<typeof useTranscript>[] = [];
+    const Pair = () => { // the chat and its background dialog: one asks, both say why nothing comes
+      views = [useTranscript("m1", "paused", { rev: 100 }), useTranscript("m1", "paused", { rev: 100, readOnly: true })];
+      return null;
+    };
+    act(() => root.render(<Pair />));
+    await act(async () => {});
+    await wait(10 * 60_000);
+    expect(views.map((v) => v.readsPaused)).toEqual(Array(2).fill("Studio can’t be read right now."));
+    expect(views.map((v) => v.notLive)).toEqual([true, true]);
+    expect(views.map((v) => v.items.map((i) => i.seq))).toEqual([[100], [100]]);
+    const refused = pulls();
+    expect(refused).toBeGreaterThanOrEqual(15); // about every 30 s for ten minutes, not less and less often
+    expect(calls.filter((c) => c.includes("after_seq=")).every((c) => c.includes("after_seq=100"))).toBe(true);
+    pullHandler = async () => ({ items: [item(101)], to_seq: 101, history: "h1" }) as ItemsPage;
+    await wait(60_000);
+    expect(pulls()).toBe(refused + 2); // each view once
+    expect(views.map((v) => v.items.map((i) => i.seq))).toEqual([[100, 101], [100, 101]]);
+    expect(views.map((v) => v.readsPaused)).toEqual(["", ""]);
+    expect(views.map((v) => v.notLive)).toEqual([false, false]);
+  });
+
   it("never has two asks out for one session across its views", async () => {
     mode = "hang";
     act(() => root.render(<><Probe sid="twice" rev={100} /><Probe sid="twice" rev={100} readOnly /></>));

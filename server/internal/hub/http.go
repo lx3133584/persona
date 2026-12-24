@@ -796,6 +796,7 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
+	ctx = devicewire.WithReadSource(ctx, readSourceOf(h.requestTrafficAttribution(r, principalOf(r.Context())).platform))
 	defer h.enterForegroundRead(m)()
 	if userInputs {
 		var index proto.UserInputIndex
@@ -848,7 +849,10 @@ func (h *Hub) sessionItems(w http.ResponseWriter, r *http.Request, m *Machine) {
 		// the offline fallback cannot serve the cleared tail.
 		readTicket := h.sessionCache.BeginRead(key)
 		err := m.call(ctx, "session.items", params, &res)
-		if err != nil && !strict && !userInputs && sessioncache.NodeUnavailable(err) {
+		// A read of what came after an item is not answered from what the hub kept while the computer's reads are
+		// paused: a page with nothing new in it would read as "nothing came".
+		held := q.Has("after_seq") && readsPaused(err)
+		if err != nil && !strict && !userInputs && !held && sessioncache.NodeUnavailable(err) {
 			if p, ok := h.sessionCache.StaleRead(key, session, cacheQuery, readTicket); ok {
 				res = p
 				err = nil
@@ -2927,6 +2931,7 @@ const backlogPages = 8
 func (h *Hub) sendBacklog(ctx context.Context, c *client, m *Machine, sid string, since int) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	ctx = devicewire.WithReadSource(ctx, readSourceOf(c.traffic.platform))
 	defer h.enterForegroundRead(m)()
 	c.mu.Lock()
 	lazy, fold := c.lazy, c.fold

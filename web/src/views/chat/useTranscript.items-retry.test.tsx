@@ -9,6 +9,7 @@ import { markConversationDeleted, type ItemsEvent, type listenSession } from "..
 import type { Item, ItemsPage } from "../../lib/types";
 import {
   classifyItemsError,
+  readsPausedWait,
   ITEMS_AUTO_RETRY_DELAYS_MS,
   resetStalePullsForTests,
   useTranscript,
@@ -296,6 +297,91 @@ describe("useTranscript bounded auto-retry", () => {
 
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
     expect(attempts).toBe(4);
+  });
+
+  // The computer left the last reads unanswered: the hub refuses at once and says when to ask again (up to 30 s). The
+  // page keeps asking for as long as that lasts, at the time it was given, and shows the hub's sentence.
+  const paused = (retry_after_ms: unknown) => new ApiError(503, "not answering",
+    { code: "node_reads_paused", retryable: true, retry_after_ms, user_message: "Studio can’t be read right now." }, true, "req-1");
+
+  it("keeps retrying a computer whose reads are paused, at the hub's pace, past the bounded attempts", async () => {
+    const waits = [2_000, 4_000, 8_000, 16_000, 30_000, 30_000, 30_000];
+    const requestedAt: number[] = [];
+    autoHandler = async () => {
+      requestedAt.push(Date.now());
+      const wait = waits[requestedAt.length - 1];
+      if (wait !== undefined) throw paused(wait);
+      return { items: [item("m1", 10, "Recovered message")], history: "h1", to_seq: 10, has_more: false };
+    };
+    act(() => root.render(<Probe sid="paused-computer" />));
+    await flush();
+    for (let i = 0; i < waits.length; i++) {
+      expect(requestedAt).toHaveLength(i + 1);
+      expect(tr.pageErrorKind).toBe("paused");
+      expect(tr.pageError).toBe("Studio can’t be read right now.");
+      expect(tr.autoRetryPending).toBe(true);
+      expect(tr.loading).toBe(false);
+      expect(tr.items).toEqual([]);
+      await act(async () => { await vi.advanceTimersByTimeAsync(waits[i] - 1); });
+      expect(requestedAt).toHaveLength(i + 1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    }
+    expect(requestedAt).toHaveLength(waits.length + 1);
+    expect(tr.items.map((x) => x.text)).toEqual(["Recovered message"]);
+    expect(tr.pageError).toBe("");
+    expect(tr.autoRetryPending).toBe(false);
+  });
+
+  it("asks a paused computer again when the page comes back, and leaves the bounded attempts whole", async () => {
+    let attempts = 0;
+    let fail: () => unknown = () => paused(30_000);
+    autoHandler = async () => {
+      attempts++;
+      throw fail();
+    };
+    act(() => root.render(<Probe sid="paused-hidden" />));
+    await flush();
+    expect(attempts).toBe(1);
+    visibility = "hidden";
+    hiddenFlag = true;
+    act(() => { document.dispatchEvent(new Event("visibilitychange")); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(attempts).toBe(1);
+    visibility = "visible";
+    hiddenFlag = false;
+    fail = () => new ApiError(504, "RPC timeout", { code: "timeout" });
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    await flush();
+    expect(attempts).toBe(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
+    expect(attempts).toBe(2 + ITEMS_AUTO_RETRY_DELAYS_MS.length);
+  });
+
+  // What the page has stays, and the next read asks for what came after the same item.
+  it("does not move the cursor on a paused read", async () => {
+    localStorage.setItem("persona.token", "tok");
+    const scope = feedCacheScope()!;
+    expect(writeFeedCache(scope, { machineID: "m1", sessionID: "s1", items: [item("cached", 7)], hasMore: true, history: "h1", coveredSeq: 7 })).toBe(true);
+    act(() => root.render(<Probe cacheScope={scope} />));
+    await flush();
+    const asked = calls.length;
+    expect(calls[asked - 1].path).toContain("after_seq=7");
+    await act(async () => calls[asked - 1].reject(paused(2_000)));
+    expect(tr.items.map((x) => x.id)).toEqual(["cached"]);
+    expect(tr.anchored).toBe(false);
+    expect(tr.pageErrorKind).toBe("paused");
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(calls.length).toBe(asked + 1);
+    await act(async () => calls[asked].resolve({ items: [item("cached", 7), item("new", 8)], history: "h1", to_seq: 8, has_more: true }));
+    expect(tr.items.map((x) => x.id)).toEqual(["cached", "new"]);
+    expect(tr.pageError).toBe("");
+  });
+
+  it("bounds the wait a hub asks for", () => {
+    expect([2_500, 1, 600_000, "soon", undefined, -5].map((ms) => readsPausedWait(paused(ms)))).toEqual([2_500, 1_000, 30_000, 2_000, 2_000, 2_000]);
+    expect(readsPausedWait(new ApiError(503, "Unavailable", { retry_after_ms: 9_000 }))).toBeUndefined();
+    expect(readsPausedWait(new Error("no"))).toBeUndefined();
+    expect(classifyItemsError(paused(2_000))).toEqual({ kind: "paused", retryable: true });
   });
 
   it("recovers automatically on retry and clears error + retry flags", async () => {

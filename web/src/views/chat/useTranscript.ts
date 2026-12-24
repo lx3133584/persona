@@ -22,7 +22,7 @@ feedCacheRunner.run = (op, ...args) => op === 6 || feedCacheIDBSupported()
   ? loadReconcile().then((m) => m?.runFeedCacheSync(op, ...args)) : undefined;
 import { injectedOf } from "../../lib/injected";
 import { clearLive } from "../../lib/live";
-import { endPull, pullKey as gateKeyOf, resetPullGatesForTests, startPull } from "../../lib/pull-gate";
+import { clearPullPaused, endPull, pullKey as gateKeyOf, pullPaused, resetPullGatesForTests, startPull } from "../../lib/pull-gate";
 import { archivedNow } from "../../lib/agent-archives";
 import { createItemCoalescer, type ItemCoalescer } from "../../lib/item-coalescer";
 
@@ -258,7 +258,15 @@ export function waitForEarlierRetry(ms: number, signal: AbortSignal): Promise<vo
 /** Bounded short-backoff waits for retrying a failed newest-page `/items` read when empty or unanchored. */
 export const ITEMS_AUTO_RETRY_DELAYS_MS = [2_000, 5_000, 10_000] as const;
 
-export type ItemsErrorKind = "timeout" | "failed" | "unavailable";
+export type ItemsErrorKind = "timeout" | "failed" | "unavailable" | "paused";
+
+/** The hub's refusal of a read whose computer left the last ones unanswered (`node_reads_paused`): the wait it asks for
+ *  before the next, kept between 1 and 30 s; undefined for any other error. */
+export function readsPausedWait(e: unknown): number | undefined {
+  if (!(e instanceof ApiError) || e.code !== "node_reads_paused") return undefined;
+  const asked = Number(e.body.retry_after_ms);
+  return Number.isFinite(asked) && asked > 0 ? Math.min(Math.max(asked, 1_000), 30_000) : 2_000;
+}
 
 /** Classifies a newest-page `/items` error for user copy and bounded auto-retry eligibility. */
 export function classifyItemsError(e: unknown): { kind: ItemsErrorKind; retryable: boolean } {
@@ -267,6 +275,7 @@ export function classifyItemsError(e: unknown): { kind: ItemsErrorKind; retryabl
   if (e instanceof HubTimeoutError) return { kind: "timeout", retryable: true };
   if (isNetworkFailure(e)) return { kind: "failed", retryable: true };
   if (e instanceof ApiError) {
+    if (readsPausedWait(e) !== undefined) return { kind: "paused", retryable: true };
     if (e.code === "conversation_deleted") return { kind: "unavailable", retryable: false };
     if (e.code === "timeout" || e.status === 504 || e.status === 408) return { kind: "timeout", retryable: true };
     if (e.code === "assistant_offline" || e.code === "agent_stopped") return { kind: "unavailable", retryable: false };
@@ -346,6 +355,8 @@ export interface Transcript {
   streamEndedThrough?: number;
   /** The stream keeps losing items (the page got them by asking): say so, with a reload. */
   notLive: boolean;
+  /** The hub's sentence while the computer can't be read and what came after our items is still missing; "" otherwise. */
+  readsPaused?: string;
   /** A user-triggered reload is currently in flight. */
   reloading?: boolean;
   /** Detached rewound branches at the tail when no replacement message has been sent yet (#18238). */
@@ -455,6 +466,7 @@ export function useTranscript(mid: string, sid: string, opts: {
     setIsReplacing(next);
   }, []);
   const [notLive, setNotLive] = useState(false);
+  const [readsPaused, setReadsPaused] = useState("");
   const [reloading, setReloading] = useState(false);
   const [tailBranches, setTailBranches] = useState<BranchSummary[]>(NO_TAIL_BRANCHES);
   const cacheScope = opts.cache?.scope;
@@ -640,6 +652,11 @@ export function useTranscript(mid: string, sid: string, opts: {
     let autoRetryCtl: AbortController | undefined;
     let autoRetryTimer: number | undefined;
     let autoRetryAttempts = 0;
+    // The wait the hub asked for with its last answer (readsPausedWait). Such a retry costs the computer nothing, so it
+    // goes on for as long as the hub asks and uses up none of the bounded attempts.
+    let pausedWait: number | undefined;
+    const retriesLeft = () => pausedWait !== undefined || autoRetryAttempts < ITEMS_AUTO_RETRY_DELAYS_MS.length;
+    const spendRetry = () => { if (pausedWait === undefined) autoRetryAttempts++; };
     let autoRetryEligible = false;
     let autoRetryDeferred = false;
     let autoRetryInFlight = false;
@@ -659,6 +676,7 @@ export function useTranscript(mid: string, sid: string, opts: {
       clearAutoRetryTimer();
       autoRetryEligible = false;
       autoRetryDeferred = false;
+      pausedWait = undefined;
       if (resetAttempts) autoRetryAttempts = 0;
       if (!dead) setAutoRetryPending(false);
       if (autoRetryCtl) {
@@ -776,6 +794,7 @@ export function useTranscript(mid: string, sid: string, opts: {
     beforeClearCursor.current = undefined;
     setBeforeClear(false);
     setNotLive(false);
+    setReadsPaused("");
     setReloading(false);
     let tally: StaleTally = FRESH_TALLY;
     let lastArrival = Date.now();
@@ -809,6 +828,7 @@ export function useTranscript(mid: string, sid: string, opts: {
     const revs = new RevWatch(mountedRev);
     revWatch.current = revs;
     const pullKey = `${mid}/${sid}`;
+    const gateKey = gateKeyOf("after", mid, sid);
     let latest = seedItems;
     let latestMore = seed?.hasMore ?? false;
     const forgetCachedPage = () => {
@@ -845,6 +865,8 @@ export function useTranscript(mid: string, sid: string, opts: {
       setError("");
       setPageError("");
       setPageErrorKind(undefined);
+      clearPullPaused(gateKey);
+      setReadsPaused("");
     };
     const markPartial = (gapFill = false) => {
       partialPage = true;
@@ -1276,13 +1298,20 @@ export function useTranscript(mid: string, sid: string, opts: {
     };
     // Every automatic read of what came after goes through the session's gate (lib/pull-gate.ts): one at a time across
     // this tab's views of the session, and after a failure the next waits longer (#13677).
-    const gateKey = gateKeyOf("after", mid, sid);
     const pullBlocked = () => dead || !ready || replacing.current || pageHub.reading.size > 0;
     const gatedPull = (): Promise<number> | undefined => {
       if (pullBlocked() || startPull(gateKey, Date.now()) > 0) return undefined;
       return pull().then(
         (fresh) => { endPull(gateKey, "ok", Date.now()); return fresh; },
-        (e: unknown) => { endPull(gateKey, isAbort(e) ? "aborted" : "failed", Date.now()); throw e; },
+        (e: unknown) => {
+          const wait = readsPausedWait(e);
+          if (wait === undefined) endPull(gateKey, isAbort(e) ? "aborted" : "failed", Date.now());
+          else {
+            endPull(gateKey, "paused", Date.now(), wait, errorText(e));
+            if (!dead) setReadsPaused(pullPaused(gateKey));
+          }
+          throw e;
+        },
       );
     };
     const queueGapFill = () => {
@@ -1313,6 +1342,7 @@ export function useTranscript(mid: string, sid: string, opts: {
     // a refused first read waits for the backlog, while any view of this session is already running readPage(), or before
     // a first page/replay established an authoritative cursor (avoiding after_seq=0 full scans after a slow timeout).
     const checkStale = () => {
+      setReadsPaused(pullPaused(gateKey)); // another view of it may have been the one refused
       if (pullBlocked() || refused || (!authoritative && !covered.current)) return;
       const now = Date.now();
       const asked = updatedAt.current;
@@ -1332,7 +1362,7 @@ export function useTranscript(mid: string, sid: string, opts: {
           tally = afterPull(tally, partialPage ? "failed" : fresh > 0 ? "found" : "empty", Date.now());
         })
         .catch((e) => {
-          if (!isAbort(e)) tally = afterPull(tally, "failed", Date.now());
+          if (!isAbort(e) && readsPausedWait(e) === undefined) tally = afterPull(tally, "failed", Date.now());
         })
         .finally(() => {
           pulling = false;
@@ -1361,7 +1391,7 @@ export function useTranscript(mid: string, sid: string, opts: {
         if (!dead) setAutoRetryPending(false);
         return;
       }
-      if (autoRetryAttempts >= ITEMS_AUTO_RETRY_DELAYS_MS.length) {
+      if (!retriesLeft()) {
         autoRetryEligible = false;
         autoRetryDeferred = false;
         setAutoRetryPending(false);
@@ -1373,7 +1403,7 @@ export function useTranscript(mid: string, sid: string, opts: {
         return;
       }
       autoRetryDeferred = false;
-      const delay = ITEMS_AUTO_RETRY_DELAYS_MS[autoRetryAttempts];
+      const delay = pausedWait ?? ITEMS_AUTO_RETRY_DELAYS_MS[autoRetryAttempts];
       setAutoRetryPending(true);
       autoRetryTimer = window.setTimeout(() => {
         autoRetryTimer = undefined;
@@ -1395,7 +1425,7 @@ export function useTranscript(mid: string, sid: string, opts: {
           setAutoRetryPending(false);
           return;
         }
-        autoRetryAttempts++;
+        spendRetry();
         setAutoRetryPending(false);
         void runAutoRetry();
       }, delay);
@@ -1410,9 +1440,9 @@ export function useTranscript(mid: string, sid: string, opts: {
     const tryResumeAutoRetry = () => {
       if (dead || isHiddenOrOffline() || !needsTailRecovery()) return;
       if (autoRetryTimer !== undefined || reloadInFlight || autoRetryInFlight || pageHub.reading.size > 0) return;
-      if (autoRetryDeferred && autoRetryEligible && autoRetryAttempts < ITEMS_AUTO_RETRY_DELAYS_MS.length) {
+      if (autoRetryDeferred && autoRetryEligible && retriesLeft()) {
         autoRetryDeferred = false;
-        autoRetryAttempts++;
+        spendRetry();
         void runAutoRetry();
         return;
       }
@@ -2074,6 +2104,7 @@ export function useTranscript(mid: string, sid: string, opts: {
           return false;
         }
         receivedItems = Boolean(p.items?.length);
+        pausedWait = undefined;
         publishPageRead(pageReadKey, ticket, p);
         if (dead || version !== pageRequest) return false;
         if (p.fallback || emptyConfirmTimer !== undefined) {
@@ -2119,6 +2150,7 @@ export function useTranscript(mid: string, sid: string, opts: {
                 refused = window.setTimeout(() => endRefused(text), READ_TIMEOUT_MS);
               } else {
                 const { kind, retryable } = classifyItemsError(e);
+                pausedWait = readsPausedWait(e);
                 hasPageError = true;
                 setError(text);
                 setPageError(text);
@@ -2463,6 +2495,6 @@ export function useTranscript(mid: string, sid: string, opts: {
 
   const cacheRefreshing = hydratedRaw.current !== null && feedCacheStale(hydratedRaw.current, liveSessionMeta(mid, sid, { rev: rev.current, updatedAt: updatedAt.current, clearFloorSeq: opts.clearFloorSeq }));
   return { items, history: history.current, clearFloorSeq: clearFloor.current, beforeClear, applyClear, replaceEpoch, reconcileEpoch, pageEpoch, liveUpdatedAfterPage, replacing: isReplacing, loading, firstRead, onFirstVisibleItems, partial, error, pageError, pageErrorKind, anchored, retrying, autoRetryPending, hasMore, loadingEarlier, earlierPage,
-    loadEarlier, expandFold, streaming, streamingInput, retiredPreviews, streamEnded: streamEndedThrough !== undefined, streamEndedThrough, notLive, reloading, tailBranches, cacheRefreshing,
+    loadEarlier, expandFold, streaming, streamingInput, retiredPreviews, streamEnded: streamEndedThrough !== undefined, streamEndedThrough, notLive, readsPaused, reloading, tailBranches, cacheRefreshing,
     reload: () => { void reread.current(false); }, refresh: () => reread.current(true) };
 }

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { endPull, PULL_BUSY_MS, PULL_RETRY_MAX_MS, PULL_RETRY_MS, PULL_TIMEOUTS_TO_STOP, pullKey, pullStopped, pullWait, resetPullGatesForTests, resumePull, retryDelay, startPull } from "./pull-gate";
+import { clearPullPaused, endPull, PULL_BUSY_MS, PULL_RETRY_MAX_MS, PULL_RETRY_MS, PULL_TIMEOUTS_TO_STOP, pullKey, pullPaused, pullStopped, pullWait, resetPullGatesForTests, resumePull, retryDelay, startPull } from "./pull-gate";
 
 afterEach(resetPullGatesForTests);
 
@@ -71,6 +71,28 @@ describe("the pull gate (#13677)", () => {
     ask("timeout");
     ask("timeout");
     expect(pullStopped(inputs)).toBe(false);
+  });
+
+  it("asks a paused computer again after just the hub's wait, however often it was refused", () => {
+    expect(startPull(key, 0)).toBe(0);
+    endPull(key, "failed", 0);
+    let now = PULL_RETRY_MS;
+    for (let i = 0; i < 12; i++) {
+      expect(startPull(key, now)).toBe(0);
+      endPull(key, "paused", now, 30_000, "Studio can’t be read right now.");
+      expect(pullWait(key, now)).toBe(30_000);
+      expect(pullPaused(key)).toBe("Studio can’t be read right now.");
+      now += 30_000;
+    }
+    expect(startPull(key, now)).toBe(0);
+    endPull(key, "failed", now);
+    expect(pullWait(key, now)).toBe(retryDelay(2)); // the failures before and after are the only ones counted
+    expect(pullPaused(key)).toBe("");
+    expect(startPull("after:m1/fresh", 0)).toBe(0);
+    endPull("after:m1/fresh", "paused", 0, 4_000, "Studio can’t be read right now.");
+    clearPullPaused("after:m1/fresh"); // the page came some other way
+    expect(pullPaused("after:m1/fresh")).toBe("");
+    expect(pullWait("after:m1/fresh", 0)).toBe(4_000);
   });
 
   it("does not count an aborted ask", () => {

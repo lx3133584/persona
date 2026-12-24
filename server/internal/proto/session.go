@@ -647,6 +647,10 @@ const (
 	// start line never showed in an Orca tab and never ran (node/startevidence.go, #10588); nothing ran, the tab is
 	// closed, a retry may work (node/typedstart.go). 503, retryable.
 	CodeTerminalNotReady = "terminal_not_ready"
+	// CodeNodeReadsPaused: the computer left reads (session.items) of two conversations in a row unanswered, so the
+	// manager holds new ones back for a moment instead of letting each wait out its time (devices/items_backoff.go).
+	// Nothing was read: data carries retry_after_ms. 503 with Retry-After, retryable.
+	CodeNodeReadsPaused = "node_reads_paused"
 	// CodeAgentStartStalled: the agent opened but its session never became identifiable. This says nothing about
 	// launcher health and must not trigger an automatic retry or a health detour.
 	CodeAgentStartStalled = "agent_start_stalled"

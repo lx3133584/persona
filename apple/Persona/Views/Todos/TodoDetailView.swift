@@ -65,7 +65,8 @@ struct TodoDetailView: View {
                 .themedPage()
             }
         }
-        .detailTitle(currentTodo?.title ?? String(localized: "To-Do Details"))
+        // The page's kind: the to-do's own title is the first card's field, and is not said twice.
+        .detailTitle(String(localized: "To-Do Details"))
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(for: TodoDetailRoute.self) { route in
             TodoDetailView(todoID: route.id, openDetail: openDetail, onOpenAgent: onOpenAgent)
@@ -411,20 +412,7 @@ struct TodoDetailView: View {
                 #endif
             }
 
-            TodoDecisionsSection(todo: todo, lookup: lookup, decisions: decisions)
-
-            AgentCommunicationGrantsSection(
-                filter: .task(todoID: todo.id),
-                api: model.api
-            )
-
-            TodoSpacesSection(todo: todo, sessions: sessions, machineName: machineName, hubGroup: model.hub?.group,
-                              machineOnline: { model.machine(model.hubRef($0), inFront: inFront)?.online ?? false })
-
-            if !activeSubtasks.isEmpty {
-                activeSubtasksSection(activeSubtasks, lookup: lookup)
-            }
-
+            // Right under the notes: who works on it comes before what was decided and the rest.
             if !activeAgents.isEmpty || !hasActiveSubtasks {
                 Section {
                     if activeAgents.isEmpty {
@@ -457,6 +445,20 @@ struct TodoDetailView: View {
                             .foregroundStyle(.secondary)
                     }
                 }
+            }
+
+            TodoDecisionsSection(todo: todo, lookup: lookup, decisions: decisions)
+
+            AgentCommunicationGrantsSection(
+                filter: .task(todoID: todo.id),
+                api: model.api
+            )
+
+            TodoSpacesSection(todo: todo, sessions: sessions, machineName: machineName, hubGroup: model.hub?.group,
+                              machineOnline: { model.machine(model.hubRef($0), inFront: inFront)?.online ?? false })
+
+            if !activeSubtasks.isEmpty {
+                activeSubtasksSection(activeSubtasks, lookup: lookup)
             }
         }
         .themedPage()

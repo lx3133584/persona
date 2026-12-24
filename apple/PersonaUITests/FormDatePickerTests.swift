@@ -35,12 +35,12 @@ final class FormDatePickerTests: XCTestCase {
     }
 
     /// The to-do's page with a due day and a reminder (the mock's 「给 NAS 配自动备份」): the screen as it opens, then each
-    /// picker brought into view. The page is known by its title in the bar: at the largest sizes its header can fill the
-    /// screen, and the plan's rows below it may not exist until scrolled to.
+    /// picker brought into view. The page is known by its title, the first card's field: at the largest sizes its header
+    /// can fill the screen, and the plan's rows below it may not exist until scrolled to.
     @MainActor private func page(_ hub: String, _ language: String, _ size: String, check: Bool) {
         let name = "给 NAS 配自动备份"
         launch(hub, language, size, ["-openTodoTitled", name])
-        let title = app.navigationBars.staticTexts[name].firstMatch
+        let title = app.textFields.matching(NSPredicate(format: "value == %@", name)).firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 60), "\(language) \(size): the to-do's page")
         shot("page-\(language)-\(size)")
         for id in ["todo.plan.dueDate", "todo.plan.remindAt"] {

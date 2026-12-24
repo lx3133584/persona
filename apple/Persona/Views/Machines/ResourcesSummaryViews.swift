@@ -247,7 +247,8 @@ struct ResourcesQuotaTileView: View {
                 Text(verbatim: "\(tile.account) · \(tile.window)")
                     .font(Theme.Font.label)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(3) // a third of the page is too narrow for one line: it cut off which account, and the window
+                    .fixedSize(horizontal: false, vertical: true)
                 let reset = UsageWindows.resetLabel(tile.resetsAt, now: now)
                 if !reset.isEmpty {
                     Text(reset)

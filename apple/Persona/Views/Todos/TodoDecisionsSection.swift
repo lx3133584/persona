@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// A todo's Decisions (#1618), under its notes as on the web: the current ones, oldest first, and on request the revised
+/// A todo's Decisions (#1618), under its notes and linked Agents: the current ones, oldest first, and on request the revised
 /// ones struck through. Add records one; Revise records one that replaces it; the row's menu marks it as revising an
 /// earlier one, or undoes that. The first five show, with Show All under them; the header's fold button (the web Agents
 /// title row's Collapse all / Expand all, here as Agents' Collapse All / Expand All symbols) folds them away and shows
@@ -90,7 +90,8 @@ struct TodoDecisionsSection: View {
         } else if decisions.folded {
             EmptyView()
         } else if decisions.shown.isEmpty {
-            Text("Decisions made on this to-do go here. Your answers to an agent's questions are recorded automatically, and so are the outcome, decisions and pitfalls when a task is finished; you can add your own. The current ones go along when you hand it to an agent.")
+            // One line: with nothing decided yet, the section must not push what is under it off the first screen.
+            Text("Answers to agents are saved here.")
                 .font(Theme.Font.secondary)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

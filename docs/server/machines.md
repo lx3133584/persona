@@ -556,7 +556,7 @@ removing the **Machine Monitoring** name and entry point.
   opens its section. The sidebar opens Usage, and so does the new chat's token calendar; Settings, the Agents list's menu
   and the readiness sheet open Computers (`MachineListRoute(section:)`, DEBUG `-openResourcesSection`).
 - **Machines page** (`MachinesView`): top line "N/M online · K with high readings · J Agents need you" (K counts machines with any alert, CPU, memory, disk or load, so it never says "load"; #12519). Under it **Today's Tokens** (`TodayTokensCard`, #4973): the total, every token per minute now,
-  the cache hit rate, and each computer's share as a bar in shades of the text ink (not the kinds' colors). One card per machine (`MachineCard`): OS icon, name, OS · cores · memory (one line),
+  the cache hit rate, and each computer's share as a bar in shades of the text ink (not the kinds' colors). One card per machine (`MachineCard`): OS icon, name, OS · cores · memory (never cut off: a long system name wraps the line, after a "·"),
   online / offline (last online time and SSH error when offline); alert tags ("Alerts" below); Agent counts **Needs you / Working / Idle** (Idle = Unread + Seen + Unknown,
   live sessions only, excluding assistant chats, matching Agents list); current CPU / memory / network values and past-hour sparklines, with load per core under CPU ("Load 1.4 per core", "What load counts" above), and **Tokens** (per minute now, today's total, the past hour) when its node reports usage; **Redeploy** when personad and hub aren't from the same deployment.
   iPad / Mac cards form multiple columns according to width. Tap to open machine detail. Under the cards, the footnote says how often the numbers update and what load counts.

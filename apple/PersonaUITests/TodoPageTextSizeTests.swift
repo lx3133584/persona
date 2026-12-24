@@ -44,7 +44,7 @@ final class TodoPageTextSizeTests: XCTestCase {
         XCUIDevice.shared.orientation = env["PERSONA_LANDSCAPE"] == "1" ? .landscapeLeft : .portrait
         for (state, name) in [("working", "天气 App 发 1.3 版"), ("open", "给 NAS 配自动备份"), ("done", "修复登录页在 Safari 上的样式问题")] {
             launch(hub, "zh", "L", ["-openTodoTitled", name])
-            XCTAssertTrue(app.navigationBars.staticTexts[name].firstMatch.waitForExistence(timeout: 60), "\(state): the to-do's page")
+            XCTAssertTrue(app.textFields.matching(NSPredicate(format: "value == %@", name)).firstMatch.waitForExistence(timeout: 60), "\(state): the to-do's page")
             let done = app.buttons["todo.toggleDone"].firstMatch
             XCTAssertTrue(done.waitForExistence(timeout: 5), "\(state): the bottom bar")
             shot("bar-\(state)")
@@ -58,11 +58,11 @@ final class TodoPageTextSizeTests: XCTestCase {
         }
     }
 
-    /// The mock's 「给 NAS 配自动备份」, known by its title in the bar.
+    /// The mock's 「给 NAS 配自动备份」, known by its title, the first card's field.
     @MainActor private func page(_ hub: String, _ language: String, _ size: String, check: Bool) {
         let name = "给 NAS 配自动备份"
         launch(hub, language, size, ["-openTodoTitled", name])
-        let title = app.navigationBars.staticTexts[name].firstMatch
+        let title = app.textFields.matching(NSPredicate(format: "value == %@", name)).firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 60), "\(language) \(size): the to-do's page")
         shot("page-\(language)-\(size)")
         guard check else { return }

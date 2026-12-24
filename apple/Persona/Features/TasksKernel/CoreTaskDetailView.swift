@@ -52,7 +52,8 @@ struct CoreTaskDetailView: View {
     var body: some View {
         content
             .themedGroupedPage()
-            .detailTitle(detailState.value?.task.summary.title.rawValue ?? String(localized: "Task [Tasks Kernel]"))
+            // The page's kind, as on the web: the task's own title is the first card's, whole, and is not said twice.
+            .detailTitle(String(localized: "Task [Tasks Kernel]"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
             .task(id: address) {
@@ -334,6 +335,30 @@ struct CoreTaskDetailView: View {
                 }
             }
 
+            // Right under the notes: who works on it comes before what was decided and the rest
+            if !row.agents.isEmpty {
+                Section(String(localized: "Linked Agents [Tasks Kernel]")) {
+                    ForEach(row.agents, id: \.sessionID) { agent in
+                        HStack(spacing: Theme.Space.s) {
+                            ThemedIcon(Theme.Icon.agents)
+                                .foregroundStyle(.secondary)
+                            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                                Text(agent.title.isEmpty ? agent.sessionID.rawValue : agent.title)
+                                    .font(Theme.Font.body)
+                                Text(TasksKernelFormat.shortDateTime(agent.linkedAt))
+                                    .font(Theme.Font.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if agent.releasedAt != nil {
+                                Chip(text: String(localized: "Released [Tasks Kernel]"), look: .neutral, compact: true)
+                            }
+                        }
+                        .themedRow()
+                    }
+                }
+            }
+
             if let externalRun = row.externalRun {
                 Section(String(localized: "External Run [Tasks Kernel]")) {
                     VStack(alignment: .leading, spacing: Theme.Space.xs) {
@@ -388,29 +413,6 @@ struct CoreTaskDetailView: View {
                 manager: address.manager.rawValue,
                 api: model.api
             )
-
-            if !row.agents.isEmpty {
-                Section(String(localized: "Linked Agents [Tasks Kernel]")) {
-                    ForEach(row.agents, id: \.sessionID) { agent in
-                        HStack(spacing: Theme.Space.s) {
-                            ThemedIcon(Theme.Icon.agents)
-                                .foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                                Text(agent.title.isEmpty ? agent.sessionID.rawValue : agent.title)
-                                    .font(Theme.Font.body)
-                                Text(TasksKernelFormat.shortDateTime(agent.linkedAt))
-                                    .font(Theme.Font.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if agent.releasedAt != nil {
-                                Chip(text: String(localized: "Released [Tasks Kernel]"), look: .neutral, compact: true)
-                            }
-                        }
-                        .themedRow()
-                    }
-                }
-            }
 
             timelineSection
 

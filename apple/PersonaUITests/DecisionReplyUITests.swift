@@ -69,7 +69,8 @@ final class DecisionReplyUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5), "Other… did not open the field:\n\(app.debugDescription)")
         XCTAssertFalse(other.exists, "Other… stays beside its open field")
         XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "the field did not take the focus")
-        XCTAssertFalse(app.navigationBars.staticTexts["补齐网络层的单元测试"].exists, "Other… opened the task")
+        // The task's chat is titled by the task; its to-do page, whose bar only says what kind of page it is, has this button.
+        XCTAssertFalse(app.navigationBars.staticTexts["补齐网络层的单元测试"].exists || app.buttons["todo.toggleDone"].exists, "Other… opened the task")
         field.typeText("先合入，review 的意见下个 PR 再改")
         settle()
         shot("reply-typed")

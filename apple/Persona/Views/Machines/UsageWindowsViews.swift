@@ -375,15 +375,25 @@ struct UsageAccountBlock: View {
         let problem = UsageWindows.problemText(a)
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
-                    Text(a.name).font(Theme.Font.secondaryStrong).foregroundStyle(Color.primary).lineLimit(1)
-                    Spacer(minLength: Theme.Space.s)
-                    Text(UsageWindows.ageLabel(a, now: now)).font(Theme.Font.label.monospacedDigit())
-                        .foregroundStyle(Color.secondary).lineLimit(1)
+                let age = Text(UsageWindows.ageLabel(a, now: now)).font(Theme.Font.label.monospacedDigit())
+                    .foregroundStyle(Color.secondary).lineLimit(1)
+                let name = Text(a.name).font(Theme.Font.secondaryStrong).foregroundStyle(Color.primary)
+                // Beside each other while both fit; a long name or large text puts the age under the name, which is never
+                // cut off: accounts of one provider often differ at the end of it only.
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                        name.lineLimit(1)
+                        Spacer(minLength: Theme.Space.s)
+                        age
+                    }
+                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                        name.fixedSize(horizontal: false, vertical: true)
+                        age
+                    }
                 }
                 let note = ([plan] + [from.joined(separator: " · ")]).filter { !$0.isEmpty }.joined(separator: " · ")
                 if !note.isEmpty {
-                    Text(note).font(Theme.Font.label).foregroundStyle(Color.secondary).lineLimit(1)
+                    Text(note).font(Theme.Font.label).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
                         .accessibilityLabel(from.isEmpty ? note : Self.sourceLabel(plan: plan, from: from))
                 }
                 if !problem.isEmpty {

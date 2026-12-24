@@ -425,8 +425,10 @@ struct MachineCard: View {
                         if showsName {
                             Text(machine.name).font(Theme.Font.heading).foregroundStyle(Color.primary).lineLimit(1)
                         }
-                        // One line: "4 cores" no longer breaks in the middle on a narrow card.
-                        Text(Self.subtitle(machine, system: system)).font(Theme.Font.label).foregroundStyle(Color.secondary).lineLimit(1)
+                        // The whole of it, on a second line where a long system name takes the first: cut off at the end it
+                        // lost the memory.
+                        Text(Self.subtitle(machine, system: system)).font(Theme.Font.label).foregroundStyle(Color.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer(minLength: Theme.Space.sm)
                     status
@@ -528,13 +530,14 @@ struct MachineCard: View {
         return String(localized: "Load \(MetricFormat.load(load))")
     }
 
-    /// "Ubuntu 24.04.1 LTS · 16 cores · 64.0 GB"; the host name when the machine never said what it runs.
+    /// "Ubuntu 24.04.1 LTS · 16 cores · 64.0 GB"; the host name when the machine never said what it runs. It wraps on a
+    /// narrow card, and only after a "·" past the system's name: no-break spaces keep "16 cores" and "64.0 GB" whole.
     static func subtitle(_ m: Machine, system: MachineSystem?) -> String {
         guard let sys = system else { return m.hostname ?? m.sshHost ?? m.id }
         var parts = [sys.name]
-        if sys.cores > 0 { parts.append(String(localized: "\(sys.cores) cores")) }
-        if sys.memory > 0 { parts.append(MetricFormat.bytes(sys.memory)) }
-        return parts.joined(separator: " · ")
+        if sys.cores > 0 { parts.append(String(localized: "\(sys.cores) cores").replacing(" ", with: "\u{00A0}")) }
+        if sys.memory > 0 { parts.append(MetricFormat.bytes(sys.memory).replacing(" ", with: "\u{00A0}")) }
+        return parts.joined(separator: "\u{00A0}· ")
     }
 
     @ViewBuilder private var status: some View {

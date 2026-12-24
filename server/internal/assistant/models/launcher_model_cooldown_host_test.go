@@ -107,6 +107,13 @@ func TestAGYQuotaCooldownWakesAtBoundaryInsteadOfNextGeneralTick(t *testing.T) {
 	}
 }
 
+// passRecheckGap lets HealthRecheckThrottle pass since the last checks.
+func passRecheckGap(s *Component) {
+	s.health.Mu.Lock()
+	defer s.health.Mu.Unlock()
+	clear(s.health.RecheckAt)
+}
+
 func TestAGYQuotaRecoveryForExplicitLauncher(t *testing.T) {
 	for _, source := range []string{"builtin", "zshrc", "path"} {
 		t.Run(source, func(t *testing.T) {
@@ -137,6 +144,11 @@ func TestAGYQuotaRecoveryForExplicitLauncher(t *testing.T) {
 			}
 			f.checks["l4/agy-work"] = proto.LauncherCheck{Agent: "agy", Model: high, Error: "Individual quota reached."}
 			s.HealthRound(ctx, true)
+			if checkedCount(f, "l4/agy-work") != 1 {
+				t.Fatalf("a check right after the last one: %v", checkedNow(f))
+			}
+			passRecheckGap(s)
+			s.HealthRound(ctx, true)
 			limits, pending = s.LauncherModelQuotaView(ctx, "l4", "agy-work", catalog)
 			if len(limits) != 1 || len(pending) != 0 {
 				t.Fatalf("fresh rejection should confirm exhaustion: limits=%v pending=%v", limits, pending)
@@ -146,6 +158,7 @@ func TestAGYQuotaRecoveryForExplicitLauncher(t *testing.T) {
 				cooldown.CheckedAt = time.Now().Add(-agyQuotaCooldownMax)
 				h.ModelCooldowns["model:"+high] = cooldown
 			})
+			passRecheckGap(s)
 			f.checks["l4/agy-work"] = proto.LauncherCheck{OK: true, Agent: "agy", Model: high}
 			s.HealthRound(ctx, true)
 			if _, blocked := s.ModelQuotaUnavailable(ctx, "l4", "agy-work", high); blocked {

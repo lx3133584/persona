@@ -154,6 +154,9 @@ type tierRanker func(ctx context.Context, in TierRankInput) (index int, reason s
 
 // PickTierCandidate is the candidate a start on a live role runs on (or on a trial profile).
 func (c *Component) PickTierCandidate(ctx context.Context, tier string, facts TierFacts) (TierPick, error) {
+	if facts.RequireTaskCatalog { // a scheduled task is being set, not run
+		ctx = WithReadOnlyHealth(ctx)
+	}
 	p, active := facts.Profile, false
 	if p == nil {
 		var dangling string
@@ -398,13 +401,13 @@ func (s *Component) chooseTierCandidate(ctx context.Context, avail *launcherAvai
 		} else if i == exclude {
 			check.Reason = "the previous Agent's candidate, switched away from"
 		} else {
-			status := avail.CheckQuota(ctx, c.Launcher, c.Model)
+			status := avail.checkForStart(ctx, c.Launcher, c.Model, usable < 0)
 			if status.Available && strings.TrimSpace(c.Model) != "" {
 				resolved, offered := s.ResolveCandidateModel(ctx, machine, c.Launcher, c.Model)
 				if offered {
 					list[i].Model = resolved
 					if !strings.EqualFold(resolved, strings.TrimSpace(c.Model)) {
-						status = avail.CheckQuota(ctx, c.Launcher, resolved)
+						status = avail.checkForStart(ctx, c.Launcher, resolved, usable < 0)
 					}
 				} else {
 					check.Available, check.ModelRejected = false, true

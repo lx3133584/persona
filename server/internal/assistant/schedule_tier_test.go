@@ -8,9 +8,11 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -324,5 +326,43 @@ func TestFollowupReschedulesWithTier(t *testing.T) {
 		if got, _ := taskByID(s, task.ID); got.Tier != tier || !got.Enabled {
 			t.Fatalf("rescheduled follow-up: %+v", got)
 		}
+	}
+}
+
+// Only a check tells whether agy has quota left. Setting and showing a task does without one; its run has it checked.
+func TestTierViewsDoNotCheckTheLauncher(t *testing.T) {
+	const model = "gemini-4-carbon"
+	s, f := routineTierFixture(t)
+	f.launcherList = append(f.launcherList, proto.Launcher{Name: "agy", Agent: "agy", Source: "antigravity", Assistant: true})
+	f.answerNode(assistantwire.DeviceLaunchersModels, func(_ string, raw json.RawMessage) (any, error) {
+		if strings.Contains(string(raw), `"agy"`) {
+			return proto.LauncherModels{Agent: "agy", Models: []proto.AgentModel{{ID: model, Default: true}}}, nil
+		}
+		return proto.LauncherModels{Agent: "claude", Models: []proto.AgentModel{{ID: "m-fast", Default: true}}}, nil
+	})
+	putTierProfiles(t, s, "economy", map[string]models.ModelTier{
+		"mixed": {CandidatePolicy: models.CandidatePolicyOrdered, Candidates: []models.TierCandidate{{Launcher: "agy", Model: model}, {Launcher: "alpha"}}},
+	}, nil)
+	d, reset := newFleetDevs(), time.Now().Add(time.Hour)
+	d.add("server", "server")
+	s.devs = d
+	limited := proto.Session{SessionID: "limited", Launcher: "agy", Agent: "agy", Model: model, UpdatedAt: time.Now().Add(-time.Hour), TurnError: "Individual quota reached.", TurnErrorKind: proto.TurnErrorUsageLimit, TurnErrorResetsAt: &reset}
+	limited.SetQuotaScope(proto.RuntimeAccountQuotaScope("agy", "agy", "a"))
+	d.setSessions("server", []proto.Session{limited})
+	f.checks = map[string]proto.LauncherCheck{"server/agy": {OK: true, Agent: "agy", Model: model}}
+	setTasks(s, schedule.Task{ID: "report", Title: "Report", Prompt: "Give the report", Repeat: schedule.RepeatInterval, EveryMinutes: 30, Enabled: true})
+
+	if code, body := putTask(t, s, "report", map[string]any{"tier": "mixed"}); code != http.StatusOK {
+		t.Fatalf("tier refused: %d %s", code, body)
+	}
+	ex, _ := listedTask(t, s, "report")["execution"].(map[string]any)
+	if recs, limits := s.models().QuotaLimitSnapshot(t.Context()); len(f.checked)+len(recs)+len(limits) != 0 || ex["launcher"] != "alpha" {
+		t.Fatalf("shown on %v, checked %v, recorded %v %v", ex["launcher"], f.checked, recs, limits)
+	}
+	if _, err := runNow(t, s, "report"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.lastSend(t); got["launcher"] != "agy" || len(f.checked) != 1 {
+		t.Fatalf("ran on %v after checks %v, want agy after one", got["launcher"], f.checked)
 	}
 }

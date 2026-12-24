@@ -716,7 +716,7 @@ func (c *Component) readinessClaude(ctx, rpcCtx context.Context, lang i18n.Lang,
 		c.clearStart(ctx, *st)
 	}
 	plain := launcher == "" || launcher == "claude"
-	if h, ok := c.host.Models().LauncherUnusable(ctx, d.ID, launcher); ok && !modelOK && h.Kind != models.ErrKindNotInTerminal {
+	if h, ok := c.host.Models().LauncherUnusable(models.WithReadOnlyHealth(ctx), d.ID, launcher); ok && !modelOK && h.Kind != models.ErrKindNotInTerminal {
 		// Starts record missing Claude separately. The selected launcher's
 		// absence is confirmed by its own refusal above or the inventory below.
 		var missing string

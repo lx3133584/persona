@@ -471,6 +471,7 @@ type PickerTier struct {
 // (agy > Claude family > other non-Codex > Codex fallback). Tiers with no candidate the machine has (a direct API
 // provider is in no machine's list) or whose latest check failed are omitted.
 func (s *Component) PickerTiers(ctx context.Context, machine string, launchers []assistantwire.ConfiguredLauncher) (*ModelProfile, []PickerTier) {
+	ctx = WithReadOnlyHealth(ctx)
 	p, err := s.ActiveTiers(ctx)
 	if err != nil || p == nil {
 		return nil, nil

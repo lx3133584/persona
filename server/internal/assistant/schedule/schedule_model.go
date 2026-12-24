@@ -180,7 +180,7 @@ func (c *Component) runMode(ctx context.Context, t Task, launcher, model, effort
 	}
 	machine, def, m := c.TaskMachine(ctx, t), c.host.DefaultPermissionMode(ctx), c.host.Models()
 	if t.Tier != "" { // a run takes any of the tier's candidates: the one that asks least counts
-		pick, err := m.PickTierCandidate(models.WithSettingsMemo(models.WithLauncherPurpose(ctx, "assistant")), t.Tier, models.TierFacts{Machine: machine, ScheduledChat: true})
+		pick, err := m.PickTierCandidate(models.WithSettingsMemo(models.WithLauncherPurpose(models.WithReadOnlyHealth(ctx), "assistant")), t.Tier, models.TierFacts{Machine: machine, ScheduledChat: true})
 		if err != nil {
 			return ""
 		}

@@ -60,6 +60,7 @@ type HealthResult struct {
 	// known reset: its transcript's time, launcherLimitTurnSettled); zero: now. The record's evidence is that old.
 	At      time.Time `json:"-"`
 	limitAt time.Time // original session turn timestamp for atomic recovery ordering when At is left zero
+	turn    string    // the failed AGY turn it is (agyTurn)
 	// Observed is the record as read before a probe (nil: not a probe's result); a later version of it (another check
 	// time or rev) makes that probe's result obsolete.
 	Observed *LauncherHealth `json:"-"`
@@ -327,6 +328,17 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 	if checkSession {
 		sessionOpt = quotaRecoveryOpt{allowEmptyScope: c.allowsEmptyQuotaScope(ctx, machine, launcher, target.channelKind), multiModel: multiModel, limitAliases: reqAliases, limitProtocol: target.protocol, channelAliases: c.managedChannelAliases(ctx, target)}
 	}
+	var agyCurrent, agyNamed string
+	if isAgyHint {
+		agyCurrent, agyNamed = agyAccount(launcher, c.LauncherQuotaScope(ctx, machine, launcher)), agyAccount(launcher, r.Scope)
+		if r.Source == HealthSourceCheck && (agyNamed == "" || agyNamed != agyCurrent) {
+			c.InvalidateLauncherListCache(machine) // read before the account changed, or when it could not be read
+			c.LaunchersHere(WithLauncherRefresh(ctx), machine)
+			scope := c.LauncherQuotaScope(ctx, machine, launcher)
+			agyCurrent, r.Scope = agyAccount(launcher, scope), cmp.Or(r.Scope, scope)
+		}
+		reqAliases = c.LauncherModelAliases(ctx, machine, launcher, r.Model)
+	}
 	channel := cmp.Or(target.channel, launcher)
 	key := ChannelHealthKey(machine, channel)
 	b := &c.health
@@ -363,8 +375,9 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 	if rec != nil {
 		quota, fault = rec.quotaEndpoint(protocol)
 	}
-	scopeMatches := quota.QuotaScope == r.Scope || quota.QuotaScope == "" || r.Scope == "" &&
-		(target.channelKind == proto.ChannelManaged || r.Source == HealthSourceStart || quota.AgyQuota())
+	// An AGY limit goes by its model's proof, whomever the record names.
+	scopeMatches := quota.QuotaScope == r.Scope || quota.QuotaScope == "" || isAgyHint || quota.AgyQuota() || r.Scope == "" &&
+		(target.channelKind == proto.ChannelManaged || r.Source == HealthSourceStart)
 	limited := scopeMatches && quota.Kind == ErrKindUsageLimit && quota.Failing()
 	families := limitFamilies(cleanErr)
 	agent := cmp.Or(r.Agent, target.runtime)
@@ -373,7 +386,7 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 	}
 	agyModel := ""
 	if (agent == "agy" || proto.IsAgyAccountLauncher(launcher)) && r.Model != "" {
-		agyModel = "model:" + strings.ToLower(r.Model)
+		agyModel = agyModelKey(r.Model)
 		families = []string{agyModel}
 	}
 	kind := ""
@@ -421,9 +434,32 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 	if !r.At.IsZero() && r.At.Before(now) {
 		at = r.At.UTC()
 	}
-	if rec != nil && agyModel != "" && scopeMatches && r.Source == HealthSourceSession && kind == ErrKindUsageLimit &&
-		!at.After(rec.ModelSucceededAt[stripNUL(agyModel)]) {
-		return keep(false)
+	agyFailed := agyModel != "" && kind == ErrKindUsageLimit && r.Source != HealthSourceCheck // not in a check: which account's is open
+	agyNames := []string{agyModel}
+	if agyFailed {
+		listed := r.turn != ""
+		r.turn = cmp.Or(r.turn, r.Source+"@"+at.Format(time.RFC3339Nano))
+		if rec != nil {
+			r.Scope = cmp.Or(rec.QuotaScope, r.Scope)
+			if rec.agyKnows(agyModel, r.turn) {
+				return keep(false)
+			}
+			if in := quota; listed && limited && !FoldLimit(&in, families, LimitResetOf(r, at)) {
+				return keep(rec.noteAgyTurn(agyModel, agyNamed, r.turn)) // the limit in force: its next check is not put off
+			}
+		}
+	} else if agyModel != "" && r.Ok && rec != nil {
+		if whose := rec.agy[agyModel].Account; r.Source == HealthSourceSession {
+			if agyNamed != "" && whose != "" && agyNamed != whose {
+				return keep(false)
+			}
+			agyNamed = cmp.Or(whose, agyNamed)
+		}
+		for _, name := range slices.Concat(slices.Collect(maps.Keys(rec.agy)), quota.LimitFamilies()) {
+			if model, named := strings.CutPrefix(name, "model:"); named && !slices.Contains(agyNames, name) && usagelimit.ModelsMatch(r.Model, model, reqAliases, nil) {
+				agyNames = append(agyNames, name)
+			}
+		}
 	}
 	if checkSession && rec != nil && agyModel == "" && agent != "agy" && kind == ErrKindUsageLimit {
 		if cur, ok := projectEndpointHealth(*rec, target); ok && (cur.State == HealthOK || len(cur.ModelSucceededAt) > 0) {
@@ -446,6 +482,11 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 			stale = !o.CheckedAt.IsZero()
 		} else if current, exists := projectEndpointHealth(*rec, target); exists {
 			stale = !current.CheckedAt.Equal(o.CheckedAt) || current.State != o.State || current.Kind != o.Kind || rec.Rev != o.Rev
+			if agyModel != "" && (r.Ok || kind == ErrKindUsageLimit && !limited) {
+				// Another model's result since is no news of this one: only its own failure is, or another fault.
+				stale = r.Ok && slices.ContainsFunc(agyNames, func(name string) bool { return rec.agyFailedSince(*o, name) }) ||
+					stale && current.Unusable() && current.Kind != ErrKindUsageLimit
+			}
 		} else {
 			stale = !o.CheckedAt.IsZero()
 		}
@@ -473,10 +514,10 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 			rec.ChannelKind = target.channelKind
 		}
 	}
-	before, old := prev.State, *rec
-	if isAgyHint && !scopeMatches {
-		rec.ModelSucceededAt = nil
+	if isAgyHint {
+		r.Scope = cmp.Or(r.Scope, rec.QuotaScope)
 	}
+	before, old := prev.State, *rec
 	successChanged := false
 	if agyModel != "" && r.Ok {
 		successChanged = rec.recordModelSuccess(agyModel, at)
@@ -532,7 +573,10 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 			left = slices.DeleteFunc(left, func(f string) bool { return !resets[f].IsZero() && !resets[f].After(now) })
 		}
 		if !multiModel {
-			left = slices.DeleteFunc(left, func(f string) bool { return f == "vendor:*" })
+			left = slices.DeleteFunc(left, func(f string) bool {
+				whose := old.agy[f].Account
+				return f == "vendor:*" || agyModel != "" && (slices.Contains(agyNames, f) || agyNamed != "" && whose != "" && whose != agyNamed)
+			})
 		}
 		keepQuota = len(left) > 0
 		if keepQuota && len(left) < len(have) {
@@ -586,6 +630,31 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 		rec.setQuotaObservation(protocol, quota, keepQuota && (protocol != "" || !quotaIsPrimary && (!stale || fault.Kind != ErrKindUsageLimit)))
 	}
 	metaChanged := rec.quotaObservations[protocol] != metaBefore
+	if agyModel != "" && (r.Ok || kind == ErrKindUsageLimit && (limited || !preserveFault)) {
+		if agyFailed {
+			rec.noteAgyTurn(agyModel, agyNamed, r.turn)
+		} else {
+			whom := cmp.Or(agyNamed, agyCurrent)
+			if r.Ok && r.Source == HealthSourceCheck && agyCurrent == "" {
+				whom = "" // the starts go by the list: the pass counts while it names nobody
+			}
+			for _, name := range agyNames {
+				rec.setAgyProof(name, agyProof{whom, r.Ok, rec.agy[name].Turns, old.agyLifted(name)})
+			}
+		}
+		successChanged = true
+	}
+	if limited && old.AgyQuota() && kind != ErrKindUsageLimit {
+		for _, name := range old.LimitFamilies() { // one that gives way to another fault or account is in doubt after it
+			if !r.Ok || !slices.Contains(rec.LimitModels, name) && !slices.Contains(agyNames, name) {
+				p := agyProof{Account: "?", Lifted: old.agyLifted(name)}
+				if r.Ok {
+					p.Turns = old.agy[name].Turns // a check of name that is under way looks for a failure since
+				}
+				rec.setAgyProof(name, p)
+			}
+		}
+	}
 	if preserveFault {
 		if agyModel != "" && at.After(old.ModelCooldowns[agyModel].CheckedAt) && slices.Contains(rec.LimitModels, agyModel) {
 			rec.recordModelCooldown(r, at)
@@ -885,7 +954,7 @@ func (c *Component) recordStartFailure(ctx context.Context, machine, launcher, m
 		return
 	}
 	// Reserve before launching the goroutine: a task's immediate detour must join this check, even before it runs.
-	if rc, run, observed := c.claimHealthRecheck(ctx, machine, launcher, HealthRecheckThrottle, nil); run {
+	if rc, run, observed := c.claimHealthRecheck(ctx, machine, launcher, "", HealthRecheckThrottle, nil); run {
 		go c.runHealthRecheck(context.WithoutCancel(ctx), machine, launcher, rc, true, observed)
 	}
 }
@@ -1088,13 +1157,16 @@ func (c *Component) LauncherLimitTurnSettled(ctx context.Context, machine, sid s
 	if !ok || sess.Launcher == "" {
 		return
 	}
+	if sess.UpdatedAt.IsZero() {
+		sess.UpdatedAt = time.Now() // else this turn has the name of the session's last one (agyTurn)
+	}
 	if (sess.Status == proto.StatusIdle || sess.Status == proto.StatusDone) && sess.LastText != "" {
 		if text, _ := c.host.LatestTurnError(sess); text == "" {
 			c.ObserveSessionTurn(ctx, machine, sess, "", assistantwire.TriageConfig{}, time.Now())
 			if sess.Model != "" && (sess.Agent == "agy" || proto.IsAgyAccountLauncher(sess.Launcher)) {
 				if h, found := c.LauncherHealth(ctx, machine, sess.Launcher); found && h.Kind == ErrKindUsageLimit {
 					if _, blocked := h.AgyModelQuota(sess.Model); blocked && sess.UpdatedAt.After(h.agyModelCooldown("model:"+strings.ToLower(sess.Model)).CheckedAt) {
-						c.RecordHealth(ctx, machine, sess.Launcher, HealthResult{Ok: true, Agent: "agy", Model: sess.Model, Scope: cmp.Or(sess.QuotaScope(), h.QuotaScope), Source: HealthSourceSession, At: sess.UpdatedAt})
+						c.RecordHealth(ctx, machine, sess.Launcher, HealthResult{Ok: true, Agent: "agy", Model: sess.Model, Scope: sess.QuotaScope(), Source: HealthSourceSession, At: sess.UpdatedAt})
 					}
 				}
 			}
@@ -1139,7 +1211,7 @@ func (c *Component) RecordLauncherSessionLimit(ctx context.Context, machine stri
 	}
 	res := HealthResult{Err: lim.TurnError, Agent: sess.Agent, Model: resModel, Scope: sess.QuotaScope(), Source: HealthSourceSession, Kind: ErrKindUsageLimit}
 	if agy {
-		res.At = lim.UpdatedAt
+		res.At, res.turn = lim.UpdatedAt, agyTurn(sess)
 	}
 	if reset, ok := usagelimit.Reset(lim); ok && reset.Sub(now) <= HealthLimitMax {
 		if !agy && !reset.After(now) {
@@ -1195,7 +1267,7 @@ func (c *Component) RecordLauncherSessionLimit(ctx context.Context, machine stri
 			resModel, res.Scope, lim.TurnError, sessFamilies, aliases,
 		)
 	}
-	if r, found := c.LauncherHealth(ctx, machine, sess.Launcher); found && r.Kind == ErrKindUsageLimit && r.Unusable() &&
+	if r, found := c.LauncherHealth(ctx, machine, sess.Launcher); found && !(agy && sess.Model != "") && r.Kind == ErrKindUsageLimit && r.Unusable() &&
 		(res.Scope == "" || r.QuotaScope == "" || r.QuotaScope == res.Scope) &&
 		!FoldLimit(&r, sessFamilies, res.ResetsAt) && (res.ResetsAt != nil || time.Since(r.CheckedAt) < HealthStale) {
 		return

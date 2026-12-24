@@ -37,7 +37,7 @@ func (c *Component) launcherQuotaHealth(ctx context.Context, machine, launcher, 
 		return health, false
 	}
 	multiModel := c.IsMultiModelQuotaLauncher(ctx, machine, launcher, health.Agent)
-	now := time.Now()
+	now, resolveScope := time.Now(), resolveScope && !isReadOnlyHealth(ctx)
 	rows := c.accountQuotaEvidence(ctx, machine, launcher, scope, multiModel, now, reconcile)
 	model = c.quotaTargetModel(ctx, machine, launcher, model, multiModel)
 	aliases := c.LauncherModelAliases(ctx, machine, launcher, model)
@@ -65,9 +65,11 @@ func (c *Component) accountQuotaEvidence(ctx context.Context, machine, launcher,
 			mm := c.IsMultiModelQuotaLauncher(ctx, machine, sess.Launcher, sess.Agent)
 			discovered = append(discovered, c.sessionAccountQuotas(ctx, machine, sess, mm, now)...)
 		}
-		c.saveAccountQuota(ctx, machine, now, slices.DeleteFunc(slices.Clone(discovered), func(row AccountQuotaLimit) bool {
-			return scope == "" && row.Scope != "" && row.Launcher != launcher || !c.accountQuotaScopeMatches(ctx, machine, launcher, scope, multiModel, row)
-		}))
+		if !isReadOnlyHealth(ctx) {
+			c.saveAccountQuota(ctx, machine, now, slices.DeleteFunc(slices.Clone(discovered), func(row AccountQuotaLimit) bool {
+				return scope == "" && row.Scope != "" && row.Launcher != launcher || !c.accountQuotaScopeMatches(ctx, machine, launcher, scope, multiModel, row)
+			}))
+		}
 	}
 	return append(c.accountQuotaRows(ctx, machine, now), discovered...)
 }
@@ -471,6 +473,7 @@ type launcherAvailability struct {
 	taskDispatch bool
 	now          time.Time
 	accounts     func() []proto.UsageAccount
+	confirmBy    time.Time // when this choice stops waiting for checks (checkForStart)
 }
 
 func (c *Component) AvailabilityOn(machine string) *launcherAvailability {
@@ -564,6 +567,7 @@ type launcherAvailabilityResult struct {
 	target          proto.Launcher
 	modelLimited    bool
 	capacityLimited bool
+	unverified      string    // the AGY model whose limit only a check can tell
 	Reset           time.Time `json:"-"`
 }
 
@@ -616,8 +620,10 @@ func (a *launcherAvailability) CheckQuota(ctx context.Context, launcher string, 
 	}
 	r, bad := a.s.candidateHealth(ctx, a.machine, launcher, target.QuotaScope, m)
 	if !bad && len(model) > 0 {
+		if h, agy := a.s.agyHealth(ctx, a.machine, launcher); agy {
+			r, bad = a.s.agyModelLimit(ctx, a.machine, launcher, m, h, true)
+		}
 		if m != "" {
-			r, bad = a.s.agyModelQuotaUnavailable(ctx, a.machine, launcher, m, r)
 			if !bad {
 				now := a.now
 				if now.IsZero() {
@@ -630,9 +636,6 @@ func (a *launcherAvailability) CheckQuota(ctx context.Context, launcher string, 
 					return result
 				}
 			}
-		} else if a.s.AgyDefaultModelExhausted(ctx, a.machine, launcher, result.agent) {
-			r, _ = a.s.LauncherHealth(ctx, a.machine, launcher)
-			bad = true
 		}
 	}
 	if bad {
@@ -646,6 +649,10 @@ func (a *launcherAvailability) CheckQuota(ctx context.Context, launcher string, 
 				reason += "; " + note
 			}
 			reason += ")"
+		}
+		if r.unverified {
+			result.unverified = r.Model
+			reason += ". " + i18n.T(a.s.host.Lang(ctx), "assistant-start.model_quota_unverified", i18n.Args{"model": i18n.Verbatim(cmp.Or(m, r.Model))})
 		}
 		result.modelLimited = r.AgyQuota()
 		if !r.AgyQuota() {

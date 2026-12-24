@@ -154,7 +154,7 @@ func (s *Component) taskInputExecution(ctx context.Context, t Task, record *mode
 	var b assistantwire.ModelBinding
 	var err error
 	if t.Tier != "" {
-		b, err = s.TaskTierBinding(ctx, t.Tier, s.TaskMachine(ctx, t))
+		b, err = s.TaskTierBinding(models.WithReadOnlyHealth(ctx), t.Tier, s.TaskMachine(ctx, t))
 		override = b // as its run treats it (taskRunSnapshot)
 	} else {
 		var base assistantwire.ModelBinding

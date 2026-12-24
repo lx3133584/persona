@@ -153,7 +153,7 @@ func (c *Component) RecordTrialRoutings(ctx context.Context, activeRow db.ModelR
 		if tier == "" {
 			continue
 		}
-		pick, err := c.pickTierCandidateIn(ctx, &prof, false, tier, machine)
+		pick, err := c.pickTierCandidateIn(WithReadOnlyHealth(ctx), &prof, false, tier, machine)
 		if err != nil {
 			c.host.Logf("model routing trial %s/%s: %v", prof.ID, tier, err)
 			continue
@@ -243,7 +243,7 @@ func (s *Component) ModelProfileCandidates(ctx context.Context, id string, machi
 			bad := health.Unusable() && health.Kind != ErrKindUsageLimit
 			_, limited := s.launcherQuotaHealth(ctx, machine, c.Launcher, target.QuotaScope, c.Model, health, false, false)
 			if health.AgyQuota() {
-				_, limited = s.agyModelQuotaUnavailableWithFetch(ctx, machine, c.Launcher, c.Model, health, false)
+				_, limited = s.agyModelLimit(ctx, machine, c.Launcher, c.Model, health, false)
 			}
 			_, cooling := s.ModelCapacityCooldown(ctx, machine, c.Launcher, target.QuotaScope, c.Model, avail.now)
 			checks[i] = TierCandidateCheck{

@@ -16,6 +16,7 @@
   "launcher_unavailable_backup": "{launcher} is unavailable right now, so this new chat runs on the backup {to}",
   "model_missing": "{model} is no longer available from {launcher}, so this message uses its default model",
   "model_quota_unavailable": "{model} has reached its usage limit. Choose another model or try again after its quota resets.",
+  "model_quota_unverified": "Unverified: could not confirm whether {model} has quota left on the account signed in now. Try again later or choose another model.",
   "candidate_launcher_missing": "This computer has no launcher named {launcher}.",
   "candidate_family_excluded": "{candidate} runs on the {family} model family, which this start must not use.",
   "manual_quota_no_launcher": "No reachable Antigravity launcher is available to check.",

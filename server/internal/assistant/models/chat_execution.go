@@ -48,7 +48,7 @@ func (c *Component) chatDefault(ctx context.Context, d ExecDecl, machine string,
 
 // SessionExecutionView reads the public row first. The active segment can run on another computer.
 func (c *Component) SessionExecutionView(ctx context.Context, q assistantwire.ChatModelQuery, dp *assistantwire.TrackDispatchDefaults, send ChatSendModel) (assistantwire.ChatModelCatalog, error) {
-	ctx = WithLauncherPurpose(ctx, "assistant")
+	ctx = WithReadOnlyHealth(WithLauncherPurpose(ctx, "assistant"))
 	t := q.Target
 	listed := q.IncludeListed || q.Candidate != ""
 	machine, sid := t.MachineID, t.SessionID

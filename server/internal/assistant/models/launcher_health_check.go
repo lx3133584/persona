@@ -32,6 +32,7 @@ func (c *Component) ProbeLauncherHealth(ctx context.Context, machine, launcher s
 	}
 	ctx, cancel := context.WithTimeout(ctx, HealthCheckTimeout)
 	defer cancel()
+	c.agyHealth(ctx, machine, launcher) // the check answers for the failed turns listed by now
 	observed, _ := c.LauncherHealth(ctx, machine, launcher)
 	params := map[string]any{"name": launcher}
 	if ctx.Value(manualQuotaProbeKey{}) == true {
@@ -57,7 +58,10 @@ func (c *Component) ProbeLauncherHealth(ctx context.Context, machine, launcher s
 	if res.Agent == "" {
 		res.Agent = observed.Agent
 	}
-	if res.OK && res.QuotaScope == "" {
+	if !res.OK && res.Model == "" && res.Agent == "agy" {
+		res.Model, _ = params["model"].(string) // a failed check names none
+	}
+	if res.OK && res.QuotaScope == "" && res.Agent != "agy" { // RecordHealth asks who agy runs as
 		observedScope := observed.QuotaScope
 		if len(observed.Endpoints) > 1 {
 			observedScope = ""
@@ -560,8 +564,12 @@ func (c *Component) CheckMachine(ctx context.Context, d assistantwire.Device, cf
 				continue // the login shell's check cannot tell (recordHealth): it waits for a start, or goes stale
 			}
 		}
-		if res, ok := c.probeLauncherWithRetry(ctx, d.ID, name); ok {
-			out = append(out, c.RecordHealth(ctx, d.ID, name, res))
+		gap := HealthRecheckThrottle
+		if only != "" {
+			gap = 0 // someone asked for this one
+		}
+		if res, ok := c.checkLauncher(ctx, d.ID, name, gap); ok {
+			out = append(out, res)
 		}
 		if only == "" && recoverTransient && ctx.Err() == nil {
 			c.recordTransientHealthMiss(ctx, d.ID, name, r) // no answer, or one that changed nothing (a 429): it was asked all the same
@@ -606,8 +614,8 @@ func (c *Component) checkMachineChannel(ctx context.Context, d assistantwire.Dev
 		if ctx.Err() != nil {
 			break
 		}
-		if res, ok := c.probeLauncherWithRetry(ctx, d.ID, name); ok {
-			out = append(out, c.RecordHealth(ctx, d.ID, name, res))
+		if res, ok := c.checkLauncher(ctx, d.ID, name, 0); ok {
+			out = append(out, res)
 		}
 	}
 	return dedupeHealthRecords(out)
@@ -631,6 +639,22 @@ func dedupeHealthRecords(in []LauncherHealth) []LauncherHealth {
 		out = append(out, byKey[k])
 	}
 	return out
+}
+
+// checkLauncher checks launcher and records the result; false when there is none. A model at its AGY limit is checked under
+// the claim that a start's check of it takes too (claimHealthRecheck), so that both ask once.
+func (c *Component) checkLauncher(ctx context.Context, machine, launcher string, gap time.Duration) (LauncherHealth, bool) {
+	c.agyHealth(ctx, machine, launcher) // a failed turn listed by now is a limit to check
+	if r, _ := c.LauncherHealth(ctx, machine, launcher); r.AgyQuota() && r.State != HealthOK {
+		_, got, _ := c.RecheckLauncherIf(ctx, machine, launcher, gap, nil)
+		r, _ = c.LauncherHealth(ctx, machine, launcher)
+		return r, got
+	}
+	res, ok := c.probeLauncherWithRetry(ctx, machine, launcher)
+	if !ok {
+		return LauncherHealth{}, false
+	}
+	return c.RecordHealth(ctx, machine, launcher, res), true
 }
 
 // probeLauncherWithRetry is probeLauncherHealth, asked once more right away when the first check timed out: only a
@@ -746,7 +770,7 @@ func (c *Component) CanRecheckLauncher(ctx context.Context, machine, launcher st
 // RecheckLauncherIf runs or joins one on-demand probe when allow accepts the current record under lock and no probe
 // ran within minGap; the probe's Observed snapshot is pinned to the claimed record so concurrent transitions win.
 func (c *Component) RecheckLauncherIf(ctx context.Context, machine, launcher string, minGap time.Duration, allow func(LauncherHealth) bool) (res HealthResult, got, checked bool) {
-	rc, run, observed := c.claimHealthRecheck(ctx, machine, launcher, minGap, allow)
+	rc, run, observed := c.claimHealthRecheck(ctx, machine, launcher, "", minGap, allow)
 	if rc == nil {
 		return HealthResult{}, false, false
 	}
@@ -761,18 +785,22 @@ func (c *Component) RecheckLauncherIf(ctx context.Context, machine, launcher str
 	}
 }
 
-// claimHealthRecheck reserves one probe for a failed start, detour, or conditional switch recheck.
-func (c *Component) claimHealthRecheck(ctx context.Context, machine, launcher string, minGap time.Duration, allow func(LauncherHealth) bool) (rc *HealthRecheck, run bool, observed *LauncherHealth) {
-	var target healthTarget
-	if allow != nil {
-		target = c.ResolveHealthTarget(ctx, machine, launcher)
-	}
+// claimHealthRecheck reserves one probe for a failed start, detour, or conditional switch recheck, or for a model at its AGY
+// limit, whoever needs it: model, or the one a check of the record asks for.
+func (c *Component) claimHealthRecheck(ctx context.Context, machine, launcher, model string, minGap time.Duration, allow func(LauncherHealth) bool) (rc *HealthRecheck, run bool, observed *LauncherHealth) {
+	target := c.ResolveHealthTarget(ctx, machine, launcher)
 	b, key := &c.health, HealthKey(machine, launcher)
 	b.Mu.Lock()
 	defer b.Mu.Unlock()
 	c.HealthLoadLocked(ctx)
+	raw, _ := b.RecordFor(machine, launcher, target)
+	if model == "" && raw != nil && raw.AgyQuota() && raw.State != HealthOK {
+		model, _ = raw.AgyQuotaProbe(time.Now())
+	}
+	if model != "" {
+		key += quotaAnswerSep + strings.ToLower(model)
+	}
 	if allow != nil {
-		raw, _ := b.RecordFor(machine, launcher, target)
 		if raw == nil {
 			return nil, false, nil
 		}
@@ -789,7 +817,7 @@ func (c *Component) claimHealthRecheck(ctx context.Context, machine, launcher st
 	if at := b.RecheckAt[key]; !at.IsZero() && time.Since(at) < minGap {
 		return nil, false, nil
 	}
-	rc = &HealthRecheck{done: make(chan struct{})}
+	rc = &HealthRecheck{key: key, model: model, done: make(chan struct{})}
 	b.Recheck[key], b.RecheckAt[key] = rc, time.Now()
 	return rc, true, observed
 }
@@ -798,15 +826,15 @@ func (c *Component) claimHealthRecheck(ctx context.Context, machine, launcher st
 func (c *Component) runHealthRecheck(ctx context.Context, machine, launcher string, rc *HealthRecheck, recordFailure bool, observed *LauncherHealth) {
 	defer func() {
 		c.health.Mu.Lock()
-		delete(c.health.Recheck, HealthKey(machine, launcher))
+		delete(c.health.Recheck, rc.key)
 		close(rc.done)
 		c.health.Mu.Unlock()
 	}()
-	rc.res, rc.got = c.ProbeLauncherHealth(ctx, machine, launcher)
+	rc.res, rc.got = c.ProbeLauncherHealth(ctx, machine, launcher, rc.model)
 	if rc.got && observed != nil {
 		rc.res.Observed = observed
 	}
-	if rc.got && (rc.res.Ok || rc.res.NotLoggedIn || recordFailure || ClassifyLauncherError(rc.res.Err) == ErrKindUsageLimit || isIncompatibleRuntimeError(rc.res.Err)) {
+	if rc.got && (rc.res.Ok || rc.res.NotLoggedIn || recordFailure || rc.model != "" || ClassifyLauncherError(rc.res.Err) == ErrKindUsageLimit || isIncompatibleRuntimeError(rc.res.Err)) {
 		c.RecordHealth(ctx, machine, launcher, rc.res)
 	}
 }
@@ -818,7 +846,7 @@ func (c *Component) runHealthRecheck(ctx context.Context, machine, launcher stri
 // terminal-shell failure cannot be settled by the probe's login shell; only a real start clears it.
 func (c *Component) LauncherUnusableNow(ctx context.Context, machine, launcher string) (LauncherHealth, bool) {
 	r, bad := c.LauncherUnusable(ctx, machine, launcher)
-	if !bad || r.Kind == ErrKindNotInTerminal {
+	if !bad || r.Kind == ErrKindNotInTerminal || isReadOnlyHealth(ctx) {
 		return r, bad
 	}
 	if r.Kind == ErrKindUsageLimit && time.Since(r.CheckedAt) < HealthRecheckThrottle {
@@ -834,7 +862,7 @@ func (c *Component) LauncherUnusableNowForModel(ctx context.Context, machine, la
 	if r, bad := c.LauncherUnusableNow(ctx, machine, launcher); bad && r.Kind != ErrKindUsageLimit {
 		return r, true
 	}
-	return c.modelQuotaUnavailable(ctx, machine, launcher, model, false)
+	return c.modelQuotaUnavailableNow(ctx, machine, launcher, model, false)
 }
 
 // HealthDetour is where a start with launcher on machine m goes instead: another machine when its last check failed

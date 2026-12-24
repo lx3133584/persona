@@ -123,7 +123,7 @@ func (s *Component) keepTierCandidate(ctx context.Context, p *ModelProfile, avai
 	c := list[i]
 	var status launcherAvailabilityResult
 	if len(list) > 1 {
-		status = avail.CheckQuota(ctx, c.Launcher, c.Model)
+		status = avail.checkForStart(ctx, c.Launcher, c.Model, true)
 		if !status.Available {
 			return false
 		}
@@ -133,7 +133,7 @@ func (s *Component) keepTierCandidate(ctx context.Context, p *ModelProfile, avai
 				return false
 			}
 			if !strings.EqualFold(resolved, strings.TrimSpace(c.Model)) {
-				status = avail.CheckQuota(ctx, c.Launcher, resolved)
+				status = avail.checkForStart(ctx, c.Launcher, resolved, true)
 				if !status.Available {
 					return false
 				}

@@ -215,7 +215,7 @@ func startDefaultsPreviewErrorStatus(err error) int {
 // same read-only resolve -> machine fit -> speed validation as a plan edit, so goal, effort and ultracode follow the
 // fitted agent. It performs only reads; the nonzero status accompanies an error and is otherwise zero.
 func (s *Service) previewStartDefaults(ctx context.Context, policy *StartDefaultsPolicy, facts StartFacts, launcher, model, tier, effort string, ultracode *bool, agyMode *string) (map[string]any, int, error) {
-	out := map[string]any{"matched": false}
+	ctx, out := models.WithReadOnlyHealth(ctx), map[string]any{"matched": false}
 	var d StartDefaults
 	matched := false
 	if policy != nil {

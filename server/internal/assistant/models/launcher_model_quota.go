@@ -61,11 +61,19 @@ func (c *Component) quotaTargetModel(ctx context.Context, machine, launcher, mod
 }
 
 func (c *Component) ResolvedModelQuotaRefusal(ctx context.Context, r assistantwire.ResolvedLaunchWire) error {
-	model := r.EffectiveModel()
-	if _, blocked := c.ModelQuotaUnavailable(ctx, string(r.Machine), cmp.Or(r.LegacyLauncher, r.Runtime), model); blocked {
-		return i18n.Err("assistant-start.model_quota_unavailable", i18n.Args{"model": model})
+	return c.ModelQuotaRefusal(ctx, string(r.Machine), cmp.Or(r.LegacyLauncher, r.Runtime), r.EffectiveModel())
+}
+
+// ModelQuotaRefusal refuses a start about to use model when it has no quota left, or none that a check could confirm.
+func (c *Component) ModelQuotaRefusal(ctx context.Context, machine, launcher, model string) error {
+	h, blocked := c.modelQuotaUnavailableNow(ctx, machine, launcher, model, true)
+	if !blocked {
+		return nil
 	}
-	return nil
+	if model = cmp.Or(model, h.Model); h.unverified {
+		return i18n.Err("assistant-start.model_quota_unverified", i18n.Args{"model": model})
+	}
+	return i18n.Err("assistant-start.model_quota_unavailable", i18n.Args{"model": model})
 }
 
 func (c *Component) ModelQuotaUnavailable(ctx context.Context, machine, launcher, model string) (LauncherHealth, bool) {
@@ -73,42 +81,38 @@ func (c *Component) ModelQuotaUnavailable(ctx context.Context, machine, launcher
 }
 
 func (c *Component) modelQuotaUnavailable(ctx context.Context, machine, launcher, model string, allowFetch bool) (LauncherHealth, bool) {
-	h, _ := c.LauncherHealth(ctx, machine, launcher)
-	if h.AgyQuota() {
-		return c.agyModelQuotaUnavailableWithFetch(ctx, machine, launcher, model, h, allowFetch)
+	h, agy := c.agyHealth(ctx, machine, launcher)
+	if agy {
+		return c.agyModelLimit(ctx, machine, launcher, model, h, allowFetch)
 	}
 	return c.launcherQuotaHealth(ctx, machine, launcher, c.LauncherQuotaScope(ctx, machine, launcher), model, h, true, true)
 }
 
-func (c *Component) agyModelQuotaUnavailable(ctx context.Context, machine, launcher, model string, h LauncherHealth) (LauncherHealth, bool) {
-	return c.agyModelQuotaUnavailableWithFetch(ctx, machine, launcher, model, h, true)
-}
-
-func (c *Component) agyModelQuotaUnavailableWithFetch(ctx context.Context, machine, launcher, model string, h LauncherHealth, allowFetch bool) (LauncherHealth, bool) {
-	if _, blocked := h.AgyModelQuota(model); blocked {
-		return h, true
+// agyModelLimit is h narrowed to the limit on model, whichever of its names the limit has. "" is the model launcher runs
+// when no model is given; an unknown one keeps the launcher.
+func (c *Component) agyModelLimit(ctx context.Context, machine, launcher, model string, h LauncherHealth, allowFetch bool) (LauncherHealth, bool) {
+	out, found := h.agyLimited(model)
+	if found && !out.unverified {
+		return out, true
 	}
-	if !h.AgyQuota() || h.State == HealthOK || model == "" || len(h.LimitFamilies()) == 0 {
+	if !h.AgyQuota() || h.State == HealthOK || len(h.LimitFamilies()) == 0 {
 		return h, false
 	}
 	rows := c.cachedLauncherModelRows(ctx, machine, launcher)
-	if allowFetch && len(rows) == 0 {
+	if allowFetch && len(rows) == 0 && !isReadOnlyHealth(ctx) {
 		if res, err := c.AskLauncherModels(ctx, machine, launcher, false); err == nil {
 			rows = res.Models
 		}
 	}
 	for _, m := range rows {
 		ids := append([]string{m.ID, m.Resolved}, m.Aliases...)
-		if !slices.ContainsFunc(ids, func(id string) bool { return id != "" && strings.EqualFold(id, model) }) {
-			continue
-		}
-		for _, id := range ids {
-			if _, blocked := h.AgyModelQuota(id); blocked {
-				return h, true
+		if model == "" && m.Default || model != "" && slices.ContainsFunc(ids, func(id string) bool { return strings.EqualFold(id, model) }) {
+			if l, blocked := h.agyLimited(append(ids, model)...); blocked {
+				return l, true
 			}
 		}
 	}
-	return h, false
+	return out, found
 }
 
 // AgyDefaultModelExhausted: launcher, an Antigravity launcher on machine, has a live quota record naming the model it
@@ -120,27 +124,9 @@ func (c *Component) AgyDefaultModelExhausted(ctx context.Context, machine, launc
 	if !proto.IsAgyAccountLauncher(launcher) && agent != "agy" {
 		return false
 	}
-	h, ok := c.LauncherHealth(ctx, machine, launcher)
-	if !ok || !h.AgyQuota() || h.State == HealthOK || len(h.LimitFamilies()) == 0 {
-		return false
-	}
-	rows := c.cachedLauncherModelRows(ctx, machine, launcher)
-	if len(rows) == 0 {
-		if res, err := c.AskLauncherModels(ctx, machine, launcher, false); err == nil {
-			rows = res.Models
-		}
-	}
-	for _, m := range rows {
-		if !m.Default {
-			continue
-		}
-		for _, id := range append([]string{m.ID, m.Resolved}, m.Aliases...) {
-			if _, blocked := h.AgyModelQuota(id); blocked {
-				return true
-			}
-		}
-	}
-	return false
+	h, _ := c.agyHealth(ctx, machine, launcher)
+	_, blocked := c.agyModelLimit(ctx, machine, launcher, "", h, true)
+	return blocked
 }
 
 func (c *Component) launcherOfferedModels(ctx context.Context, machine, launcher, runtime string) []string {
@@ -191,6 +177,7 @@ func (c *Component) isPartialVendorUsageLimit(ctx context.Context, machine, laun
 }
 
 func (c *Component) LauncherModelQuotaView(ctx context.Context, machine, launcher string, models proto.LauncherModels) (map[string]*time.Time, []string) {
+	ctx = WithReadOnlyHealth(ctx)
 	isAgy := models.Agent == "agy" || proto.IsAgyAccountLauncher(launcher)
 	var limits map[string]*time.Time
 	var pending []string
@@ -219,7 +206,7 @@ func (c *Component) LauncherModelQuotaView(ctx context.Context, machine, launche
 		}
 		return limits, pending
 	}
-	h, _ := c.launcherHealthWithSessionLimits(ctx, machine, launcher)
+	h, _ := c.agyHealth(ctx, machine, launcher)
 	now := time.Now()
 	for _, model := range models.Models {
 		for _, id := range append([]string{model.ID, model.Resolved}, model.Aliases...) {
@@ -229,7 +216,7 @@ func (c *Component) LauncherModelQuotaView(ctx context.Context, machine, launche
 				}
 				limits[model.ID] = reset
 				// Keep admission blocked until a successful call, including on older clients.
-				if (reset == nil || !reset.After(now)) && !now.Before(h.agyModelCooldown("model:"+strings.ToLower(id)).retryAt()) {
+				if h.agyDoubt(agyModelKey(id)) || (reset == nil || !reset.After(now)) && !now.Before(h.agyModelCooldown(agyModelKey(id)).retryAt()) {
 					pending = append(pending, model.ID)
 				}
 				break

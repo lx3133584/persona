@@ -169,7 +169,10 @@ type LauncherHealth struct {
 	// (claude_not_logged_in, codex_not_logged_in). Zero: the state rests on an error's words only (a turn's or a start's
 	// "Not logged in", an older node's check), which hides nothing until a sign-in check confirms it. Kept with the
 	// records (HealthStore.SignedOut), never on the wire: the pickers and dispatch read it through SignedOut.
-	SignedOutAt time.Time `json:"-"`
+	SignedOutAt time.Time           `json:"-"`
+	agy         map[string]agyProof // by model key, never changed in place; kept in HealthStore.AgyProofs, never on the wire
+	agyCurrent  string              // of agyHealth's view: the account signed in now
+	unverified  bool                // of agyLimited's view: only a check can tell its limit
 	// LimitModels/LimitResets are quota facts even while a different health fault is displayed.
 	quotaObservations map[proto.WireProtocol]quotaObservation `json:"-"`
 	quotaProtocol     proto.WireProtocol                      `json:"-"`
@@ -212,6 +215,7 @@ type HealthStore struct {
 	// confirmed. An older hub drops it on its next save; the next round's check puts it back.
 	SignedOut         map[string]time.Time                               `json:"signed_out,omitempty"`
 	QuotaObservations map[string]map[proto.WireProtocol]quotaObservation `json:"quota_observations,omitempty"`
+	AgyProofs         map[string]map[string]agyProof                     `json:"agy_proofs,omitempty"`
 	// Counted are the app's failed starts already counted (launcher_health_starts.go), kept across a restart while the
 	// node may still list them.
 	Counted []countedStart `json:"counted_starts,omitempty"`
@@ -242,6 +246,8 @@ type healthBook struct {
 
 // HealthRecheck is an on-demand launcher probe one start is running and concurrent starts wait for.
 type HealthRecheck struct {
+	key     string // in healthBook.Recheck
+	model   string // the one to check; "": the launcher's own choice
 	done    chan struct{}
 	res     HealthResult
 	got     bool
@@ -744,6 +750,7 @@ func (s *Component) HealthLoadLocked(ctx context.Context) {
 		if q := stored.QuotaObservations[key]; len(q) != 0 {
 			r.quotaObservations = cleanQuotaObservations(q)
 		}
+		r.agy = stored.AgyProofs[key]
 		if existing := b.Recs[key]; existing != nil {
 			if existing.CheckedAt.After(r.CheckedAt) {
 				migrated = true
@@ -801,7 +808,7 @@ func (c *Component) healthSaveLocked(ctx context.Context) {
 	if st == nil || !b.Loaded {
 		return // not over what could not be read
 	}
-	out := HealthStore{Records: make([]LauncherHealth, 0, len(b.Recs))}
+	out := HealthStore{Records: make([]LauncherHealth, 0, len(b.Recs)), AgyProofs: map[string]map[string]agyProof{}}
 	for _, r := range b.Recs {
 		rec, _ := sanitizeLauncherHealth(*r)
 		out.Records = append(out.Records, rec)
@@ -823,6 +830,9 @@ func (c *Component) healthSaveLocked(ctx context.Context) {
 				out.QuotaObservations = make(map[string]map[proto.WireProtocol]quotaObservation)
 			}
 			out.QuotaObservations[key] = cleanQuotaObservations(r.quotaObservations)
+		}
+		if len(r.agy) > 0 {
+			out.AgyProofs[key] = r.agy
 		}
 	}
 	sort.Slice(out.Records, func(i, j int) bool {
@@ -1354,9 +1364,13 @@ func (c *Component) LauncherUnusableForModel(ctx context.Context, machine, launc
 }
 
 func (c *Component) launcherHealthWithSessionLimits(ctx context.Context, machine, launcher string) (LauncherHealth, bool) {
-	r, ok := c.LauncherHealth(ctx, machine, launcher)
 	// A limit may predate this hub connection, so no turn-ended event will record it. Read only the cached
 	// matching sessions; a newer successful check must not be undone by an old stopped turn.
+	r, ok := c.agyHealth(ctx, machine, launcher)
+	if ok {
+		return r, true
+	}
+	r, ok = c.LauncherHealth(ctx, machine, launcher)
 	now := time.Now()
 	limited, _ := c.host.NodeSessionsWhere(machine, func(sess *proto.Session) bool {
 		agy := sess.Agent == "agy" || proto.IsAgyAccountLauncher(launcher)
@@ -1365,11 +1379,17 @@ func (c *Component) launcherHealthWithSessionLimits(ctx context.Context, machine
 	})
 	for _, sess := range limited {
 		mm := c.IsMultiModelQuotaLauncher(ctx, machine, launcher, sess.Agent)
-		if !c.QuotaRecoveredForSession(ctx, r, sess, mm) {
+		if c.QuotaRecoveredForSession(ctx, r, sess, mm) {
+			continue
+		}
+		if !isReadOnlyHealth(ctx) {
 			c.RecordLauncherSessionLimit(ctx, machine, sess)
+		} else if lim := sessionLimitHealth(machine, sess, c.host.LimitOfTurn(sess)); !lim.AgyQuota() && !mm && !(ok && r.Unusable()) &&
+			usagelimit.AttributeSessionQuota(&sess, false).Model() == "" {
+			r, ok = lim, true
 		}
 	}
-	if len(limited) > 0 {
+	if len(limited) > 0 && !isReadOnlyHealth(ctx) {
 		r, ok = c.LauncherHealth(ctx, machine, launcher)
 	}
 	return r, ok

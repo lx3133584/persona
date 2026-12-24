@@ -230,6 +230,7 @@ func FormatLaunchNotices(r assistantwire.ResolvedLaunchWire, lang i18n.Lang) str
 
 // PreflightTaskDraft validates the input and checks placement-independent tasks against the available computers.
 func (c *Component) PreflightTaskDraft(ctx context.Context, req LaunchResolveReq) error {
+	ctx = WithReadOnlyHealth(ctx)
 	if _, df := kitoutcome.Unpack(launchadapt.DraftFromTaskPlan(req.Draft)); df != nil {
 		return FormatLaunchFailure(df, req.Lang)
 	}

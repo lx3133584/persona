@@ -24,6 +24,7 @@ import (
 // targets and non-read-only transient failures fail open so suggestions are never falsely blocked
 // before confirmation.
 func (c *Component) PreflightInboxAgent(ctx context.Context, machine, tier, model string, readonly bool, callerSpace, directionID string) (resolvedTier string, err error) {
+	ctx = WithReadOnlyHealth(ctx)
 	tier = strings.TrimSpace(tier)
 	model = strings.TrimSpace(model)
 	rolesEnabled := c.collaborationRolesEnabled(ctx)

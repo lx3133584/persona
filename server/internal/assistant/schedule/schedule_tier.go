@@ -75,7 +75,7 @@ func (s *Component) TaskTierCandidates(ctx context.Context, tier, machine string
 // Main chat's.
 func (c *Component) TaskBinding(ctx context.Context, t Task, machine string) (assistantwire.ModelBinding, error) {
 	if t.Tier != "" {
-		return c.TaskTierBinding(ctx, t.Tier, machine)
+		return c.TaskTierBinding(models.WithReadOnlyHealth(ctx), t.Tier, machine)
 	}
 	return c.host.Models().ResolveModel(ctx, "task."+t.ID)
 }

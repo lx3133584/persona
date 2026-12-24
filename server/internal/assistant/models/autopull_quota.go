@@ -206,6 +206,11 @@ func (c *Component) QuotaRecoveredForSession(ctx context.Context, h LauncherHeal
 		if obsModel == "" || h.Launcher != launcher {
 			return false
 		}
+		if p, known := h.agy[agyModelKey(sess.Model)]; known { // else by a hub that kept no proofs
+			_, limited := h.AgyModelQuota(sess.Model)
+			stamp, current := agyAccount(launcher, sess.QuotaScope()), agyAccount(launcher, c.LauncherQuotaScope(ctx, h.Machine, launcher))
+			return !limited && cmp.Or(stamp, current) == p.Account && cmp.Or(current, stamp) == p.Account && h.agyKnows(agyModelKey(sess.Model), agyTurn(sess))
+		}
 		if sessScope := proto.AgyAccountScope(launcher, sess.QuotaScope()); sessScope != "" && h.QuotaScope != "" && h.QuotaScope != sessScope {
 			return false
 		}

@@ -357,10 +357,7 @@ func (c *Component) finishConversationModel(ctx context.Context, machine, sid, p
 	}
 	if r.Fit == MainChatFits {
 		model, _ := params["model"].(string)
-		if _, blocked := c.ModelQuotaUnavailable(ctx, machine, name, model); blocked {
-			return "", i18n.Err("assistant-start.model_quota_unavailable", i18n.Args{"model": model})
-		}
-		return "", nil
+		return "", c.ModelQuotaRefusal(ctx, machine, name, model)
 	}
 	if r.DiscoveryErr != nil {
 		return "", r.DiscoveryErr
@@ -427,8 +424,8 @@ func (c *Component) finishConversationModel(ctx context.Context, machine, sid, p
 		return "", err
 	}
 	if nextModel, _ := next["model"].(string); nextModel != "" && !strings.EqualFold(nextModel, model) {
-		if _, blocked := c.ModelQuotaUnavailable(ctx, machine, to, nextModel); blocked {
-			return "", i18n.Err("assistant-start.model_quota_unavailable", i18n.Args{"model": nextModel})
+		if err := c.ModelQuotaRefusal(ctx, machine, to, nextModel); err != nil {
+			return "", err
 		}
 	}
 	args := i18n.Args{"launcher": name, "machine": where, "to": to, "model": model}

@@ -42,6 +42,7 @@ func (c *Component) StartPresetRoutes() {
 // does not work. GET /api/v1/assistant/worker-presets lists them, and Agents read them before starting one
 // (PresetsOn, agent_presets.go: dispatch_read's overview, a2a_sessions).
 func (c *Component) MachinePresets(ctx context.Context, machine, host string) ([]WorkerPreset, error) {
+	ctx = WithReadOnlyHealth(ctx)
 	launchers, err := c.PickerLaunchersOn(ctx, machine, host)
 	if err != nil {
 		return nil, err

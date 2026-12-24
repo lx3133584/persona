@@ -233,7 +233,7 @@ func (s *Service) machinePlacementRecommendations(ctx context.Context, snaps []m
 }
 
 func (s *Service) dispatchPlacementRecommendations(ctx context.Context, snaps []machineResourceSnapshot, excludeSpaces bool, req assistantwire.PlacementRecommendRequest) assistantwire.PlacementRecommendResponse {
-	task := PlanTask{Launcher: req.Launcher, Tier: req.Tier, Host: req.Host, Pool: req.Pool, Cwd: req.Cwd}
+	ctx, task := models.WithReadOnlyHealth(ctx), PlanTask{Launcher: req.Launcher, Tier: req.Tier, Host: req.Host, Pool: req.Pool, Cwd: req.Cwd}
 	if req.WorkspaceMode != "" {
 		task.Workspace = &TaskWorkspace{Mode: req.WorkspaceMode}
 	}

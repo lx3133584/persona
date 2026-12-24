@@ -190,9 +190,9 @@ func TestLostAnswerNeverMeansASecondCopy(t *testing.T) {
 				hub.readable = true
 				hub.mu.Unlock()
 			}
-			w.run(4*time.Hour, false)
+			w.run(24*time.Hour+time.Minute, false)
 			in, left, told := len(w.hub.deliveredTo("stuck")), len(savedQueueHeads(w.st, "stuck")), w.told()
-			if in != 1 || left != 0 || strings.Contains(told, "unconfirmed") != (readableAfter == 0) {
+			if in != 1 || left != 0 || strings.Contains(told, "It may have arrived") != (readableAfter == 0) {
 				t.Fatalf("written %d times, %d still queued, told %q", in, left, told)
 			}
 		})
@@ -200,7 +200,7 @@ func TestLostAnswerNeverMeansASecondCopy(t *testing.T) {
 }
 
 // A row that only says how a stopped conversation was proves nothing, and neither does a conversation nobody lists: the
-// message is not sent again on the strength of either, and its sender is told once nobody could learn more.
+// message is not sent again on the strength of either, and its sender gets it back when nobody could learn more within its day.
 func TestMessageLeftInAStoppedConversationIsTold(t *testing.T) {
 	for name, stop := range map[string]func(*unreadHub){
 		"its process ended":      func(h *unreadHub) { h.stuck().Status = proto.StatusOffline },
@@ -223,13 +223,13 @@ func TestMessageLeftInAStoppedConversationIsTold(t *testing.T) {
 			hub.mu.Lock()
 			stop(hub)
 			hub.mu.Unlock()
-			w.run(90*time.Minute, false)
+			w.run(24*time.Hour-time.Minute, false)
 			if told := w.told(); told != "" {
-				t.Errorf("told after an hour and a half: %q", told)
+				t.Errorf("told within its day: %q", told)
 			}
-			w.run(3*time.Hour, false)
+			w.run(24*time.Hour+time.Minute, false)
 			sends, left, told := w.hub.attemptCount("stuck"), len(savedQueueHeads(w.st, "stuck")), w.told()
-			if sends != 1 || left != 0 || strings.Count(told, "please check build 0") != 1 || !strings.Contains(told, "unconfirmed") {
+			if sends != 1 || left != 0 || strings.Count(told, "please check build 0") != 1 || !strings.Contains(told, "It may have arrived") {
 				t.Fatalf("sent %d times, %d still queued, told %q", sends, left, told)
 			}
 		})

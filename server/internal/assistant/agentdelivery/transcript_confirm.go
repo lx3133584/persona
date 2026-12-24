@@ -118,6 +118,31 @@ func ConfirmRelayTranscript(
 	return false, fmt.Errorf("transcript verification truncated before %s (has_more)", triedAt.Format(time.RFC3339))
 }
 
+// UserLineSince reads a transcript backward for a user turn is recognizes, written since cutoff. One the runtime took back
+// was never read.
+func UserLineSince(ctx context.Context, cutoff time.Time, is func(proto.Item) bool, page func(ctx context.Context, beforeSeq int) (items []proto.Item, hasMore bool, err error)) (bool, error) {
+	beforeSeq := 0
+	for range 10 {
+		items, more, err := page(ctx, beforeSeq)
+		if err != nil {
+			return false, err
+		}
+		older := false
+		for _, it := range items {
+			if !it.TS.IsZero() && it.TS.Before(cutoff) {
+				older = true
+			} else if it.Role == "user" && it.Kind == proto.KindText && !it.Withdrawn && is(it) {
+				return true, nil
+			}
+		}
+		if older || !more || len(items) == 0 || items[0].Seq <= 1 || beforeSeq > 0 && items[0].Seq >= beforeSeq {
+			return false, nil
+		}
+		beforeSeq = items[0].Seq
+	}
+	return false, nil // further back than a try is worth looking for
+}
+
 // InReceiversQueue reports whether relay id waits in the receiving conversation's own input queue: its computer took the
 // message, and the conversation has not read it yet. The queue's last QueuedRelayed entries are the manager's own, not
 // sent to that computer. live is false when the row only says how it was: its process ended, its computer is away or the

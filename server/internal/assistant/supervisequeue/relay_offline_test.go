@@ -160,3 +160,28 @@ func TestChainCtxFunc(t *testing.T) {
 		t.Fatalf("order = %v, want %v", order, want)
 	}
 }
+
+// The day is counted from the moment a message was sent, to the instant, and only for what one conversation wrote to another.
+func TestOnlyOrdinaryMessagesExpireAfterADay(t *testing.T) {
+	sent := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		tool, from, to string
+		after          time.Duration
+		want           bool
+	}{
+		{"conversation_send", "a", "b", 24*time.Hour - time.Nanosecond, false},
+		{"conversation_send", "a", "b", 24 * time.Hour, true},
+		{"conversation_new", "a", "b", 24 * time.Hour, true},
+		{"conversation_send", "a", "a", 48 * time.Hour, false},
+		{"conversation_send", "", "b", 48 * time.Hour, false},
+		{"supervise", "supervise", "b", 48 * time.Hour, false},
+		{"ask_answer", "a", "b", 48 * time.Hour, false},
+	} {
+		if got := Expired(Ordinary(tc.tool, tc.from, tc.to), sent, sent.Add(tc.after)); got != tc.want {
+			t.Errorf("%s from %q to %q after %s: expired %v, want %v", tc.tool, tc.from, tc.to, tc.after, got, tc.want)
+		}
+	}
+	if Expired(true, time.Time{}, sent) {
+		t.Error("a message that does not say when it was sent never expires")
+	}
+}

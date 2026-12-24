@@ -1459,32 +1459,7 @@ func (s *Service) readLegacyLaterBlock(ctx context.Context, c laterCarrier, text
 	return err
 }
 
-type transcriptPage func(ctx context.Context, beforeSeq int) (items []proto.Item, hasMore bool, err error)
-
-// userLineSince reads a transcript backward for a user turn is recognizes, written since at. One the runtime took back
-// was never read.
-func userLineSince(ctx context.Context, at time.Time, is func(proto.Item) bool, page transcriptPage) (bool, error) {
-	cutoff, beforeSeq := at.Add(-relayClockSlack), 0
-	for range 10 {
-		items, more, err := page(ctx, beforeSeq)
-		if err != nil {
-			return false, err
-		}
-		older := false
-		for _, it := range items {
-			if !it.TS.IsZero() && it.TS.Before(cutoff) {
-				older = true
-			} else if it.Role == "user" && it.Kind == proto.KindText && !it.Withdrawn && is(it) {
-				return true, nil
-			}
-		}
-		if older || !more || len(items) == 0 || items[0].Seq <= 1 || beforeSeq > 0 && items[0].Seq >= beforeSeq {
-			return false, nil
-		}
-		beforeSeq = items[0].Seq
-	}
-	return false, nil // further back than a try is worth looking for
-}
+type transcriptPage = func(ctx context.Context, beforeSeq int) (items []proto.Item, hasMore bool, err error)
 
 // settleCarriedLaterIfLanded settles what carrier c wrote once page shows a line of it. The proof is about the
 // reservation as it was before that look: one that was written, given up or taken over meanwhile waits for its own.
@@ -1506,7 +1481,7 @@ func (s *Service) settleCarriedLaterIfLanded(ctx context.Context, c laterCarrier
 	if !carry.Unproven.IsZero() {
 		since = carry.Unproven
 	}
-	landed, err := userLineSince(ctx, since, func(it proto.Item) bool { return carry.broughtBy(c, it) }, page)
+	landed, err := agentdelivery.UserLineSince(ctx, since.Add(-relayClockSlack), func(it proto.Item) bool { return carry.broughtBy(c, it) }, page)
 	if err != nil {
 		s.logf("quiet messages of %s: transcript check failed: %v", short(c.to), err)
 	}

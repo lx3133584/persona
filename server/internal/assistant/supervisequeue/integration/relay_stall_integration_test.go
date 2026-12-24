@@ -29,6 +29,8 @@ var (
 		Data: json.RawMessage(`{"delivered":"none","retryable":false,"launcher":"hcc"}`)}
 	startFailed   = &rpc.Error{Code: assistantwire.CodeAssistantStartFailed, Message: "hcc did not start"}
 	originUnknown = &rpc.Error{Message: "manager origin attestation unavailable; resume refused"}
+	// probeFailed is the node's own answer while such a computer's launchers have not been read yet: plain text as well.
+	probeFailed = &rpc.Error{Message: `launcher "hcc" probe did not answer; refusing to start a session: exit status 127`}
 )
 
 type stallWorld struct {
@@ -38,7 +40,8 @@ type stallWorld struct {
 	front assistant.Hub   // what the manager talks to when it is not hub itself
 	store assistant.Store // what it saves in when it is not st itself
 	start time.Time
-	key   string // the file of the manager's own secret, for what needs one
+	key   string            // the file of the manager's own secret, for what needs one
+	devs  assistant.Devices // its own connections to the computers, for what comes from them
 }
 
 // stallBubble runs test in a world where conversation "stuck" refuses every message with refusal and has queued ones.
@@ -73,7 +76,7 @@ func (w *stallWorld) open(t *testing.T) {
 	if store == nil {
 		store = w.st
 	}
-	w.svc = assistant.New(assistant.Options{Hub: front, SecretKey: w.key, Store: func() assistant.Store { return store }, Modules: []modapi.Module{},
+	w.svc = assistant.New(assistant.Options{Hub: front, Devices: w.devs, SecretKey: w.key, Store: func() assistant.Store { return store }, Modules: []modapi.Module{},
 		Logf: func(format string, args ...any) {
 			if testing.Verbose() && !strings.HasPrefix(format, "modules:") {
 				t.Logf("%s "+format, append([]any{time.Since(w.start).Round(time.Second)}, args...)...)
@@ -125,16 +128,26 @@ func TestLastingRelayRefusalBacksOffThenTellsTheSender(t *testing.T) {
 		queued  []map[string]any
 		storm   bool // the computer keeps reporting its launchers
 		reason  string
+		then    error // what answers every other try instead
 	}{
-		{"launcher missing while the computer keeps reporting its launchers", launcherGone, letters(1, nil), true, proto.CodeLauncherMissing},
-		{"start fails behind an earlier doubt, six messages", startFailed, letters(6, doubted), false, assistantwire.CodeAssistantStartFailed},
-		{"origin not verified", originUnknown, letters(1, nil), false, "origin_unattested"},
+		{"launcher missing while the computer keeps reporting its launchers", launcherGone, letters(1, nil), true, proto.CodeLauncherMissing, nil},
+		{"start fails behind an earlier doubt, six messages", startFailed, letters(6, doubted), false, assistantwire.CodeAssistantStartFailed, nil},
+		{"origin not verified", originUnknown, letters(1, nil), false, "origin_unattested", nil},
+		{"origin not verified while the computer keeps reporting", originUnknown, letters(1, nil), true, "origin_unattested", nil},
+		{"launcher missing by turns with a probe that fails", launcherGone, letters(1, nil), true, proto.CodeLauncherMissing, probeFailed},
 	} {
 		stallBubble(t, tc.name, tc.refusal, tc.queued, func(t *testing.T, w *stallWorld) {
 			n := len(tc.queued)
-			w.run(time.Hour, tc.storm)
+			run := func(until time.Duration) {
+				for tc.then != nil && time.Since(w.start) < until {
+					w.hub.setFail("stuck", []error{tc.refusal, tc.then}[w.hub.attemptCount("stuck")%2])
+					w.run(time.Since(w.start)+time.Second, tc.storm)
+				}
+				w.run(until, tc.storm)
+			}
+			run(time.Hour)
 			hour := w.hub.attemptCount("stuck")
-			w.run(5*time.Hour, tc.storm)
+			run(5 * time.Hour)
 			total, left, told := w.hub.attemptCount("stuck"), len(savedQueueHeads(w.st, "stuck")), w.told()
 			t.Logf("tries: %d in the first hour, %d in five hours; still queued: %d; lines to the sender: %d", hour, total, left, len(w.hub.deliveredTo("lead")))
 			if limit := 14 * n; hour > limit || total > limit+4*n {
@@ -172,22 +185,23 @@ func TestShortRelayFailureIsRetriedAndDelivered(t *testing.T) {
 	}
 }
 
-// A message whose tries all end in doubt is given up as not confirmed, never as not delivered, and not sent again.
-func TestRelayInDoubtForHoursIsGivenUpAsUnconfirmed(t *testing.T) {
+// A message whose tries all end in doubt is not given up within its day. It goes back then, as one that may have arrived.
+func TestRelayInDoubtForHoursGoesBackAfterItsDay(t *testing.T) {
 	stallBubble(t, "no answer", context.DeadlineExceeded, letters(1, nil), func(t *testing.T, w *stallWorld) {
 		w.run(6*time.Hour, false)
 		attempts := w.hub.attemptsFor("stuck")
 		t.Logf("%d tries in six hours", len(attempts))
-		if left := len(savedQueueHeads(w.st, "stuck")); left != 0 || len(attempts) > 14 {
-			t.Fatalf("%d tries, %d still queued", len(attempts), left)
+		if left := len(savedQueueHeads(w.st, "stuck")); left != 1 || len(attempts) > 16 || strings.Contains(w.told(), "will not") {
+			t.Fatalf("%d tries, %d still queued, told %q", len(attempts), left, w.told())
 		}
-		for _, a := range attempts {
+		w.run(24*time.Hour+time.Minute, false)
+		for _, a := range w.hub.attemptsFor("stuck") {
 			if a.OnceID != attempts[0].OnceID {
 				t.Fatalf("tries went under different ids: %q, %q", attempts[0].OnceID, a.OnceID)
 			}
 		}
-		if told := w.told(); !strings.Contains(told, "unconfirmed") || !strings.Contains(told, "please check build 0") {
-			t.Fatalf("the sender was told %q", told)
+		if told, left := w.told(), len(savedQueueHeads(w.st, "stuck")); left != 0 || strings.Count(told, "It may have arrived") != 1 || !strings.Contains(told, "please check build 0") {
+			t.Fatalf("%d still queued, the sender was told %q", left, told)
 		}
 	})
 }

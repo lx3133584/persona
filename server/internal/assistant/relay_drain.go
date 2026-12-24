@@ -266,6 +266,21 @@ func (b *relayBook) pickLocked(to string, lead bool, now time.Time, urgentRelay 
 	return supervisequeue.PickRelayIndex(items, now, relayRankMaxWait, urgentRelay)
 }
 
+// awaitedLocked is the message a reminder tells of (relayMsg.Awaits), nil when that does not wait any more.
+func (b *relayBook) awaitedLocked(alert relayMsg) *relayMsg {
+	for i, m := range b.st.Queue[alert.From] {
+		if m.Ended == "" && !m.Withdrawn && relayMsgID(alert.From, m) == alert.Awaits {
+			return &b.st.Queue[alert.From][i]
+		}
+	}
+	return nil
+}
+
+// expiredLocked is the place in conversation to's queue of a message that only goes back to its sender, -1 without one.
+func (b *relayBook) expiredLocked(to string, now time.Time) int {
+	return slices.IndexFunc(b.st.Queue[to], func(m relayMsg) bool { return m.expired(to, now) })
+}
+
 // frontLocked moves message i of conversation to's queue to its head, where the message going in is (what replaces
 func (b *relayBook) frontLocked(to string, i int) {
 	q := b.st.Queue[to]
@@ -438,15 +453,9 @@ func sameRelayHeadContent(a, b relayMsg) bool {
 // sameRelayValue compares persisted values, independent of JSON-cloned pointers and time locations or monotonic clocks.
 func sameRelayValue(a, b relayMsg) bool {
 	normalize := func(m relayMsg) relayMsg {
-		m.At = m.At.Round(0).UTC()
-		m.QueuedAt = m.QueuedAt.Round(0).UTC()
-		m.DecisionAt = m.DecisionAt.Round(0).UTC()
-		m.Due = m.Due.Round(0).UTC()
-		m.WakeAt = m.WakeAt.Round(0).UTC()
-		m.LookBy = m.LookBy.Round(0).UTC()
-		m.TriedAt = m.TriedAt.Round(0).UTC()
-		m.LookAfter = m.LookAfter.Round(0).UTC()
-		m.DoubtedAt = m.DoubtedAt.Round(0).UTC()
+		for _, t := range []*time.Time{&m.At, &m.QueuedAt, &m.DecisionAt, &m.Due, &m.WakeAt, &m.LookBy, &m.TriedAt, &m.LookAfter, &m.DoubtedAt} {
+			*t = t.Round(0).UTC()
+		}
 		m.Stall = supervisequeue.Stall{} // a wait that a change elsewhere ended makes it no other message (HeadStall)
 		if m.Quote != nil {
 			q := *m.Quote
@@ -559,14 +568,15 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 		list = append(list, proto.Session{SessionID: id, Status: proto.StatusUnknown})
 	}
 	placeholders := make([]bool, len(list))
-	undeliveredWaiting := make([]bool, len(list))
+	undeliveredWaiting, shadowed := make([]bool, len(list)), make([]bool, len(list))
 	for i := range list {
 		if list[i].LogicalPlaceholder {
 			placeholders[i] = true
 		} else if list[i].Assistant && list[i].Cwd == "" && list[i].Space == "" {
 			placeholders[i] = s.isLogicalOfflineRow(list[i])
 		}
-		undeliveredWaiting[i] = s.keptMessages().HasWaiting(list[i].SessionID) || s.directionClearInProgress(ctx, machine, list[i].SessionID) || s.isShadowedAssistant(cfg, machine, list[i].SessionID)
+		undeliveredWaiting[i] = s.keptMessages().HasWaiting(list[i].SessionID) || s.directionClearInProgress(ctx, machine, list[i].SessionID)
+		shadowed[i] = s.isShadowedAssistant(cfg, machine, list[i].SessionID)
 	}
 	b.mu.Lock()
 	if !s.relayLocked(context.Background()) || len(b.st.Queue) == 0 {
@@ -583,12 +593,27 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 	held := map[string]time.Duration{}
 	now := b.clock()
 	b.ownerRoundsSeenLocked(list, now)
+	take := func(i int, r dueRelay) {
+		b.frontLocked(r.id, i)
+		b.draining[r.id] = true
+		supervisequeue.CountUp(&b.drainActive, r.id)
+		b.drainTurns.Begin(r.id)
+		due = append(due, r)
+	}
 	for i, c := range list {
 		id := c.SessionID
-		if len(b.st.Queue[id]) == 0 || b.replacingLocked(id) || undeliveredWaiting[i] {
+		if len(b.st.Queue[id]) == 0 || b.replacingLocked(id) || b.draining[id] || shadowed[i] {
 			continue
 		}
-		if b.draining[id] {
+		if over := b.expiredLocked(id, now); over >= 0 { // whatever the conversation is doing: nothing is sent to it
+			if s.a2aInTurn.Busy(id) {
+				held[id] = time.Second // a tool call that just took it may still confirm that
+			} else {
+				take(over, dueRelay{id: id})
+			}
+			continue
+		}
+		if undeliveredWaiting[i] {
 			continue
 		}
 		if wait := b.drainTurns.Remaining(id, now); wait > 0 {
@@ -617,7 +642,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			// The normal drain owns the single timer for rate-limited relays.
 			ready := false
 			for _, m := range b.st.Queue[id] {
-				if m.readyInTurn(now) {
+				if m.readyInTurn(id, now) {
 					ready = true
 				}
 				if wait := m.Due.Sub(now); m.Tool == "conversation_send" && wait > 0 && (held[id] == 0 || wait < held[id]) {
@@ -660,11 +685,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 				continue
 			}
 		}
-		b.frontLocked(id, i)
-		b.draining[id] = true
-		supervisequeue.CountUp(&b.drainActive, id)
-		b.drainTurns.Begin(id)
-		due = append(due, dueRelay{id: id, background: background, placeholder: placeholder})
+		take(i, dueRelay{id: id, background: background, placeholder: placeholder})
 	}
 	for range due {
 		b.startInflight()
@@ -740,7 +761,8 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			var retry time.Duration
 			landed := false
 			wasDeliveryQueued := msg.DeliveryQueued
-			if !stale && !keep && (!msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero()) {
+			over, tried := msg.expired(id, b.clock()), !msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero()
+			if tried && !stale && !keep && !(over && s.receiverOffline(ctx, machine, id)) { // an offline computer cannot say what became of it
 				if msg.TriedAt.IsZero() {
 					msg.TriedAt = msg.DoubtedAt
 				}
@@ -749,10 +771,14 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 				if !landed && outcome != proto.SendNotTaken {
 					keep, retry = true, lookWait
 				}
-				if outcome == proto.SendInDoubt && !msg.keepsTrying() && msg.Stall.Lost(b.clock()) ||
-					outcome == proto.SendNotTaken && !msg.keepsTrying() && !msg.retainsUnavailableSupervision() && !msg.EndTold && msg.Stall.EndsUnanswered(b.clock()) {
+				over = over && outcome != proto.SendQueued // its computer took it minutes ago, and the next look finds it there
+				if lost := outcome == proto.SendInDoubt && msg.Stall.Lost(b.clock()) ||
+					outcome == proto.SendNotTaken && !msg.retainsUnavailableSupervision() && !msg.EndTold && msg.Stall.EndsUnanswered(b.clock()); lost && !msg.keepsTrying() && !msg.ordinary(id) {
 					keep, ending = true, supervisequeue.ErrUnconfirmed
 				}
+			}
+			if over && !landed && !stale && msg.Ended == "" {
+				keep, ending = true, supervisequeue.ErrExpired(tried)
 			}
 			// Once a queued delivery ages past relayDeliveryQueuedMaxWait, recheck supervision staleness immediately. One that
 			// asks for a decision is not given up, so it leaves here when nothing of it holds any more.
@@ -799,6 +825,11 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 				}
 			}
 			physicallyDelivered := false
+			if !stale && !keep && !landed && msg.Awaits != "" { // the last look before it goes: what it tells of may have gone in meanwhile
+				b.mu.Lock()
+				stale = b.awaitedLocked(msg) == nil
+				b.mu.Unlock()
+			}
 			if !stale && !keep && !landed {
 				msg, retry, err = s.tryQueuedApprovalRelay(ctx, machine, id, &original, &physicallyDelivered)
 				keep = retry > 0
@@ -1097,7 +1128,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			if taken && notice.Tool != "" {
 				s.drainIfIdle(context.Background(), s.directionMachine(context.Background(), s.settings(context.Background()), notice.to), notice.to)
 			}
-			if stale || refused && !stays || (taken && err == nil && moreQueued && turnEndedDuringDrain) {
+			if headGone && (stale || refused && !stays) || (taken && err == nil && moreQueued && turnEndedDuringDrain) { // one still there goes again after relayWriteBackoff
 				if list, err := s.sessions(context.Background(), machine); err == nil {
 					s.drainRelays(machine, list) // a message queued behind the stale, refused, or already-finished turn is due as well
 				}
@@ -1321,7 +1352,7 @@ func (s *Service) drainHeldRelays(ctx context.Context, now time.Time) {
 			continue
 		}
 		// A live timer may still reflect a working owner's safety deadline after its turn ended and the
-		if i, _ := b.pickLocked(id, leads[id], now, here.UrgentRelay); i >= 0 || b.ownerTurns[id].working {
+		if i, _ := b.pickLocked(id, leads[id], now, here.UrgentRelay); i >= 0 || b.ownerTurns[id].working || b.expiredLocked(id, now) >= 0 {
 			due = append(due, id)
 		}
 	}
@@ -1375,74 +1406,62 @@ func (s *Service) drainHeldRelays(ctx context.Context, now time.Time) {
 			b.mu.Unlock()
 		}
 	}
-	s.sweepRelayQueueAlerts(ctx, now)
 }
+
+// sweepRelayQueueAlerts queues for a sender, once for each message, that it still waits: after the minutes the user set, or after half an hour
+// when the receiver's computer is offline or nobody knows what became of the last try. One whose own computer is offline hears it later.
 func (s *Service) sweepRelayQueueAlerts(ctx context.Context, now time.Time) {
 	here := s.settings(ctx)
-	mins := relaypriority.AlertMinutesOf(here.RelayQueueAlertMinutes)
-	if mins <= 0 {
-		return
+	threshold := time.Duration(relaypriority.AlertMinutesOf(here.RelayQueueAlertMinutes)) * time.Minute
+	home := func(id string) string { return cmp.Or(s.conversationMachine(ctx, id, ""), here.MachineID) }
+	due := func(m relayMsg, to string, offline bool) bool {
+		return m.stillWaits(to, now, offline) || relaypriority.RelayAlertDue(m.Tool, m.From, to, m.NoWake, m.Withdrawn, m.QueueAlerted, m.queuedSince(), now, threshold)
 	}
-	threshold := time.Duration(mins) * time.Minute
 	type alertItem struct {
-		to, from, excerpt, attemptWait  string
-		idx, pos, total                 int
-		queuedAt                        time.Time
-		waited                          time.Duration
-		ownerTurn, ownerPres, rateLimit bool
-	}
-	b := &s.relays
-	b.mu.Lock()
-	if !s.relayLocked(ctx) || len(b.st.Queue) == 0 {
-		b.mu.Unlock()
-		return
+		relayMsg
+		to                   string
+		idx, total           int
+		ownerTurn, ownerPres bool
 	}
 	var alerts []alertItem
-	for to, q := range b.st.Queue {
-		_, ownerTurn := b.ownerTurns[to]
-		spoke, hasSpoke := b.st.Spoke[to]
-		ownerPres := hasSpoke && now.Sub(spoke) < ownerPresentFor
-		for j := range q {
-			if j == 0 && b.draining[to] {
-				continue
-			}
-			m := &q[j]
-			if !relaypriority.RelayAlertDue(m.Tool, m.From, to, m.NoWake, m.Withdrawn, m.QueueAlerted, m.queuedSince(), now, threshold) {
-				continue
-			}
-			m.QueueAlerted = true
-			alerts = append(alerts, alertItem{
-				to: to, from: m.From, excerpt: clip(oneLine(m.Text), 120), attemptWait: m.attemptWaitKey(), idx: j, pos: j + 1, total: len(q), queuedAt: m.queuedSince(), waited: now.Sub(m.queuedSince()), ownerTurn: ownerTurn, ownerPres: ownerPres, rateLimit: m.Due.After(now)})
-		}
-	}
-	if len(alerts) == 0 {
-		b.mu.Unlock()
-		return
-	}
-	if err := s.saveRelayLocked(); err != nil {
-		for _, a := range alerts {
-			if q := b.st.Queue[a.to]; a.idx < len(q) {
-				q[a.idx].QueueAlerted = false
+	b := &s.relays
+	b.mu.Lock()
+	if s.relayLocked(ctx) {
+		for to, q := range b.st.Queue {
+			_, ownerTurn := b.ownerTurns[to]
+			spoke, hasSpoke := b.st.Spoke[to]
+			for j, m := range q {
+				if (j > 0 || !b.draining[to]) && due(m, to, true) {
+					alerts = append(alerts, alertItem{m, to, j, len(q), ownerTurn, hasSpoke && now.Sub(spoke) < ownerPresentFor})
+				}
 			}
 		}
-		b.mu.Unlock()
-		return
 	}
 	b.mu.Unlock()
 	lang, loc, promptLang := s.lang(ctx), s.location(ctx), answerLanguage(s.hello(ctx).Locale)
 	for _, a := range alerts {
-		machine := s.conversationMachine(ctx, a.to, "")
-		if machine == "" {
-			machine = here.MachineID
+		machine, sender := home(a.to), home(a.From)
+		offline := s.receiverOffline(ctx, machine, a.to)
+		if !due(a.relayMsg, a.to, offline) || s.receiverOffline(ctx, sender, a.From) {
+			continue
 		}
-		name, running, starting, offline := short(a.to), false, false, false
+		since, attemptWait := a.queuedSince(), a.attemptWaitKey()
+		name, running, starting := short(a.to), false, false
 		if c, ok := s.session(ctx, machine, a.to); ok {
 			name = conversationName(c, here.Main)
-			running, starting, offline = c.Status == proto.StatusWorking, c.Starting, c.Status == proto.StatusOffline
+			running, starting, offline = c.Status == proto.StatusWorking, c.Starting, offline || c.Status == proto.StatusOffline
 		} else if machine != "" && s.a2aTargetMachineOffline(ctx, a2aRef{Machine: machine, Session: a.to}) {
 			offline = true
 		}
-		text := supervisequeue.RenderRelayQueueTimeout(lang, promptLang, loc, a.to, name, a.excerpt, a.queuedAt, a.waited, running, starting, a.ownerTurn, a.ownerPres, a.rateLimit, offline, a.pos, a.total, a.attemptWait)
-		s.relayOrQueue(ctx, a.from, relayMsg{From: a.to, FromTitle: name, Tool: relaypriority.RelayAlertTool, Text: text, At: now.UTC()})
+		if offline {
+			attemptWait = "" // nothing is checked while its computer is away
+		}
+		text := supervisequeue.RenderRelayQueueTimeout(lang, promptLang, loc, a.to, name, clip(oneLine(a.Text), 120), since, now.Sub(since), running, starting, a.ownerTurn, a.ownerPres, a.Due.After(now), offline, a.idx+1, a.total, attemptWait)
+		if n, err := s.admitRelay(a.From, relayMsg{From: a.to, FromTitle: name, Tool: relaypriority.RelayAlertTool, Text: text, At: now.UTC(), Awaits: relayMsgID(a.to, a.relayMsg)}, true); err != nil {
+			return // the others are for the next round: a slow save holds the queue, which what is due next (superviseLoop) waits for
+		} else if n > 0 {
+			s.publish(ctx) // shown waiting above its composer
+			s.drainIfIdle(ctx, sender, a.From)
+		}
 	}
 }

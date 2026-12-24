@@ -116,8 +116,12 @@ func TestAConversationSetRightGetsWhatWaitedForIt(t *testing.T) {
 					t.Fatal("not tried with the new model")
 				}
 				w.run(6*time.Hour, false)
-				if left := len(savedQueueHeads(w.st, "stuck")); left != 0 || !strings.Contains(w.told(), "unconfirmed") || w.hub.attemptCount("stuck")-before > 14 {
-					t.Fatalf("still broken: %d queued after %d more tries, told %q", left, w.hub.attemptCount("stuck")-before, w.told())
+				if n := w.hub.attemptCount("stuck") - before; n > 14 {
+					t.Fatalf("still broken: %d more tries in six hours", n)
+				}
+				w.run(24*time.Hour+time.Minute, false) // a message has a day, supervision two hours
+				if left := len(savedQueueHeads(w.st, "stuck")); left != 0 || strings.Count(w.told(), "It may have arrived") != 1 {
+					t.Fatalf("still broken: %d queued, told %q", left, w.told())
 				}
 			} else if left := len(savedQueueHeads(w.st, "stuck")); in != 1 || tries != 1 || left != 0 || w.told() != "" {
 				t.Fatalf("%d delivered in %d tries, %d queued, told %q; want one, once, and nobody told", in, tries, left, w.told())
@@ -187,17 +191,22 @@ func TestTheSameModelAgainForgetsNothing(t *testing.T) {
 		"the same model":         func(t *testing.T, w *stallWorld) { w.pickModel(t, "sonnet") },
 		"launchers are reported": func(_ *testing.T, w *stallWorld) { w.svc.NodeEvent("server", "launchers.changed", nil) },
 	} {
-		bothKinds(t, name, context.DeadlineExceeded, func(t *testing.T, w *stallWorld) {
-			w.pickModel(t, "sonnet")
-			for at := 20 * time.Minute; at < atTheirEnd; at += 20 * time.Minute {
-				w.run(at, false)
-				event(t, w)
+		run := func(why string) func(*testing.T, *stallWorld) {
+			return func(t *testing.T, w *stallWorld) {
+				w.onClaude()
+				w.pickModel(t, "sonnet")
+				for at := 20 * time.Minute; at < atTheirEnd; at += 20 * time.Minute {
+					w.run(at, false)
+					event(t, w)
+				}
+				w.run(3*time.Hour+30*time.Minute, false)
+				if left, told := len(savedQueueHeads(w.st, "stuck")), w.told(); left != 0 || !strings.Contains(told, why) {
+					t.Fatalf("%d queued, told %q; want it back after its two hours", left, told)
+				}
 			}
-			w.run(3*time.Hour+30*time.Minute, false)
-			if left, told := len(savedQueueHeads(w.st, "stuck")), w.told(); left != 0 || !strings.Contains(told, "unconfirmed") {
-				t.Fatalf("%d queued, told %q; want it back after its two hours", left, told)
-			}
-		})
+		}
+		stallBubble(t, name+", a message", startFailed, letters(1, nil), run(assistantwire.CodeAssistantStartFailed)) // without an answer it would have a day
+		supervisionBubble(t, name+", supervision", "lead", context.DeadlineExceeded, run("unconfirmed"))
 	}
 }
 
@@ -371,8 +380,8 @@ func TestSetRightDoesNotSendASecondCopy(t *testing.T) {
 			hub.mu.Lock()
 			hub.readable = readable
 			hub.mu.Unlock()
-			w.run(6*time.Hour, false)
-			if sent, left, told := w.hub.attemptCount("stuck"), len(savedQueueHeads(w.st, "stuck")), w.told(); sent != 1 || left != 0 || strings.Contains(told, "unconfirmed") == readable {
+			w.run(24*time.Hour+time.Minute, false)
+			if sent, left, told := w.hub.attemptCount("stuck"), len(savedQueueHeads(w.st, "stuck")), w.told(); sent != 1 || left != 0 || strings.Contains(told, "It may have arrived") == readable {
 				t.Fatalf("sent %d times, %d queued, told %q", sent, left, told)
 			}
 		})

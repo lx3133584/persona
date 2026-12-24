@@ -1868,7 +1868,7 @@ func (s *Service) leaderRetryOver(ctx context.Context, sending *leaderSending, s
 func (s *Service) leaderTryLanded(ctx context.Context, lead TodoAgent, try leaderTry) (bool, error) {
 	ctx, cancel := context.WithTimeout(withLiveHistoryRead(ctx), relayCheckWait)
 	defer cancel()
-	return userLineSince(ctx, try.At, try.isLine, func(ctx context.Context, beforeSeq int) ([]proto.Item, bool, error) {
+	return agentdelivery.UserLineSince(ctx, try.At.Add(-relayClockSlack), try.isLine, func(ctx context.Context, beforeSeq int) ([]proto.Item, bool, error) {
 		var page historyPage
 		err := s.call(ctx, lead.MachineID, DeviceSessionItems, agentdelivery.RelayTranscriptPageParams(lead.SessionID, beforeSeq), &page)
 		return page.Items, page.HasMore != nil && *page.HasMore, err

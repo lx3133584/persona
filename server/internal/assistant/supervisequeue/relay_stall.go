@@ -292,6 +292,10 @@ func GivenUpLine(lang i18n.Lang, s Stall, tool, to, name, code string) string {
 	unconfirmed, supervision := code == CodeUnconfirmed, tool == superviseTool
 	key := "assistant-conversations.relay_given_up"
 	switch {
+	case code == CodeNotInTime:
+		key = "assistant-conversations.relay_not_in_time"
+	case code == CodeNotSeenInTime:
+		key = "assistant-conversations.relay_not_seen_in_time"
 	case !unconfirmed && !s.WaitedOut() && s.tries < StallGiveUpTries:
 		return ""
 	case supervision && unconfirmed:
@@ -303,7 +307,7 @@ func GivenUpLine(lang i18n.Lang, s Stall, tool, to, name, code string) string {
 	case s.WaitedOut():
 		key = "assistant-conversations.relay_not_ready"
 	}
-	return i18n.T(lang, key, i18n.Args{"tool": tool, "conversation": name, "id": to, "tries": s.tries, "code": code})
+	return i18n.T(lang, key, i18n.Args{"tool": tool, "conversation": name, "id": to, "tries": s.tries, "code": code, "hours": int(ReturnAfter.Hours())})
 }
 
 // ReturnedText is line, which says that a message of kind tool was not delivered (GivenUpLine), with the message itself,

@@ -2,9 +2,12 @@ package supervisequeue
 
 import (
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 )
 
 // Reports waiting together keep the newer one's evidence first, whatever the queue's limit leaves out.
@@ -149,5 +152,36 @@ func TestFormatReportArgsError(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// However many reports there are and however long, each is said: whole when it is short, else its start and its end. The
+// whole stays within its room until the least of each takes more.
+func TestJoinedReportWordsLeaveNoneOut(t *testing.T) {
+	for _, sizes := range [][]int{
+		{40}, {40, 50}, {3100, 7, 3100}, {7, 3100, 3100}, {3100, 3100, 7}, {reportWordsMax * 3, 40, reportWordsMax * 3},
+		{2000, 2000, 1994}, {2000, 2000, 1995}, {5990, 7}, {5990, 8}, slices.Repeat([]int{700, 9}, 40), slices.Repeat([]int{9}, 3000),
+	} {
+		var words []string
+		for i, size := range sizes {
+			name := []rune(fmt.Sprintf("甲%d乙", i))
+			words = append(words, string(name)+strings.Repeat("丙", max(size-2*len(name), 0))+string(name))
+		}
+		got := JoinReportWords(append(words, words...)...) // said again, it is said once
+		least := 0
+		for i, w := range words {
+			size := utf8.RuneCountInString(w)
+			least += min(size, reportWordsMin) + 3
+			name := fmt.Sprintf("甲%d乙", i)
+			if strings.Count(got, name) != 2 {
+				t.Fatalf("%d reports: report %d of %d characters is not said once from start to end", len(words), i, size)
+			}
+			if size <= reportWordsMin && !strings.Contains(got, w) {
+				t.Fatalf("%d reports: the short report %d is cut", len(words), i)
+			}
+		}
+		if n := utf8.RuneCountInString(got); n > max(reportWordsMax, least) {
+			t.Fatalf("%d reports take %d characters", len(words), n)
+		}
 	}
 }

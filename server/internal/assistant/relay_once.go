@@ -144,12 +144,25 @@ func (s *Service) lookForRelay(machine, to string, msg *relayMsg) (proto.SendOut
 func (s *Service) advanceRelayLook(machine, to string, msg *relayMsg, absent bool) (proto.SendOutcome, time.Duration) {
 	now := s.relays.clock().UTC()
 	ctx, cancel := context.WithTimeout(context.Background(), relayCheckWait)
+	defer cancel()
+	over := msg.expired(to, now)
+	current := func() bool { return !over || s.currentConnectionListed(s.logicalExecutionMachine(ctx, machine, to)) }
+	fresh := current()
 	row, known := s.session(ctx, machine, to)
-	cancel()
+	if current() != fresh { // its computer reconnected or listed meanwhile, and the row may be from before that: the next look decides
+		return proto.SendQueued, relayLookGap
+	}
 	listed, live := agentdelivery.InReceiversQueue(row, relayMsgID(to, *msg))
+	live = live && fresh
 	since := supervisequeue.DeliveryQueuedSince(msg.TriedAt, msg.DoubtedAt, msg.QueuedAt, msg.At)
 	look := supervisequeue.NewLook(since, relayLookGap, relayDeliveryQueuedMaxWait, relayLookLimit)
 	outcome, wait := look.Weigh(&msg.Stall, &msg.DeliveryQueued, &msg.Looks, now, live, row.Compaction.Running(), absent && known && !listed)
+	if live && over && s.confirmTodoRelay(context.Background(), *msg) {
+		s.relayDelivered(context.Background(), to, *msg) // its computer has it: that is delivered, however long the conversation is busy
+		return proto.SendWritten, 0
+	} else if msg.ordinary(to) {
+		wait = min(wait, supervisequeue.OfflineBackoffMax) // it is never given up for the doubt, so it goes on soon after that ends
+	}
 	msg.LookAfter = now.Add(wait)
 	return outcome, wait
 }
@@ -379,7 +392,7 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 		}
 		msg.DeliveryQueued = res.deliveryQueued()
 		if outcome, wait := s.lookForRelay(machine, to, &msg); outcome != proto.SendWritten {
-			if !previous.TriedAt.IsZero() && !msg.DeliveryQueued {
+			if !previous.TriedAt.IsZero() && !msg.DeliveryQueued && !(msg.ordinary(to) && s.receiverOffline(ctx, machine, to)) {
 				msg.Stall = msg.Stall.NoAnswer(relayRetryGap, s.relays.clock()) // tried again, and in doubt again
 				wait = max(wait, msg.Stall.Remaining(s.relays.clock()))
 			}

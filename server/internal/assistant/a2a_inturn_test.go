@@ -6,11 +6,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/convinturn"
 	"github.com/nwverse/persona/server/internal/assistant/inturn"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -678,4 +680,30 @@ func checkInTurnHook(t *testing.T, cwd string) {
 		t.Fatal("ack did not settle", err)
 	}
 	requireNoneHeld(t, s, a2aRef{Session: row.SessionID}, "acknowledged hook")
+}
+
+// A message with the user's own words waits in the book of quotes too. Neither way out of it hands over one whose day is over, or keeps it there.
+func TestQuotedMessageIsNotTakenAfterItsDay(t *testing.T) {
+	for age, takes := range map[time.Duration]bool{23 * time.Hour: true, 25 * time.Hour: false} {
+		for _, hook := range []bool{false, true} {
+			d := newFleetDevs()
+			d.add("server", "Computer")
+			d.setSessions("server", []proto.Session{{SessionID: "conv1", MachineID: "server", Assistant: true, Agent: "claude", Status: proto.StatusWorking}})
+			s, _ := newQuietServiceWithOpts(t, nil, shortSuperviseTimings, Options{Devices: d})
+			stopHolds(t, s)
+			now, got := time.Now().UTC(), ""
+			s.queueRelay("conv1", relayMsg{From: "conv2", Tool: "conversation_send", Text: "follow the quote", At: now.Add(-age), Quote: &relayRequest{BriefRequest: BriefRequest{Text: "please", At: now, MessageID: "m1"}}})
+			q := s.relays.st.Queue["conv1"][0]
+			s.a2aInTurn.Hold("conv1", convinturn.Key(relayMsgID("conv1", q)), now, inTurnNote{at: q.At, text: q.Text, conv: &q})
+			if hook {
+				out, _ := s.pullInTurn(t.Context(), "server", assistantwire.InTurnQuery{SessionID: "conv1"})
+				got = out.Block
+			} else {
+				got = fmt.Sprint(s.a2aAttachInTurn(t.Context(), "conv1", proto.TextResult("ok", false)).Content)
+			}
+			if strings.Contains(got, q.Text) != takes || s.a2aInTurn.HasMatching("conv1", nil) {
+				t.Errorf("after %s, hook %v: %q, want it handed over: %v, and nothing left in the book", age, hook, got, takes)
+			}
+		}
+	}
 }

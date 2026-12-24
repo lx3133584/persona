@@ -54,9 +54,9 @@ func (s *Service) holdConversationInTurn(ctx context.Context, machine, to string
 	s.signalInTurn(ctx, machine, to)
 }
 
-func (m relayMsg) readyInTurn(now time.Time) bool {
+func (m relayMsg) readyInTurn(to string, now time.Time) bool {
 	return m.Tool == "conversation_send" && m.Quote == nil && !m.Due.After(now) && m.TriedAt.IsZero() &&
-		!m.DeliveryQueued && !m.NoWake && !m.DeferredWake && !m.Withdrawn && m.DoubtedAt.IsZero()
+		!m.DeliveryQueued && !m.NoWake && !m.DeferredWake && !m.Withdrawn && m.DoubtedAt.IsZero() && !m.expired(to, now)
 }
 
 func (s *Service) pendingInTurn(id string, except convinturn.Reservation) bool {
@@ -68,7 +68,7 @@ func (s *Service) pendingInTurn(id string, except convinturn.Reservation) bool {
 	defer b.mu.Unlock()
 	now := time.Now()
 	for _, m := range b.st.Queue[id] {
-		if m.readyInTurn(now) && !except.Includes(relayMsgID(id, m)) {
+		if m.readyInTurn(id, now) && !except.Includes(relayMsgID(id, m)) {
 			return true
 		}
 	}
@@ -189,14 +189,14 @@ func (s *Service) claimInTurn(ctx context.Context, st a2aStore, session string, 
 		case n.conv != nil:
 			once := relayMsgID(session, *n.conv)
 			taken := s.takeQueued(session, true, deferCommit, func(m relayMsg) bool {
-				return m.Tool == "conversation_send" && m.TriedAt.IsZero() && relayMsgID(session, m) == once
+				return m.Tool == "conversation_send" && m.TriedAt.IsZero() && relayMsgID(session, m) == once && !m.expired(session, now)
 			})
 			if len(taken) == 0 {
 				// Retain a failed claim only while the original is still waiting.
 				b := &s.relays
 				b.mu.Lock()
 				for _, m := range b.st.Queue[session] {
-					if m.TriedAt.IsZero() && relayMsgID(session, m) == once {
+					if m.TriedAt.IsZero() && relayMsgID(session, m) == once && !m.expired(session, now) {
 						s.a2aInTurn.Hold(session, convinturn.Key(once), n.at, n)
 						break
 					}
@@ -254,7 +254,7 @@ func (s *Service) claimInTurn(ctx context.Context, st a2aStore, session string, 
 		words := s.quoteWords(ctx, nil)
 		prefix := inturn.NewPrefix(texts, maxBytes)
 		taken := s.takeQueued(session, true, deferCommit, func(m relayMsg) bool {
-			return !prefix.Blocked() && m.readyInTurn(now) && prefix.Add(relayText(m, words))
+			return !prefix.Blocked() && m.readyInTurn(session, now) && prefix.Add(relayText(m, words))
 		})
 		if len(taken) > 0 {
 			texts = prefix.Texts()

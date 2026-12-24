@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // OfflineBackoffMax caps exponential retry backoff when a relay target's machine is offline
@@ -15,6 +16,46 @@ const OfflineBackoffMax = 5 * time.Minute
 
 // OfflineLogInterval bounds how often repeated offline-machine relay failures are logged per conversation.
 const OfflineLogInterval = 10 * time.Minute
+
+const (
+	// ReturnAfter is how long after it was sent a message that did not arrive goes back to the conversation that sent it.
+	ReturnAfter = 24 * time.Hour
+	// StillWaitsAfter is when its sender may hear that it still waits (StillWaits).
+	StillWaitsAfter = 30 * time.Minute
+)
+
+// A message that went back after ReturnAfter: it was never sent, or it was and nobody could tell whether it arrived.
+const (
+	CodeNotInTime        = "not_in_time"
+	CodeNotSeenInTime    = "not_seen_in_time"
+	conversationSendTool = "conversation_send"
+	conversationNewTool  = "conversation_new"
+)
+
+// Ordinary reports whether a message is what conversation from wrote to another conversation: Persona's own ones go by their own rules.
+func Ordinary(tool, from, to string) bool {
+	return (tool == conversationSendTool || tool == conversationNewTool) && from != "" && from != to
+}
+
+// Expired reports whether an ordinary message sent at sent only goes back to its sender at now. Nothing else counts: not whether its
+// receiver's computer was offline, nor whether the receiver was busy all the time.
+func Expired(ordinary bool, sent, now time.Time) bool {
+	return ordinary && !sent.IsZero() && now.Sub(sent) >= ReturnAfter
+}
+
+// ErrExpired is what an expired message ends with.
+func ErrExpired(tried bool) error {
+	if tried {
+		return &rpc.Error{Code: CodeNotSeenInTime, Message: "not known to have arrived in a day"}
+	}
+	return &rpc.Error{Code: CodeNotInTime, Message: "not sent in a day"}
+}
+
+// StillWaits reports whether the sender of an ordinary message hears now that it still waits: its receiver's computer is offline, or
+// nobody knows whether the last try went in.
+func StillWaits(ordinary bool, sent, now time.Time, offline bool, s Stall) bool {
+	return ordinary && !sent.IsZero() && now.Sub(sent) >= StillWaitsAfter && (offline || !s.doubt.IsZero())
+}
 
 // IsOfflineRelayError reports whether a failed relay send failed because the target machine is offline.
 func IsOfflineRelayError(err error, code, machineOfflineCode string) bool {

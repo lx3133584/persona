@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -77,6 +78,22 @@ func (msg relayMsg) approvalResult() bool {
 // nobody could be told or take msg over, so it is never given up (supervisequeue.Stall).
 func (msg relayMsg) onlyCopy() bool    { return msg.approvalResult() || msg.Tool == relayRefusedTool }
 func (msg relayMsg) keepsTrying() bool { return msg.onlyCopy() || msg.standalonePermission() }
+
+// ordinary: another conversation wrote msg to conversation to. expired: it only goes back to that one (supervisequeue.Expired).
+func (msg relayMsg) ordinary(to string) bool {
+	return supervisequeue.Ordinary(msg.Tool, msg.From, to)
+}
+func (msg relayMsg) expired(to string, now time.Time) bool {
+	return supervisequeue.Expired(msg.ordinary(to), msg.At, now)
+}
+func (msg relayMsg) stillWaits(to string, now time.Time, offline bool) bool {
+	return !msg.NoWake && !msg.Withdrawn && !msg.QueueAlerted && msg.Ended == "" && supervisequeue.StillWaits(msg.ordinary(to), msg.At, now, offline, msg.Stall)
+}
+
+// receiverOffline reports whether the computer of conversation id is offline now. Its row says no more than it did last.
+func (s *Service) receiverOffline(ctx context.Context, machine, id string) bool {
+	return s.machinePhysicallyOffline(ctx, s.logicalExecutionMachine(ctx, machine, id))
+}
 
 // endRelay saves that msg, the head of conversation to's queue, is not sent any more and why, before anybody is told: a
 // manager that stops in between tells them once it runs again. False when that could not be saved: the message stays.
@@ -182,8 +199,8 @@ func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (sta
 	case msg.Tool == noticeTool && (msg.State == "needs" || msg.State == "failed"):
 		what = "the push it stood for goes out"
 		return false, notice, func(ctx context.Context) { s.quietNoticeRefused(ctx, msg) }
-	case msg.Tool == pushDeliveryFailedTool:
-		what = "it leaves the queue; push delivery failure already recorded"
+	case msg.Tool == pushDeliveryFailedTool || msg.Tool == relaypriority.RelayAlertTool:
+		what = "it leaves the queue; a failed push is on record, and nobody but its sender waits for a message"
 		return false, notice, nil
 	case msg.Tool == chatReplyTool:
 		// The chat's later batches wait the gap as after one that went in, and the owner is pushed once for this

@@ -2734,6 +2734,20 @@ operation then read as accepted and the bubble waited for the transcript and wen
   the first, was under way meanwhile. Another message that went in starts the count again as well, except for a message
   that later ones already passed (`Stall.passed`): that one keeps its two hours.
 
+  What one conversation sent another (`conversation_send`, `conversation_new`: `supervisequeue.Ordinary`) also has an end of its own: 24 hours
+  after it was sent, by the clock, it goes back whole to the conversation that sent it and is not sent any more. Nothing else counts: not
+  whether the receiver's computer was offline, for how long, or whether the receiver was busy all the time. `relayMsg.expired` is the only place
+  that decides it, for the queue and for what a running turn takes with a tool result or its hook. Until then the message waits, and goes in as
+  soon as it can; only a failed start still ends it after 8 tries and 2 hours, as above, and a try that the computer cut off by going offline
+  is none of these. Before one that was sent goes back, its computer, if it is online, is asked once more: a message that is in the conversation, or still
+  in its own queue there, was delivered and does not go back. Only a list from the computer's current connection says so, and when it
+  connects or lists just as it is looked at, the next look decides. If the computer is offline, or cannot tell, the line says that the message may have arrived.
+  Its sender hears once before that, half an hour after it was sent, that it still waits: when the receiver's computer is offline then or
+  later, or while nobody can tell whether the last try went in (`sweepRelayQueueAlerts`, the same line as the reminder set with
+  `relay_queue_alert_minutes`, and one of the two at most). That line waits in the sender's own queue, written in the same save as the mark that it
+  was told. `relayMsg.Awaits` names the message, and just before the line goes in it is looked up: one that went in, went back or was
+  withdrawn takes the line with it. A line that cannot be saved ends the round: the others are tried in the next one.
+
   An approval result has nobody else to go to, and the line to a sender carries the only copy of its message. Neither is
   ever given up: whatever it is refused with (an archived conversation, a computer that does not find it), it waits, up
   to an hour between tries, and goes in once the conversation is back. It leaves only when that conversation was deleted;
@@ -2760,7 +2774,7 @@ operation then read as accepted and the bubble waited for the transcript and wen
   for: it is in the `queued` of a session row whose process runs, for as long as it is there, or the conversation is
   compacting its context, up to 10 minutes. A row whose process ended, whose computer is away or that left the list proves
   nothing, however long it lists the message. After 2 hours in which nobody could learn what became of it the message
-  ends with the code `unconfirmed`. A supervision message is confirmed the same way after every send. One whose
+  ends with the code `unconfirmed`, except for one that another conversation sent, which has its 24 hours. A supervision message is confirmed the same way after every send. One whose
   try is proven not to have gone in goes again word for word under its `once_id`, even if its tasks changed since: a
   receiver that has it after all recognizes it, which it could not with other words or another id. Tries nobody answered
   count as failed ones, so it takes 2 hours until somebody is told that nobody answers it. Nothing else waits for that:

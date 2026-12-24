@@ -308,6 +308,8 @@ type relayMsg struct {
 	EndTold      bool                 `json:"end_told,omitempty"` // it stays all the same (relayRefused), and whoever has to hear why was told
 	// DeliveryQueued records that the logical input queue or runtime accepted this exact send for later execution.
 	DeliveryQueued bool `json:"delivery_queued,omitempty"`
+	// Awaits is the id of the message in the queue of From that a queue-wait reminder tells of (awaitedLocked).
+	Awaits string `json:"awaits,omitempty"`
 	// Quote: the owner's message the sender carried (conversation_send / conversation_new quote), as the hub verified
 	Quote *relayRequest `json:"quote,omitempty"`
 	// Chat: what a chat_reply tells (chat_reply.go, #10777), so a later batch of the same chat merges into it. A version
@@ -866,12 +868,20 @@ func (s *Service) queueRelay(to string, msg relayMsg) int {
 	}
 	return n
 }
-func (s *Service) admitRelay(to string, msg relayMsg, durable bool) (int, error) {
+func (s *Service) admitRelay(to string, msg relayMsg, durable bool) (n int, err error) {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !s.relayLocked(context.Background()) {
 		return 0, errors.New("the relay queue cannot be read")
+	}
+	if msg.Awaits != "" {
+		about := b.awaitedLocked(msg)
+		if about == nil {
+			return 0, nil
+		}
+		about.QueueAlerted = true // in the write that queues the reminder: neither is there without the other
+		defer func() { about.QueueAlerted = err == nil }()
 	}
 	if msg.Tool == superviseTool && msg.DoubtedAt.IsZero() {
 		msg.DoubtedAt = b.doubted[relayMsgID(to, msg)] // a direct send became doubtful before it was queued

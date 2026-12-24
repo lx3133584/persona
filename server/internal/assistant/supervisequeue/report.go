@@ -9,6 +9,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
+
+	"github.com/nwverse/persona/server/internal/textfmt"
 )
 
 // DigestDue selects the first deliverable signal from a batch.
@@ -299,4 +302,38 @@ func cmpOr(a, b string) string {
 		return a
 	}
 	return b
+}
+
+// What a message says of the reports it tells as one, in characters: reportWordsMax of all of them together, and no less
+// than reportWordsMin of a longer one, however many there are.
+const (
+	reportWordsMax = 6000
+	reportWordsMin = 500
+)
+
+// JoinReportWords is what several reports say, one after another. The short ones stay whole and the long ones are cut in
+// the middle to share the room that is left. None is left out: a message settles every report it was made of.
+func JoinReportWords(words ...string) string {
+	const gap, cut = "\n—\n", "\n…\n"
+	var said []string
+	var sizes []int
+	for _, w := range words {
+		if w != "" && !slices.Contains(said, w) {
+			said, sizes = append(said, w), append(sizes, utf8.RuneCountInString(w))
+		}
+	}
+	slices.Sort(sizes)
+	room, each := reportWordsMax-utf8.RuneCountInString(gap)*(len(said)-1), reportWordsMax
+	for i, size := range sizes {
+		if each = max(room/(len(sizes)-i), reportWordsMin); size > each {
+			break
+		}
+		room -= size
+	}
+	for i, w := range said {
+		if utf8.RuneCountInString(w) > each {
+			said[i] = textfmt.ClipMiddle(w, (each-utf8.RuneCountInString(cut))/2)
+		}
+	}
+	return strings.Join(said, gap)
 }

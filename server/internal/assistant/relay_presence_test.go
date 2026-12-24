@@ -807,24 +807,26 @@ func TestRelayQueueTimeoutAlertOnce(t *testing.T) {
 	s.relays.mu.Lock()
 	s.relays.st.Queue["conv2"][0].QueuedAt = t0
 	s.relays.mu.Unlock()
-	s.drainHeldRelays(ctx, t0.Add(30*time.Minute))
+	s.sweepRelayQueueAlerts(ctx, t0.Add(30*time.Minute))
 	if f.sentTo("conv1") != 0 {
 		t.Fatalf("default-off sent %d alerts, want 0", f.sentTo("conv1"))
 	}
 	five := 5
 	setSettings(t, s, func(v *Settings) { v.RelayQueueAlertMinutes = &five })
-	s.drainHeldRelays(ctx, t0.Add(4*time.Minute))
+	s.sweepRelayQueueAlerts(ctx, t0.Add(4*time.Minute))
 	if f.sentTo("conv1") != 0 {
 		t.Fatalf("before threshold sent %d alerts, want 0", f.sentTo("conv1"))
 	}
-	s.drainHeldRelays(ctx, t0.Add(5*time.Minute))
+	s.sweepRelayQueueAlerts(ctx, t0.Add(5*time.Minute))
+	s.relays.inflight.Wait()
 	if f.sentTo("conv1") != 1 {
 		t.Fatalf("at threshold sent %d alerts, want 1", f.sentTo("conv1"))
 	}
 	if !strings.Contains(f.notices()[0], "check deploy status") || !strings.Contains(f.notices()[0], "conv2") {
 		t.Fatalf("alert body = %q, want excerpt and target id", f.notices()[0])
 	}
-	s.drainHeldRelays(ctx, t0.Add(20*time.Minute))
+	s.sweepRelayQueueAlerts(ctx, t0.Add(20*time.Minute))
+	s.relays.inflight.Wait()
 	if f.sentTo("conv1") != 1 {
 		t.Fatalf("duplicate alert fired: sent=%d, want 1", f.sentTo("conv1"))
 	}

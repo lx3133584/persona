@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 func encodeDigestSignals(list []superviseSignal) string { return supervisequeue.EncodeSignals(list) }
@@ -942,7 +941,7 @@ func (g superviseSignal) foldReports(unsettled []reportOccurrence, own reportOcc
 			sum = joinReportOccurrences(sum, o)
 			words = append(words, o.Detail)
 		}
-		sum.Detail = joinReportWords(words...)
+		sum.Detail = supervisequeue.JoinReportWords(words...)
 	}
 	if sum.P0 {
 		g.BorrowedWindow = nil // with an urgent report in it, it waits for no window; an ordinary one in it keeps its own
@@ -976,7 +975,7 @@ func joinReportOccurrences(cur, g reportOccurrence) reportOccurrence {
 	g.At = cur.At
 	// A call's permission observation cannot vouch for a report made by another call.
 	g.SourcePermission = proto.SourcePermission{}
-	g.Detail = joinReportWords(cur.Detail, g.Detail)
+	g.Detail = supervisequeue.JoinReportWords(cur.Detail, g.Detail)
 	g.Evidence, g.EvidenceTimes = evidence, times
 	if g.Step == 0 {
 		g.Step, g.Steps = cur.Step, cur.Steps
@@ -991,40 +990,6 @@ func joinReportOccurrences(cur, g reportOccurrence) reportOccurrence {
 		g.TurnInputIDs = merged
 	}
 	return g
-}
-
-// What a message says of the reports it tells as one, in characters: reportWordsMax of all of them together, and no less
-// than reportWordsMin of a longer one, however many there are.
-const (
-	reportWordsMax = 6000
-	reportWordsMin = 500
-)
-
-// joinReportWords is what several reports say, one after another. The short ones stay whole and the long ones are cut in
-// the middle to share the room that is left. None is left out: a message settles every report it was made of.
-func joinReportWords(words ...string) string {
-	const gap, cut = "\n—\n", "\n…\n"
-	var said []string
-	var sizes []int
-	for _, w := range words {
-		if w != "" && !slices.Contains(said, w) {
-			said, sizes = append(said, w), append(sizes, utf8.RuneCountInString(w))
-		}
-	}
-	slices.Sort(sizes)
-	room, each := reportWordsMax-utf8.RuneCountInString(gap)*(len(said)-1), reportWordsMax
-	for i, size := range sizes {
-		if each = max(room/(len(sizes)-i), reportWordsMin); size > each {
-			break
-		}
-		room -= size
-	}
-	for i, w := range said {
-		if utf8.RuneCountInString(w) > each {
-			said[i] = clipMiddle(w, (each-utf8.RuneCountInString(cut))/2)
-		}
-	}
-	return strings.Join(said, gap)
 }
 
 func withoutReports(list []reportOccurrence, keys ...string) []reportOccurrence {

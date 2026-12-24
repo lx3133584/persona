@@ -470,8 +470,8 @@ func TestSendWithoutTheTranscriptWaitsTheGrace(t *testing.T) {
 			firstRead = time.Now()
 		}
 	})
-	if _, err := request(t, n, "session.send", map[string]any{"session_id": sidA, "text": "fix the flaky test"}); err != nil {
-		t.Fatalf("send: %v", err)
+	if _, err := request(t, n, "session.send", map[string]any{"session_id": sidA, "text": "fix the flaky test"}); !maybeDelivered(err) {
+		t.Fatalf("send: %v, want an outcome nobody knows", err)
 	}
 	mu.Lock()
 	defer mu.Unlock()

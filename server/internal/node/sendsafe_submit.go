@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/herdr"
+	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -51,9 +53,10 @@ var (
 // every submitPoll, up to submitWindow after typing, and Enter is pressed once when it shows the prompt. A prompt still
 // there at the end, Enter pressed, is an error with delivered "unknown": it is on the computer, not in the
 // conversation. One look, as before, without a transcript to watch (no file, a slash command or `!` line, which the
-// transcript never takes as a prompt) or a screen to look at (botmux, a read that failed); a window that ends with the
-// box showing anything else is logged and counts as sent, as before. It returns the screen it read last ("" when
-// none), for afterPrompt. A finished pane is reported so afterPrompt can check for a transcript echo.
+// transcript never takes as a prompt) or a screen to look at (botmux, a read that failed). Enter is pressed only for a
+// box that holds the prompt and nothing else (onlyPrompt); one that shows other words beside it is an error too. A
+// window that ends with neither is logged, and afterPrompt says what is known. It returns the screen it read last (""
+// when none), for afterPrompt. A finished pane is reported so afterPrompt can check for a transcript echo.
 func (n *Node) ensureSubmitted(ctx context.Context, pane, text string, typedAt time.Time, watch *promptWatch) (string, error) {
 	if !waitGrace(ctx, watch) {
 		return "", nil
@@ -92,7 +95,10 @@ func (n *Node) ensureSubmitted(ctx context.Context, pane, text string, typedAt t
 		}
 		confirm := submitWindow > 0 && watch.usable() // not a transcript that shrank: it tells nothing more (took)
 		in := screen.ClaudeInput(s)
-		stuck := err == nil && in.Box && in.Draft && pendingPrompt(in.Text, text)
+		draft := err == nil && in.Box && in.Draft
+		stuck := draft && onlyPrompt(in.Text, text)
+		// With someone's words beside it: never submitted for them.
+		mixed := draft && !stuck && (stillPrompted(in.Text, text) || longPaste(text) && pastePlaceholder.MatchString(in.Text))
 		switch {
 		case stuck && !entered:
 			if n.logger != nil {
@@ -109,10 +115,13 @@ func (n *Node) ensureSubmitted(ctx context.Context, pane, text string, typedAt t
 			}
 			return last, uncertain(errors.New(stuckPromptMessage))
 		}
-		if !confirm {
+		if !confirm && (submitWindow == 0 || !stuck && !mixed) {
 			return last, nil
 		}
 		if !time.Now().Before(end) {
+			if mixed {
+				return last, uncertain(errors.New(mixedPromptMessage))
+			}
 			if n.logger != nil {
 				n.logger.Printf("the transcript has not shown the prompt to %s %s after typing", pane, time.Since(typedAt).Round(time.Second))
 			}
@@ -176,6 +185,12 @@ func localInput(text string) bool {
 // stuckPromptMessage: the prompt stayed in Claude's input box, Enter pressed (ensureSubmitted).
 const stuckPromptMessage = "消息已经打进电脑上 Claude 的输入框，但按了回车还停在框里，没进对话：在电脑上按回车发出去，或者清掉它再重发。"
 
+// mixedPromptMessage: the box shows the prompt with something else in it, so Enter is the person's at the computer.
+const mixedPromptMessage = "消息已经打进电脑上 Claude 的输入框，但框里还有别的内容，没有替你按回车，消息没进对话：在电脑上看一眼，再决定发出去还是清掉。"
+
+// unseenPromptMessage: typed, and the transcript has not shown it within submitWindow.
+const unseenPromptMessage = "消息已经打进电脑上的 Claude，但会话记录里一直没有出现它，不能确认进了对话：先看一眼再决定要不要重发。"
+
 // A guide of Claude Code's own (screen.Guide) can open the moment a message is submitted: 2.1.318's "Teach auto mode
 // about your environment?" took the typed text and its Enter, the transcript never got the message, and the send still
 // answered 200 (#5504). The check before typing cannot see it (it was not there yet), so afterPrompt looks at the
@@ -210,7 +225,16 @@ func (n *Node) afterPrompt(ctx context.Context, id, pane, text string, typedAt t
 		plain := screen.Plain(s) // no screen: as before, nothing says it was lost
 		guide := screen.Guide(plain)
 		if guide == "" {
-			return watch.took(), nil
+			took := watch.took()
+			if took || submitWindow == 0 || !watch.usable() || host.ParsePane(pane).Kind == host.Botmux { // botmux holds it itself
+				return took, nil
+			}
+			for time.Now().Before(typedAt.Add(submitWindow)) && sleepCtx(ctx, submitPoll) { // the screen could not be read
+				if watch.took() {
+					return true, nil
+				}
+			}
+			return false, uncertain(errors.New(unseenPromptMessage)) // typed is not sent: nothing says Claude has it
 		}
 		head := screen.DialogHead(plain)
 		if n.logger != nil {
@@ -427,6 +451,7 @@ func (n *Node) declineGuide(ctx context.Context, pane string) error {
 var (
 	boxChips     = lazyre.New(`\[(Image|Pasted text) #\d+[^\]]*\]`)
 	imageChip    = lazyre.New(`\[Image #\d+\]`)
+	emptyNote    = lazyre.New(`<attached_images>\s*</attached_images>`)
 	attachedNote = lazyre.New(`(?s)<attached_images>.*?</attached_images>`)
 )
 
@@ -473,6 +498,33 @@ func ownPictures(box, prompted string) bool {
 		}
 	}
 	return false
+}
+
+// onlyPrompt: Claude's input box holds the whole of what was just typed and nothing else, so an Enter sends no word of
+// anyone else's (measured on 2.1.354). Claude turns each picture's bare path line into an `[Image #n]` chip and drops
+// the empty lines of such a paste; before 2.1.316 it dropped the `path:` lines too (keepImagePaths).
+func onlyPrompt(box, prompted string) bool {
+	if screen.PastedBoxHolds(box, prompted) && (longPaste(prompted) || !pastePlaceholder.MatchString(box)) { // else someone else's paste
+		return true
+	}
+	pictures, words := 0, []string{}
+	for _, l := range strings.Split(prompted, "\n") {
+		if t := strings.TrimSpace(l); filepath.IsAbs(t) || strings.HasPrefix(t, "~") {
+			pictures++
+		} else if t != "" {
+			words = append(words, l)
+		}
+	}
+	note := attachedNote.FindString(prompted)
+	if note == "" || len(imageChip.FindAllString(box, -1)) > pictures {
+		return false
+	}
+	box = imageChip.ReplaceAllString(box, "")
+	if screen.PastedBoxHolds(box, strings.Join(words, "\n")) {
+		return true
+	}
+	box = emptyNote.ReplaceAllString(box, "")
+	return !pastePlaceholder.MatchString(box) && screen.PastedBoxHolds(box, strings.Replace(prompted, note, "", 1))
 }
 
 // stillPrompted: the input box shows the start of what was prompted. Claude turns an image path into an `[Image #n]`

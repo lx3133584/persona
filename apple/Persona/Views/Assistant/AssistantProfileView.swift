@@ -569,7 +569,7 @@ struct AssistantProfileView: View {
     private static let followUpTitle = String(localized: "While Replying")
     private static let followUpQueueLabel = String(localized: "Queue (Default)")
     private static let followUpImmediateLabel = String(localized: "Steer")
-    private static let followUpFooter = String(localized: "Applies to Assistant and coding Agents. Queue waits for the current reply to finish. Steer guides the reply right away when supported, or stops it and sends your message. Messages wait while a question or approval is pending.")
+    private static let followUpFooter = String(localized: "Applies to Assistant and coding Agents. Queue waits for the current reply to finish. Steer guides the reply right away when supported, or stops it and sends your message. If no reply has started yet, your message waits in line; to stop the Agent, use Interrupt. Messages wait while a question or approval is pending.")
     private var routineRelayReplies: Binding<Bool>? {
         guard let current = model.assistantConfig?.foldRoutineRelayReplies else { return nil }
         return Binding(get: { current }, set: { value in

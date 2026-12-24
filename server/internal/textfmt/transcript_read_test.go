@@ -387,3 +387,15 @@ func TestTranscriptTextLabelsThinkingAsProgressSummary(t *testing.T) {
 		t.Fatalf("thinking label: got %q, want %q", got, want)
 	}
 }
+
+// A message Claude Code took back is still in its transcript: a read of the conversation must not pass it off as sent.
+func TestTranscriptReadMarksAMessageTakenBack(t *testing.T) {
+	items := []proto.Item{
+		{ID: "a", Kind: proto.KindText, Role: "user", Text: "first"},
+		{ID: "b", Kind: proto.KindText, Role: "user", Text: "second", From: "Lead", Withdrawn: true},
+	}
+	out := RenderTranscript(items, false, 4000, nil)
+	if !strings.Contains(out, "Message from Lead, taken back into the input box before a reply began") || strings.Count(out, "taken back") != 1 || strings.Contains(out, "delivered") {
+		t.Fatal(out)
+	}
+}

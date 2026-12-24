@@ -227,7 +227,7 @@
   "follow_up_behavior": "Follow-up messages while replying",
   "follow_up_behavior_queue": "Queue (default)",
   "follow_up_behavior_immediate": "Steer (send immediately)",
-  "follow_up_behavior_footer": "Applies to both Assistant and Agents when you send a follow-up while a reply is in progress. Queue waits until the current reply finishes (you can still choose Send now). Steer guides the active reply right away when supported, or stops the current reply and sends your new message. Messages waiting on your approval always stay queued.",
+  "follow_up_behavior_footer": "Applies to both Assistant and Agents when you send a follow-up while a reply is in progress. Queue waits until the current reply finishes (you can still choose Send now). Steer guides the active reply right away when supported, or stops the current reply and sends your new message. If no reply has started yet, your message waits in line; to stop the Agent, use Interrupt. Messages waiting on your approval always stay queued.",
   "follow_up_behavior_unconfirmed": "Persona did not confirm the follow-up message setting. Reload before trying again.",
   "relay_replies": "Fold routine replies from other chats",
   "relay_replies_footer": "On: Routine replies from other chats fold into an expandable line and skip the finished notification. Questions and replies marked for you still show. Off: Replies follow the usual display and notification settings.",

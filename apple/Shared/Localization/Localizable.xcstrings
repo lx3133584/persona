@@ -33888,24 +33888,24 @@
         }
       }
     },
-    "Applies to Assistant and coding Agents. Queue waits for the current reply to finish. Steer guides the reply right away when supported, or stops it and sends your message. Messages wait while a question or approval is pending.": {
+    "Applies to Assistant and coding Agents. Queue waits for the current reply to finish. Steer guides the reply right away when supported, or stops it and sends your message. If no reply has started yet, your message waits in line; to stop the Agent, use Interrupt. Messages wait while a question or approval is pending.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Applies to Assistant and coding Agents. Queue waits for the current reply to finish. Steer guides the reply right away when supported, or stops it and sends your message. Messages wait while a question or approval is pending."
+            "value": "Applies to Assistant and coding Agents. Queue waits for the current reply to finish. Steer guides the reply right away when supported, or stops it and sends your message. If no reply has started yet, your message waits in line; to stop the Agent, use Interrupt. Messages wait while a question or approval is pending."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "アシスタントとコーディングエージェントに適用されます。「順番待ち」は今の返信が終わるまで待ちます。「すぐ送信」は対応していれば返信中に内容を伝え、非対応の場合は返信を止めて送信します。質問への回答や承認を待つ間は常に順番待ちになります。"
+            "value": "アシスタントとコーディングエージェントに適用されます。「順番待ち」は今の返信が終わるまで待ちます。「すぐ送信」は対応していれば返信中に内容を伝え、非対応の場合は返信を止めて送信します。返信がまだ始まっていないときは順番待ちになります。止めるには「中断」を使ってください。質問への回答や承認を待つ間は常に順番待ちになります。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "适用于助手和编程 Agent。选「排队等待」，新消息会在当前回复结束后发送。选「立即插话」，支持插话时会直接引导当前回复，否则会先停止回复再发送。等待你回答问题或确认时，新消息始终排队。"
+            "value": "适用于助手和编程 Agent。选「排队等待」，新消息会在当前回复结束后发送。选「立即插话」，支持插话时会直接引导当前回复，否则会先停止回复再发送；对方还没开始回复时会先排队，要停下请点「中断」。等待你回答问题或确认时，新消息始终排队。"
           }
         }
       }

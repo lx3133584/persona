@@ -567,3 +567,13 @@ below the watermark (or continues such a read page by page) is complete for its 
 push above the watermark and an empty answer change nothing. Never cache the synthetic tail as committed history: an
 Android cache stores only the prefix up to the watermark, and a cache from an older build that holds two copies of one
 user message is cut before that line so catch-up reads it again.
+
+## A decision after a key press must not use the list's cached read
+
+`Node.meta` keeps a growing transcript's quick read for three seconds (`metaMinInterval`), for the session list. A send
+that interrupts Claude Code waited three seconds for the interrupt line, and its first look, made before Claude had
+written it, was the one it got every time: the send failed as "not stopped" while Claude had stopped within 0.2 s
+(measured on 2.1.354). Read with `metaNow` when the answer depends on what a key just did.
+
+Escape is not always an interrupt: on a message Claude has not begun to answer it takes the message back into the input
+box. Check `File.Unanswered` before pressing it for anything but the user's own Stop.

@@ -768,7 +768,9 @@ func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Age
 		}
 		rawText, imageCount := msg.Text, len(msg.Images)
 		var queued bool
-		sendFn := func() error {
+		sendFn := func() (sendErr error) {
+			how := ""
+			defer func() { sendErr = noteInterrupt(ctx, how, sendErr) }()
 			text := rawText
 			if len(msg.Images) > 0 {
 				paths, err := n.saveImages(msg.Images)
@@ -778,7 +780,8 @@ func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Age
 				text = strings.TrimSpace(attachImages(text, paths))
 			}
 			if opts.Steer {
-				if err := n.steerPane(ctx, id, a.PaneID, a.Agent); err != nil {
+				var err error
+				if how, err = n.steerPane(ctx, id, a.PaneID, a.Agent); err != nil {
 					return err
 				}
 			}

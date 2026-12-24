@@ -162,6 +162,9 @@ type sendOpts struct {
 	// boxByCaller: the caller reads Claude's box itself right after this check, to refuse in words of its own (an
 	// effort or speed change: claudeBox). On a plain screen the box is then left to it, not probed here as well.
 	boxByCaller bool
+	// lookOnly: press nothing in Claude's box, whatever it shows. After a send's own Escape its words may be the ones
+	// Claude has just put back, which an older verdict on the same words (withdrawn.go) does not cover.
+	lookOnly bool
 }
 
 // resumeLauncher is the launcher an offline session is resumed with to take a message, and the model to run it
@@ -281,7 +284,7 @@ func (n *Node) checkPaneReady(ctx context.Context, pane, kind string, opts sendO
 		if err == nil && screen.Choosing(text) {
 			return dialogRefusal(text)
 		}
-		if err == nil && kind == "claude" && !opts.boxByCaller {
+		if err == nil && kind == "claude" && !opts.boxByCaller && !opts.lookOnly {
 			return n.plainBoxRefusal(ctx, pane, text, clearDraft)
 		}
 		return nil
@@ -345,7 +348,7 @@ func (n *Node) checkPaneReady(ctx context.Context, pane, kind string, opts sendO
 	}
 	// The words of a message Claude took back, still in its box: emptied first, or they would be glued to this one
 	// (withdrawn.go). A draft edited at the computer is not those words, and is refused below as before.
-	if code == screen.InputDraft && colored && !partial && n.clearWithdrawnDraft(ctx, pane, shown) {
+	if code == screen.InputDraft && colored && !partial && !opts.lookOnly && n.clearWithdrawnDraft(ctx, pane, shown) {
 		time.Sleep(150 * time.Millisecond)
 		if shown, err = read(); err != nil {
 			return err

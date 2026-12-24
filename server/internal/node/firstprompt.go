@@ -345,7 +345,7 @@ func (n *Node) firstDraftFor(id, prompt string) *firstDraft {
 }
 
 func (d *firstDraft) matches(box, prompt string) bool {
-	if !pendingPrompt(box, prompt) {
+	if !onlyPrompt(box, prompt) {
 		return false
 	}
 	if pastePlaceholder.MatchString(box) {

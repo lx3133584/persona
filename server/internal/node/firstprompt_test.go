@@ -139,22 +139,23 @@ func TestStartEntersAFirstMessageLeftInTheBox(t *testing.T) {
 // processing and swallowed Enter keys through session.start; the body is pasted once, and only Enter is retried.
 func TestStartSubmitsImageAndLongPaste(t *testing.T) {
 	long := "First prompt submit regression.\n" + strings.Repeat("Test-only multiline context.\n", 26)
+	// Claude Code counts the lines it keeps: the 27 of long, the block's two tags and the picture's path: line (2.1.354).
 	for _, c := range []struct {
 		name, prompt, draft, why                       string
 		showAfter, takeEnter, replaceAfter, imageBytes int
 		clearOnEnter, submitted                        bool
 	}{
 		{name: "large image already submitted", prompt: long, imageBytes: 2 << 20, submitted: true},
-		{name: "large image after recovery Enter", prompt: long, imageBytes: 2 << 20, draft: "[Image #1][Pasted text #2 +26 lines]", takeEnter: 1},
-		{name: "delayed image and long text", prompt: long, draft: "[Image #1][Pasted text #2 +26 lines]", showAfter: 5, takeEnter: 1},
-		{name: "swallowed recovery Enter", prompt: long, draft: "[Image #1][Pasted text #2 +26 lines]", takeEnter: 2},
+		{name: "large image after recovery Enter", prompt: long, imageBytes: 2 << 20, draft: "[Image #1][Pasted text #2 +29 lines]", takeEnter: 1},
+		{name: "delayed image and long text", prompt: long, draft: "[Image #1][Pasted text #2 +29 lines]", showAfter: 5, takeEnter: 1},
+		{name: "swallowed recovery Enter", prompt: long, draft: "[Image #1][Pasted text #2 +29 lines]", takeEnter: 2},
 		{name: "short text with image path lines", prompt: "Check this test image", draft: "[Image #1][Pasted text #2 +3 lines]", takeEnter: 1},
-		{name: "owned paste never submits", prompt: long, draft: "[Image #1][Pasted text #2 +26 lines]", why: lostDraft},
+		{name: "owned paste never submits", prompt: long, draft: "[Image #1][Pasted text #2 +29 lines]", why: lostDraft},
 		{name: "another visible draft", prompt: long, draft: "unrelated user draft", why: lostOther},
-		{name: "another paste before first read", prompt: long, draft: "[Pasted text #3 +26 lines]", why: lostOther},
-		{name: "placeholder with unrelated suffix", prompt: long, draft: "[Image #1][Pasted text #2 +26 lines] unrelated user draft", why: lostOther},
-		{name: "user replaces long paste during grace", prompt: long, draft: "[Image #1][Pasted text #2 +26 lines]", replaceAfter: 1, why: lostOther},
-		{name: "Enter clears box but receipt is late", prompt: long, draft: "[Image #1][Pasted text #2 +26 lines]", clearOnEnter: true, why: lostTimeout},
+		{name: "another paste before first read", prompt: long, draft: "[Pasted text #3 +29 lines]", why: lostOther},
+		{name: "placeholder with unrelated suffix", prompt: long, draft: "[Image #1][Pasted text #2 +29 lines] unrelated user draft", why: lostOther},
+		{name: "user replaces long paste during grace", prompt: long, draft: "[Image #1][Pasted text #2 +29 lines]", replaceAfter: 1, why: lostOther},
+		{name: "Enter clears box but receipt is late", prompt: long, draft: "[Image #1][Pasted text #2 +29 lines]", clearOnEnter: true, why: lostTimeout},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			useSignedInClaudeProbe(t)
@@ -282,14 +283,14 @@ func TestFirstWatchAttachesLateWithoutCountingOldImagePrompt(t *testing.T) {
 }
 
 func TestFirstDraftPinsResumedPasteIDs(t *testing.T) {
-	prompt := "A resumed first prompt\nwith multiple\nlines"
+	prompt := keepImagePaths("A resumed first prompt\nwith multiple\nlines\n\n<attached_images>\n/u/a.png\n</attached_images>")
 	draft := &firstDraft{} // a resumed session already used earlier chip IDs
-	if !draft.matches("[Image #5][Pasted text #6 +26 lines]", prompt) {
+	if !draft.matches("[Image #5][Pasted text #6 +5 lines]", prompt) {
 		t.Fatal("did not recognize the resumed paste")
 	}
 	for _, other := range []string{
-		"[Image #5][Pasted text #7 +26 lines]",
-		"[Image #5][Pasted text #6 +26 lines] unrelated words",
+		"[Image #5][Pasted text #7 +5 lines]",
+		"[Image #5][Pasted text #6 +5 lines] unrelated words",
 		"A resumed first prompt with unrelated changes",
 	} {
 		if draft.matches(other, prompt) {

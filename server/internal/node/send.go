@@ -205,11 +205,13 @@ func (n *Node) send(ctx context.Context, id, text string, images []proto.Image, 
 		return err
 	}
 	defer unlock()
-	return n.namedSendRefusal(ctx, id, n.sendLocked(ctx, id, text, images, opts))
+	return n.sendLocked(ctx, id, text, images, opts)
 }
 
 // sendLocked sends to the agent with its input lock held.
-func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.Image, opts sendOpts) error {
+func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.Image, opts sendOpts) (sendErr error) {
+	how := "" // steerPane
+	defer func() { sendErr = noteInterrupt(ctx, how, n.namedSendRefusal(ctx, id, sendErr)) }()
 	if err := n.awaitStateLoaded(ctx); err != nil {
 		return err
 	}
@@ -271,7 +273,8 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		// refusal saying why not; never a second claude on the same transcript (claudebg.go).
 		if _, driven := n.drivenClaudePane(id); !driven {
 			if opts.Steer {
-				if err := n.steerOutside(ctx, id); err != nil {
+				var err error
+				if how, err = n.steerOutside(ctx, id); err != nil {
 					return err
 				}
 			}
@@ -345,7 +348,7 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 			return err
 		}
 		if opts.Steer {
-			if err := n.steerPane(ctx, id, pane, kind); err != nil {
+			if how, err = n.steerPane(ctx, id, pane, kind); err != nil {
 				return err
 			}
 		}
@@ -521,6 +524,9 @@ func (n *Node) sendLocked(ctx context.Context, id, text string, images []proto.I
 		n.lostFirst.clear(id) // the message the start could not deliver went in now, or another one
 		if kind == "claude" {
 			confirmed, err := n.afterPrompt(ctx, id, pane, text, typedAt, watch) // sendsafe_submit.go
+			if err == nil && !confirmed && how == interruptTried {
+				err = uncertain(errors.New(unseenPromptMessage))
+			}
 			if err == nil && confirmed && wasWorking {
 				// A queue receipt belongs to this follow-up. Only the explicit
 				// queue action may press the CLI's send-now keys.

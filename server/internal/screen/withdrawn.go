@@ -45,6 +45,16 @@ func WithdrawnBoxHolds(box, raw string) bool {
 	return b == squash(raw[last:])
 }
 
+// PastedBoxHolds says the input box's text is exactly text, pasted a moment ago: the same characters, spaces and line
+// breaks aside, or the placeholder of a collapsed paste with text's count of line breaks.
+func PastedBoxHolds(box, text string) bool {
+	b := squash(box)
+	if rest, ok := cutPastePlaceholder(b, strings.Count(text, "\n")); ok && rest == "" {
+		return true
+	}
+	return b != "" && b == squash(text)
+}
+
 // cutPastePlaceholder cuts the placeholder of a paste with k line breaks off the start of s (spaces already dropped):
 // "[Pastedtext#N]" for none, "[Pastedtext#N+klines]" for k.
 func cutPastePlaceholder(s string, k int) (string, bool) {

@@ -188,6 +188,9 @@ func formatSpeaker(it proto.Item, itemLinkFn func(id string) string) string {
 		if it.From != "" {
 			who = "Message from " + it.From
 		}
+		if it.Withdrawn { // back in the terminal's input box (docs/protocol/protocol.md "Withdrawn messages")
+			who += ", taken back into the input box before a reply began"
+		}
 	}
 	if itemLinkFn != nil && it.ID != "" {
 		if l := itemLinkFn(it.ID); l != "" {

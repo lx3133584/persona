@@ -5534,8 +5534,15 @@ interrupt before sending, or retry an uncertain steer as a new turn.
   receive `steer: true`. In Assistant, Claude Code 2.1.139 and later can move foreground work to the background.
 - On other working targets the node interrupts the current turn once, without recording a user stop. It waits up to
   three seconds for a settled receipt or a resting turn before sending once. A failed or unsupported interrupt returns
-  `steer_interrupt_failed`. An unconfirmed stop returns `steer_timeout`. Both are HTTP 409 with `delivered: "none"`.
-  Keep the draft available for retry.
+  `steer_interrupt_failed`. An unconfirmed stop returns `steer_timeout`, whose words say the Agent may have stopped.
+  Both are HTTP 409 with `delivered: "none"`. Keep the draft available for retry.
+- Claude Code in a terminal takes the message after an unconfirmed stop only while its screen shows an empty input box
+  and no compaction: it starts a turn or waits in Claude's queue. When nothing then shows that it arrived, the send ends
+  with `delivered: "unknown"`. Any other screen, and any other Agent, gets nothing typed and `steer_timeout`.
+- Claude Code with a message it has not begun to answer is not interrupted at all, since Escape would make it take that
+  message back ("Withdrawn messages"): the new one waits in its queue.
+- A send that fails after its interrupt says in its words, in the request's language, whether the Agent was seen to stop
+  or the interrupt was only tried. A refusal that names the dialog on screen says so too.
 - A session that needs the user (`needs_you`, blocked or a pending interaction), is switching engines or is compacting
   keeps the ordinary queue path. A follow-up cannot dismiss or answer a card. A terminal that cannot safely accept
   queued input retains its normal dialog or draft refusal. A `queued: true` receipt means the message is waiting.
@@ -5880,6 +5887,10 @@ becomes the next turn).
   attachments back into its composer, once, when it is still the newest message of the chat; other devices only stop
   drawing it. A device that cannot tell it sent it puts nothing back: the words are still in the terminal's input box
   (a message typed on the computer has no sending device), and two composers holding them could send them twice.
+- **Taken back by a send's own Escape** (a message that came in just as a steering send pressed it): the words stay in the
+  box and are never submitted for anyone, since the screen cannot show whether a person went on typing. The new send is
+  refused with `input_draft` and says that it tried to interrupt. Until the stop is confirmed the node presses nothing in
+  the box, even when the terminal still has an older verdict that fits the words.
 - **Sending again**: before typing, the node empties Claude's input box when it still holds exactly the withdrawn words,
   so they are not sent twice or glued to the new message. Words edited there are someone's draft: the send is refused
   with `input_draft` as before.

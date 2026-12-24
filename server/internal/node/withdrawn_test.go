@@ -33,6 +33,8 @@ type withdrawSim struct {
 	escHint  bool   // "esc to interrupt" under the box
 	box      string // the input box
 	keys     []string
+	drawn    string                           // the whole screen, when it is not the chat with its box
+	act      func(s *withdrawSim, key string) // what a key, or "prompt:<text>", does (steerSim)
 }
 
 func newWithdrawSim(box string) *withdrawSim {
@@ -40,6 +42,9 @@ func newWithdrawSim(box string) *withdrawSim {
 }
 
 func (s *withdrawSim) screen(ansi bool) string {
+	if s.drawn != "" {
+		return s.drawn
+	}
 	rule := simLine
 	if ansi {
 		rule = "\x1b[38;2;136;136;136m" + simLine + "\x1b[0m"
@@ -62,6 +67,9 @@ func (s *withdrawSim) screen(ansi bool) string {
 
 func (s *withdrawSim) key(k string) {
 	s.keys = append(s.keys, k)
+	if s.act != nil {
+		s.act(s, k)
+	}
 	switch k {
 	case "ctrl+c":
 		s.box = ""
@@ -120,6 +128,8 @@ func (s *withdrawSim) serve(t *testing.T) *herdr.Client {
 				result = map[string]any{"pane": agent}
 			case "pane.read":
 				result = map[string]any{"read": map[string]any{"text": s.screen(req.Params["format"] == "ansi")}}
+			case "agent.prompt":
+				s.key("prompt:" + req.Params["text"].(string))
 			case "pane.send_keys":
 				for _, k := range req.Params["keys"].([]any) {
 					s.key(k.(string))

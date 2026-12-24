@@ -607,6 +607,7 @@ A failed turn in a node's session list says that a model may have no quota left.
 - **A task goes on by itself** (`QuotaRecoveredForSession`) only when the model passed as the account it would go on as. A record from before there were proofs goes by its account and time, as it did.
 - **Starts and health rounds share their checks**: one at a time for a model of a launcher on a computer, and at most one in 30 seconds. Only a test the user asks for skips the wait.
 - **Previews, catalogs, preflights and scheduled tasks on show** (`WithReadOnlyHealth`) give the same verdict, but record nothing and check nothing.
+- **Known limits.** The list can name no account although `agy` is signed in: while the built-in companion is not connected (it or the node restarts), the list has the login shell's own `agy`, which carries no `quota_scope`; the same goes for a sign-in that cannot be read and for the moment the account changes. A pass is then kept without the account the check named, and a new failure that names nobody is checked before a start when the model had passed. So a model with a limit that has not reset yet is checked once or twice more, and starts take the next candidate for a short while. Should the account change while the companion is away, before the hub has saved the new list, the hub can go by the account of the saved one (`LauncherQuotaScope`) and stay on the next candidate until it has read the list again; this last case is from reading the code, not from a run.
 
 ### Antigravity quota cooldown
 

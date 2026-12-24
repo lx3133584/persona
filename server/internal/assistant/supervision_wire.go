@@ -126,7 +126,7 @@ func supervisionDigestKnownRoutine(g superviseSignal) bool {
 	case sigReview, sigIdle, sigCardlessWait:
 		return !g.immediate()
 	case sigAgentSendReplies:
-		return !g.AgentSendIncomplete && g.Todo != "" && g.AgentSendSupervised
+		return g.plainReply()
 	case sigStalled:
 		return !g.reportedBlock()
 	case sigUnjudged:

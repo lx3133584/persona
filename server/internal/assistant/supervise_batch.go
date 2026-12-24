@@ -21,12 +21,12 @@ func (b *superviseBook) syncBatchInterval(interval time.Duration) (cleared []str
 			clear(b.batch)
 		}
 		for id, g := range b.pending {
-			persisted := g.BatchWindow != nil || (g.BorrowedWindow != nil && !g.BorrowedWindow.Cooling)
+			persisted := g.BatchWindow != nil || g.BorrowedWindow.endsWithBatching()
 			if !persisted && (!turningOff || g.batchCooling) {
 				continue
 			}
 			g.batchTo, g.batchUntil, g.batchCooling, g.BatchWindow, g.batchReleased = "", time.Time{}, false, nil, true
-			if g.BorrowedWindow != nil && !g.BorrowedWindow.Cooling {
+			if g.BorrowedWindow.endsWithBatching() {
 				g.BorrowedWindow = nil
 			}
 			b.pending[id] = g
@@ -58,11 +58,7 @@ func cappedSignalDeadline(g superviseSignal, now time.Time, batch time.Duration)
 	if batch > 0 && batch < capWindow {
 		capWindow = batch
 	}
-	anchor := now
-	if !g.At.IsZero() && g.At.Before(anchor) {
-		anchor = g.At
-	}
-	return anchor.Add(capWindow)
+	return g.batchAnchor(now).Add(capWindow)
 }
 
 func batchGroupDeadline(list []superviseSignal, now time.Time, interval time.Duration) time.Time {
@@ -72,11 +68,7 @@ func batchGroupDeadline(list []superviseSignal, now time.Time, interval time.Dur
 		if w <= 0 {
 			continue
 		}
-		anchor := now
-		if !g.At.IsZero() && g.At.Before(anchor) {
-			anchor = g.At
-		}
-		if until := anchor.Add(w); earliest.IsZero() || until.Before(earliest) {
+		if until := g.batchAnchor(now).Add(w); earliest.IsZero() || until.Before(earliest) {
 			earliest = until
 		}
 	}
@@ -256,7 +248,7 @@ func (s *Service) holdDigestBatchWindow(to string, deadline time.Time, list []su
 		if ex.batchTo == to && !ex.batchCooling && ex.batchUntil.After(deadline) {
 			ex.batchUntil = deadline
 			if needPersist(ex) {
-				ex.BatchWindow = &digestBorrowedWindow{To: to, Until: deadline}
+				ex.BatchWindow = &digestBorrowedWindow{To: to, Until: deadline, Batch: true}
 				persistIDs = append(persistIDs, id)
 			}
 			b.pending[id] = ex
@@ -274,7 +266,7 @@ func (s *Service) holdDigestBatchWindow(to string, deadline time.Time, list []su
 		}
 		g.batchTo, g.batchUntil, g.batchCooling = to, deadline, false
 		if needPersist(g) {
-			g.BatchWindow = &digestBorrowedWindow{To: to, Until: deadline}
+			g.BatchWindow = &digestBorrowedWindow{To: to, Until: deadline, Batch: true}
 			persistIDs = append(persistIDs, g.id())
 		}
 		b.pending[g.id()] = g
@@ -285,7 +277,7 @@ func (s *Service) holdDigestBatchWindow(to string, deadline time.Time, list []su
 		s.updateSupervisePending(func(pending map[string]superviseSignal) {
 			for _, id := range persistIDs {
 				if cur, ok := pending[id]; ok {
-					cur.BatchWindow = earlierWindow(cur.BatchWindow, &digestBorrowedWindow{To: to, Until: deadline})
+					cur.BatchWindow = earlierWindow(cur.BatchWindow, &digestBorrowedWindow{To: to, Until: deadline, Batch: true})
 					pending[id] = cur
 				}
 			}
@@ -326,7 +318,7 @@ func (s *Service) clearPersistedBatchWindows(ids []string) {
 		for _, id := range ids {
 			if cur, ok := pending[id]; ok {
 				cur.BatchWindow = nil
-				if cur.BorrowedWindow != nil && !cur.BorrowedWindow.Cooling {
+				if cur.BorrowedWindow.endsWithBatching() {
 					cur.BorrowedWindow = nil
 				}
 				pending[id] = cur
@@ -391,11 +383,16 @@ type digestBorrowedWindow struct {
 	To      string    `json:"to"`
 	Until   time.Time `json:"until"`
 	Cooling bool      `json:"cooling,omitempty"`
+	Batch   bool      `json:"batch,omitempty"` // a wait for the batch interval
 	// Internal reservation identity, not a wire contract. A drain must acknowledge the fingerprint
 	// it actually reserved, without reading new to-do or agent state after the physical write.
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Hash        string `json:"hash,omitempty"`
 }
+
+// endsWithBatching reports whether switching batching off ends the wait w. One that is not marked for a batch, as an older
+// version wrote both kinds, may be the recipient's cooldown and runs to its end.
+func (w *digestBorrowedWindow) endsWithBatching() bool { return w != nil && w.Batch }
 
 // needsPhysicalDigestAck: a queue that takes g has not told it. The queue can still refuse g for good, and then the
 // same occurrence, raised again, must go out.
@@ -411,7 +408,7 @@ func (g superviseSignal) pendingBatchWindow() superviseSignal {
 		}
 	}
 	if w != nil {
-		g.batchTo, g.batchUntil, g.batchCooling = w.To, w.Until, w.Cooling
+		g.batchTo, g.batchUntil, g.batchCooling = w.To, w.Until, !w.endsWithBatching()
 	}
 	return g.inGather()
 }
@@ -448,7 +445,7 @@ func (g superviseSignal) gatherWindow() *digestBorrowedWindow {
 	if g.batchTo == "" || g.batchUntil.IsZero() {
 		return nil
 	}
-	return &digestBorrowedWindow{To: g.batchTo, Until: g.batchUntil, Cooling: g.batchCooling}
+	return &digestBorrowedWindow{To: g.batchTo, Until: g.batchUntil, Cooling: g.batchCooling, Batch: !g.batchCooling && g.batchTier != batchTierOff}
 }
 
 func earlierWindow(a, b *digestBorrowedWindow) *digestBorrowedWindow {
@@ -492,7 +489,8 @@ func (s *Service) releaseUrgentDigestBatch(to string, list []superviseSignal, no
 		}
 		if until.After(now.Add(time.Second)) {
 			// Without a batch interval it is the recipient's cooldown, which having batching off does not end.
-			list[i].BorrowedWindow = &digestBorrowedWindow{To: to, Until: until, Cooling: cooling || policy.Batch <= 0}
+			cooling = cooling || policy.Batch <= 0
+			list[i].BorrowedWindow = &digestBorrowedWindow{To: to, Until: until, Cooling: cooling, Batch: !cooling}
 		}
 	}
 	return list
@@ -520,7 +518,7 @@ func (s *Service) returnBorrowedDigestMembers(entries []prompts.SuperviseEntry, 
 	var n int
 	for i, g := range kept {
 		if w := g.BorrowedWindow; w != nil && w.Until.After(now.Add(time.Second)) {
-			if w.Cooling || policy.Batch > 0 {
+			if !w.endsWithBatching() || policy.Batch > 0 {
 				waiting = append(waiting, g)
 				continue
 			}

@@ -171,6 +171,7 @@ type setupTestHub struct {
 	transcript map[string][]proto.Item
 	itemChecks map[string]int
 	pushes     []assistant.NotifyRequest
+	connected  map[string]time.Time // when each computer connected; a test that sets none has none seen to
 }
 
 func newSetupTestHub(clock *fakeClock) *setupTestHub {

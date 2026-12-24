@@ -225,6 +225,11 @@ func (d wakeDevices) Sessions(machine string) ([]proto.Session, bool) {
 	list := slices.DeleteFunc(slices.Clone(d.hub.sessions), func(s proto.Session) bool { return s.MachineID != machine })
 	return list, machine == "server" || len(list) > 0
 }
+func (d wakeDevices) ConnectedAt(machine string) time.Time {
+	d.hub.mu.Lock()
+	defer d.hub.mu.Unlock()
+	return d.hub.connected[machine]
+}
 func (d wakeDevices) AppendSessions(dst []proto.Session, machine string) ([]proto.Session, bool) {
 	list, ok := d.Sessions(machine)
 	return append(dst, list...), ok
@@ -249,6 +254,7 @@ type wakeWorld struct {
 	config map[string]any
 	away   atomic.Bool   // the laptop cannot be reached
 	front  assistant.Hub // what the assistant talks to when it is not hub itself
+	stop   func()        // stops the assistant, for a test that restarts it
 }
 
 // newWakeWorld is a to-do of wakeLead's with one Agent, idle. Nothing runs yet.

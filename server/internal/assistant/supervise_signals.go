@@ -577,8 +577,7 @@ func (g superviseSignal) effectiveBatchTier() superviseBatchTier {
 		sigTodoReady, sigAdmissionWait, sigParentCloseout, sigOwnerWords, sigOwnerPresent, sigBlockersUnblocked:
 		return batchTierNotice
 	}
-	if g.Kind == sigAgentSendReplies && !g.AgentSendIncomplete && g.Todo != "" && g.AgentSendSupervised ||
-		g.Kind == sigParkedDue && !g.ParkDateDue || g.Kind == sigStalled && !g.reportedBlock() ||
+	if g.plainReply() || g.Kind == sigParkedDue && !g.ParkDateDue || g.Kind == sigStalled && !g.reportedBlock() ||
 		g.Kind == sigUnjudged && g.JudgeDown || g.Kind == sigCheck && (g.Report == "" || g.Report == checkNoProgressReport) ||
 		g.Kind == sigInbox && !g.inboxForwardFailed() {
 		return batchTierNotice
@@ -614,6 +613,26 @@ func (g superviseSignal) unbatchedTier() superviseBatchTier {
 }
 
 func (g superviseSignal) immediate() bool { return g.effectiveBatchTier() == batchTierImmediate }
+
+// plainReply reports whether g says that Agents of a task answered their supervisor's agent_send, each of them: nobody
+// is offline, stopped or waiting for somebody. An answer without a supervised task goes at once.
+func (g superviseSignal) plainReply() bool {
+	return g.Kind == sigAgentSendReplies && !g.AgentSendIncomplete && g.Todo != "" && g.AgentSendSupervised
+}
+
+// batchAnchor is when g's wait for company began, by now at the latest: answers wait from the first one on, also when
+// another Agent's answer joins them.
+func (g superviseSignal) batchAnchor(now time.Time) time.Time {
+	if !g.At.IsZero() && g.At.Before(now) {
+		now = g.At
+	}
+	for _, t := range g.AgentSendTargets {
+		if !t.SettledAt.IsZero() && t.SettledAt.Before(now) {
+			now = t.SettledAt
+		}
+	}
+	return now
+}
 
 // plainStop reports whether g is a reminder that only batching holds back: an ordinary stop, or a review that waits
 // without a card. A handoff, a decision for the owner, a follow-up and the news of an outside run are none.
@@ -1065,9 +1084,9 @@ func (s *Service) restoreSupervisePending(ctx context.Context) {
 	for id, g := range persisted {
 		s.applyBaseBatchTier(&g, policy.Batch)
 		if policy.Batch <= 0 {
-			if g.BatchWindow != nil || (g.BorrowedWindow != nil && !g.BorrowedWindow.Cooling) {
+			if g.BatchWindow != nil || g.BorrowedWindow.endsWithBatching() {
 				g.BatchWindow = nil
-				if g.BorrowedWindow != nil && !g.BorrowedWindow.Cooling {
+				if g.BorrowedWindow.endsWithBatching() {
 					g.BorrowedWindow = nil
 				}
 				g.batchReleased = true

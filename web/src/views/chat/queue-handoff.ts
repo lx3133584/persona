@@ -14,6 +14,8 @@ export interface HandoffTrackable extends QueueEntry {
   removing?: boolean;
   /** Dequeued from Session.queued before live.items echoed client_msg_id; rendered in shownPending with Processing feedback. */
   handoff?: boolean;
+  /** When the hub is asked about it next while the chat works (askQueued); Infinity: its computer does not hold it. */
+  askAt?: number;
   at: number;
   acceptedAt?: number;
 }
@@ -147,8 +149,9 @@ export function partitionPendingForRender<T extends HandoffTrackable>(
       continue;
     }
     // An HTTP queue receipt keeps the row visible through the normal grace. Only queue ownership
-    // confirmed by QueuePanel can keep it past that deadline in a quiet session.
-    if (!working && !p.posting && !p.waits) expiringPending.push(p);
+    // confirmed by QueuePanel can keep it past that deadline in a quiet session. In a working one
+    // its computer may hold it, or have put it in with others since: that is asked, whatever the Agent does.
+    if ((!working || (p.queued && p.askAt !== Infinity)) && !p.posting && !p.waits) expiringPending.push(p);
     if (p.queueing && !p.waits && (p.posting || working || p.queued)) {
       optimisticQueue.push(p);
       inQueueIds.add(p.id);

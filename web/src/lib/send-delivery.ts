@@ -17,14 +17,15 @@ const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms));
 const following = new Set<string>();
 
 /** Reads an uncertain send again until the hub knows, the entry is gone or its time is up. Only reads: nothing is sent
- *  again. `check` answers "stale" once the entry settled or left. */
-export async function followDelivery(name: string, check: () => Promise<OutboxCheck>, stopped: () => boolean): Promise<void> {
+ *  again. `check` answers "stale" once the entry settled or left. `next`: the wait before check `n`, for one that is not
+ *  in doubt (recheckGap). */
+export async function followDelivery(name: string, check: () => Promise<OutboxCheck>, stopped: () => boolean, next: typeof recheckGap = recheckGap): Promise<void> {
   if (following.has(name)) return;
   following.add(name);
   try {
     const since = Date.now();
     for (let n = 0; ; n++) {
-      const gap = recheckGap(n, Date.now() - since);
+      const gap = next(n, Date.now() - since);
       if (gap === undefined) return;
       await sleep(gap);
       if (stopped()) return;
@@ -55,7 +56,7 @@ export async function awaitOutcome<T>(id: string, current: () => boolean): Promi
     const shows = deliveryShows(op), outcome = operationOutcome(op);
     if (shows === "waiting") continue;
     // the hub's word goes before the first answer's: one the manager kept may have been delivered since
-    if (shows === "sent") return { ...(outcome && outcome.status < 300 ? outcome.body : { ok: true }), delivered: "yes" } as T;
+    if (shows === "sent") return { ...(outcome && outcome.status < 300 ? outcome.body : { ok: true }), ...(op.delivered === "queued" && { queued: true }), delivered: "yes" } as T;
     if (shows === "kept") return { ...outcome?.body, delivered: "later" } as T;
     if (shows === "failed") throw outcome && outcome.status >= 400 ? outcome : new ApiError(409, t("lib-outbox.delivery_failed"), { delivered: "none", user_message: t("lib-outbox.delivery_failed") });
     state = op.state ?? "unknown";

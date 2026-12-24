@@ -141,6 +141,16 @@ struct OutboxRestoreTests {
     @Test func aSentMessageFromLongAgoDoesNotComeBack() async throws {
         #expect(try await relaunched(with: [message(.sent, age: AppModel.sentWait + 60)]).isEmpty)
     }
+
+    /// Unless its computer took it as queued: that can have given it up since, and the chat has to say so.
+    @Test func aSentMessageItsComputerMayHoldComesBackForAWeek() async throws {
+        var held = message(.sent, age: 12 * 60 * 60), old = message(.sent, age: AppModel.queuedWait + 60)
+        held.queuedAt = held.createdAt
+        old.queuedAt = old.createdAt
+        let back = try await relaunched(with: [old, held])
+        #expect(back.map(\.id) == [held.id])
+        #expect(back.first?.state == .sent && back.first?.queuedAt == held.queuedAt)
+    }
 }
 
 private extension Date {

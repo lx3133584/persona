@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import cases from "../../../spec/fixtures/send-delivery/delivery.json";
 import { ApiError } from "./api";
 import { beginMessageSend, configureMessageFeedback, messageFeedback, observeMessageItems, resetMessageFeedback, resumeMessageHandoff } from "./message-send";
-import { deliveryShows, keepFailed, keepOutgoing, outboxEntry, queueToSession, resetRestoredForTests, restoreOutbox, retryOutboxEntry, sentGrace, SENT_GRACE_MS, settleOutbox, startOutboxRechecks } from "./outbox";
+import { deliveryShows, deliveryStays, FAILED_RETENTION_MS, keepFailed, keepOutgoing, outboxEntry, queueToSession, resetRestoredForTests, restoreOutbox, retryOutboxEntry, sentGrace, SENT_GRACE_MS, settleOutbox, startOutboxRechecks } from "./outbox";
 import { RECHECK_FOR_SECONDS, RECHECK_SECONDS, recheckGap } from "./send-delivery";
-import { getState, setOutbox } from "./store";
+import { getState, setOutbox, subscribe } from "./store";
 import type { Item, Session } from "./types";
 import { t } from "../i18n";
 
@@ -61,6 +61,7 @@ describe("the cases shared with the hub and the iPhone app", () => {
 
   it.each(cases.clients.map((c) => [c.name, c] as const))("receipt: %s", (_name, c) => {
     expect(deliveryShows(c.receipt)).toBe(c.shows);
+    expect(deliveryStays(c.receipt)).toBe("stays" in c);
   });
 
   it.each(cases.timelines.flatMap((c) => c.answer === "delivered" ? [[c.name, c, false] as const] : [[c.name, c, false] as const, [`${c.name}, an older hub`, c, true] as const]))("timeline: %s", async (_name, c, older) => {
@@ -90,6 +91,137 @@ describe("the cases shared with the hub and the iPhone app", () => {
       expect(reads).toHaveLength(asked); // it stops asking, and the notice stays
     }
     expect(posts).toEqual([]); // no step sends the message again
+  });
+});
+
+// A Codex App chat's turn can take hours, and what is sent to it meanwhile waits on its computer.
+describe("a message its computer still holds", () => {
+  const says = (name: string, op: string) => answer({ id: op, kind: "message", target: { path }, ...cases.clients.find((c) => c.name === name)!.receipt });
+  const hours = (n: number) => vi.advanceTimersByTimeAsync(n * 3_600_000);
+  const queue = async () => {
+    post = () => Promise.resolve(answer({ ok: true, queued: true }));
+    const { id: op, sent } = queueToSession("m", "s", { text: "Behind the turn" });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(await sent).toBe(true);
+    return op;
+  };
+  /** What the chat's page does all along: drop what is over. */
+  const settled = (op: string) => { settleOutbox("m", "s", []); return shown(op); };
+
+  it.each([["queued_and_dropped", { state: "failed", inDoubt: false, newId: true, error: t("lib-outbox.delivery_failed") }],
+    ["nobody_knows", { state: "failed", inDoubt: true, error: t("lib-outbox.delivery_unknown") }]] as const)("stays for hours, and says so once the hub hears: %s", async (end, want) => {
+    read = (_, op) => says("held_by_its_computer", op);
+    const op = await queue();
+    await hours(3);
+    expect(settled(op)).toMatchObject({ state: "sent" });
+    expect(reads.length).toBeLessThanOrEqual(180); // once a minute
+    read = (_, op) => says(end, op);
+    await vi.advanceTimersByTimeAsync(SENT_GRACE_MS);
+    expect(settled(op)).toMatchObject(want); // no notice came: the page asked
+    expect(posts).toEqual([op]);
+  });
+
+  it.each([
+    ["the answer of its send", () => answer({ ok: true, queued: true })],
+    ["a receipt, its send still on its way", () => answer({ id, state: "pending" }, 202)],
+    ["a receipt, its send in doubt", () => answer({ error: "lost", delivered: "unknown" }, 502)],
+  ])("stays, whatever said that it waits: %s", async (_, first) => {
+    post = () => Promise.resolve(first());
+    read = (_, op) => says("held_by_its_computer", op);
+    const { id: op } = queueToSession("m", "s", { text: "Behind the turn" });
+    for (let minute = 0; minute < 18; minute++) {
+      await vi.advanceTimersByTimeAsync(SENT_GRACE_MS + 5_000);
+      expect(settled(op)).toMatchObject({ state: "sent" });
+    }
+    const asked = reads.length;
+    expect(asked).toBeGreaterThanOrEqual(17);
+    read = (_, op) => says("delivered", op);
+    await vi.advanceTimersByTimeAsync(SENT_GRACE_MS);
+    expect(settled(op)).toBeUndefined();
+    await hours(1);
+    expect(reads).toHaveLength(asked + 1); // it is asked about no more
+  });
+
+  it.each(["queued_behind_a_turn", "delivered"])("leaves with its minute once the receipt says no more than %s", async (end) => {
+    read = (_, op) => says(end, op);
+    const op = await queue();
+    await vi.advanceTimersByTimeAsync(SENT_GRACE_MS - 2_000);
+    expect(settled(op)).toMatchObject({ state: "sent" });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(settled(op)).toBeUndefined();
+    expect(reads).toHaveLength(1);
+    expect(localStorage.getItem(`outbox-msg:m/s/${op}`)).toBeNull();
+  });
+
+  it.each([["held_by_its_computer", { state: "sent" }], ["queued_and_dropped", { state: "failed", inDoubt: false }], ["nobody_knows", { state: "failed", inDoubt: true }], ["delivered", undefined]] as const)("comes back with a page opened hours later: %s", async (now, want) => {
+    const at = Date.now() - 5 * 3_600_000, kept = crypto.randomUUID();
+    keepOutgoing("m/s", { id: kept, text: "Behind the turn", images: [], at, acceptedAt: at, state: "sent", queued: true });
+    read = (_, op) => says(now, op);
+    restoreOutbox("m", "s");
+    await vi.advanceTimersByTimeAsync(1_000);
+    const entry = settled(kept);
+    if (want) expect(entry).toMatchObject(want); else expect(entry).toBeUndefined();
+    expect(reads).toHaveLength(1);
+  });
+
+  it.each([["delivered"], ["queued_behind_a_turn"], ["an older hub", {}]] as const)("never comes back as a bubble when it has gone on: %s", async (now, older?: object) => {
+    const at = Date.now() - 5 * 3_600_000, kept = crypto.randomUUID();
+    keepOutgoing("m/s", { id: kept, text: "Behind the turn", images: [], at, acceptedAt: at, state: "sent", queued: true });
+    read = (_, op) => older ? answer({ ...older, id: op, kind: "message", target: { path }, state: "done" }) : says(now, op);
+    let drawn = 0;
+    const off = subscribe(() => { if (shown(kept)) drawn++; });
+    restoreOutbox("m", "s");
+    await vi.advanceTimersByTimeAsync(1_000);
+    off();
+    expect(drawn).toBe(0);
+    expect(reads).toHaveLength(1);
+    expect(localStorage.getItem(`outbox-msg:m/s/${kept}`)).toBeNull();
+  });
+
+  it("says that its pictures are gone when it was not delivered and the page was reloaded", async () => {
+    const at = Date.now() - 5 * 3_600_000, kept = crypto.randomUUID();
+    keepOutgoing("m/s", { id: kept, text: "Behind the turn", images: [{ data: "aGk=", media_type: "image/png" }] as never, at, acceptedAt: at, state: "sent", queued: true });
+    resetRestoredForTests(); // the page's own copy of the pictures goes with it
+    read = (_, op) => says("queued_and_dropped", op);
+    restoreOutbox("m", "s");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(settled(kept)).toMatchObject({ state: "failed", lostImages: true, error: t("lib-outbox.not_confirmed_images") });
+  });
+
+  it("is asked about when the page is looked at again, and kept while the hub cannot be reached", async () => {
+    read = (_, op) => says("held_by_its_computer", op);
+    const op = await queue();
+    const visible = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await hours(2);
+    expect(reads).toEqual([]);
+    read = () => answer({ error: "away" }, 502);
+    visible.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(reads).toHaveLength(1);
+    expect(settled(op)).toMatchObject({ state: "sent" });
+    read = (_, op) => says("queued_and_dropped", op);
+    window.dispatchEvent(new Event("online"));
+    await vi.advanceTimersByTimeAsync(300);
+    expect(settled(op)).toMatchObject({ state: "failed", newId: true });
+    visible.mockRestore();
+  });
+
+  it.each([["the page opens", 0], ["the page has been asking about it", 10]])("is forgotten a week after it was taken: %s", async (_, minutes) => {
+    const at = Date.now() - FAILED_RETENTION_MS + minutes * 60_000, kept = crypto.randomUUID();
+    keepOutgoing("m/s", { id: kept, text: "Behind the turn", images: [], at, acceptedAt: at, state: "sent", queued: true });
+    read = (_, op) => says("held_by_its_computer", op);
+    restoreOutbox("m", "s");
+    for (let minute = 1; minute < minutes; minute++) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(shown(kept)).toMatchObject({ state: "sent" });
+    }
+    await vi.advanceTimersByTimeAsync(minutes * 60_000);
+    expect(shown(kept)).toBeUndefined();
+    expect(localStorage.length).toBe(1); // the token
+    const asked = reads.length;
+    await hours(1);
+    expect(reads).toHaveLength(asked);
   });
 });
 

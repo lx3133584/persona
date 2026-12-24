@@ -51,7 +51,7 @@ import { spawnedChild, workLineStyle } from "../../../lib/work-groups";
 import { echoed, taggedSeen, type Sent } from "../../../lib/echo";
 import { AGENT_MESSAGE_HOLD_FEATURE, isKept, keptBubble, settledReply, showKept, shownUndelivered, type KeptReply } from "../../../lib/undelivered";
 import { lazyPage } from "../../../lib/lazy-page";
-import { acceptOutgoing, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, outboxSent, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, sentGrace, settleOutbox, type DeliveryReply } from "../../../lib/outbox";
+import { acceptOutgoing, askQueued, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, heldBack, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, outboxMessage, outboxSent, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, sentGrace, settleOutbox, type DeliveryReply } from "../../../lib/outbox";
 import { effectiveRequestedModel } from "../../../lib/model-change";
 import { apiOp } from "../../../lib/ops";
 import { beginMessageSend, markMessageQueued, observeMessageItems, resumeMessageHandoff, settleMessageEcho, settleMessageWithdrawn, useMessageFeedback } from "../../../lib/message-send";
@@ -469,6 +469,8 @@ interface Pending extends QueueCandidate {
   queued?: boolean;
   /** Confirmed in Session.queued; kept until dequeued, withdrawn, or echoed. */
   queueAccepted?: boolean;
+  /** HandoffTrackable.askAt */
+  askAt?: number;
   /** Explicit user Delete/Pull-back in flight for this queued row. */
   removing?: boolean;
   /** Dequeued from Session.queued before transcript echo arrived. */
@@ -929,9 +931,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [mid, sid]);
   const ownQueued = useMemo(() => ownQueuedSlice(session), [session]);
   const withdrawnQueuedIds = session?.withdrawn_queued_ids;
+  // What its computer holds is the outbox's (askQueued). Its row stays in the queue while the chat works.
+  const heldRows = useMemo(() => state === "working" ? outbox.filter(heldBack).map((e): Pending =>
+    ({ id: e.id, raw: e.text, images: e.images, msg: outboxMessage(e), at: e.at, queueing: true, queued: true, askAt: Infinity })) : [], [outbox, state]);
   const { optimisticQueue, shownPending, inQueueIds: inQueue, expiringPending } = useMemo(
-    () => partitionPendingForRender(pending, ownQueued, state, withdrawnQueuedIds),
-    [pending, ownQueued, state, withdrawnQueuedIds],
+    () => partitionPendingForRender(heldRows.length ? [...heldRows, ...pending.filter((p) => !heldRows.some((r) => r.id === p.id))] : pending, ownQueued, state, withdrawnQueuedIds),
+    [heldRows, pending, ownQueued, state, withdrawnQueuedIds],
   );
   const feedbackExclude = inQueue.size ? inQueue : undefined;
   const sendFeedback = useMessageFeedback(mid, sid, undefined, feedbackExclude);
@@ -941,11 +946,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     if (!hasQueue) queueMemory.current = undefined;
   }, [hasQueue]);
   const visibleOutbox = useMemo(() => {
-    const deduped = dedupeQueuedOutbox(outbox, session?.queued);
+    const deduped = dedupeQueuedOutbox(heldRows.length ? outbox.filter((e) => !heldRows.some((r) => r.id === e.id)) : outbox, session?.queued);
     if (!withdrawnQueuedIds?.length) return deduped;
     const withdrawn = new Set(withdrawnQueuedIds.map((id) => id.trim().toLowerCase()).filter(Boolean));
     return withdrawn.size ? deduped.filter((entry) => !withdrawn.has(entry.id.toLowerCase())) : deduped;
-  }, [outbox, session?.queued, withdrawnQueuedIds]);
+  }, [heldRows, outbox, session?.queued, withdrawnQueuedIds]);
   const queueCandidates = useMemo(() => {
     const withdrawn = withdrawnQueuedIds?.length
       ? new Set(withdrawnQueuedIds.map((id) => id.trim().toLowerCase()).filter(Boolean))
@@ -1425,21 +1430,22 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // effect before this timer, so a queue projection can claim a send at the deadline.
   useEffect(() => {
     // a queue row nothing ever listed leaves an idle chat after the minute; a message that went in waits for its copy
-    const expires = (p: Pending) => (p.acceptedAt ?? p.at) + (p.queued ? SENT_GRACE_MS : sentGrace(mid, sid, p.id));
+    const working = state === "working";
+    const expires = (p: Pending) => working && p.askAt || (p.acceptedAt ?? p.at) + (p.queued ? SENT_GRACE_MS : sentGrace(mid, sid, p.id));
     const deadlines = [
       ...expiringPending.map(expires),
-      ...outbox.filter((e) => e.state === "sent").map((e) => (e.acceptedAt ?? e.at) + sentGrace(mid, sid, e.id)),
+      ...outbox.filter((e) => e.state === "sent").map((e) => (e.acceptedAt ?? e.at) + (e.queued ? FAILED_RETENTION_MS : sentGrace(mid, sid, e.id))),
       ...outbox.filter((e) => e.state === "failed").map((e) => e.at + FAILED_RETENTION_MS),
     ];
     if (!deadlines.length) return;
     const timer = setTimeout(() => {
       settleOutbox(mid, sid, []);
-      const expired = new Set(expiringPending.filter((p) => Date.now() >= expires(p)).map((p) => p.id));
-      for (const id of expired) forgetOutgoing(outboxKey(mid, sid), id);
-      if (expired.size) setPending((ps) => ps.filter((p) => !expired.has(p.id)));
+      // its computer may hold it for hours (a Codex App chat's turn), however it was answered: the hub is asked before it goes
+      for (const p of expiringPending) if (Date.now() >= expires(p)) void askQueued(mid, sid, p.id, working).then((askAt) =>
+        setPending((ps) => ps.flatMap((x) => x.id !== p.id ? x : askAt ? { ...x, askAt } : [])));
     }, Math.max(0, Math.min(...deadlines) - Date.now()));
     return () => clearTimeout(timer);
-  }, [mid, sid, expiringPending, outbox, live.items]);
+  }, [mid, sid, state, expiringPending, outbox, live.items]);
 
   // A message of this tab's that Claude Code took back before answering it (#24231): the chat no longer draws it
   // (lib/turns.ts), its send settled above by its client_msg_id, and its words, pictures and attachments go back into
@@ -2642,7 +2648,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         }
         flight.finish(reply?.queued ? "queued" : "delivered");
         const acceptedAt = Date.now();
-        acceptOutgoing(key, id, acceptedAt);
+        acceptOutgoing(key, id, acceptedAt, reply?.queued);
         setPending((ps) => ps.map((x) => {
           if (x.id !== id) return x;
           if (x.handoff) return { ...x, posting: false, acceptedAt };

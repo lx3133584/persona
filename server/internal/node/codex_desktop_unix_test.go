@@ -157,7 +157,7 @@ func TestCodexDesktopUnavailableKeepsChatsViewOnly(t *testing.T) {
 					"send":       func() error { return n.sendCodex(ctx, id, "hello", nil) },
 					"send image": func() error { return n.sendCodex(ctx, id, "look", []proto.Image{{Data: "invalid base64"}}) },
 					"interrupt":  func() error { return n.interruptCodex(ctx, id) },
-					"start turn": func() error { return n.startCodexDesktopTurn(ctx, src, nil) },
+					"start turn": func() error { _, err := n.startCodexDesktopTurn(ctx, src, nil); return err },
 					"settings":   func() error { return modesCall(t, n, id, map[string]any{"effort": "high"}) },
 					"new chat": func() error {
 						_, err := n.newCodexAppChat(ctx, runtimeStartParams{Prompt: "hello"}, "")

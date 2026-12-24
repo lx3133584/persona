@@ -16,6 +16,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/node/codexdesktop"
 	"github.com/nwverse/persona/server/internal/node/codexqueue"
+	"github.com/nwverse/persona/server/internal/node/codexqueue/codexheld"
 )
 
 func missingCodexDesktopBus(err error) bool {
@@ -261,7 +262,7 @@ func (n *Node) enqueueCodexDesktop(ctx context.Context, cli string, src codexSou
 		return refusal("codex_read_only", "Invalid Codex desktop thread ID", nil)
 	}
 	if n.codexDesktopQueuePaused(ctx, src) {
-		return errCodexDesktopQueuePaused
+		return codexheld.Later(errCodexDesktopQueuePaused)
 	}
 	id, _ := ctx.Value(sendTraceKey{}).(string)
 	if id == "" {
@@ -277,7 +278,7 @@ func (n *Node) enqueueCodexDesktop(ctx context.Context, cli string, src codexSou
 
 	// list verifies queue support before opening a window. A retry during a restart may
 	// refer to a submission that Codex already persisted but has not yet consumed.
-	pending, err := codexSubmissionPending(ctx, s, src.thread, id)
+	pending, err := codexqueue.Pending(ctx, s.call, src.thread, id)
 	if err != nil {
 		// Listing is read-only: no message was submitted even if its response was lost.
 		s.close()
@@ -297,6 +298,9 @@ func (n *Node) enqueueCodexDesktop(ctx context.Context, cli string, src codexSou
 			ID                  string `json:"id"`
 			ClientUserMessageID string `json:"clientUserMessageId"`
 		} `json:"queuedSubmission"`
+	}
+	if err := codexheld.Asking(ctx, true); err != nil {
+		return refusal("codex_read_only", err.Error(), nil)
 	}
 	if err := s.call(ctx, "thread/queue/add", params, &ack); err != nil {
 		var rejected *codexAppServerError
@@ -319,12 +323,16 @@ func (n *Node) enqueueCodexDesktop(ctx context.Context, cli string, src codexSou
 }
 
 func (n *Node) fallbackCodexDesktopQueue(ctx context.Context, cli string, src codexSource, input []map[string]any, nativeErr error, opened bool) error {
+	help, err := codexQueueHelp(ctx, cli, src.home)
+	if err != nil { // the CLI is gone, or not to be used now, as while the App updates
+		return codexheld.Later(fmt.Errorf("native Codex queue failed: %v; no CLI queue fallback: %w", nativeErr, err))
+	}
 	if !opened {
 		if err := openCodexQueueThread(ctx, cli, src); err != nil {
 			return refusal("codex_read_only", err.Error(), nil)
 		}
 	}
-	err := n.enqueueCodexDesktopCLI(ctx, cli, src, input)
+	err = n.enqueueCodexDesktopCLI(ctx, cli, help, src, input)
 	if err == nil {
 		return nil
 	}
@@ -335,11 +343,7 @@ func (n *Node) fallbackCodexDesktopQueue(ctx context.Context, cli string, src co
 	return refusal("codex_read_only", message, nil)
 }
 
-func (n *Node) enqueueCodexDesktopCLI(ctx context.Context, cli string, src codexSource, input []map[string]any) error {
-	help, err := codexQueueHelp(ctx, cli, src.home)
-	if err != nil {
-		return refusal("codex_read_only", err.Error(), nil)
-	}
+func (n *Node) enqueueCodexDesktopCLI(ctx context.Context, cli, help string, src codexSource, input []map[string]any) error {
 	id, _ := ctx.Value(sendTraceKey{}).(string)
 	var texts, images []string
 	for _, item := range input {
@@ -368,6 +372,9 @@ func (n *Node) enqueueCodexDesktopCLI(ctx context.Context, cli string, src codex
 	if err != nil {
 		return refusal("codex_read_only", err.Error(), nil)
 	}
+	if err := codexheld.Asking(ctx, true); err != nil {
+		return refusal("codex_read_only", err.Error(), nil)
+	}
 	if rejected, err := codexdesktop.Run(cmd, src.thread, id); err != nil {
 		if rejected {
 			return refusal("codex_read_only", err.Error(), nil)
@@ -393,28 +400,4 @@ func codexQueueLegacyOwner(ctx context.Context, cli string, src codexSource) boo
 	defer c.close()
 	_, err = c.owner(src.thread)
 	return err == nil
-}
-
-func codexSubmissionPending(ctx context.Context, s *codexStdio, thread, id string) (bool, error) {
-	params := map[string]any{"threadId": thread}
-	for {
-		var page struct {
-			Data []struct {
-				ClientID string `json:"clientUserMessageId"`
-			} `json:"data"`
-			Next string `json:"nextCursor"`
-		}
-		if err := s.call(ctx, "thread/queue/list", params, &page); err != nil {
-			return false, err
-		}
-		for _, message := range page.Data {
-			if message.ClientID == id {
-				return true, nil
-			}
-		}
-		if page.Next == "" {
-			return false, nil
-		}
-		params["cursor"] = page.Next
-	}
 }

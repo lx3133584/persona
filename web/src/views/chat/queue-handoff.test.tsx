@@ -112,7 +112,9 @@ describe("queue-handoff pure transitions", () => {
     expect(idle.optimisticQueue).toEqual([unconfirmed, posting]);
     expect(idle.shownPending).toEqual([]);
     expect(partitionPendingForRender(pending, ownQueued, "idle")).toEqual(idle);
-    expect(partitionPendingForRender(pending, ownQueued, "working").expiringPending).toEqual([]);
+    // A working chat says nothing of what its computer holds: that one is asked about, until its computer does not.
+    expect(partitionPendingForRender(pending, ownQueued, "working")).toEqual(idle);
+    expect(partitionPendingForRender([{ ...unconfirmed, askAt: Infinity }, posting, accepted], ownQueued, "working").expiringPending).toEqual([]);
   });
 
   it("excludes relayed rows when computing own queued slice", () => {

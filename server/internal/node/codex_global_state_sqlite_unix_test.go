@@ -34,15 +34,7 @@ func TestCodexDesktopQueueOnlyUnarchivedStateDBThreadWithoutThreadSource(t *test
 
 	cli := fakeNativeQueueCLI(t, home, "", "", false)
 	withCodexQueueWriter(t, home, "")
-	wantHome := realPath(home)
-	prevCLI := codexDesktopQueueCLI
-	codexDesktopQueueCLI = func(h string) string {
-		if realPath(h) == wantHome {
-			return cli
-		}
-		return ""
-	}
-	t.Cleanup(func() { codexDesktopQueueCLI = prevCLI })
+	useCodexQueue(t, &cli, openCodexQueueThread)
 
 	n := remoteTestNode(t)
 	n.home = filepath.Dir(home)

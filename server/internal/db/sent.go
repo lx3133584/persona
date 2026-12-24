@@ -140,9 +140,9 @@ func (d *DB) RecordEcho(ctx context.Context, id, machine string, echo json.RawMe
 	}
 	// Async notices can finish in a different order (#34483). For the same
 	// attempt a withdrawal wins over an earlier notice, unless a queued input
-	// has since landed on a real line. So does a loss or a drop: a message lost
-	// or let go of is not held again in the same attempt. An older notice cannot replace a
-	// newer retry. Legacy notices without timestamps use the same-line rule.
+	// has since landed on a real line. So does every end of a queued message over
+	// its still being held. An older notice cannot replace a newer retry. Legacy
+	// notices without timestamps use the same-line rule.
 	_, err := d.pool.Exec(ctx, `UPDATE sent_messages SET echo = $3
 		WHERE client_msg_id = $1 AND machine_id = $2
 		AND (coalesce(echo->>'line', '') = '' OR coalesce($3::jsonb->>'line', '') <> '')
@@ -151,7 +151,7 @@ func (d *DB) RecordEcho(ctx context.Context, id, machine string, echo json.RawMe
 				WHEN stored_at > incoming_at THEN false
 				WHEN stored_at < incoming_at THEN true
 				ELSE (echo->>'withdrawn' IS NULL OR $3::jsonb->>'withdrawn' IS NOT NULL)
-						AND coalesce(array_position(ARRAY['lost', 'dropped'], $3::jsonb->>'queue'), 0) >= coalesce(array_position(ARRAY['lost', 'dropped'], echo->>'queue'), 0)
+						AND coalesce(array_position(ARRAY['passed', 'lost', 'dropped', 'handed'], $3::jsonb->>'queue'), 0) >= coalesce(array_position(ARRAY['passed', 'lost', 'dropped', 'handed'], echo->>'queue'), 0)
 					OR (coalesce(echo->>'line', '') = '' AND coalesce($3::jsonb->>'line', '') <> '')
 			END
 			FROM (SELECT

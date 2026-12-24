@@ -129,7 +129,7 @@ const { applyCompleteSessions, getSession, getState, onHubEvent, send, setOutbox
 const { setRoute } = await import("../../lib/feed");
 const { FAILED_RETENTION_MS, keepFailed, keepOutgoing, outboxKey, resetOutboxClaimsForTests, resetRestoredForTests, restoreOutbox, sendToSession, SENT_GRACE_MS, startOutboxRechecks } = await import("../../lib/outbox");
 const { ApiError, credentialOwner } = await import("../../lib/api");
-const { configureMessageFeedback, receiveMessageSend, resetMessageFeedback } = await import("../../lib/message-send");
+const { configureMessageFeedback, markMessageQueued, receiveMessageSend, resetMessageFeedback } = await import("../../lib/message-send");
 configureMessageFeedback({ getSession, send, onHubEvent, subscribe, receiptsAllowed: () => true }); // injected trusted transport
 const { SESSIONS_LOOKUP_FEATURE } = await import("../../lib/runtime-list");
 // ChatView's own React.lazy notice must be ready before the missing-chat assertions, not only lazyPage's registry.
@@ -815,6 +815,130 @@ describe("a message that did not go, in an agent's chat (#1122)", () => {
       expect(host.textContent!.split("这一轮之后再看")).toHaveLength(2); // drawn once
     } finally {
       stop();
+    }
+  });
+
+  it.each([
+    ["its send", () => json({ ok: true, queued: true })],
+    ["its receipt, the send still on its way", () => json({ state: "pending" }, 202)],
+    ["the chat's own queue, the send cut off", () => { markMessageQueued("hub", "c1", bodies.at(-1)!.client_msg_id); return json({ delivered: "unknown" }, 400); }],
+  ])("stays past its minute while the computer holds it, then says that it was not delivered: heard from %s", async (_, answered) => {
+    localStorage.setItem("persona.token", "fixture-token");
+    vi.useFakeTimers();
+    const stop = startOutboxRechecks();
+    const posted = vi.mocked(fetch), of = (id: string, says: object) => json({ id, kind: "message", target: { path: "/api/v1/sessions/hub/c1/messages" }, ...says });
+    let says: object = { state: "done", delivered: "queued", held: true };
+    const rest = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); await vi.dynamicImportSettled(); }); };
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const op = /\/ops\/([^/]+)$/.exec(String(input))?.[1];
+      return op ? Promise.resolve(of(op, says)) : posted(input, init);
+    }));
+    const drawn = () => host.textContent!.split("这一轮之后再看").length - 1;
+    try {
+      act(() => root.render(<ChatView mid="hub" sid="c1" />));
+      await rest(0);
+      reply = answered;
+      act(() => void captured.onSend!({ text: "这一轮之后再看", images: [] }));
+      await rest(1000);
+      expect(bodies).toHaveLength(1);
+      for (let minute = 0; minute < 20; minute++) await rest(SENT_GRACE_MS + 1000);
+      expect(drawn()).toBe(1);
+      expect(failed()).toBeNull();
+      says = { state: "failed", delivered: "none" };
+      await rest(SENT_GRACE_MS + 1000);
+      expect(failed()?.textContent).toContain("这一轮之后再看");
+      expect(button("重试")).toBeDefined();
+      expect(drawn()).toBe(1);
+      expect(bodies).toHaveLength(1);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  // A Codex App chat that is given turn after turn never rests, and its queue row is all there is of a message its
+  // computer holds: nothing in the transcript or the session says what became of it.
+  it.each([
+    ["still held", { state: "done", delivered: "queued", held: true }, "queued"],
+    ["it went in with others", { state: "done", delivered: "yes" }, "nothing"],
+    ["it was not delivered", { state: "failed", delivered: "none" }, "failed"],
+    ["nobody knows", { state: "unknown", delivered: "unknown" }, "failed"],
+    ["still held a week later", { state: "done", delivered: "queued", held: true }, "nothing"],
+  ] as const)("asks about a held message while the chat goes on working: %s", async (name, end, shows) => {
+    captured.session = { ...captured.session, agent: "codex", state: "working", status: "working", queued: [] } as Session;
+    localStorage.setItem("persona.token", "fixture-token");
+    vi.useFakeTimers();
+    const stop = startOutboxRechecks(), posted = vi.mocked(fetch), complaints = vi.spyOn(console, "error");
+    let says: object = { state: "done", delivered: "queued", held: true }, reads = 0;
+    const rest = async (minutes: number) => { for (let i = 0; i < minutes; i++) await act(async () => { await vi.advanceTimersByTimeAsync(SENT_GRACE_MS); await vi.dynamicImportSettled(); }); };
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const op = /\/ops\/([^/]+)$/.exec(String(input))?.[1];
+      if (!op) return posted(input, init);
+      reads++;
+      return Promise.resolve(json({ id: op, kind: "message", target: { path: "/api/v1/sessions/hub/c1/messages" }, ...says }));
+    }));
+    const drawn = () => host.textContent!.split("这一轮之后再看").length - 1, rows = () => host.querySelectorAll("[data-queue-row]").length;
+    const kept = () => localStorage.getItem(`outbox-msg:hub/c1/${bodies[0].client_msg_id}`);
+    try {
+      act(() => root.render(<ChatView mid="hub" sid="c1" />));
+      await rest(1);
+      reply = () => json({ ok: true, queued: true });
+      act(() => void captured.onSend!({ text: "这一轮之后再看", images: [] }));
+      await rest(5);
+      expect([drawn(), rows(), failed()]).toEqual([1, 1, null]);
+      expect(reads).toBeGreaterThan(1);
+      expect(reads).toBeLessThanOrEqual(5); // no more than once a minute
+      says = end;
+      if (name.endsWith("week later")) vi.setSystemTime(Date.now() + FAILED_RETENTION_MS);
+      await rest(2);
+      const asked = reads;
+      expect([drawn(), rows(), Boolean(failed())]).toEqual({ queued: [1, 1, false], nothing: [0, 0, false], failed: [1, 0, true] }[shows]);
+      expect(Boolean(kept())).toBe(shows !== "nothing");
+      await rest(20);
+      if (shows === "nothing") expect(reads).toBe(asked);
+      expect(bodies).toHaveLength(1);
+      expect(complaints.mock.calls.filter(([said]) => String(said).includes("same key"))).toEqual([]); // one row at any moment
+    } finally {
+      complaints.mockRestore();
+      stop();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([
+    ["queued by the Agent itself", () => json({ state: "done", delivered: "queued" }), 1],
+    ["not to be asked about now", () => json({}, 502), 20],
+  ] as const)("leaves the row of a message alone that its computer does not hold: %s", async (_, answer, most) => {
+    const busy = { ...captured.session, agent: "codex", state: "working", status: "working", queued: [] } as Session;
+    captured.session = busy;
+    localStorage.setItem("persona.token", "fixture-token");
+    vi.useFakeTimers();
+    const stop = startOutboxRechecks(), posted = vi.mocked(fetch);
+    let reads = 0;
+    const rest = async (minutes: number) => { for (let i = 0; i < minutes; i++) await act(async () => { await vi.advanceTimersByTimeAsync(SENT_GRACE_MS); await vi.dynamicImportSettled(); }); };
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const op = /\/ops\/([^/]+)$/.exec(String(input))?.[1];
+      if (!op) return posted(input, init);
+      reads++;
+      const said = answer();
+      return said.ok ? json({ id: op, kind: "message", target: { path: "/api/v1/sessions/hub/c1/messages" }, ...await said.json() }) : said;
+    }));
+    try {
+      act(() => root.render(<ChatView mid="hub" sid="c1" />));
+      await rest(1);
+      reply = () => json({ ok: true, queued: true });
+      act(() => void captured.onSend!({ text: "这一轮之后再看", images: [] }));
+      for (let minute = 0; minute < 20; minute++) {
+        captured.session = { ...busy, last_text: `step ${minute}` } as Session; // the turn goes on
+        act(() => root.render(<ChatView mid="hub" sid="c1" />));
+        await rest(1);
+        expect(host.querySelector("[data-queue-row]")?.textContent).toContain("这一轮之后再看");
+      }
+      expect(reads).toBeLessThanOrEqual(most);
+      expect(failed()).toBeNull();
+    } finally {
+      stop();
+      vi.useRealTimers();
     }
   });
 

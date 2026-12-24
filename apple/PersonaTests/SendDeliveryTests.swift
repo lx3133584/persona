@@ -9,7 +9,7 @@ import PersonaWire
 @Suite(.serialized)
 struct SendDeliveryTests {
     struct Cases: Decodable {
-        struct Client: Decodable { var name: String; var receipt: SendDelivery.Receipt; var shows: String }
+        struct Client: Decodable { var name: String; var receipt: SendDelivery.Receipt; var shows: String; var stays: Bool? }
         struct Timeline: Decodable { var name: String; var answer: String; var receipts: [String]; var shows: String }
         var recheck_seconds: [TimeInterval]
         var recheck_for_seconds: TimeInterval
@@ -72,7 +72,10 @@ struct SendDeliveryTests {
     }
 
     @Test func aReceiptShowsAsOnTheWeb() throws {
-        for c in try cases().clients { #expect(c.receipt.shows.rawValue == c.shows, "\(c.name)") }
+        for c in try cases().clients {
+            #expect(c.receipt.shows.rawValue == c.shows, "\(c.name)")
+            #expect(c.receipt.stays == (c.stays == true), "\(c.name)")
+        }
     }
 
     @Test(.timeLimit(.minutes(2))) func everySharedTimelineEndsAsOnTheWeb() async throws {
@@ -200,6 +203,98 @@ struct SendDeliveryTests {
         async let gone = model.outcome(of: id, pending: pending, api: hub.client) { false }
         await clock.advance(by: 60)
         do { _ = try await gone; Issue.record("a send nobody answered passed as sent") } catch { #expect(error.isGap) }
+        #expect(hub.requests.allSatisfy { $0.method == "GET" })
+    }
+
+    /// A Codex App chat's turn can take hours, and what is sent to it meanwhile waits on its computer: the bubble stays,
+    /// and says so once the hub hears that the message was given up, or that nobody knows where it is.
+    @Test(.timeLimit(.minutes(1)), arguments: ["none", "unknown"]) func aMessageItsComputerHoldsStaysUntilTheHubKnows(end: String) async throws {
+        let hub = FakeHub(), clock = StepClock()
+        let model = try opened(hub, clock)
+        hub.on("POST", messagesPath, json: #"{"ok":true,"queued":true}"#)
+        _ = model.chat(key).apply([item(3)], span: ItemSpan())
+        let id = try await sent("Behind the turn", model)
+        hub.on("GET", opPath(id), json: #"{"kind":"message","state":"done","delivered":"queued","held":true}"#)
+        _ = model.chat(key).apply([item(4)], span: ItemSpan(from: 3, to: 4)) // the turn goes on
+        await clock.advance(by: 60 * 60)
+        #expect(model.chat(key).pending.map(\.id) == [id])
+        #expect(model.chat(key).pending.first?.state == .sent)
+        hub.on("GET", opPath(id), json: receipt(end))
+        await clock.advance(by: 61)
+        let now = try #require(model.chat(key).pending.first)
+        #expect(now.id == id && now.state == .failed && now.failure != nil)
+        #expect(now.mayHaveArrived == (end == "unknown" ? true : nil))
+        #expect(now.refused == (end == "none" ? true : nil)) // Resend goes with the same id
+        #expect(hub.requests.count { $0.method == "POST" } == 1)
+    }
+
+    /// The same when a receipt says that it waits: its send was still on its way, or in doubt.
+    @Test(.timeLimit(.minutes(1)), arguments: [
+        APIError(status: 202, message: "?", fields: ["code": OpReceipt.pendingCode]),
+        APIError(status: 502, message: "?", fields: ["code": "node_unreachable", "delivered": "unknown"]),
+    ]) func aMessageFoundHeldStays(answer: APIError) async throws {
+        let hub = FakeHub(), clock = StepClock()
+        let model = try opened(hub, clock)
+        hub.on("POST", messagesPath) { _ in throw answer }
+        _ = model.chat(key).apply([item(3)], span: ItemSpan())
+        var message = PendingMessage(text: "Behind the turn", images: [])
+        message.state = .waiting
+        hub.on("GET", opPath(message.id), json: #"{"kind":"message","state":"done","delivered":"queued","held":true}"#)
+        model.chat(key).pending = [message]
+        model.flushOutbox()
+        for _ in 0..<50 where model.chat(key).pending.first?.state != .sent { await clock.advance(by: 2) }
+        _ = model.chat(key).apply([item(4)], span: ItemSpan(from: 3, to: 4)) // the turn goes on
+        for _ in 0..<60 { await clock.advance(by: 60) }
+        #expect(model.chat(key).pending.map(\.state) == [.sent])
+        hub.on("GET", opPath(message.id), json: receipt("yes"))
+        for _ in 0..<50 where !model.chat(key).pending.isEmpty { await clock.advance(by: 10) }
+        #expect(model.chat(key).pending.isEmpty)
+        #expect(hub.requests.count { $0.method == "POST" } == 1)
+    }
+
+    /// For a week since its computer took it, however long it waited here before. Then its bubble goes, not as one that
+    /// was not delivered, and the hub is asked no more.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false]) func aHeldMessageGoesAfterAWeek(over: Bool) async throws {
+        let hub = FakeHub(), clock = StepClock()
+        let model = try opened(hub, clock)
+        var message = PendingMessage(text: "Behind the turn", images: [])
+        message.state = .sent
+        message.createdAt = Date().addingTimeInterval(-AppModel.queuedWait - 60 * 60)
+        message.queuedAt = Date().addingTimeInterval(over ? -AppModel.queuedWait - 1 : -60 * 60)
+        model.chat(key).pending = [message]
+        hub.on("GET", opPath(message.id), json: #"{"kind":"message","state":"done","delivered":"queued","held":true}"#)
+        model.settleSend(key, message.id, .sent)
+        for _ in 0..<5 { await clock.advance(by: 60) }
+        #expect(model.chat(key).pending.map(\.state) == (over ? [] : [.sent]))
+        #expect(hub.requests.isEmpty == over)
+    }
+
+    /// It went on to its Agent, or the hub is too old to say: it goes as any sent message.
+    @Test(.timeLimit(.minutes(1))) func aQueuedMessageNoComputerHoldsGoes() async throws {
+        let hub = FakeHub(), clock = StepClock()
+        let model = try opened(hub, clock)
+        hub.on("POST", messagesPath, json: #"{"ok":true,"queued":true}"#)
+        _ = model.chat(key).apply([item(3)], span: ItemSpan())
+        let id = try await sent("Behind the turn", model)
+        hub.on("GET", opPath(id), json: receipt("queued"))
+        _ = model.chat(key).apply([item(4)], span: ItemSpan(from: 3, to: 4))
+        await clock.advance(by: 61)
+        #expect(model.chat(key).pending.isEmpty)
+        #expect(hub.requests.count { $0.path == opPath(id) } == 1)
+    }
+
+    /// The app was closed when the hub heard of it: it asks once the link is up.
+    @Test(.timeLimit(.minutes(1))) func aMessageGivenUpWhileTheAppWasClosedIsNotShownAsSent() async throws {
+        let hub = FakeHub(), clock = StepClock()
+        let model = try opened(hub, clock)
+        var message = PendingMessage(text: "Behind the turn", images: [])
+        message.state = .sent
+        message.queuedAt = Date().addingTimeInterval(-5 * 60 * 60)
+        model.chat(key).pending = [message]
+        hub.on("GET", opPath(message.id), json: receipt("none"))
+        model.followDeliveries()
+        await clock.advance(by: 1)
+        #expect(model.chat(key).pending.map(\.state) == [.failed])
         #expect(hub.requests.allSatisfy { $0.method == "GET" })
     }
 

@@ -71,6 +71,9 @@ export interface OutboxEntry {
   /** Why the computer sent the owner's message through a Claude session's message inbox (relay_reason): an uncertain
    *  one whose session runs an older Persona plugin says what fixes it. */
   relay?: string;
+  /** Its send was answered as queued: its computer can hold it for hours before it goes in, or is given up. The bubble
+   *  stays past its minute for as long as the hub's receipt says `held` (askQueued). */
+  queued?: boolean;
   /** Brought back after a reload: even an unconfirmed send can settle by the transcript's words. */
   restored?: boolean;
   /** A reload recovered the message's words, but its images only lived in the old page. */
@@ -138,7 +141,7 @@ export function settle(list: OutboxEntry[], users: Seen[], now: number, claimed 
   const tied = new Set(users.flatMap((u) => u.client_msg_id ?? []));
   return list.filter((e) => !shown.has(e) && !(e.state === "failed" && !e.wordsOnly && tied.has(e.id)) &&
     (e.state !== "failed" || now - e.at < FAILED_RETENTION_MS) &&
-    (e.state !== "sent" || now - (e.acceptedAt ?? e.at) < grace(e.id)));
+    (e.state !== "sent" || now - (e.acceptedAt ?? e.at) < (e.queued ? FAILED_RETENTION_MS : grace(e.id))));
 }
 
 // When this page wrote the messages it sent, by client_msg_id: a failed message goes before the first one written
@@ -273,7 +276,7 @@ function write(key: string, next: OutboxEntry[]) {
   for (const e of next) {
     const previous = before.find((x) => x.id === e.id);
     if (previous === e) continue; // another tab may already have settled this entry
-    if (e.state === "sent" && previous) acceptOutgoing(key, e.id, e.acceptedAt ?? e.at);
+    if (e.state === "sent" && previous) acceptOutgoing(key, e.id, e.acceptedAt ?? e.at, e.queued);
     else keepOutgoing(key, e);
   }
 }
@@ -406,7 +409,7 @@ export function keepOutgoing(key: string, e: Outgoing) {
     storeValue(storageKey, JSON.stringify({
       id: e.id, text: e.text, at: e.at, launcher: e.launcher, model: e.model, newId: e.newId, inDoubt: e.inDoubt, unsure: e.unsure,
       error: e.error, code: e.code, dialog: e.dialog, dialogMachine: e.dialogMachine, dialogSession: e.dialogSession,
-      relay: e.relay, state: e.state, acceptedAt: e.acceptedAt, wordsOnly: e.wordsOnly, clearable: e.clearable, images: e.images.length,
+      relay: e.relay, state: e.state, acceptedAt: e.acceptedAt, queued: e.queued, wordsOnly: e.wordsOnly, clearable: e.clearable, images: e.images.length,
       editGroupId: e.editGroupId, reuseImagesFromItemId: e.reuseImagesFromItemId, afterRewind: e.afterRewind, inboxItemId: e.inboxItemId,
       request: e.request, wentAgain: e.wentAgain || hasGoneAgain(storageKey),
     }));
@@ -420,23 +423,24 @@ export function keepOutgoing(key: string, e: Outgoing) {
 
 /** HTTP acceptance keeps the bubble pending across reloads, but never revives a copy already settled by an echo
  *  (possibly in another tab) before the HTTP response arrived. */
-export function acceptOutgoing(key: string, id: string, acceptedAt = Date.now()) {
+export function acceptOutgoing(key: string, id: string, acceptedAt = Date.now(), queued?: boolean) {
   if (conversationKeyDeleted(key)) return;
+  const accepted = { ...clearFailure, state: "sent" as const, acceptedAt, queued: queued || undefined, newId: undefined, inDoubt: undefined };
   // Navigation can restore the message while its original page's POST is still open. Update that existing bubble
   // too; the original component's setPending no longer reaches it. An already settled entry stays absent.
   const entries = list(key);
   if (entries.some((e) => e.id === id && e.state !== "sent")) {
-    setOutbox(key, entries.map((e) => e.id === id ? { ...e, ...clearFailure, state: "sent", acceptedAt, clearable: undefined, newId: undefined, inDoubt: undefined } : e));
+    setOutbox(key, entries.map((e) => e.id === id ? { ...e, ...accepted, clearable: undefined } : e));
   }
   const storageKey = keptKey(key, id);
   const mem = keptImageOnly.get(storageKey);
   if (mem) {
-    keptImageOnly.set(storageKey, { ...mem, ...clearFailure, state: "sent", acceptedAt, clearable: undefined, newId: undefined, inDoubt: undefined });
+    keptImageOnly.set(storageKey, { ...mem, ...accepted, clearable: undefined });
   }
   try {
     const saved = storedValue(storageKey);
     if (saved === null) return;
-    storeValue(storageKey, JSON.stringify({ ...JSON.parse(saved), ...clearFailure, state: "sent", acceptedAt, newId: undefined, inDoubt: undefined }));
+    storeValue(storageKey, JSON.stringify({ ...JSON.parse(saved), ...accepted }));
   } catch {
     // storage unavailable: keep only the current page's bubble
   }
@@ -518,15 +522,16 @@ export function restoreOutbox(mid: string, sid: string, inFlight: string[] = [])
     // live POST into a failed bubble with Retry. Accepted messages can return whenever this conversation is revisited.
     if (k.state !== "sent" && !first) return false;
     if (inFlight.includes(k.id) || list(key).some((e) => e.id === k.id)) return false;
-    // Preserve the original grace across reloads: a transcript may never echo a command verbatim, and retaining it
-    // indefinitely would leave a stale pending bubble and stored text forever. Unconfirmed sends still need Retry.
-    if (k.state === "sent" && now - (k.acceptedAt ?? k.at) >= SENT_GRACE_MS) {
+    // Every message has a bounded local life; fresh refusals keep Retry and Delete.
+    if (now - (k.state === "sent" ? k.acceptedAt ?? k.at : k.at) >= FAILED_RETENTION_MS) {
       forgetOutgoing(key, k.id);
       return false;
     }
-    // Abandoned failures and unsent messages have a bounded local life; fresh refusals keep Retry and Delete.
-    if (k.state !== "sent" && now - k.at >= FAILED_RETENTION_MS) {
-      forgetOutgoing(key, k.id);
+    // Preserve the original grace across reloads: a transcript may never echo a command verbatim, and retaining it
+    // indefinitely would leave a stale pending bubble. Unconfirmed sends still need Retry.
+    if (k.state === "sent" && now - (k.acceptedAt ?? k.at) >= SENT_GRACE_MS) {
+      if (k.queued) void askQueued(mid, sid, k.id);
+      else forgetOutgoing(key, k.id);
       return false;
     }
     return true;
@@ -607,7 +612,7 @@ async function deliver(mid: string, sid: string, e: OutboxEntry, flight = beginM
       return true;
     }
     flight.finish("delivered");
-    update(key, e.id, { ...clearFailure, state: "sent", acceptedAt: Date.now(), clearable: undefined });
+    update(key, e.id, { ...clearFailure, state: "sent", acceptedAt: Date.now(), queued: r?.queued || undefined, clearable: undefined });
     showLauncherNote(`${mid}/${sid}`, r?.launcher_note);
     // An outside-terminal Claude took it behind a question only the computer can answer (#5890).
     if (r?.waits_on_computer) toast(t("lib-outbox.waits_on_computer"), "info");
@@ -655,8 +660,13 @@ export interface ClientOperation {
   state?: string;
   /** What became of the message, by the hub; absent from an older one. */
   delivered?: string;
+  /** A queued message is still on its computer, which will put it in or say that it did not. */
+  held?: boolean;
   result?: { status?: number; body?: string };
 }
+
+/** The message of this receipt has not gone in yet: its bubble stays, however long that takes. */
+export const deliveryStays = (op: ClientOperation): boolean => op.delivered === "queued" && op.held === true;
 
 /** What a message shows as for the hub's receipt of its send (spec/fixtures/send-delivery). An older hub says only the
  *  operation's state and the answer it recorded. */
@@ -728,42 +738,51 @@ export function checkOutbox(mid: string, sid: string, id: string): Promise<Outbo
   return readDelivery(mid, sid, id, true);
 }
 
-function readDelivery(mid: string, sid: string, id: string, refreshTranscript: boolean): Promise<OutboxCheck> {
+/** The hub's receipt of a send; `missing`: it has no record of it. `gone`: a sent message's bubble goes by this answer,
+ *  for its computer no longer holds it, or the hub cannot say. None of them: the hub could not be asked. */
+async function readReceipt(mid: string, sid: string, id: string, current: () => boolean): Promise<{ receipt?: ClientOperation; missing?: boolean; gone?: boolean }> {
+  try {
+    const op = await api<ClientOperation>(`/ops/${encodeURIComponent(id)}`, { token: getToken(), tokenOwner: credentialOwner(), isAuthContextCurrent: current });
+    if (!messageOperation(op, mid, sid, id)) return { gone: true };
+    const shows = deliveryShows(op);
+    return { receipt: op, gone: shows === "kept" || shows === "sent" && !deliveryStays(op) };
+  } catch (err) {
+    // Only the hub's operation lookup can report a missing receipt. A gateway or an older hub may return its own 404.
+    const missing = err instanceof ApiError && err.status === 404 && err.isJson && err.code === "not_found" && err.body.error === "no such operation";
+    return { missing, gone: missing };
+  }
+}
+
+/** `answer`: the receipt, when it was just read. */
+function readDelivery(mid: string, sid: string, id: string, refreshTranscript: boolean, answer?: Awaited<ReturnType<typeof readReceipt>>): Promise<OutboxCheck> {
   const key = outboxKey(mid, sid);
   const entry = list(key).find((x) => x.id === id);
-  if (!entry || !unsettled(entry)) return Promise.resolve("stale");
+  const asked = entry && askedAbout(entry), drop = () => write(key, list(key).filter((x) => x.id !== id));
+  if (asked && Date.now() - (entry.acceptedAt ?? entry.at) >= FAILED_RETENTION_MS) drop();
+  if (!entry || !unsettled(entry) && !asked || !list(key).includes(entry)) return Promise.resolve("stale");
   const existing = checks.get(entry);
   if (existing) return existing;
   const token = getToken(), tokenOwner = credentialOwner();
   const current = () => credentialOwner() === tokenOwner && getToken() === token && list(key).find((x) => x.id === id) === entry;
   const run = (async (): Promise<OutboxCheck> => {
-    let op: ClientOperation | undefined;
-    let missing = false;
-    let unavailable = false;
-    try {
-      op = await api<ClientOperation>(`/ops/${encodeURIComponent(id)}`, { token, tokenOwner, isAuthContextCurrent: current });
-    } catch (err) {
-      // Only the hub's operation lookup can report a missing receipt. A gateway or an older hub may return its own 404.
-      missing = err instanceof ApiError && err.status === 404 && err.isJson && err.code === "not_found" && err.body.error === "no such operation";
-      unavailable = !missing;
-    }
+    const { receipt, missing, gone } = answer ?? await readReceipt(mid, sid, id, current);
     if (!current()) return "stale";
     if (refreshTranscript) refreshOutboxTranscript(key);
     if (!current()) return "stale";
-    const receipt = op && messageOperation(op, mid, sid, id) ? op : undefined;
     const outcome = receipt && (receipt.state === "failed" || receipt.state === "unknown") ? operationOutcome(receipt) : undefined;
     const shows = receipt && deliveryShows(receipt);
-    if (shows === "kept") {
-      write(key, list(key).filter((x) => x.id !== id)); // the row's bubble shows it (lib/undelivered.ts)
+    if (shows === "kept" || asked && gone) {
+      drop(); // kept: the row's bubble shows it (lib/undelivered.ts)
       return "applied";
     }
     if (shows === "sent") {
-      update(key, id, { ...clearFailure, state: "sent", acceptedAt: Date.now(), clearable: undefined, newId: undefined, inDoubt: undefined, checkFailed: undefined });
-      return "applied";
+      // Still on its computer: asked again in a minute, for a week since it was first taken.
+      update(key, id, { ...clearFailure, state: "sent", acceptedAt: !gone && entry.acceptedAt || Date.now(), queued: !gone || undefined, clearable: undefined, newId: undefined, inDoubt: undefined, checkFailed: undefined });
+      return asked ? "unknown" : "applied";
     }
     if (shows === "failed") {
-      const failure = outcome && outcome.status >= 400 ? failureDetails(outcome) : { ...clearFailure, error: t("lib-outbox.delivery_failed") };
-      update(key, id, { ...failure, state: "failed", inDoubt: false, newId: true, checkFailed: undefined });
+      const failure = outcome && outcome.status >= 400 ? failureDetails(outcome) : { ...clearFailure, error: t(entry.lostImages ? "lib-outbox.not_confirmed_images" : "lib-outbox.delivery_failed") };
+      update(key, id, { ...failure, state: "failed", queued: undefined, inDoubt: false, newId: true, checkFailed: undefined });
       return "not_applied";
     }
     const age = Date.now() - entry.at;
@@ -777,9 +796,9 @@ function readDelivery(mid: string, sid: string, id: string, refreshTranscript: b
       return "not_applied";
     }
     // Pending and unknown keep the original id and the read-only fallback. This hint belongs to this page.
-    if (receipt && !entry.inDoubt) update(key, id, { ...clearFailure, state: "failed", error: t("lib-outbox.delivery_unknown"), inDoubt: true, checkFailed: true });
+    if (receipt && !entry.inDoubt) update(key, id, { ...clearFailure, state: "failed", error: t("lib-outbox.delivery_unknown"), queued: undefined, inDoubt: true, checkFailed: true });
     else if (entry.inDoubt && !entry.checkFailed) setOutbox(key, list(key).map((e) => e === entry ? { ...e, checkFailed: true } : e));
-    return unavailable ? "unavailable" : "unknown";
+    return receipt || gone ? "unknown" : "unavailable";
   })();
   checks.set(entry, run);
   const forget = () => checks.delete(entry);
@@ -789,6 +808,37 @@ function readDelivery(mid: string, sid: string, id: string, refreshTranscript: b
 
 /** Nobody has said yet what became of this send. */
 const unsettled = (e: OutboxEntry) => e.unsure ? e.state !== "sent" : e.state === "failed" && Boolean(e.inDoubt);
+
+/** Its computer took it and may hold it still. */
+const askedAbout = (e: OutboxEntry) => e.state === "sent" && Boolean(e.queued);
+/** Its computer holds it: past its minute an entry stays as queued only for that. */
+export const heldBack = (e: OutboxEntry) => askedAbout(e) && Date.now() - (e.acceptedAt ?? e.at) >= SENT_GRACE_MS;
+
+const asking = new Map<string, Promise<number | void>>();
+
+/** A sent message whose time is over: its row leaves the chat (ChatView), or a page finds it kept. The hub is asked first,
+ *  however its send was answered: the receipt says whether a bubble stays (readReceipt). When nobody answers, one that is
+ *  not known to have gone in keeps it. While the chat works (`working`), one whose computer does not hold it and that is
+ *  not known to have gone in is in the Agent's own queue: its row stays, and the result is when to ask again. */
+export function askQueued(mid: string, sid: string, id: string, working = false): Promise<number | void> {
+  const key = outboxKey(mid, sid), name = keptKey(key, id), owner = credentialOwner(), token = getToken();
+  const kept = () => keptEntries(key).find((x) => x.id === id);
+  const current = () => credentialOwner() === owner && getToken() === token && Boolean(kept()) && !list(key).some((x) => x.id === id);
+  const run = asking.get(name) ?? (async () => {
+    if (!current()) return;
+    const answer = await readReceipt(mid, sid, id, current);
+    const e = kept();
+    if (!e || !current()) return; // its copy came meanwhile
+    if (Date.now() - (e.acceptedAt ?? e.at) >= FAILED_RETENTION_MS) return forgetOutgoing(key, id);
+    if (working && !answer.receipt && !answer.gone) return Date.now() + SENT_GRACE_MS;
+    if (working && answer.gone && answer.receipt?.delivered !== "yes" && answer.receipt?.delivered !== "later") return Infinity;
+    if (answer.gone || !answer.receipt && e.state === "sent" && !e.queued) return forgetOutgoing(key, id);
+    setOutbox(key, [...list(key), { ...e, lostImages: e.lostImages || undefined, state: "sent", queued: true, restored: true }]);
+    await readDelivery(mid, sid, id, false, answer);
+  })().finally(() => asking.delete(name));
+  asking.set(name, run);
+  return run;
+}
 
 const RECHECK_DELAY_MS = 250;
 
@@ -819,6 +869,17 @@ export function startOutboxRechecks(): () => void {
         const again = (id: string) => {
           if (unheard.includes(id) && credentialOwner() === owner) goAgain(mid, sid, id);
         };
+        for (const e of entries.filter(askedAbout)) {
+          const check = async () => {
+            const now = outboxEntry(mid, sid, e.id);
+            if (!now || !askedAbout(now)) return "stale"; // in doubt since: asked about below, sooner than in a minute
+            const result = await readDelivery(mid, sid, e.id, false);
+            if (result === "applied" || result === "not_applied") refreshOutboxTranscript(key);
+            return result;
+          };
+          if (includeChecked && Date.now() - (e.acceptedAt ?? e.at) >= SENT_GRACE_MS) void check(); // back on the page: it may have been given up meanwhile
+          void import("./send-delivery").then((m) => m.followDelivery(`${key}/${e.id}/held`, check, () => stopped || credentialOwner() !== owner, () => SENT_GRACE_MS));
+        }
         const jobs = asked.map(async ({ id }) => {
           const check = () => readDelivery(mid, sid, id, false);
           const result = await check();
@@ -848,13 +909,13 @@ export function startOutboxRechecks(): () => void {
     const key = outboxKey(String(m.machine_id), String(m.session_id)), id = String(m.client_msg_id);
     // the chat's own bubble has its copy kept for a reload; the chat drops the bubble once the message is here
     const e = m.state === "failed" && (list(key).find((x) => x.id === id) ?? keptEntries(key).find((x) => x.id === id));
-    if (e && e.state === "sent") write(key, [...list(key).filter((x) => x.id !== id), { ...e, state: "failed", error: t("lib-outbox.delivery_unknown"), inDoubt: true }]);
+    if (e && e.state === "sent") write(key, [...list(key).filter((x) => x.id !== id), { ...e, state: "failed", queued: undefined, error: t("lib-outbox.delivery_unknown"), inDoubt: true }]);
   });
   const offOutbox = subscribe(() => {
     const next = getState().outbox;
     if (next === previous) return;
     const added = Object.entries(next).some(([key, entries]) =>
-      entries.some((entry) => unsettled(entry) && !entry.checkFailed && !previous[key]?.includes(entry)));
+      entries.some((entry) => (unsettled(entry) && !entry.checkFailed || askedAbout(entry)) && !previous[key]?.includes(entry)));
     previous = next;
     // A send can become uncertain without a disconnect. This also picks up messages restored when a chat opens.
     if (added && document.visibilityState === "visible") schedule(false);

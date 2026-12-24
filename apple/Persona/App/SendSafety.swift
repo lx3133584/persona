@@ -249,6 +249,7 @@ extension AppModel {
                 keptUndelivered(key, msg.id, reply.undelivered)
                 return .kept
             }
+            if let i = chat(key).pending.firstIndex(where: { $0.id == msg.id }) { chat(key).pending[i].queuedAt = reply.queued == true ? .now : nil }
             let waits = reply.waitsOnComputer == true
             if waits, visibleSession == key {
                 // Sent, but the Agent reads it only after the question on the computer is answered (#5890). Only on

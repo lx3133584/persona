@@ -94,6 +94,8 @@ func TestRetryTakesADroppedClaim(t *testing.T) {
 		{"let go of", `,"queue":"dropped"`, proto.EchoQueueDropped, false, ""},
 		{"still queued", `,"queue":"held"`, proto.EchoQueueHeld, false, SendStateDelivered},
 		{"lost with its node", `,"queue":"lost"`, proto.EchoQueueLost, false, SendStateDelivered},
+		{"passed on to the Agent's own queue", `,"queue":"passed"`, proto.EchoQueuePassed, false, SendStateDelivered},
+		{"handed to its Agent with others", `,"queue":"handed"`, proto.EchoQueueHanded, false, SendStateDelivered},
 		{"found after all", `,"queue":"dropped","line":"u7"`, proto.EchoQueueDropped, true, SendStateDelivered},
 	} {
 		id := fmt.Sprintf("00000000-0000-4000-8000-0000000000b%d", i)
@@ -119,12 +121,17 @@ func TestRetryTakesADroppedClaim(t *testing.T) {
 				t.Fatalf("%s, %s: %+v %v, want %+v", tc.name, when, sent, err, m)
 			}
 		}
+		ended := SentMessage{State: SendStateDelivered, Landed: tc.landed, Queue: tc.queue}
+		record(first, `,"queue":"held"`)
+		want("while it waits", SentMessage{State: SendStateDelivered, Queue: proto.EchoQueueHeld})
 		record(first, tc.echo)
-		if tc.queue != proto.EchoQueueHeld { // earlier notices that arrive late
-			record(first, `,"queue":"held"`)
-			record(first, "")
+		want("before the retry", ended)
+		if tc.queue != proto.EchoQueueHeld {
+			for _, late := range []string{`,"queue":"held"`, ""} { // earlier notices that arrive late
+				record(first, late)
+				want("after a late notice"+late, ended)
+			}
 		}
-		want("before the retry", SentMessage{State: SendStateDelivered, Landed: tc.landed, Queue: tc.queue})
 		if taken, err := d.ReopenClientOp(ctx, id, "done"); err != nil || !taken {
 			t.Fatalf("%s: reopen %v %v", tc.name, taken, err)
 		}

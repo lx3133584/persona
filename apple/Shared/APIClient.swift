@@ -1868,13 +1868,15 @@ nonisolated struct APIClient: Sendable {
     /// did not go in and the assistant keeps it to send by itself (`delivered` "later", `undelivered`: #10194).
     nonisolated struct SendReply: Decodable, Sendable {
         var waitsOnComputer: Bool?
+        /// Its computer has it and puts it in later, behind the running turn.
+        var queued: Bool?
         var delivered: String?
         var undelivered: UndeliveredMessage?
         var approvalReply: Bool?
         var interactionID: String?
         var kept: Bool { delivered == "later" }
         enum CodingKeys: String, CodingKey {
-            case waitsOnComputer = "waits_on_computer", delivered, undelivered
+            case waitsOnComputer = "waits_on_computer", queued, delivered, undelivered
             case approvalReply = "approval_reply", interactionID = "interaction_id"
         }
     }

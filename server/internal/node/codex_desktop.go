@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/agentexec/codex/appdb"
 	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdesktop"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/codexqueue/codexheld"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -177,14 +178,14 @@ func (n *Node) sendCodexDesktop(ctx context.Context, src codexSource, text strin
 		clientID = newUUID()
 		ctx = context.WithValue(ctx, sendTraceKey{}, clientID)
 	}
-	msg := codexDesktopMessage{text: text, paths: paths, clientID: clientID}
 	// Serialize both native-queue and legacy-bus delivery per thread (codex_desktop_queue.go), and while the App runs a
 	// turn on the legacy bus hold the message until the turn ends so it is never steered into the running turn.
-	return n.sendOrHoldCodexDesktop(ctx, src, msg)
+	return n.sendOrHoldCodexDesktop(ctx, src, codexheld.New(clientID, text, paths...))
 }
 
-// startCodexDesktopTurn asks the window owning src's thread to run a turn with input, as the App's own composer does.
-func (n *Node) startCodexDesktopTurn(ctx context.Context, src codexSource, input []map[string]any) error {
+// startCodexDesktopTurn asks the window owning src's thread to run a turn with msgs, as the App's own composer does. With
+// own it did not: the App's bus is gone, and Codex's own queue was to take the first of them alone.
+func (n *Node) startCodexDesktopTurn(ctx context.Context, src codexSource, msgs []codexheld.Message) (own bool, err error) {
 	ctx, cancel := context.WithTimeout(ctx, codexDesktopTimeout)
 	defer cancel()
 	c, err := dialCodexDesktop(ctx, src.home)
@@ -192,15 +193,15 @@ func (n *Node) startCodexDesktopTurn(ctx context.Context, src codexSource, input
 		// The App may have restarted between the routing decision and delivery of a held message.
 		if missingCodexDesktopBus(err) {
 			if cli := codexDesktopQueueCLI(src.home); cli != "" {
-				return n.enqueueCodexDesktop(ctx, cli, src, input)
+				return true, n.enqueueCodexDesktop(ctx, cli, src, codexheld.Input(msgs[0]))
 			}
 		}
-		return codexDesktopUnavailable(ctx)
+		return false, codexheld.Later(codexDesktopUnavailable(ctx))
 	}
 	defer c.close()
 	owner, err := c.loadedOwner(ctx, src.thread)
 	if err != nil {
-		return err
+		return false, err
 	}
 	clientID, _ := ctx.Value(sendTraceKey{}).(string)
 	if clientID == "" {
@@ -209,16 +210,19 @@ func (n *Node) startCodexDesktopTurn(ctx context.Context, src codexSource, input
 	turn := map[string]any{
 		"conversationId": src.thread,
 		"turnStart": map[string]any{
-			"request": map[string]any{"threadId": src.thread, "clientUserMessageId": clientID, "input": input},
+			"request": map[string]any{"threadId": src.thread, "clientUserMessageId": clientID, "input": codexheld.Input(msgs...)},
 			"context": map[string]any{},
 		},
 	}
+	if err := codexheld.Asking(ctx, false); err != nil {
+		return false, refusal("codex_read_only", err.Error(), nil)
+	}
 	if _, err := c.request("thread-follower-start-turn", turn, owner.HandledByClient); err != nil {
 		// The owner took the request: whether the turn started is not known.
-		return uncertain(err)
+		return false, uncertain(err)
 	}
 	n.notifyCodex()
-	return nil
+	return false, nil
 }
 
 // interruptCodexDesktop stops the turn running in a thread the Codex App owns, as the App's own stop button does

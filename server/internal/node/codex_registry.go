@@ -675,6 +675,7 @@ func (n *Node) runCodex(ctx context.Context) {
 	}
 	n.configureCodex(proto.CodexConfig{})
 	go n.publishCodex(ctx)
+	go n.resumeCodexHeld()
 	n.rememberCodex()
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()

@@ -79,15 +79,22 @@ func sentMessage(ctx context.Context, store any, id string) (db.SentMessage, err
 // Delivery reads what became of the message op sent. A send's own record that cannot be read leaves the operation to say
 // what it knows, which for a queued message is not enough: its computer may have let go of it since.
 func Delivery(ctx context.Context, store any, op *db.ClientOp, logf func(string, ...any)) proto.SendOutcome {
+	outcome, _ := delivery(ctx, store, op, logf)
+	return outcome
+}
+
+// delivery is Delivery; held says that the computer still has the message and will put it in or say that it did not. A
+// message that is only answered as queued has gone on to its Agent.
+func delivery(ctx context.Context, store any, op *db.ClientOp, logf func(string, ...any)) (outcome proto.SendOutcome, held bool) {
 	sent, err := sentMessage(ctx, store, op.ID)
-	outcome := MessageDelivery(op, sent)
+	outcome = MessageDelivery(op, sent)
 	if err != nil {
 		logf("message %s: read its send record: %v", op.ID, err)
 		if outcome == proto.SendQueued {
-			return proto.SendInDoubt
+			return proto.SendInDoubt, false
 		}
 	}
-	return outcome
+	return outcome, outcome == proto.SendQueued && sent.Queue == proto.EchoQueueHeld
 }
 
 // LetGo reports whether the record of the message sent under id says that its computer let go of it. The notice of that
@@ -114,12 +121,14 @@ func Receipt(ctx context.Context, store any, op *db.ClientOp, logf func(string, 
 	if op.Kind != "message" {
 		return op
 	}
-	outcome, shown := Delivery(ctx, store, op, logf), *op
+	outcome, held := delivery(ctx, store, op, logf)
+	shown := *op
 	shown.State = shownState(op.State, outcome)
 	return struct {
 		*db.ClientOp
 		Delivered proto.SendOutcome `json:"delivered"`
-	}{&shown, outcome}
+		Held      bool              `json:"held,omitempty"`
+	}{&shown, outcome, held}
 }
 
 // Replay is the answer to a repeated POST of a message once its receipt says more than its own answer did (outcome): ok is

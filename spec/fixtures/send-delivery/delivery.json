@@ -15,6 +15,28 @@
       "description": "A running Agent queued it: the computer has it, and it is not in the transcript yet.",
       "op": { "state": "done", "status": 200, "body": { "ok": true, "queued": true } },
       "send": { "state": "delivered", "queue": "held" },
+      "delivered": "queued",
+      "held": true
+    },
+    {
+      "name": "queued_and_handed_over",
+      "description": "The computer handed it to the Agent. It is not in the transcript in its own words (two messages went in as one).",
+      "op": { "state": "done", "status": 200, "body": { "ok": true, "queued": true } },
+      "send": { "state": "delivered", "queue": "handed" },
+      "delivered": "yes"
+    },
+    {
+      "name": "queued_and_passed_on",
+      "description": "The computer put it into the Agent's own queue. The user can still take it back there.",
+      "op": { "state": "done", "status": 200, "body": { "ok": true, "queued": true } },
+      "send": { "state": "delivered", "queue": "passed" },
+      "delivered": "queued"
+    },
+    {
+      "name": "queued_and_handed_over_by_an_older_node",
+      "description": "An older node only stops saying that it holds the message.",
+      "op": { "state": "done", "status": 200, "body": { "ok": true, "queued": true } },
+      "send": { "state": "delivered" },
       "delivered": "queued"
     },
     {
@@ -121,6 +143,7 @@
     { "name": "delivered", "receipt": { "state": "done", "delivered": "yes" }, "shows": "sent" },
     { "name": "found_in_the_transcript", "receipt": { "state": "unknown", "delivered": "yes" }, "shows": "sent" },
     { "name": "queued_behind_a_turn", "receipt": { "state": "done", "delivered": "queued" }, "shows": "sent" },
+    { "name": "held_by_its_computer", "receipt": { "state": "done", "delivered": "queued", "held": true }, "shows": "sent", "stays": true },
     { "name": "queued_and_dropped", "receipt": { "state": "failed", "delivered": "none", "result": { "status": 200, "body": "eyJvayI6dHJ1ZSwicXVldWVkIjp0cnVlfQ==" } }, "shows": "failed" },
     { "name": "kept_by_the_manager", "receipt": { "state": "done", "delivered": "later" }, "shows": "kept" },
     { "name": "kept_and_delivered_since", "receipt": { "state": "done", "delivered": "yes", "result": { "status": 202, "body": "eyJkZWxpdmVyZWQiOiJsYXRlciJ9" } }, "shows": "sent" },

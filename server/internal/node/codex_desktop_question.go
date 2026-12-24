@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/agentexec/codex/codexdesktop"
+	"github.com/nwverse/persona/server/internal/node/codexqueue/codexheld"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -73,7 +74,7 @@ func (n *Node) codexReplyDesktop(ctx context.Context, session string, card *code
 		return refusal(screen.PromptChanged, "Codex is no longer waiting for this answer.", nil)
 	}
 
-	t := codexDesktopQueue.thread(src)
+	t := codexDesktopQueue.Chat(src.home, src.thread)
 	// All transport retries of this occurrence carry the same client message ID.
 	ctx = context.WithValue(ctx, sendTraceKey{}, fmt.Sprintf("%s-%d", card.ix.ID, card.ix.CreatedAt.UnixNano()))
 	err = n.submitDesktopQuestion(ctx, session, t, card, msg, canWait, allowNative)
@@ -110,9 +111,9 @@ func (n *Node) codexReplyDesktop(ctx context.Context, session string, card *code
 	}
 }
 
-func (n *Node) submitDesktopQuestion(ctx context.Context, session string, t *codexDesktopThread, card *codexCard, msg string, canWait, allowNative bool) error {
-	t.send.Lock()
-	defer t.send.Unlock()
+func (n *Node) submitDesktopQuestion(ctx context.Context, session string, t *codexheld.Chat, card *codexCard, msg string, canWait, allowNative bool) error {
+	t.Lock()
+	defer t.Unlock()
 	src := *card.desktop
 	working, mark := n.codexDesktopTurnState(ctx, src)
 	// A follower start on a running turn may deliver twice. Only steer a pinned
@@ -125,7 +126,7 @@ func (n *Node) submitDesktopQuestion(ctx context.Context, session string, t *cod
 			turn, _ = n.codexTurnStateForSendNow(ctx, c, thread)
 		}
 	}
-	if len(t.held) != 0 || t.recentlyStarted(mark) || (working && turn == "") {
+	if held, err := n.codexHeld().Read(src.home, src.thread); err != nil || held.Waits() || t.JustStarted(mark, codexDesktopStartGrace) || (working && turn == "") {
 		if canWait {
 			return codexAnswerWaiting("Waiting for the Codex App to receive this answer.", "native_unavailable")
 		}
@@ -160,7 +161,8 @@ func (n *Node) submitDesktopQuestion(ctx context.Context, session string, t *cod
 			if !codexDesktopChat(src) || !codexDesktopAvailable(src.home) {
 				return codexAnswerWaiting("No desktop writer is available.", "protocol_unavailable")
 			}
-			return t.start(ctx, n, []codexDesktopMessage{{text: msg}}, mark)
+			_, err := n.startOnCodexDesktop(ctx, t, src, mark, codexheld.New("", msg))
+			return err
 		}
 		err := owner.wire.call(ctx, method, params, nil)
 		if err != nil {

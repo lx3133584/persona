@@ -15,13 +15,15 @@ const (
 // String returns the outcome as it is on the wire.
 func (o SendOutcome) String() string { return string(o) }
 
-// EchoQueue is where a message stands that its computer took and has not put in yet (the `queue` of a session.echo).
+// EchoQueue is where a message stands that its computer took and queued (the `queue` of a session.echo); all but held end it.
 type EchoQueue string
 
 const (
-	EchoQueueHeld    EchoQueue = "held"    // it waits in the node's memory for the running turn to end
+	EchoQueueHeld    EchoQueue = "held"    // it waits on its computer for the running turn to end
 	EchoQueueLost    EchoQueue = "lost"    // the node lost hold of it: it may have gone in, or still do
 	EchoQueueDropped EchoQueue = "dropped" // the node let go of it, and it did not go in
+	EchoQueueHanded  EchoQueue = "handed"  // the Agent took it, alone or with others as one message
+	EchoQueuePassed  EchoQueue = "passed"  // it went on to the Agent's own queue, where it can still be taken back
 )
 
 // String returns the state as it is on the wire.
@@ -41,13 +43,13 @@ type SendEvidence struct {
 // been able to look is no evidence: only SendNotTaken lets it be sent again.
 func (e SendEvidence) Outcome() SendOutcome {
 	switch {
-	case e.Written:
+	case e.Written || e.Queue == EchoQueueHanded:
 		return SendWritten
 	case e.Running:
 		return SendRunning
 	case e.Queue == EchoQueueDropped:
 		return SendNotTaken
-	case e.Queue == EchoQueueHeld:
+	case e.Queue == EchoQueueHeld || e.Queue == EchoQueuePassed:
 		return SendQueued
 	case e.Queue == EchoQueueLost: // its send was answered before: that it was taken says nothing any more
 	case e.Answer != "" && e.Answer != SendInDoubt:

@@ -8,7 +8,9 @@ import (
 	"errors"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -18,6 +20,8 @@ import (
 
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/node/codexapptest"
+	"github.com/nwverse/persona/server/internal/node/codexqueue"
+	"github.com/nwverse/persona/server/internal/node/codexqueue/codexheld"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -46,34 +50,20 @@ func TestCodexDesktopUserChatWithoutLegacySidebarEntry(t *testing.T) {
 	}
 }
 
-// fakeNativeQueueCLI is a Codex CLI whose app-server serves the thread queue. It has no model catalog: model/list (the
-// first page's id is 2) gets the error an app-server without the method gives, so a launcher model list falls back to
-// the home's models cache at once instead of waiting out launcherModelsTimeout (45 s) for an answer.
 func fakeNativeQueueCLI(t *testing.T, home, pending, reply string, dropAfterAdd bool) string {
-	t.Helper()
-	cli := filepath.Join(home, "codex")
-	if reply == "" && !dropAfterAdd {
-		reply = `{"id":3,"result":{"queuedSubmission":{"id":"ack","clientUserMessageId":"mobile-send-42"}}}`
+	return codexapptest.QueueCLI(t, home, pending, reply, dropAfterAdd)
+}
+
+// useCodexQueue has the node find *cli for the home it is in, and run open where it has the App open a conversation.
+func useCodexQueue(t *testing.T, cli *string, open func(context.Context, string, codexSource) error) {
+	oldCLI, oldOpen := codexDesktopQueueCLI, openCodexQueueThread
+	t.Cleanup(func() { codexDesktopQueueCLI, openCodexQueueThread = oldCLI, oldOpen })
+	openCodexQueueThread, codexDesktopQueueCLI = open, func(home string) string {
+		if realPath(home) != realPath(filepath.Dir(*cli)) {
+			return ""
+		}
+		return *cli
 	}
-	addAction := `printf '%s\n' '` + reply + `'`
-	if dropAfterAdd {
-		addAction = `exit 0`
-	}
-	script := `#!/bin/sh
-while IFS= read -r line; do
-  printf '%s\n' "$line" >> "$CODEX_HOME/requests"
-  case "$line" in
-    *'"method":"initialize"'*) printf '%s\n' '{"id":1,"result":{}}';;
-    *'"method":"thread/queue/list"'*) printf '%s\n' '{"id":2,"result":{"data":[{"clientUserMessageId":"` + pending + `"}]}}';;
-    *'"method":"thread/queue/add"'*) ` + addAction + `;;
-    *'"method":"model/list"'*) printf '%s\n' '{"id":2,"error":{"code":-32601,"message":"Method not found"}}';;
-  esac
-done
-`
-	if err := os.WriteFile(cli, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	return cli
 }
 
 func fakeCodexQueueFallbackCLI(t *testing.T, home, list, add, help string, exit int, diagnostic string) string {
@@ -211,7 +201,7 @@ func TestCodexNativeQueueFailuresNeverSucceedOrDoubleSend(t *testing.T) {
 			}
 			cli := fakeCodexQueueFallbackCLI(t, home, tc.list, tc.add, tc.help, tc.exit, tc.diagnostic)
 			ctx, queued := withSendQueued(context.WithValue(t.Context(), sendTraceKey{}, "mobile-send-42"))
-			err := (&Node{}).enqueueCodexDesktop(ctx, cli, codexSource{home: home, thread: "018f0000-0000-4000-8000-000000000006"}, codexDesktopInput([]codexDesktopMessage{{text: "hello"}}))
+			err := (&Node{}).enqueueCodexDesktop(ctx, cli, codexSource{home: home, thread: "018f0000-0000-4000-8000-000000000006"}, codexheld.Input(codexheld.New("", "hello")))
 			if err == nil || *queued || maybeDelivered(err) != tc.unknown {
 				t.Fatalf("queued=%t err=%v unknown=%t", *queued, err, maybeDelivered(err))
 			}
@@ -321,7 +311,7 @@ func TestCodexNativeQueueLegacyResumeRequiresThreadOwner(t *testing.T) {
 	cli := fakeCodexQueueFallbackCLI(t, home, `{"id":2,"error":{"code":-32601}}`, "",
 		"--resume <THREAD> --client-user-message-id <ID>", 0, `{"queuedSubmission":{"id":"ack","clientUserMessageId":"`+clientID+`"}}`)
 	ctx, queued := withSendQueued(context.WithValue(t.Context(), sendTraceKey{}, clientID))
-	input := codexDesktopInput([]codexDesktopMessage{{text: "hello"}})
+	input := codexheld.Input(codexheld.New("", "hello"))
 	if err := (&Node{}).enqueueCodexDesktop(ctx, cli, codexSource{home: home, thread: thread}, input); err != nil || !*queued {
 		t.Fatalf("legacy delivery to verified owner: queued=%t err=%v", *queued, err)
 	}
@@ -348,7 +338,7 @@ func TestCodexNativeQueueFallsBackAfterInitializationFailure(t *testing.T) {
 	}
 	ctx, queued := withSendQueued(context.WithValue(t.Context(), sendTraceKey{}, "mobile-send-42"))
 	src := codexSource{home: home, thread: newUUID()}
-	input := codexDesktopInput([]codexDesktopMessage{{text: "hello"}})
+	input := codexheld.Input(codexheld.New("", "hello"))
 	if err := (&Node{}).enqueueCodexDesktop(ctx, cli, src, input); err == nil || *queued || maybeDelivered(err) {
 		t.Fatalf("initialization fallback without an owner: queued=%t err=%v", *queued, err)
 	}
@@ -397,17 +387,12 @@ func TestCodexDesktopHeldDeliveryFailureReplacesQueuedSuccess(t *testing.T) {
 	fastCodexDesktopHold(t)
 	for _, timeout := range []bool{false, true} {
 		t.Run(strconv.FormatBool(timeout), func(t *testing.T) {
-			const clientID = "mobile-send-42"
-			const secondID = "mobile-send-43"
-			const nextID = "mobile-send-44"
+			const clientID, secondID, nextID = "mobile-send-42", "mobile-send-43", "mobile-send-44"
 			home := unavailableCodexBus(t, false)
 			cli := fakeNativeQueueCLI(t, home, "", "", true)
-			oldCLI, oldOpen := codexDesktopQueueCLI, openCodexQueueThread
-			codexDesktopQueueCLI = func(string) string { return cli }
-			openCodexQueueThread = func(context.Context, string, codexSource) error { return nil }
-			t.Cleanup(func() { codexDesktopQueueCLI, openCodexQueueThread = oldCLI, oldOpen })
-			n := &Node{}
-			src := codexSource{home: home, thread: newUUID()}
+			useCodexQueue(t, &cli, func(context.Context, string, codexSource) error { return nil })
+			n, src := &Node{dir: t.TempDir()}, codexSource{home: home, thread: newUUID()}
+			defer codexDesktopQueue.Chat(src.home, src.thread).Lock() // no step writes to n's directory any more
 			var write func(...string)
 			if timeout {
 				src.path, write = appRollout(t, turnStarted)
@@ -415,17 +400,19 @@ func TestCodexDesktopHeldDeliveryFailureReplacesQueuedSuccess(t *testing.T) {
 				codexDesktopHoldMax = 0
 				t.Cleanup(func() { codexDesktopHoldMax = max })
 			}
-			thread := codexDesktopQueue.thread(src)
-			thread.held = []codexDesktopMessage{{text: "held", clientID: clientID}, {text: "also held", clientID: secondID}}
-			thread.waiting = true
+			for _, id := range []string{clientID, secondID} {
+				_ = n.codexHeld().Put(t.Context(), src.home, src.thread, src.path, codexheld.New(id, id).SentTo("", "", time.Now(), nil))
+			}
 			if err := n.execution().Deliveries().Once(clientID, func() error { return nil }); err != nil {
 				t.Fatal(err)
 			}
-			err := n.deliverHeldCodexDesktop(thread)
-			if err == nil || maybeDelivered(err) == timeout {
-				t.Fatalf("held failure=%v", err)
+			ids := []string{clientID, secondID}
+			if again := n.stepCodexHeld(codexDesktopQueue.Chat(src.home, src.thread), src); (again == 0) != timeout {
+				t.Fatalf("look again in %v", again)
+			} else if !timeout {
+				ids = ids[:1] // the second was not tried: it still waits
 			}
-			for _, id := range []string{clientID, secondID} { // one that may have gone in is not typed again; one that did not is
+			for _, id := range ids { // one that may have gone in is not typed again; one that did not is
 				again := false
 				retryErr := n.execution().Deliveries().Once(id, func() error { again = true; return nil })
 				if again != timeout || maybeDelivered(retryErr) == timeout {
@@ -437,7 +424,7 @@ func TestCodexDesktopHeldDeliveryFailureReplacesQueuedSuccess(t *testing.T) {
 			}
 			cli = fakeNativeQueueCLI(t, home, "", `{"id":3,"result":{"queuedSubmission":{"id":"ack","clientUserMessageId":"`+nextID+`"}}}`, false)
 			ctx, queued := withSendQueued(context.WithValue(t.Context(), sendTraceKey{}, nextID))
-			if err := n.sendOrHoldCodexDesktop(ctx, src, codexDesktopMessage{text: "next"}); err != nil || !*queued {
+			if err := n.sendOrHoldCodexDesktop(ctx, src, codexheld.New(nextID, "next")); err != nil || !*queued {
 				t.Fatalf("unrelated send after recovery: queued=%t err=%v", *queued, err)
 			}
 		})
@@ -445,16 +432,16 @@ func TestCodexDesktopHeldDeliveryFailureReplacesQueuedSuccess(t *testing.T) {
 }
 
 func TestCodexDesktopSendWithMissingFollowerBus(t *testing.T) {
-	const thread = "018f0000-0000-4000-8000-000000000001"
-	const clientID = "mobile-send-42"
+	const thread, clientID = "018f0000-0000-4000-8000-000000000001", "mobile-send-42"
 	for _, tc := range []struct {
 		name, pending, reply string
 		stale, openFails     bool
-		dropAfterAdd         bool
+		dropAfterAdd, held   bool
 		wantAdd, wantQueued  bool
 		wantUnknown          bool
 	}{
 		{name: "missing", wantAdd: true, wantQueued: true},
+		{name: "waited while the App had no queue", held: true, wantAdd: true, wantQueued: true},
 		{name: "stale and busy", stale: true, wantAdd: true, wantQueued: true},
 		{name: "already persisted", pending: clientID, wantQueued: true},
 		{name: "open failed", openFails: true},
@@ -464,24 +451,12 @@ func TestCodexDesktopSendWithMissingFollowerBus(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			noFakeCodexBus(t)
-			home, listener := listenFakeCodexBus(t)
-			if tc.stale {
-				listener.(*net.UnixListener).SetUnlinkOnClose(false)
-			}
-			listener.Close()
+			home := unavailableCodexBus(t, tc.stale)
 			if codexDesktopAvailable(home) {
 				t.Fatal("a dead socket alone advertised desktop delivery")
 			}
 			cli := fakeNativeQueueCLI(t, home, tc.pending, tc.reply, tc.dropAfterAdd)
-			prevCLI, prevOpen := codexDesktopQueueCLI, openCodexQueueThread
-			t.Cleanup(func() { codexDesktopQueueCLI, openCodexQueueThread = prevCLI, prevOpen })
-			codexDesktopQueueCLI = func(h string) string {
-				if h == home {
-					return cli
-				}
-				return ""
-			}
-			openCodexQueueThread = func(_ context.Context, bin string, dst codexSource) error {
+			useCodexQueue(t, &cli, func(_ context.Context, bin string, dst codexSource) error {
 				if bin != cli || dst.thread != thread || dst.home != home {
 					t.Fatalf("wrong desktop destination %q %+v", bin, dst)
 				}
@@ -489,7 +464,7 @@ func TestCodexDesktopSendWithMissingFollowerBus(t *testing.T) {
 					return errors.New("desktop launch failed")
 				}
 				return nil
-			}
+			})
 			if !codexDesktopAvailable(home) {
 				t.Fatal("native queue not advertised")
 			}
@@ -497,11 +472,19 @@ func TestCodexDesktopSendWithMissingFollowerBus(t *testing.T) {
 				t.Fatal("native queue falsely advertised legacy follower bus")
 			}
 			ctx, queued := withSendQueued(context.WithValue(t.Context(), sendTraceKey{}, clientID))
-			src := codexSource{home: home, thread: thread}
+			n, src, at := &Node{dir: t.TempDir()}, codexSource{home: home, thread: thread}, time.Now()
 			if tc.stale {
 				src.path, _ = appRollout(t, `{"type":"event_msg","payload":{"type":"task_started","turn_id":"busy"}}`)
 			}
-			err := (&Node{}).sendCodexDesktop(ctx, src, "hello\n世界", nil)
+			if tc.held { // it goes there once, and nobody is told yet that it went in: the user can still take it back
+				_ = n.codexHeld().Put(ctx, home, thread, "", codexheld.New(clientID, "hello\n世界").SentTo(thread, "", at,
+					mustJSON(echoRecord{SessionID: thread, ClientMsgID: clientID, SentAt: at, Queue: proto.EchoQueueHeld})))
+				again := n.stepCodexHeld(codexDesktopQueue.Chat(home, thread), src)
+				if r, _ := n.echoes.record(thread, clientID); again != 0 || r.Queue != proto.EchoQueuePassed {
+					t.Fatalf("it is %q, look again in %v", r.Queue, again)
+				}
+			}
+			err := n.sendCodexDesktop(ctx, src, "hello\n世界", nil)
 			if *queued != tc.wantQueued || (err == nil) != tc.wantQueued || maybeDelivered(err) != tc.wantUnknown {
 				t.Fatalf("queued=%t err=%v", *queued, err)
 			}
@@ -545,23 +528,13 @@ func TestCodexDesktopSendWithMissingFollowerBus(t *testing.T) {
 func TestCodexDesktopNativeQueueCapabilitiesAndControls(t *testing.T) {
 	home := unavailableCodexBus(t, true)
 	cli := fakeNativeQueueCLI(t, home, "", `{"id":3,"result":{"queuedSubmission":{"id":"ack","clientUserMessageId":"mobile-send-42"}}}`, false)
-	prevCLI, prevOpen, prevAppCLI, prevSeed := codexDesktopQueueCLI, openCodexQueueThread, codexAppCLI, seedCodexAppChat
-	t.Cleanup(func() {
-		codexDesktopQueueCLI, openCodexQueueThread, codexAppCLI, seedCodexAppChat = prevCLI, prevOpen, prevAppCLI, prevSeed
-	})
+	prevAppCLI, prevSeed := codexAppCLI, seedCodexAppChat
+	t.Cleanup(func() { codexAppCLI, seedCodexAppChat = prevAppCLI, prevSeed })
 	n := remoteTestNode(t)
 	n.home = filepath.Dir(home)
 	n.configureCodex(proto.CodexConfig{})
-	canonHome := n.codexHome()
-	realHome := realPath(home)
-	codexDesktopQueueCLI = func(h string) string {
-		if h == home || h == canonHome || h == realHome {
-			return cli
-		}
-		return ""
-	}
+	useCodexQueue(t, &cli, func(context.Context, string, codexSource) error { return nil })
 	codexAppCLI = func() (string, error) { return cli, nil }
-	openCodexQueueThread = func(_ context.Context, _ string, _ codexSource) error { return nil }
 
 	cwd := t.TempDir()
 	if err := os.WriteFile(filepath.Join(home, ".codex-global-state.json"), []byte(`{"projectless-thread-ids":["`+appChat+`"]}`), 0o600); err != nil {
@@ -647,19 +620,11 @@ func TestStartCodexDesktopTurnFallsBackToNativeQueueWhenBusDisappears(t *testing
 	const clientID = "mobile-send-42"
 	home := unavailableCodexBus(t, true)
 	cli := fakeNativeQueueCLI(t, home, "", `{"id":3,"result":{"queuedSubmission":{"id":"ack","clientUserMessageId":"`+clientID+`"}}}`, false)
-	prevCLI, prevOpen := codexDesktopQueueCLI, openCodexQueueThread
-	t.Cleanup(func() { codexDesktopQueueCLI, openCodexQueueThread = prevCLI, prevOpen })
-	codexDesktopQueueCLI = func(h string) string {
-		if h == home {
-			return cli
-		}
-		return ""
-	}
-	openCodexQueueThread = func(_ context.Context, _ string, _ codexSource) error { return nil }
+	useCodexQueue(t, &cli, func(context.Context, string, codexSource) error { return nil })
 
 	ctx, queued := withSendQueued(context.WithValue(context.Background(), sendTraceKey{}, clientID))
-	input := codexDesktopInput([]codexDesktopMessage{{text: "held follow-up"}})
-	if err := (&Node{}).startCodexDesktopTurn(ctx, codexSource{home: home, thread: thread}, input); err != nil || !*queued {
+	msgs := []codexheld.Message{codexheld.New("", "held follow-up")}
+	if own, err := (&Node{}).startCodexDesktopTurn(ctx, codexSource{home: home, thread: thread}, msgs); err != nil || !own || !*queued {
 		t.Fatalf("fallback startCodexDesktopTurn: err=%v queued=%v", err, *queued)
 	}
 	wire, err := os.ReadFile(filepath.Join(home, "requests"))
@@ -674,34 +639,10 @@ func TestStartCodexDesktopTurnFallsBackToNativeQueueWhenBusDisappears(t *testing
 func TestCodexDesktopNativeQueueSerializesConcurrentSends(t *testing.T) {
 	const thread = "018f0000-0000-4000-8000-000000000003"
 	home := unavailableCodexBus(t, true)
-	cli := filepath.Join(home, "codex")
-	script := `#!/bin/sh
-while IFS= read -r line; do
-  printf '%s\n' "$line" >> "$CODEX_HOME/requests"
-  case "$line" in
-    *'"method":"initialize"'*) printf '%s\n' '{"id":1,"result":{}}';;
-    *'"method":"thread/queue/list"'*) printf '%s\n' '{"id":2,"result":{"data":[]}}';;
-    *'"method":"thread/queue/add"'*)
-      cid=$(printf '%s' "$line" | sed -n 's/.*"clientUserMessageId":"\([^"]*\)".*/\1/p')
-      printf '{"id":3,"result":{"queuedSubmission":{"id":"ack","clientUserMessageId":"%s"}}}\n' "$cid"
-      ;;
-  esac
-done
-`
-	if err := os.WriteFile(cli, []byte(script), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	prevCLI, prevOpen := codexDesktopQueueCLI, openCodexQueueThread
-	t.Cleanup(func() { codexDesktopQueueCLI, openCodexQueueThread = prevCLI, prevOpen })
-	codexDesktopQueueCLI = func(h string) string {
-		if h == home {
-			return cli
-		}
-		return ""
-	}
+	cli := fakeNativeQueueCLI(t, home, "", "", false)
 	var inFlight, maxInFlight atomic.Int32
 	hold := make(chan struct{})
-	openCodexQueueThread = func(_ context.Context, _ string, _ codexSource) error {
+	useCodexQueue(t, &cli, func(_ context.Context, _ string, _ codexSource) error {
 		cur := inFlight.Add(1)
 		for {
 			prev := maxInFlight.Load()
@@ -712,7 +653,7 @@ done
 		<-hold
 		inFlight.Add(-1)
 		return nil
-	}
+	})
 
 	n := &Node{dir: t.TempDir()}
 	src := codexSource{home: home, thread: thread}
@@ -742,89 +683,157 @@ done
 	}
 }
 
-func TestCodexDesktopHeldMessageFallbackPreservesClientIDAndOrder(t *testing.T) {
+// What waited goes into Codex's own queue one by one, each under its id, in the order sent, also when the App's bus is
+// back by then. Each is queued until its own words are in the conversation: that Codex runs one, or that one is gone
+// because the user took it back, says nothing of the other, and never that a message went in.
+func TestCodexDesktopHeldMessagesFallBackOneByOne(t *testing.T) {
 	fastCodexDesktopHold(t)
+	sqlite, looks := sqlite3WithJSON(t), codexQueueWithdrawLooks
+	codexQueueWithdrawLooks = []time.Duration{time.Millisecond}
+	t.Cleanup(func() { codexQueueWithdrawLooks = looks })
+	for _, fates := range [][]string{{"queued"}, {"run"}, {"taken back"},
+		{"queued", "queued"}, {"run", "run"}, {"taken back", "taken back"}, {"run", "queued"}, {"taken back", "run"}} {
+		t.Run(strings.Join(fates, ","), func(t *testing.T) {
+			home, listener := listenFakeCodexBus(t)
+			cli := fakeNativeQueueCLI(t, home, "", "", false)
+			useCodexQueue(t, &cli, func(context.Context, string, codexSource) error {
+				if back, err := net.Listen("unix", codexDesktopSocket(home)); err == nil {
+					t.Cleanup(func() { back.Close() })
+				}
+				return nil
+			})
+			n, thread := remoteTestNode(t), newUUID()
+			path := writeAppRollout(t, home, thread, t.TempDir(), time.Now())
+			appendLines(t, path, turnStarted)
+			id := n.registerCodex(home, thread, path)
+			src, _ := n.codexSource(id)
+			defer codexDesktopQueue.Chat(src.home, src.thread).Lock() // no step writes to n's directory any more
+			var want, still []string
+			msgs := []string{"held-1", "held-2"}[:len(fates)]
+			for _, msg := range msgs {
+				want = append(want, msg+": words of "+msg)
+				n.echoes.expect(echoRecord{SessionID: id, ClientMsgID: msg, Text: "words of " + msg, SentAt: time.Now(), In: echoInTranscript})
+				ctx, queued := withSendQueued(context.WithValue(t.Context(), sendTraceKey{}, msg))
+				if err := n.sendCodexDesktop(ctx, src, "words of "+msg, nil); err != nil || !*queued {
+					t.Fatalf("%s: queued %v, %v", msg, *queued, err)
+				}
+				listener.Close() // the next one waits behind the first, it does not overtake it into the queue
+			}
+			appendLines(t, path, turnComplete)
+			state := func(i int) echoRecord { r, _ := n.echoes.record(id, msgs[i]); return r }
+			waitFor(t, "the last one in Codex's queue", func() bool { return state(len(msgs)-1).Queue == proto.EchoQueuePassed })
+			if given := codexapptest.QueueGiven(home); !slices.Equal(given, want) {
+				t.Fatalf("Codex's queue got %q, want %q", given, want)
+			}
+			for i, msg := range msgs {
+				switch fates[i] {
+				case "queued":
+					still = append(still, msg)
+				case "run":
+					appendLines(t, path, turnStarted, codexapptest.Ran(msg, "words of "+msg))
+				}
+			}
+			if out, err := exec.Command(sqlite, filepath.Join(home, "queue_1.sqlite"), "CREATE TABLE queued_items(id TEXT PRIMARY KEY, thread_id TEXT, payload_json TEXT, queue_order INTEGER, created_at_ms INTEGER)").CombinedOutput(); err != nil {
+				t.Fatalf("sqlite: %v: %s", err, out)
+			}
+			f, err := n.file(id)
+			if err != nil || n.refresh(id, f) != nil {
+				t.Fatal(err)
+			}
+			n.echoed(id, f, nil)
+			n.observeCodexQueueSnapshot(id, home, thread, still, codexqueue.SourceSQLite, true)
+			for i, fate := range fates {
+				if fate == "taken back" {
+					waitFor(t, "it is known to be taken back", func() bool { return !state(i).Withdrawn.IsZero() })
+				}
+				r := state(i)
+				got := (proto.SendEvidence{Written: r.Line != "", Queue: r.Queue, Answer: proto.SendQueued}).Outcome()
+				if (got == proto.SendWritten) != (fate == "run") || r.Withdrawn.IsZero() == (fate == "taken back") {
+					t.Errorf("%s was %s, its receipt says %q, taken back %v", r.ClientMsgID, fate, got, r.Withdrawn)
+				}
+			}
+		})
+	}
+}
+
+// One that Codex's own queue refuses twice is given up alone; a queue that is paused, or whose CLI is gone, refuses none.
+// The App's bus is back by then, also after a restart: nothing goes past the first over it, unless that ran or was taken back.
+func TestCodexDesktopHeldMessagesStayBehindCodexsQueue(t *testing.T) {
 	const thread = "018f0000-0000-4000-8000-000000000004"
-	const firstID = "held-trace-id-1"
-	home, listener := listenFakeCodexBus(t)
-	acceptDone := make(chan struct{})
-	go func() {
-		defer close(acceptDone)
-		for {
-			conn, err := listener.Accept()
-			if err != nil {
-				return
+	const no, paused, away = "refused", "paused", "no CLI"
+	for name, tc := range map[string]struct {
+		meets              []string // what the second meets each time, the first time right behind the first
+		restart, ran, back bool
+		given              []string // to Codex's queue, and then over the bus
+		second             proto.EchoQueue
+	}{
+		"refused once":                  {meets: []string{no}, given: []string{"A: a", "B: b", "C: c"}, second: proto.EchoQueuePassed},
+		"refused twice":                 {meets: []string{no, no}, given: []string{"A: a", "C: c"}, second: proto.EchoQueueDropped},
+		"refused once, then a restart":  {meets: []string{no}, restart: true, given: []string{"A: a", "B: b", "C: c"}, second: proto.EchoQueuePassed},
+		"the queue is paused":           {meets: []string{paused, paused, paused, no}, given: []string{"A: a", "B: b", "C: c"}, second: proto.EchoQueuePassed},
+		"the CLI is gone":               {meets: []string{away, away, away, no}, given: []string{"A: a", "B: b", "C: c"}, second: proto.EchoQueuePassed},
+		"refused twice, paused between": {meets: []string{no, paused, away, no}, given: []string{"A: a", "C: c"}, second: proto.EchoQueueDropped},
+		"the first was taken back":      {meets: []string{no}, back: true, given: []string{"A: a", "b\n\nc"}, second: proto.EchoQueueHanded},
+		"the first has run":             {meets: []string{no}, restart: true, ran: true, given: []string{"A: a", "b\n\nc"}, second: proto.EchoQueueHanded},
+	} {
+		t.Run(name, func(t *testing.T) {
+			home, bus := startFakeCodexBus(t, thread)
+			move := func(from, to string) { _ = os.Rename(from, to) }
+			move(codexDesktopSocket(home), codexDesktopSocket(home)+".gone")
+			cli, opens, now := fakeNativeQueueCLI(t, home, "", "", false), 0, ""
+			path, write := appRollout(t, turnComplete)
+			meet := func(what string) {
+				now = what
+				move(cli+".gone", cli)
+				write(turnComplete)
+				if what == paused {
+					write(`{"type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}`)
+				} else if what == away {
+					move(cli, cli+".gone")
+				}
 			}
-			conn.Close()
-		}
-	}()
-	cli := fakeNativeQueueCLI(t, home, "", `{"id":3,"result":{"queuedSubmission":{"id":"ack","clientUserMessageId":"`+firstID+`"}}}`, false)
-	prevCLI, prevOpen := codexDesktopQueueCLI, openCodexQueueThread
-	t.Cleanup(func() { codexDesktopQueueCLI, openCodexQueueThread = prevCLI, prevOpen })
-	codexDesktopQueueCLI = func(h string) string {
-		if h == home {
-			return cli
-		}
-		return ""
-	}
-	openCodexQueueThread = func(_ context.Context, _ string, _ codexSource) error { return nil }
-
-	path, write := appRollout(t, turnStarted)
-	n := &Node{dir: t.TempDir()}
-	src := codexSource{home: home, thread: thread, path: path}
-
-	// First send while bus is listening and turn is running: held in order with firstID.
-	ctx1, q1 := withSendQueued(context.WithValue(context.Background(), sendTraceKey{}, firstID))
-	if err := n.sendCodexDesktop(ctx1, src, "first held", nil); err != nil || !*q1 {
-		t.Fatalf("first send: err=%v queued=%v", err, *q1)
-	}
-	// Legacy bus disappears before the turn completes.
-	listener.Close()
-	<-acceptDone
-
-	// Second send while first is still held must stay behind it instead of overtaking into native queue.
-	ctx2, q2 := withSendQueued(context.WithValue(context.Background(), sendTraceKey{}, "held-trace-id-2"))
-	if err := n.sendCodexDesktop(ctx2, src, "second held", nil); err != nil || !*q2 {
-		t.Fatalf("second send: err=%v queued=%v", err, *q2)
-	}
-	if _, err := os.Stat(filepath.Join(home, "requests")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("second send overtook held message before running turn ended: stat err=%v", err)
-	}
-
-	// Turn completes: held delivery falls back to native queue preserving order and firstID.
-	write(turnComplete)
-	var wire []byte
-	waitFor(t, "held native queue delivery", func() bool {
-		b, readErr := os.ReadFile(filepath.Join(home, "requests"))
-		if readErr == nil && strings.Contains(string(b), `"method":"thread/queue/add"`) {
-			wire = b
-			return true
-		}
-		return false
-	})
-	if len(wire) == 0 {
-		t.Fatal("held messages were not delivered via native queue fallback after turn completed")
-	}
-	for _, line := range strings.Split(strings.TrimSpace(string(wire)), "\n") {
-		var msg struct {
-			Method string
-			Params struct {
-				ThreadID, ClientUserMessageID string
-				Input                         []struct{ Text string }
+			useCodexQueue(t, &cli, func(context.Context, string, codexSource) error {
+				if opens++; opens == 1 {
+					meet(tc.meets[0])
+				} else if now == no {
+					return errors.New("the App does not open the conversation")
+				}
+				return nil
+			})
+			n, src, at := &Node{dir: t.TempDir()}, codexSource{home: home, thread: thread, path: path}, time.Now()
+			for _, id := range []string{"A", "B", "C"} {
+				echo := mustJSON(echoRecord{SessionID: thread, ClientMsgID: id, SentAt: at, Queue: proto.EchoQueueHeld})
+				_ = n.codexHeld().Put(t.Context(), home, thread, path, codexheld.New(id, strings.ToLower(id)).SentTo(thread, "", at, echo))
 			}
-		}
-		if err := json.Unmarshal([]byte(line), &msg); err != nil {
-			t.Fatal(err)
-		}
-		if msg.Method == "thread/queue/add" {
-			if msg.Params.ThreadID != thread || msg.Params.ClientUserMessageID != firstID {
-				t.Fatalf("fallback thread/clientID mismatch: %s", line)
+			step := func() time.Duration { // a new Chat: long after the one before, no turn counts as just started
+				again, _ := n.codexHeld().Step(home, thread, time.Second, time.Hour, &heldCodexApp{n: n, chat: &codexheld.Chat{}, src: src})
+				return again
 			}
-			if len(msg.Params.Input) != 1 || msg.Params.Input[0].Text != "first held\n\nsecond held" {
-				t.Fatalf("fallback input order mismatch: %s", line)
+			if again := step(); again != 10*time.Second || !slices.Equal(codexapptest.QueueGiven(home), []string{"A: a"}) {
+				t.Fatalf("look again in %v, Codex's queue got %q", again, codexapptest.QueueGiven(home))
 			}
-			return
-		}
+			move(codexDesktopSocket(home)+".gone", codexDesktopSocket(home))
+			if tc.restart {
+				n = &Node{dir: n.dir}
+			}
+			if tc.ran {
+				write(turnStarted, codexapptest.Ran("A", "a"), turnComplete)
+			}
+			if tc.back {
+				n.echoes.markQueuedWithdrawn(thread, "A", time.Now().Add(-time.Minute))
+			}
+			for _, what := range append(tc.meets[1:], "", "", "") {
+				meet(what)
+				step()
+			}
+			given := codexapptest.QueueGiven(home)
+			if len(bus.turns) > 0 {
+				given = append(given, oneTurn(t, bus))
+			}
+			held, _ := n.codexHeld().Read(home, thread)
+			if b, _ := held.Find("B"); held.Waits() || b.Queue() != tc.second || !slices.Equal(given, tc.given) {
+				t.Fatalf("B is %q, gave %q", b.Queue(), given)
+			}
+		})
 	}
-	t.Fatalf("no thread/queue/add found in requests:\n%s", wire)
 }

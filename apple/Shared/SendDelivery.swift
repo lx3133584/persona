@@ -45,7 +45,12 @@ nonisolated enum SendDelivery {
         /// What became of the message, by the hub; absent from an older one, which says only the operation's state and
         /// the answer it recorded.
         var delivered: String?
+        /// A queued message is still on its computer, which will put it in or say that it did not.
+        var held: Bool?
         var result: Result?
+
+        /// It has not gone in yet: its bubble stays, however long that takes.
+        var stays: Bool { delivered == "queued" && held == true }
 
         var shows: Shows {
             let recorded = result?.body.flatMap { APIError.fields(in: $0)["delivered"] }

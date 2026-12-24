@@ -60,7 +60,7 @@ type echoRecord struct {
 	// version reads: docs/protocol/rolling-upgrade-compatibility.md) and hands it back to a node that started again,
 	// which marks the message again without another look.
 	Withdrawn time.Time `json:"withdrawn,omitzero"`
-	// Queue: where it stands when the send was answered `queued` and the message waits in this process's memory
+	// Queue: where it stands when the send was answered `queued` and the message waits on this computer
 	// (codex_desktop_queue.go). The hub goes by it (proto.SendEvidence): a message let go of was not delivered.
 	Queue proto.EchoQueue `json:"queue,omitempty"`
 	// scanned: lines through this seq were looked at for it and did not fit (a line stays as it was parsed).
@@ -637,12 +637,9 @@ func (n *Node) expectFirstLine(id, clientMsgID, text string, images int, at time
 	}
 }
 
-func (n *Node) notifyEcho(r echoRecord) {
-	if n.peer == nil {
-		return
-	}
+func (n *Node) notifyEcho(r echoRecord) bool {
 	r.clip()
-	_ = n.peer.Notify("session.echo", r)
+	return n.peer != nil && n.peer.Notify("session.echo", r) == nil
 }
 
 type echoCheck struct {
@@ -779,6 +776,7 @@ func (n *Node) restoreEchoes(list []echoRecord) {
 		cur, ok := n.echoes.record(r.SessionID, r.ClientMsgID)
 		switch {
 		case !ok || cur.Line != "" && r.Line != "":
+		case cur.Line == "" && cur.Queue != "" && n.codexHeldKnows(r):
 		case cur.Queue == proto.EchoQueueLost || restored && cur.Queue == proto.EchoQueueHeld:
 			go n.lookForLost(cur)
 		case !restored && (cur.Line != r.Line || cur.Queue != r.Queue):

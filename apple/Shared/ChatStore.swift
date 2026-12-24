@@ -2719,11 +2719,14 @@ nonisolated struct PendingMessage: Identifiable, Hashable, Codable, Sendable {
     var waitsForSwitch: Bool? = nil
     /// Persisted once the handoff send has been dispatched to the Hub so reconnect/relaunch checks receipts before retry.
     var switchDispatched: Bool? = nil
+    /// When its computer first said that it took it as queued. It can hold it for hours before it goes in, or is given
+    /// up: the hub is asked before the sent bubble goes (AppModel.staysQueued).
+    var queuedAt: Date? = nil
 
     private enum CodingKeys: String, CodingKey {
         case id, text, images, state, failure, failureCode, inboxHandOff, createdAt, mayHaveArrived, refused, via, queuedMode, steer, delivery, requiredEffort
         case editGroupID, reuseImagesFromItemID, editClearDraft
-        case switchIntent, waitsForSwitch, switchDispatched
+        case switchIntent, waitsForSwitch, switchDispatched, queuedAt
     }
 
     /// Only on this phone as far as it knows: failed, or waiting for the network. Deleting it (its long press, its mark's

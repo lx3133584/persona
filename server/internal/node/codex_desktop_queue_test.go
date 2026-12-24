@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/node/codexqueue/codexheld"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -78,6 +79,7 @@ func TestSendCodexDesktopWhileWorkingDeliversOnceAfterTheTurn(t *testing.T) {
 	n := &Node{dir: t.TempDir()}
 	ctx, queued := withSendQueued(context.Background())
 	src := codexSource{home: home, thread: "thread-busy", path: path}
+	defer codexDesktopQueue.Chat(src.home, src.thread).Lock() // no step writes to n's directory any more
 	if err := n.sendCodexDesktop(ctx, src, "finish the import", nil); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +101,8 @@ func TestSendCodexDesktopUnavailableNeverHoldsSilently(t *testing.T) {
 	src := codexSource{home: t.TempDir(), thread: newUUID(), path: path}
 	lang := i18n.Lang("ja")
 	ctx, queued := withSendQueued(i18n.With(t.Context(), lang))
-	err := (&Node{}).sendOrHoldCodexDesktop(ctx, src, codexDesktopMessage{text: "hello"})
+	n := &Node{dir: t.TempDir()}
+	err := n.sendOrHoldCodexDesktop(ctx, src, codexheld.New(newUUID(), "hello"))
 	code, data := refusalOf(t, err)
 	if *queued || code != "codex_read_only" || data["delivered"] != deliveredNone {
 		t.Fatalf("unavailable delivery silently held: queued=%t err=%v data=%v", *queued, err, data)
@@ -107,8 +110,7 @@ func TestSendCodexDesktopUnavailableNeverHoldsSilently(t *testing.T) {
 	if want := i18n.T(lang, codexDesktopUnavailableKey); err.Error() != want {
 		t.Fatalf("delivery refusal = %q, want %q", err, want)
 	}
-	thread := codexDesktopQueue.thread(src)
-	if len(thread.held) != 0 {
+	if held, err := n.codexHeld().Read(src.home, src.thread); err != nil || len(held.Waiting()) != 0 {
 		t.Fatal("an unavailable delivery retained a message as accepted")
 	}
 }
@@ -134,6 +136,7 @@ func TestSendCodexDesktopWhileWorkingKeepsOrderInOneTurn(t *testing.T) {
 	path, write := appRollout(t, turnStarted)
 	n := &Node{dir: t.TempDir()}
 	src := codexSource{home: home, thread: "thread-two", path: path}
+	defer codexDesktopQueue.Chat(src.home, src.thread).Lock() // no step writes to n's directory any more
 	for _, text := range []string{"first", "second"} {
 		ctx, queued := withSendQueued(context.Background())
 		if err := n.sendCodexDesktop(ctx, src, text, nil); err != nil || !*queued {
@@ -156,6 +159,7 @@ func TestSendCodexDesktopRightAfterAStartWaitsForThatTurn(t *testing.T) {
 	path, write := appRollout(t, turnStarted, turnComplete)
 	n := &Node{dir: t.TempDir()}
 	src := codexSource{home: home, thread: "thread-idle", path: path}
+	defer codexDesktopQueue.Chat(src.home, src.thread).Lock() // no step writes to n's directory any more
 
 	ctx, queued := withSendQueued(context.Background())
 	if err := n.sendCodexDesktop(ctx, src, "one", nil); err != nil || *queued {
@@ -195,6 +199,7 @@ func TestSendCodexDesktopWhileWorkingReadsTheHistoryDatabase(t *testing.T) {
 		return "turn-9", current, src.thread == "thread-db"
 	}
 	n := &Node{dir: t.TempDir()}
+	defer codexDesktopQueue.Chat(home, "thread-db").Lock() // no step writes to n's directory any more
 	ctx, queued := withSendQueued(context.Background())
 	if err := n.sendCodexDesktop(ctx, codexSource{home: home, thread: "thread-db"}, "go on", nil); err != nil || !*queued {
 		t.Fatalf("send: err %v, queued %v", err, *queued)
@@ -210,15 +215,7 @@ func TestSendCodexDesktopWhileWorkingReadsTheHistoryDatabase(t *testing.T) {
 // Through the node's session.send, as agent_send reaches it: a Codex App chat that works answers queued, and its
 // message goes in once, after the turn.
 func TestSessionSendToAWorkingCodexAppChatAnswersQueuedAndDeliversOnce(t *testing.T) {
-	fastCodexDesktopHold(t)
-	home, bus := startFakeCodexBus(t, appChat)
-	if err := os.WriteFile(filepath.Join(home, ".codex-global-state.json"), []byte(`{"projectless-thread-ids":["`+appChat+`"]}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	meta := `{"type":"session_meta","payload":{"id":"` + appChat + `","originator":"Codex Desktop","source":"vscode"}}`
-	path, write := appRollout(t, meta, turnStarted)
-	n := remoteTestNode(t)
-	id := n.registerCodex(home, appChat, path)
+	n, id, bus, write := heldCodexChat(t)
 	res, err := n.handle(context.Background(), "session.send", mustJSON(map[string]any{"session_id": id, "text": "check the logs"}))
 	if err != nil {
 		t.Fatal(err)
@@ -244,7 +241,10 @@ func heldCodexChat(t *testing.T) (n *Node, id string, bus *fakeCodexBus, write f
 	}
 	path, write := appRollout(t, `{"type":"session_meta","payload":{"id":"`+appChat+`","originator":"Codex Desktop","source":"vscode"}}`, turnStarted)
 	n = remoteTestNode(t)
-	return n, n.registerCodex(home, appChat, path), bus, write
+	id = n.registerCodex(home, appChat, path)
+	src, _ := n.codexSource(id)
+	t.Cleanup(codexDesktopQueue.Chat(src.home, src.thread).Lock) // no step writes to n's directory any more
+	return n, id, bus, write
 }
 
 func waitEchoQueue(t *testing.T, n *Node, id, clientMsgID string, want proto.EchoQueue) {
@@ -280,14 +280,13 @@ func TestHeldCodexMessageLetGoOfCanBeSentAgain(t *testing.T) {
 	if got := oneTurn(t, bus); got != "check the logs" {
 		t.Fatalf("turn text = %q", got)
 	}
-	waitEchoQueue(t, n, id, "m-1", "")
+	waitEchoQueue(t, n, id, "m-1", proto.EchoQueueHanded)
 }
 
 // A node that starts again looks for lost messages in the background, also after the test that started it: set once.
 func init() { lostLooks, lostLookGap = 2, time.Millisecond }
 
-// Held messages live in the node's memory. One that started again finds them in the hub's records: one that had gone in
-// just before, one whose line is not there, which proves nothing (it may be written later), and one it cannot look for.
+// A node looks for a held message that is not on its disk. A line that is not there proves nothing: it may come later.
 func TestHeldCodexMessageOfAnEndedNode(t *testing.T) {
 	n, id, _, write := heldCodexChat(t)
 	now := time.Now()
@@ -350,5 +349,5 @@ func TestHeldCodexMessageStaysSoUntilItsTurnBegan(t *testing.T) {
 	if got := oneTurn(t, bus); got != "check the logs" {
 		t.Fatalf("turn text = %q", got)
 	}
-	eventually(t, "the hub knows that it is no longer held", func() bool { return last() == "" })
+	eventually(t, "the hub knows that it went in", func() bool { return last() == proto.EchoQueueHanded })
 }

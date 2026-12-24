@@ -26,6 +26,7 @@ extension AppModel {
                 var reply = receipt.result?.body.flatMap { try? JSON.decoder.decode(APIClient.SendReply.self, from: $0) } ?? APIClient.SendReply()
                 // the hub's word goes before the first answer's: one the manager kept may have been delivered since
                 reply.delivered = receipt.shows == .kept ? "later" : "yes"
+                if receipt.stays { reply.queued = true }
                 return reply
             case .failed: throw receipt.refusal ?? APIError(status: 502, message: String(localized: "Not sent. Tap to resend"), fields: ["delivered": "none"])
             case .inDoubt: throw APIError(status: 202, message: Self.uncertainDelivery, fields: ["code": OpReceipt.unknownCode])
@@ -40,18 +41,55 @@ extension AppModel {
         guard receipt.state == .failed, case .session(let machineID, let sessionID) = receipt.target,
               let id = UUID(uuidString: receipt.key.id) else { return }
         let key = SessionKey(group: receipt.key.group, machineID: machineID, sessionID: sessionID)
-        guard let i = existingChat(key)?.pending.firstIndex(where: { $0.id == id && $0.state == .sent }) else { return }
+        guard existingChat(key) != nil else { return }
+        lostSight(key, id)
+    }
+
+    /// A message shown as sent of which nobody can say any more that it is: in doubt until its receipt says.
+    private func lostSight(_ key: SessionKey, _ id: UUID) {
+        guard let i = chat(key).pending.firstIndex(where: { $0.id == id && $0.state == .sent }) else { return }
         chat(key).pending[i].mayHaveArrived = true
         noteFailure(key, id, Self.uncertainDelivery)
         settleSend(key, id, .failed)
         followDelivery(key, id)
     }
 
-    /// Every message still in doubt, once its hub's link is up (an app restart, a reconnect).
+    /// Every message still in doubt, once its hub's link is up (an app restart, a reconnect), and those a computer may
+    /// have held and given up meanwhile.
     func followDeliveries() {
         for (key, store) in chats where isLive(key.group) {
             for msg in store.pending where msg.mayHaveArrived == true { followDelivery(key, msg.id) }
+            // not one just sent: its computer's word that it holds the message can still be on the way to the hub
+            for msg in store.pending where msg.state == .sent && (msg.queuedAt ?? .now) < Date().addingTimeInterval(-60) {
+                Task { await staysQueued(key, msg.id) }
+            }
         }
+    }
+
+    /// Whether a sent message is still on the computer that took it as queued (a Codex App chat's turn can take hours):
+    /// its bubble stays, and the hub is asked again in a minute, for a week. One that did not go in, or of which nobody
+    /// knows, stops being shown as sent here; one that went on has no more to wait for than any sent message.
+    @discardableResult
+    func staysQueued(_ key: SessionKey, _ id: UUID) async -> Bool {
+        func queued() -> Int? { chat(key).pending.firstIndex { $0.id == id && $0.state == .sent && $0.queuedAt != nil } }
+        guard let i = queued(), let at = chat(key).pending[i].queuedAt else { return false }
+        if at < Date().addingTimeInterval(-Self.queuedWait) {
+            chat(key).pending.remove(at: i)
+            saveOutbox()
+            return false
+        }
+        guard isLive(key.group), let api = api(key.group) else { return true } // nobody to ask now
+        let receipt: SendDelivery.Receipt?
+        do { receipt = try await api.opReceipt(id) } catch { return true }
+        guard let i = queued() else { return false } // its copy came meanwhile, or its notice
+        if let receipt, receipt.shows != .sent {
+            if !settleDelivery(key, id, receipt) { lostSight(key, id) }
+            return false
+        }
+        if receipt?.stays == true { return true }
+        chat(key).pending[i].queuedAt = nil
+        saveOutbox()
+        return false
     }
 
     /// Asks after one message in doubt until the hub knows, the message is gone or resent, or its time is up. An engine
@@ -86,6 +124,7 @@ extension AppModel {
         case .waiting, .inDoubt: return false
         case .sent:
             chat(key).pending[i].mayHaveArrived = nil
+            chat(key).pending[i].queuedAt = receipt.stays ? chat(key).pending[i].queuedAt ?? .now : nil
             noteFailure(key, id, nil)
             agentSwitch.noteSendEchoed(key, id: id)
             settleSend(key, id, .sent)

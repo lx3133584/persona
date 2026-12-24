@@ -40,7 +40,7 @@ extension AppModel {
 
     /// Records how a send went and returns what it recorded (nil: the message is no longer in its chat). A sent bubble
     /// stays until its transcript copy arrives (a minute, longer while the agent works or the chat stays silent:
-    /// `sentWait`); one that keeps coming back waiting on a link that is
+    /// `sentWait`; as long as its computer holds it: `staysQueued`); one that keeps coming back waiting on a link that is
     /// up fails after `OutboxWait.connectedLimit`.
     @discardableResult
     func settleSend(_ key: SessionKey, _ id: UUID, _ outcome: SendOutcome) -> SendOutcome? {
@@ -79,6 +79,7 @@ extension AppModel {
                 // when that turn ends (Codex keeps its queue to itself): stay while the agent works, then go. While the
                 // chat wrote nothing since (an agent still starting), its copy cannot be there in other words: stay too.
                 try? await clock.sleep(for: .seconds(60))
+                while sentRounds[id] == round, await staysQueued(key, id) { try? await clock.sleep(for: .seconds(60)) }
                 for _ in 0..<90 where sentRounds[id] == round && store.pending.contains(where: { $0.id == id })
                     && (session(key)?.status.isActive == true || (!command && (store.items.last?.seq ?? 0) <= sent)) {
                     try? await clock.sleep(for: .seconds(10))
@@ -292,6 +293,8 @@ extension AppModel {
     /// The longest a sent message waits for its transcript copy (`settleSend`): a minute, then ten seconds at a time
     /// while the agent works, 90 times.
     static let sentWait: TimeInterval = 60 + 90 * 10
+    /// The longest one its computer took as queued stays and is asked about (`staysQueued`), as on the web.
+    static let queuedWait: TimeInterval = 7 * 24 * 60 * 60
 
     func saveOutbox() {
         outboxWriter.run { [weak self] in self?.writeOutbox() }
@@ -317,7 +320,7 @@ extension AppModel {
             case .failed: // a failed one stays failed, the user decides
                 break
             case .sent:
-                if let at = msg.createdAt, at < Date().addingTimeInterval(-Self.sentWait) { continue }
+                if let at = msg.queuedAt ?? msg.createdAt, at < Date().addingTimeInterval(msg.queuedAt != nil ? -Self.queuedWait : -Self.sentWait) { continue }
             case .sending, .waiting:
                 msg.state = .waiting
             }

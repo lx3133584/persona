@@ -24,3 +24,8 @@ func WriteAppRollout(t *testing.T, home, id, cwd string, written time.Time) stri
 	}
 	return p
 }
+
+// Ran is the line Codex writes for the message that was sent to it as id.
+func Ran(id, text string) string {
+	return `{"timestamp":"` + time.Now().UTC().Format(time.RFC3339Nano) + `","type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"line of ` + id + `","client_id":"` + id + `","content":[{"type":"text","text":"` + text + `"}]}}}`
+}

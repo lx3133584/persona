@@ -31,6 +31,7 @@ func TestMessageDeliveryFixture(t *testing.T) {
 				Queue  proto.EchoQueue `json:"queue"`
 			} `json:"send"`
 			Delivered proto.SendOutcome `json:"delivered"`
+			Held      bool              `json:"held"`
 		} `json:"verdicts"`
 	}
 	if err := json.Unmarshal(raw, &fixture); err != nil || len(fixture.Verdicts) == 0 {
@@ -45,9 +46,19 @@ func TestMessageDeliveryFixture(t *testing.T) {
 					t.Fatalf("the hub records this answer as %q, not %q", got, tc.Op.State)
 				}
 			}
-			got := MessageDelivery(op, db.SentMessage{State: tc.Send.State, Landed: tc.Send.Landed, Queue: tc.Send.Queue})
+			sent := db.SentMessage{State: tc.Send.State, Landed: tc.Send.Landed, Queue: tc.Send.Queue}
+			got := MessageDelivery(op, sent)
 			if got != tc.Delivered {
 				t.Fatalf("delivered = %q, want %q", got, tc.Delivered)
+			}
+			op.ID = tc.Name
+			var receipt struct {
+				Delivered proto.SendOutcome `json:"delivered"`
+				Held      bool              `json:"held"`
+			}
+			raw, err := json.Marshal(Receipt(t.Context(), sendRecords{tc.Name: sent}, op, t.Logf))
+			if err != nil || json.Unmarshal(raw, &receipt) != nil || receipt.Delivered != tc.Delivered || receipt.Held != tc.Held {
+				t.Fatalf("receipt %s, %v, want delivered %q, held %v", raw, err, tc.Delivered, tc.Held)
 			}
 			// What an app from before delivered reads: it sends again, under another id, on failed and unknown alone. In
 			// doubt it keeps what it was told before.

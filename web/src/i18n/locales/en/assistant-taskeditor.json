@@ -54,7 +54,7 @@
   "bypass_body": "While this task runs, it won't ask before running any command, editing any file or using any tool, and no one can stop it midway. Use it only for prompts you trust and whose mistakes you can live with.",
   "bypass_confirm": "Full access",
   "bypass_on": "Full access: it won't ask before running commands or editing files.",
-  "permission_hint": "Leave empty to use the assistant's default. Scheduled tasks run in the background: when one needs your approval it notifies your phone and waits until someone responds. To let it run commands without asking, pick {mode} (it judges the risk itself).",
+  "permission_hint": "Leave empty to keep the permission you last picked in its own chat, or the assistant's default if you never did. Scheduled tasks run in the background: when one needs your approval it notifies your phone and waits until someone responds. To let it run commands without asking, pick {mode} (it judges the risk itself).",
   "permission_hint_resume": "When it continues the original chat, that chat switches to these settings too.",
   "section_start_grant": "Starts without asking",
   "start_grant_note": "Tasks of these kinds that this scheduled task hands out start without your OK, unless that run read mail, Inbox or web pages. Changing its instructions or where it runs clears this list.",

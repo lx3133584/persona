@@ -1,20 +1,21 @@
 package schedule
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule/runsettings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// errTaskModelNeedsOwnConversation: a task that runs into the conversation it came from keeps that conversation's
-// launcher, so its own launcher / model / effort would never be used.
-var errTaskModelNeedsOwnConversation = errors.New("launcher / model / effort need the task to run in its own conversation (pass new_conversation: true for a follow-up)")
 
 // hasTaskModel says whether a schedule tool set any of the task's own launcher, model or effort.
 func hasTaskModel(launcher, model, effort *string) bool {
@@ -156,6 +157,147 @@ func (c *Component) preflightTaskModel(ctx context.Context, machine string, b as
 		return c.checkTaskModelCapabilities(ctx, machine, b)
 	}
 	return nil
+}
+
+// pickedMode is the permission mode the owner last picked in the conversation t runs in, or in the one it took the place
+// of. A run that starts fresh each time has none.
+func (c *Component) pickedMode(ctx context.Context, t Task) (string, error) {
+	st, ok := c.store().(interface {
+		SessionModeChanges(ctx context.Context, machine, session string, limit int) ([]db.SessionModeChange, error)
+	})
+	if t.startsFresh() || t.PermissionMode != "" && !t.PermissionLimit {
+		return "", nil
+	}
+	machine, session := t.RunMachineID, t.RunSessionID
+	if t.ContinuesSource() {
+		machine, session = t.MachineID, t.SessionID
+	}
+	if !ok || session == "" {
+		return t.PermissionPick, nil
+	}
+	// A conversation that moved to another launcher or computer went on under the ids of its segments.
+	parts := []logwire.Segment{{MachineID: machine, SessionID: session}}
+	if l, ok := c.store().(interface {
+		LogicalConversation(ctx context.Context, machine, session string) (*db.LogicalConversation, error)
+	}); ok {
+		if moved, err := l.LogicalConversation(ctx, machine, session); err != nil {
+			return "", err
+		} else if moved != nil && len(moved.Segments) > 0 {
+			parts = moved.Segments
+		}
+	}
+	var changes []db.SessionModeChange
+	for _, p := range parts {
+		rows, err := st.SessionModeChanges(ctx, p.MachineID, p.SessionID, 200)
+		if err != nil {
+			return "", err
+		}
+		changes = append(changes, rows...)
+	}
+	return cmp.Or(runsettings.Picked(changes), t.PermissionPick), nil
+}
+
+// runMode is the permission mode t's runs go in with a tool call's model settings; "" when that cannot be told.
+func (c *Component) runMode(ctx context.Context, t Task, launcher, model, effort *string) string {
+	if t.ContinuesSource() {
+		if mode := c.sourceExecutionView(t).PermissionMode; mode != "" {
+			return mode
+		}
+	}
+	picked, err := c.pickedMode(ctx, t)
+	if err != nil {
+		return ""
+	}
+	machine, def, m := c.TaskMachine(ctx, t), c.host.DefaultPermissionMode(ctx), c.host.Models()
+	if t.Tier != "" { // a run takes any of the tier's candidates: the one that asks least counts
+		pick, err := m.PickTierCandidate(models.WithSettingsMemo(models.WithLauncherPurpose(ctx, "assistant")), t.Tier, models.TierFacts{Machine: machine, ScheduledChat: true})
+		if err != nil {
+			return ""
+		}
+		widest := ""
+		for _, candidate := range pick.Tier.List() {
+			mode := runsettings.Effective(t.PermissionMode, t.PermissionLimit, picked, candidate.PermissionMode, def)
+			if widest == "" || runsettings.Wider(mode, widest) {
+				widest = mode
+			}
+		}
+		return widest
+	}
+	record, err := m.ModelRecord(ctx, "task."+t.ID)
+	if err != nil {
+		return ""
+	}
+	in := models.ModelPatch{Model: jsonStringOrNull(model), Effort: jsonStringOrNull(effort)}
+	if launcher != nil {
+		provider := *launcher
+		if provider != "" {
+			provider = models.LauncherProvider(provider)
+		}
+		in.Provider = jsonStringOrNull(&provider)
+	}
+	over, err := models.PatchModel(record.Binding, in)
+	if err != nil {
+		return ""
+	}
+	base, _, err := m.ModelBaseline(ctx, models.TaskModelPurpose(t.ID, machine))
+	if err != nil {
+		return ""
+	}
+	return runsettings.Effective(t.PermissionMode, t.PermissionLimit, picked, models.MergeModel(base, over).PermissionMode, def)
+}
+
+// permissionRaise is what a tool call that makes next of old (nil: a new task) lets its runs do beyond what they could, or
+// a new task beyond one that names nothing: only the owner may, on a card. Nil when they ask at least as much.
+func (c *Component) permissionRaise(ctx context.Context, old *Task, next Task, set runsettings.Settings, launcher, model, effort *string) *runsettings.Raise {
+	if old == nil {
+		if set.Mode() == "" && next.Tier == "" && !set.Placed() && !hasTaskModel(launcher, model, effort) {
+			return nil
+		}
+		plain := next
+		plain.PermissionMode, plain.PermissionLimit, plain.Tier, plain.ExecutionMachineID = "", false, "", ""
+		old = &plain
+	}
+	to := set.Mode()
+	if to == "" {
+		to = c.runMode(ctx, next, launcher, model, effort)
+	}
+	return runsettings.RaiseOf(c.runMode(ctx, *old, nil, nil, nil), to)
+}
+
+// applyRunSettings sets what a tool call says of where and how t runs; approved: the owner allowed its permission mode.
+func (t *Task) applyRunSettings(set runsettings.Settings, approved bool) {
+	set.Set(&t.ExecutionMachineID, &t.Cwd, &t.PermissionMode, &t.PermissionLimit, approved)
+}
+
+// runSettingsReply reads back where and how t runs after a tool call set it, and starts a run when the call asked for one.
+func (c *Component) runSettingsReply(ctx context.Context, t Task, set runsettings.Settings) string {
+	out := ""
+	if ex, err := c.TaskExecution(ctx, t, false); err == nil && set.Present() {
+		out = fmt.Sprintf(" It runs on %s in %s, permission mode %s.", ex.MachineID, cmp.Or(ex.Cwd, "the default folder"), ex.PermissionMode)
+	}
+	if set.RunNow() {
+		out += " " + c.toolRunNow(t.ID)
+	}
+	return out
+}
+
+// toolRunNow is the app's Run now for a tool: it says how the start went, or that it is still under way.
+func (c *Component) toolRunNow(id string) string {
+	return runsettings.Started(func() (string, string, error) {
+		sess, err := c.RunTaskNow(c.host.RunCtx(), id, time.Now())
+		return sess.SessionID, sess.MachineID, err
+	})
+}
+
+// letGo is markNotOwner that keeps the mode the owner picked in the conversation t lets go of.
+func (c *Component) letGo(ctx context.Context, t *Task) error {
+	own := *t
+	if t.markNotOwner(ctx); own.SessionID == t.SessionID && own.RunSessionID == t.RunSessionID {
+		return nil
+	}
+	var err error
+	t.PermissionPick, err = c.pickedMode(ctx, own)
+	return err
 }
 
 // SetTaskModel writes the task's own model configuration from the schedule tools.

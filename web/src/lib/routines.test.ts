@@ -108,7 +108,8 @@ describe("words", () => {
 
   it("says what it runs with when not the default", () => {
     expect(runsWith({})).toBeNull();
-    expect(runsWith({ permission_mode: "default" })).toBeNull();
+    expect(runsWith({ permission_mode: "" })).toBeNull();
+    expect(runsWith({ permission_mode: "default" })).toEqual({ text: "每次询问", danger: false }); // not the same as none: the assistant's own may be another
     expect(runsWith({ launcher: "claude-fast", permission_mode: "auto", effort: "low" })).toEqual({ text: "claude-fast · 自动审批 · 思考 Low", danger: false });
     expect(runsWith({ permission_mode: "bypassPermissions" })).toEqual({ text: "完全访问", danger: true });
   });

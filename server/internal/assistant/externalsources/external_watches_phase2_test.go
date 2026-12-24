@@ -21,7 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
-	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/schedule/ownerasks"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
@@ -979,7 +979,7 @@ func TestExternalWatchApprovalSummary_ShowsAllPhase1AndPhase2PredicatesAndExclus
 
 	for _, lang := range []i18n.Lang{"en", "zh-Hans", "ja"} {
 		for _, resume := range []bool{false, true} {
-			summary := schedule.ExternalWatchApprovalSummary(lang, resume, "Lark", spec)
+			summary := ownerasks.ExternalWatchApprovalSummary(lang, resume, "Lark", spec)
 			for _, token := range []string{
 				`(?i)patch\\s+#\\d+`,
 				`^https://git\\.example\\.com/.*/pull/\\d+`,

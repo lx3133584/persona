@@ -361,7 +361,7 @@ export function TaskEditor({
               <Field label={t("assistant-taskeditor.permission_label")}>
                 <select
                   className={draft.permission_mode === BYPASS ? inputClass.replace(" text-ink ", " font-medium text-red ") : inputClass}
-                  value={askBypass ? BYPASS : draft.permission_mode === "default" ? "" : draft.permission_mode ?? ""}
+                  value={askBypass ? BYPASS : draft.permission_mode ?? ""}
                   onChange={(e) => {
                     const v = e.target.value;
                     if (v === BYPASS && draft.permission_mode !== BYPASS) setAskBypass(true);

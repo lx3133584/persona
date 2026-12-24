@@ -132,5 +132,15 @@
   "consent_push_every": "notify every run",
   "consent_push_asked": "notify only when needed",
   "consent_prompt": "Instructions: {prompt}",
-  "consent_run_if": "Pre-run command: {command}"
+  "consent_run_if": "Pre-run command: {command}",
+  "consent_machine": "Computer: {machine}",
+  "consent_cwd": "Folder: {cwd}",
+  "consent_permission": "Permission: {from} → {to}. Its runs will do more without asking you.",
+  "consent_run_now": "Runs once as soon as you allow it",
+  "mode_default": "Ask every time",
+  "mode_acceptEdits": "Auto accept edits",
+  "mode_plan": "Plan mode",
+  "mode_auto": "Auto-review",
+  "mode_bypassPermissions": "Full access",
+  "mode_unknown": "unknown"
 }

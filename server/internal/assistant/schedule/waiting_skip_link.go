@@ -2,11 +2,10 @@ package schedule
 
 import (
 	"context"
-	"encoding/json"
 	"net/url"
 	"strings"
-	"sync"
 
+	"github.com/nwverse/persona/server/internal/assistant/schedule/skiptarget"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/deeplink"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -15,10 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-const (
-	waitingSkipTargetRunes   = 48
-	waitingSkipQuestionRunes = 80
-)
+const waitingSkipQuestionRunes = 80
 
 type waitingSkipIxReq struct {
 	InteractionID wireids.InteractionID `json:"interaction_id"`
@@ -122,11 +118,9 @@ func waitingSkipBlockingLine(ctx context.Context, host Host, l i18n.Lang, t Task
 		if tool == "" {
 			return ""
 		}
-		if isWaitingSkipOutboundPermission(ix) {
-			if target := waitingSkipOutboundTarget(ix); target != "" {
-				line = i18n.T(l, "assistant-schedule.waiting_skipped_blocking_tool_target",
-					i18n.Args{"tool": tool, "target": target})
-			}
+		if target := skiptarget.Of(ix); target != "" {
+			line = i18n.T(l, "assistant-schedule.waiting_skipped_blocking_tool_target",
+				i18n.Args{"tool": tool, "target": target})
 		}
 		if line == "" {
 			line = i18n.T(l, "assistant-schedule.waiting_skipped_blocking_tool", i18n.Args{"tool": tool})
@@ -143,115 +137,4 @@ func waitingSkipBlockingLine(ctx context.Context, host Host, l i18n.Lang, t Task
 		return ""
 	}
 	return line
-}
-
-func isWaitingSkipOutboundPermission(ix proto.Interaction) bool {
-	return ix.Kind == proto.IxPermission &&
-		(ix.OutwardWrite || ix.ToolName == "message_send" || ix.EditableText != "" || len(ix.SenderOptions) > 0) &&
-		!ix.Secret && !ix.Private && len(ix.Fields) == 0
-}
-
-var (
-	skipTargetPrefixesOnce sync.Once
-	skipChatPrefixes       []string
-	skipChannelPrefixes    []string
-)
-
-func loadSkipTargetPrefixes() ([]string, []string) {
-	skipTargetPrefixesOnce.Do(func() {
-		add := func(dst *[]string, s string) {
-			s = strings.TrimSpace(s)
-			if s == "" {
-				return
-			}
-			for _, cur := range *dst {
-				if cur == s {
-					return
-				}
-			}
-			*dst = append(*dst, s)
-		}
-		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
-			confirm := i18n.T(lang, "assistant-outbound.send_confirm", i18n.Args{
-				"channel":  "__CH__",
-				"target":   "__TG__",
-				"identity": "__ID__",
-			})
-			for _, line := range strings.Split(confirm, "\n") {
-				trimmed := strings.TrimSpace(line)
-				if strings.Contains(trimmed, "__TG__") {
-					if pre, _, ok := strings.Cut(trimmed, "__TG__"); ok {
-						add(&skipChatPrefixes, pre)
-					}
-				} else if strings.Contains(trimmed, "__CH__") {
-					if pre, _, ok := strings.Cut(trimmed, "__CH__"); ok {
-						add(&skipChannelPrefixes, pre)
-					}
-				}
-			}
-		}
-		for _, pre := range []string{"To:", "Recipient:", "Chat:"} {
-			add(&skipChatPrefixes, pre)
-		}
-		add(&skipChannelPrefixes, "Channel:")
-	})
-	return skipChatPrefixes, skipChannelPrefixes
-}
-
-func waitingSkipOutboundTarget(ix proto.Interaction) string {
-	chatPrefixes, channelPrefixes := loadSkipTargetPrefixes()
-	var channelFallback string
-	for _, raw := range strings.Split(ix.Summary, "\n") {
-		line := strings.TrimSpace(raw)
-		if line == "" {
-			continue
-		}
-		for _, pre := range chatPrefixes {
-			if rest, ok := strings.CutPrefix(line, pre); ok {
-				if v := strings.TrimSpace(rest); v != "" {
-					return textfmt.Clip(textfmt.OneLine(v), waitingSkipTargetRunes)
-				}
-			}
-		}
-		if channelFallback == "" {
-			for _, pre := range channelPrefixes {
-				if rest, ok := strings.CutPrefix(line, pre); ok {
-					if v := strings.TrimSpace(rest); v != "" {
-						channelFallback = v
-					}
-				}
-			}
-		}
-	}
-	if redacted := proto.RedactArgs(ix.ToolInput); redacted != "" {
-		var m map[string]any
-		if json.Unmarshal([]byte(redacted), &m) == nil {
-			for _, key := range []string{"chat_name", "chat_title", "recipient_name", "recipient", "to", "target", "chat", "repo", "channel", "chat_id"} {
-				v, ok := m[key]
-				if !ok || v == nil {
-					continue
-				}
-				switch x := v.(type) {
-				case string:
-					if s := strings.TrimSpace(x); s != "" {
-						return textfmt.Clip(textfmt.OneLine(s), waitingSkipTargetRunes)
-					}
-				case []any:
-					var parts []string
-					for _, elem := range x {
-						if s, ok := elem.(string); ok && strings.TrimSpace(s) != "" {
-							parts = append(parts, strings.TrimSpace(s))
-						}
-					}
-					if len(parts) > 0 {
-						return textfmt.Clip(textfmt.OneLine(strings.Join(parts, ", ")), waitingSkipTargetRunes)
-					}
-				}
-			}
-		}
-	}
-	if channelFallback != "" {
-		return textfmt.Clip(textfmt.OneLine(channelFallback), waitingSkipTargetRunes)
-	}
-	return ""
 }

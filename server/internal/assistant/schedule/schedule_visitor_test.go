@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // A conversation that is not the owner's and changes a task of the owner's takes it over: the task is noted not the
@@ -65,5 +66,24 @@ func TestTaskTakenOverLetsGoOfTheOwnersConversations(t *testing.T) {
 	s.AdoptConversation(taken.ID, true, "server", "visitor-new", "claude")
 	if got, _ := taskByID(s, taken.ID); got.RunSessionID != "visitor-new" {
 		t.Fatalf("a noted task's run was not adopted: %+v", got)
+	}
+}
+
+// A task taken over runs no wider than the owner had its runs go: the mode they picked in the conversation it lets go of
+// stays with it.
+func TestTaskTakenOverKeepsTheOwnersPick(t *testing.T) {
+	_, h := newFallbackHarness(t, true, context.Background())
+	c := NewWithFeatures(pickedFallbackHost{h, pickedStore{h.Store(), "owner-run", proto.ModePlan}}, nil, nil, h.PushRoutine)
+	for _, notOwner := range []bool{false, true} {
+		task := Task{ID: "rt_owner", RunMachineID: "mac", RunSessionID: "owner-run"}
+		if err := c.letGo(requestrole.WithNotOwner(context.Background(), notOwner), &task); err != nil {
+			t.Fatal(err)
+		}
+		if let := task.RunSessionID == ""; let != notOwner {
+			t.Fatalf("not the owner's: %t, let go: %t", notOwner, let)
+		}
+		if picked, err := c.pickedMode(context.Background(), task); err != nil || picked != proto.ModePlan {
+			t.Fatalf("not the owner's: %t: the next run follows %q (%v), want the owner's pick", notOwner, picked, err)
+		}
 	}
 }

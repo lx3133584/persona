@@ -85,6 +85,10 @@ func (c *Component) applyTaskSpace(r *http.Request, t *Task, raw map[string]json
 	if !c.TaskSpaceAllowed(r.Context(), space) {
 		return i18n.Err("assistant-schedule.unknown_space")
 	}
+	var err error
+	if t.PermissionPick, err = c.pickedMode(r.Context(), *t); err != nil {
+		return err
+	}
 	t.Space = space
 	t.SessionID = ""
 	t.RunMachineID, t.RunSessionID, t.RunLauncher, t.RunExecution = "", "", "", nil

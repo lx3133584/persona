@@ -129,5 +129,15 @@
   "consent_push_every": "每次运行都推送",
   "consent_push_asked": "有事时再推送",
   "consent_prompt": "任务内容：{prompt}",
-  "consent_run_if": "运行前检查命令：{command}"
+  "consent_run_if": "运行前检查命令：{command}",
+  "consent_machine": "执行电脑：{machine}",
+  "consent_cwd": "工作目录：{cwd}",
+  "consent_permission": "权限：{from} → {to}。它运行时会有更多操作不再问你。",
+  "consent_run_now": "同意后立即运行一次",
+  "mode_default": "每次询问",
+  "mode_acceptEdits": "允许编辑",
+  "mode_plan": "计划模式",
+  "mode_auto": "自动审批",
+  "mode_bypassPermissions": "完全访问",
+  "mode_unknown": "未知"
 }

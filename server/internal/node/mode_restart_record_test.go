@@ -175,22 +175,3 @@ func TestModeRestartOutcomesAreReported(t *testing.T) {
 		}
 	})
 }
-
-// A restart that did not work says how, in a code the apps put in words; one the node cannot name says nothing.
-func TestRestartFailureReasons(t *testing.T) {
-	for _, c := range []struct {
-		err  error
-		want string
-	}{
-		{refusal(proto.CodeSwitchNotStopped, "the agent did not quit", nil), proto.ModeRestartReasonNotStopped},
-		{refusal(proto.CodeSwitchFailed, "did not come up", nil), proto.ModeRestartReasonStartFailed},
-		{refusal(proto.CodeSwitchFailedStopped, "it has stopped", nil), proto.ModeRestartReasonStopped},
-		{refusal(proto.CodeClaudeNotLoggedIn, "not signed in", nil), proto.ModeRestartReasonClaudeNotLoggedIn},
-		{refusal(proto.CodeSwitchUnsupported, "no", nil), ""},
-		{io.ErrUnexpectedEOF, ""},
-	} {
-		if got := restartFailure(c.err); got != c.want {
-			t.Errorf("%v: %q, want %q", c.err, got, c.want)
-		}
-	}
-}

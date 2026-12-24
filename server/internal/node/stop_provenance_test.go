@@ -244,10 +244,37 @@ func TestRunningObservationRevokesOldResumeEligibility(t *testing.T) {
 	n, _, _ := herdrNode(t)
 	for _, cause := range []proto.StopCause{proto.StopIdle, proto.StopTaskCompleted, proto.StopRestart, proto.StopUser} {
 		n.state.put(sidA, sessionState{Launcher: "claude", Cwd: "/work/project", AppMode: "plan", StopCause: cause})
-		n.observedRunning(sidA)
+		n.observedRunning(sidA, nil, nil)
 		st, _ := n.state.get(sidA)
 		if st.StopCause != proto.StopUnknown || st.AppMode != "plan" {
 			t.Fatalf("running observation left stale eligibility: %+v", st)
+		}
+	}
+}
+
+// A host's list clears the user's stop only when it was asked for after it, and a claude's only while that runs.
+// Only a list from after the user's stop clears it, and one look at the processes does, however many rows are stopped.
+func TestAListClearsTheUsersStopOnlyWhenNewer(t *testing.T) {
+	for _, stopped := range []int{0, 1, 24} {
+		n, f, home := herdrNode(t)
+		at, rows, walks := time.Now(), []any{}, 0
+		for i := range stopped {
+			rows = append(rows, claudeAgent(listID(i), proto.StatusIdle, "w1:p"+listID(10 + i)[34:], "w1:t1", "w1", home, ""))
+			n.state.put(listID(i), sessionState{StopCause: proto.StopUser, StopCauseAt: at.UnixNano()})
+		}
+		f.reply("session.snapshot", snapshot(nil, nil, rows, nil))
+		stubUserProcessArgv(t, func(bool) (map[int][]string, bool, bool) { walks++; return nil, true, true })
+		_ = n.refreshHosts(t.Context())
+		before := n.liveClaudeScans.Load()
+		n.sessionList(t.Context(), false)
+		if scans := n.liveClaudeScans.Load() - before; scans != 1 || walks != min(stopped, 1) {
+			t.Errorf("%d stopped rows: %d scans of session files, %d of processes", stopped, scans, walks)
+		}
+		for i := range stopped {
+			codex := n.runsSinceStop(listID(i), host.Agent{Agent: "codex", Asked: at.Add(time.Duration(i))}, nil)
+			if got := n.stopCause(listID(i)); got != proto.StopUser || codex != (i > 0) {
+				t.Errorf("row %d of %d is left with %q; a Codex listed %d ns after the stop runs: %t", i, stopped, got, i, codex)
+			}
 		}
 	}
 }
@@ -256,7 +283,7 @@ func TestRunningObservationCannotEraseAnInFlightUserClose(t *testing.T) {
 	n, _, _ := herdrNode(t)
 	n.state.put(sidA, sessionState{Launcher: "claude", Cwd: "/work/project", StopCause: proto.StopUser})
 	release := n.execution().Recovery().Take(sidA)
-	n.observedRunning(sidA)
+	n.observedRunning(sidA, nil, nil)
 	cause := n.stopCause(sidA)
 	release()
 	if cause != proto.StopUser {

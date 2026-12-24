@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -82,4 +83,25 @@ func (r *UncertainResumes) Settling(id string, now time.Time) bool {
 	defer r.mu.Unlock()
 	t, ok := r.at[id]
 	return ok && now.Sub(t) < ResumeSettle
+}
+
+// RestartFailure is the ModeRestartReason… of a restart that did not work, "" for one the node cannot name.
+func RestartFailure(err error) string {
+	var re *rpc.Error
+	if !errors.As(err, &re) {
+		return ""
+	}
+	switch re.Code {
+	case proto.CodeSwitchNotStopped:
+		return proto.ModeRestartReasonNotStopped
+	case proto.CodeSwitchFailed:
+		return proto.ModeRestartReasonStartFailed
+	case proto.CodeSwitchFailedStopped:
+		return proto.ModeRestartReasonStopped
+	case proto.CodeClaudeNotLoggedIn:
+		// The synchronous pick gate normally answers this before the restart is queued; this covers the narrow race
+		// where the probe failed open at pick time or the profile signed out while the restart waited for the turn.
+		return proto.ModeRestartReasonClaudeNotLoggedIn
+	}
+	return ""
 }

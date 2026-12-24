@@ -433,9 +433,11 @@ func (n *Node) lookAtSnapshot(ctx context.Context, h host.Host, epoch, seq uint6
 
 func (n *Node) lookAtSnapshotWithRaw(ctx context.Context, h host.Host, epoch, seq uint64, strict bool, targetPane string, evidence *traexHostEvidence) (agents []host.Agent, agyRaw map[string]string, full bool, err error) {
 	var (
-		snap *host.Layout
-		serr error
+		snap  *host.Layout
+		serr  error
+		asked = time.Now()
 	)
+	defer func() { host.AskedAt(agents, asked) }()
 	if strict {
 		if targetPane != "" {
 			if ps, ok := h.(paneStrictSnapshotter); ok {

@@ -877,6 +877,7 @@ type codexListPass struct {
 	liveClaudesSet bool
 	liveClaudes    []claudeProc
 	liveClaudeByID map[string]claudeProc
+	openClaudes    map[string][]int // openClaudesIn, once asked
 	// claudeProjectDirs pins Node.projectDirs for one list rebuild. Every row's
 	// transcript lookup otherwise re-runs existingClaudeDirs discovery (expiry
 	// probes + resolution) even though the root set is fixed for the pass; with

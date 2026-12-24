@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
 // The node drives every terminal through the host its pane belongs to (internal/host). Panes are kept as PaneRef
@@ -265,6 +266,7 @@ func (n *Node) sendKeys(ctx context.Context, pane string, keys ...string) error 
 	if err != nil {
 		return err
 	}
+	sessionexec.Touch(ctx)
 	return h.SendKeys(ctx, ref, keys...)
 }
 

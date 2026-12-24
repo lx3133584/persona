@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync/atomic"
 
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -24,6 +25,39 @@ func ResolveStop(cause proto.StopCause, retire, closeTerminal, automatic bool) (
 		return cause, nil
 	}
 	return proto.StopUser, nil
+}
+
+type touchKey struct{}
+
+// WithTouch has a call remember whether it did anything to a terminal yet (Touch). One that does already goes on.
+func WithTouch(ctx context.Context) context.Context {
+	if _, ok := ctx.Value(touchKey{}).(*atomic.Bool); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, touchKey{}, new(atomic.Bool))
+}
+
+// Touch says the call is about to press a key in a terminal, end its turn or close it: whatever comes of it, the call
+// was not refused outright any more.
+func Touch(ctx context.Context) {
+	if did, ok := ctx.Value(touchKey{}).(*atomic.Bool); ok {
+		did.Store(true)
+	}
+}
+
+// Settle ends a stop that was recorded ahead of what the call does with the context it returns. settle takes the call's
+// result: refused before it touched anything, the stop is taken back; else it is kept, also when the call failed, since
+// then the Agent may still go.
+func Settle(ctx context.Context, takeBack, keep func()) (_ context.Context, settle func(error)) {
+	ctx = WithTouch(ctx)
+	did, _ := ctx.Value(touchKey{}).(*atomic.Bool)
+	return ctx, func(err error) {
+		if err != nil && !did.Load() {
+			takeBack()
+			return
+		}
+		keep()
+	}
 }
 
 // StopNotSaved is the refusal of a stop, close or resume whose stop state was not read back from the manager; err is

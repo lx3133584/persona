@@ -1690,6 +1690,7 @@ func (n *Node) interruptCodexActiveTurn(ctx context.Context, id string) bool {
 	if turn == "" {
 		return false
 	}
+	sessionexec.Touch(ctx)
 	if c.wire.call(ictx, "turn/interrupt", map[string]any{"threadId": tid, "turnId": turn}, nil) != nil {
 		return false
 	}

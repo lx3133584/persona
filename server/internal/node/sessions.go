@@ -788,7 +788,7 @@ func (n *Node) sessionListIn(ctx context.Context, refreshAgents bool, pass *code
 	for i := range out {
 		s := &out[i]
 		if !s.Assistant && s.PaneID != "" && s.Status != proto.StatusOffline && s.Status != proto.StatusInterrupted {
-			n.observedRunning(s.SessionID)
+			n.observedRunning(s.SessionID, agents, pass)
 			n.noteGatewayRunning(s)
 		}
 		if earlier[s.SessionID] || !n.sessionSourceVisible(s, own) {

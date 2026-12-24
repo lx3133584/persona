@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
 // samePaneDir reports whether a pane's directory matches the session's recorded directory, allowing symlink spellings
@@ -82,7 +83,10 @@ func (n *Node) closeAfterExit(ctx context.Context, id string, st sessionState, b
 			}
 			return p, live, err
 		}, func() error { return n.sendKeys(ctx, pane, "ctrl+c") },
-			func(host.Agent) error { return target.Client().PaneClose(ctx, target.PaneID()) }, herdr.IsPaneNotFound)
+			func(host.Agent) error {
+				sessionexec.Touch(ctx)
+				return target.Client().PaneClose(ctx, target.PaneID())
+			}, herdr.IsPaneNotFound)
 		if gone {
 			return n.herdrPaneGone(ctx, id, pane)
 		}

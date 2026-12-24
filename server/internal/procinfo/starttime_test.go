@@ -1,7 +1,9 @@
 package procinfo
 
 import (
+	"io"
 	"os"
+	"os/exec"
 	"runtime"
 	"testing"
 	"time"
@@ -66,5 +68,47 @@ func TestLinuxStartTimeAvoidsInt64Overflow(t *testing.T) {
 				t.Fatalf("linuxStartTime(%d) = %v, want %v", tc.ticks, got, tc.want)
 			}
 		})
+	}
+}
+
+// One started after a moment is told from one started before it, also within the second that StartTime can be early by.
+func TestStartedAfter(t *testing.T) {
+	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
+		t.Skip("the system does not tell when a process started")
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := func() int {
+		cmd := exec.Command(exe, "-test.run=^TestStartedAfterChild$")
+		cmd.Env = append(os.Environ(), "PROCINFO_CHILD=1")
+		in, err := cmd.StdinPipe()
+		if err == nil {
+			err = cmd.Start()
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = in.Close(); _ = cmd.Wait() })
+		return cmd.Process.Pid
+	}
+	const apart = 30 * time.Millisecond // some clock ticks
+	before := start()
+	<-time.After(apart)
+	at := time.Now()
+	<-time.After(apart)
+	after := start()
+	if StartedAfter(at, before) || !StartedAfter(at, after) || !StartedAfter(at, before, after) {
+		t.Errorf("started after %v: the one before it %t, the one after it %t", at, StartedAfter(at, before), StartedAfter(at, after))
+	}
+	if StartedAfter(time.Time{}, 0) || StartedAfter(time.Time{}) {
+		t.Error("no process started")
+	}
+}
+
+func TestStartedAfterChild(*testing.T) {
+	if os.Getenv("PROCINFO_CHILD") != "" {
+		_, _ = io.Copy(io.Discard, os.Stdin)
 	}
 }

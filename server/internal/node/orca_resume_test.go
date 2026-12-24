@@ -273,7 +273,7 @@ func TestOrcaCodexResumeRefusesWhileAWriterHoldsIt(t *testing.T) {
 func TestOrcaSupervisorResumesAStoppedCodex(t *testing.T) {
 	withCodexLaunchers(t, map[string][]string{"cx": {"codex"}})
 	n, o, procs, cwd := orcaCodexNode(t, "cx")
-	if err := n.saveStopCause(t.Context(), startThread, proto.StopTaskCompleted); err != nil {
+	if _, err := n.saveStopCause(t.Context(), startThread, proto.StopTaskCompleted); err != nil {
 		t.Fatal(err)
 	}
 	n.state.stopped(startThread, proto.StopTaskCompleted)

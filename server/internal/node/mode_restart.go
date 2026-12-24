@@ -1,7 +1,6 @@
 package node
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -12,9 +11,10 @@ import (
 
 	"github.com/nwverse/persona/server/internal/herdr"
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/node/claudediscovery"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/screen"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
 // Allow All for a running Claude Code Agent that cannot reach it with shift+tab (#6476).
@@ -394,63 +394,9 @@ func (n *Node) liveClaudeProcess(ctx context.Context, id string) (pid int, start
 
 var listProcessTable = listProcs
 
-// argsHasPrintFlag reports whether a Claude CLI command line runs in non-interactive print mode (-p / --print)
-// before "--" (for example `personad runner` running `claude -p`).
-func argsHasPrintFlag(argv []string) bool {
-	for i := 1; i < len(argv); i++ {
-		if argv[i] == "--" {
-			return false
-		}
-		if argv[i] == "-p" || argv[i] == "--print" {
-			return true
-		}
-	}
-	return false
-}
+func argsHasPrintFlag(argv []string) bool { return claudediscovery.PrintMode(argv) }
 
-// argvSessionID extracts the explicit session UUID from --session-id / --resume / -r arguments before "--".
-// Returns "" when none is present, the value is not a valid session ID, or --fork-session is set (a forked
-// process runs a new session rather than the original ID).
-func argvSessionID(argv []string) string {
-	if len(argv) < 2 {
-		return ""
-	}
-	var sessionID, resumeID string
-	for i := 1; i < len(argv); i++ {
-		a := argv[i]
-		if a == "--" {
-			break
-		}
-		if a == "--fork-session" || strings.HasPrefix(a, "--fork-session=") {
-			return ""
-		}
-		switch {
-		case a == "--session-id" && i+1 < len(argv):
-			i++
-			if validID(argv[i]) {
-				sessionID = argv[i]
-			}
-		case strings.HasPrefix(a, "--session-id="):
-			if v := strings.TrimPrefix(a, "--session-id="); validID(v) {
-				sessionID = v
-			}
-		case (a == "--resume" || a == "-r") && i+1 < len(argv):
-			i++
-			if validID(argv[i]) {
-				resumeID = argv[i]
-			}
-		case strings.HasPrefix(a, "--resume="):
-			if v := strings.TrimPrefix(a, "--resume="); validID(v) {
-				resumeID = v
-			}
-		case strings.HasPrefix(a, "-r="):
-			if v := strings.TrimPrefix(a, "-r="); validID(v) {
-				resumeID = v
-			}
-		}
-	}
-	return cmp.Or(resumeID, sessionID)
-}
+func argvSessionID(argv []string) string { return claudediscovery.SessionID(argv, validID) }
 
 func rawHerdrProcessIsClaude(p herdr.Process) bool {
 	if len(p.Argv) > 0 {
@@ -768,6 +714,21 @@ func (n *Node) findLiveClaudeBySessionID(id, wantPane, wantNS string) liveClaude
 	return liveClaudeProc{}
 }
 
+// openClaudesIn is findLiveClaudeBySessionID for every row of a list pass at once: the running claudes by the session each
+// has open. It looks at the processes the scans share: one started since is known by their next.
+func (n *Node) openClaudesIn(pass *codexListPass) map[string][]int {
+	if pass == nil {
+		pass = newCodexListPass()
+	}
+	if pass.openClaudes == nil {
+		procs, _, _ := listUserProcessArgv(false)
+		pass.openClaudes = claudediscovery.OpenSessions(procs, isClaudeCmd, processArgv, procOpenFiles, validID,
+			func(pid int) (string, string, bool) { c, ok := n.liveClaudeForPID(pid); return c.SessionID, c.Kind, ok },
+			func(pid int, id string) bool { return procHasOpenFile(pid, n.transcriptPathIn(id, pass)) })
+	}
+	return pass.openClaudes
+}
+
 // claudePIDMatchesSession reports whether pid is a live Claude Code process that does not belong to another session.
 func (n *Node) claudePIDMatchesSession(pid int, id string) bool {
 	if pid <= 0 || !processAlive(pid, "") {
@@ -950,7 +911,7 @@ func (n *Node) tryModeRestart(id string) {
 		n.reportModeRestart(id, mode, proto.ModeRestartDropped, gone.code)
 	default:
 		n.logf("session %s: restart in permission mode %s dropped: %v", id, mode, err)
-		n.reportModeRestart(id, mode, proto.ModeRestartFailed, restartFailure(err))
+		n.reportModeRestart(id, mode, proto.ModeRestartFailed, sessionexec.RestartFailure(err))
 	}
 	n.notifySessions()
 }
@@ -1068,25 +1029,4 @@ func (n *Node) modesAnswer(id, mode, applied string) map[string]any {
 		out["applied"] = "restart"
 	}
 	return out
-}
-
-// restartFailure is the ModeRestartReason… of a restart that did not work, "" for one the node cannot name.
-func restartFailure(err error) string {
-	var re *rpc.Error
-	if !errors.As(err, &re) {
-		return ""
-	}
-	switch re.Code {
-	case proto.CodeSwitchNotStopped:
-		return proto.ModeRestartReasonNotStopped
-	case proto.CodeSwitchFailed:
-		return proto.ModeRestartReasonStartFailed
-	case proto.CodeSwitchFailedStopped:
-		return proto.ModeRestartReasonStopped
-	case proto.CodeClaudeNotLoggedIn:
-		// The synchronous pick gate normally answers this before the restart is queued; this covers the narrow race
-		// where the probe failed open at pick time or the profile signed out while the restart waited for the turn.
-		return proto.ModeRestartReasonClaudeNotLoggedIn
-	}
-	return ""
 }

@@ -4,6 +4,7 @@ package procinfo
 
 import (
 	"strconv"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -16,6 +17,9 @@ func Parent(pid int) (int, error) {
 	}
 	return int(kp.Eproc.Ppid), nil
 }
+
+// exactBootTime is only needed on Linux.
+func exactBootTime() (time.Time, bool) { return time.Time{}, false }
 
 // szomb is macOS's P_stat value for a zombie process (sys/proc.h SZOMB).
 const szomb = 5

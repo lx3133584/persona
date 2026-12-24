@@ -2,9 +2,11 @@ package sessionexec
 
 import (
 	"errors"
+	"io"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -28,5 +30,24 @@ func TestUncertainResumesSettle(t *testing.T) {
 	r.Begin("refused", at)(&rpc.Error{Code: "start_refused", Data: []byte(`{"delivered":"none"}`)})
 	if r.Settling("refused", at.Add(time.Second)) {
 		t.Fatal("a start that ran nothing held the next resume off")
+	}
+}
+
+// A restart that did not work says how, in a code the apps put in words; one the node cannot name says nothing.
+func TestRestartFailureReasons(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{&rpc.Error{Code: proto.CodeSwitchNotStopped, Message: "the agent did not quit"}, proto.ModeRestartReasonNotStopped},
+		{&rpc.Error{Code: proto.CodeSwitchFailed, Message: "did not come up"}, proto.ModeRestartReasonStartFailed},
+		{&rpc.Error{Code: proto.CodeSwitchFailedStopped, Message: "it has stopped"}, proto.ModeRestartReasonStopped},
+		{&rpc.Error{Code: proto.CodeClaudeNotLoggedIn, Message: "not signed in"}, proto.ModeRestartReasonClaudeNotLoggedIn},
+		{&rpc.Error{Code: proto.CodeSwitchUnsupported, Message: "no"}, ""},
+		{io.ErrUnexpectedEOF, ""},
+	} {
+		if got := RestartFailure(c.err); got != c.want {
+			t.Errorf("%v: %q, want %q", c.err, got, c.want)
+		}
 	}
 }

@@ -2593,7 +2593,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		}
 		if cause := n.effectiveStopCause(p.ResumeSessionID); cause.AllowsSupervisorResume() {
 			// Consume the old stop before starting: a failed/interrupted resume is not another confirmed idle stop.
-			if err := n.saveStopCause(ctx, p.ResumeSessionID, proto.StopUnknown); err != nil {
+			if _, err := n.saveStopCause(ctx, p.ResumeSessionID, proto.StopUnknown); err != nil {
 				return nil, err
 			}
 			if p.ResumeAutomatic { // the terminal it left can have been closed or taken meanwhile

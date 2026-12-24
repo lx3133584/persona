@@ -442,6 +442,18 @@ type Agent struct {
 	LastText string
 	// LastTextAt is when the host recorded LastText, zero when it does not say.
 	LastTextAt time.Time
+	// Asked is when the host was asked for the list this one is from, which can be a while ago: a host that does not
+	// answer keeps its last list.
+	Asked time.Time
+}
+
+// AskedAt says when the host was asked for agents, of those that do not say it yet.
+func AskedAt(agents []Agent, at time.Time) {
+	for i := range agents {
+		if agents[i].Asked.IsZero() {
+			agents[i].Asked = at
+		}
+	}
 }
 
 // SessionID is the session id the host reported, "" when none. A reported file names its session: pi's are

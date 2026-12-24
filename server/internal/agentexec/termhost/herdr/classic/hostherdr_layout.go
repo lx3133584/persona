@@ -160,11 +160,13 @@ func FromNamedSessions[T any](ctx context.Context, s *Sessions, get func(context
 
 // LayoutOf is one server's snapshot as a layout, its ids qualified with session ("" the own server: as they are).
 func LayoutOf(ctx context.Context, c *herdr.Client, session string) (*host.Layout, error) {
+	asked := time.Now()
 	snap, err := c.Snapshot(ctx)
 	if err != nil {
 		return nil, err
 	}
 	l := &host.Layout{Agents: liveHerdrAgents(session, snap.Agents, snap.Panes), Panes: FromHerdrAgents(session, snap.Panes)}
+	host.AskedAt(l.Agents, asked)
 	if len(snap.Layouts) > 0 {
 		l.PaneIndex = herdr.PaneIndexes(snap.Layouts)
 		if session != "" {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
 // Stopped agents are read-only (#4754, docs/integrations/engines.md "Agents run in a terminal"). An agent of a
@@ -247,14 +248,18 @@ func (n *Node) closeFinished(ctx context.Context, only string, preview bool) (ma
 			if h, ok := c.h.(*orcaHost); ok && st.OrcaTerminal != nil {
 				var closedOrVerified bool
 				var err error
+				settle := func(error) {}
+				defer func() { settle(err) }()
 				if preview {
 					target, _, checkErr := n.orcaStoppedTarget(ctx, h, t.SessionID, t.Pane, st)
 					closedOrVerified, err = target.Handle != "", checkErr
 				} else {
 					unlock := n.execution().Writes().Take(t.SessionID)
 					defer unlock()
-					closedOrVerified, err = n.closeStoppedOrca(ctx, h, t.SessionID, t.Pane, st, func() error {
-						return n.saveStopCause(ctx, t.SessionID, proto.StopUser)
+					ctx := sessionexec.WithTouch(ctx)
+					closedOrVerified, err = n.closeStoppedOrca(ctx, h, t.SessionID, t.Pane, st, func() (err error) {
+						_, settle, err = n.userStops(ctx, t.SessionID, proto.StopUser)
+						return err
 					})
 				}
 				if closedOrVerified {
@@ -272,14 +277,16 @@ func (n *Node) closeFinished(ctx context.Context, only string, preview bool) (ma
 			ref := n.hosts.Ref(c.p.PaneID)
 			err := host.ShellAtRest(ctx, c.h, ref)
 			if err == nil && !preview {
-				if err = n.saveStopCause(ctx, t.SessionID, proto.StopUser); err == nil {
-					defer n.state.stopped(t.SessionID, proto.StopUser)
+				ctx, settle, saved := n.userStops(ctx, t.SessionID, proto.StopUser)
+				defer func() { settle(err) }()
+				if err = saved; err == nil {
 					c.p, err = n.stillLeft(ctx, c.p, t.SessionID)
 				}
 				if err == nil {
 					err = host.ShellAtRest(ctx, c.h, ref) // the save can take long
 				}
 				if err == nil {
+					sessionexec.Touch(ctx)
 					err = org.Close(ctx, ref, c.p.WorkspaceID, c.p.TabID)
 				}
 			}

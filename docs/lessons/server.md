@@ -841,6 +841,32 @@ answered with no process at all let every later one pass. Also, a refusal has to
 on the node, so the next one started without a save (`server/internal/devices/stopstate_test.go`,
 `server/internal/node/stopconfirmtest/stop_confirm_test.go`).
 
+The next list then undid a stop that had gone through. The node cleared the user's stop whenever its list had the Agent
+running, and that list came from the host's last answer: one the host had not renewed (it did not answer after the
+close), or one that still named the Agent (herdr, with an editor or another session's Agent in front). The assistant was
+then allowed to resume what the user had closed. An observation may undo a decision only when it is newer than that
+decision, and a list did not say how old it was. Each Agent in a list now carries when its host was asked for it
+(`host.Agent.Asked`), and one from before the stop does not clear it; for a Claude Code session a process that started
+after the stop has to have it open too (`runsSinceStop`, `stop_provenance.go`). The opposite mistake was in the same place: a
+call that was refused before it touched the terminal left its stop recorded, and until the next list nothing took it
+back, or nothing ever did when the session was not running. Whether a call was refused or did something is known only
+where the key is pressed or the pane closed, so that is where it is noted (`sessionexec.Touch`), not worked out from the
+error afterwards.
+
+Two earlier versions of this fix also asked the host whose the terminal is: again for every stopped session in a list,
+and between the two Ctrl+C of a Stop. The first held lists up, then let one pane that did not answer keep the others
+waiting; the second broke Stop itself, for a slow host, an old one without a full snapshot, and an Agent with a tool in
+front. A guard against something rare must not be able to refuse what works every day; what the node already knows was
+enough.
+
+The third read all session files anew for each stopped session in a list, and did not know a session opened by hand
+that only its open transcript, or a session file outside the known directories, tells of. The fourth looked at the
+processes once for all rows of a list and asked both (`openClaudesIn`), but took the claude that was still quitting for
+one opened again: what a process has open says that it runs, not since when. Its start does, and the system keeps that.
+`procinfo.StartTime` was no use for it: Linux tells the boot in whole seconds only, so it can be a second early, and a
+session opened right after its stop would count as older. `procinfo.StartedAfter` takes the boot from the clock
+instead.
+
 ## App connection bookkeeping uses ordered background snapshots (2026-11-15, #6889)
 
 `client_hello` and `register_phone` also waited in the app connection's read loop: `hub.client_apps` did a settings

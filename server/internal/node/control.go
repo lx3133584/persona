@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/secgate"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/screen"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
@@ -958,7 +959,7 @@ func (n *Node) close(ctx context.Context, id string) error {
 // automatic one (idle, task_completed: #10355), which is recorded only once the close went through, as an automatic
 // stop's is (retire.go). It asks before ahead of every key and of the close, and still just ahead of the first of them:
 // may the Agent be closed, now that it is live in its pane or has left it? The user's stop is saved by then, which can
-// take long: nothing seen before that is used after it. When it may not, the session is recorded as not stopped by anyone.
+// take long: nothing seen before that is used after it. When it may not, that stop is taken back.
 func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto.StopCause, before func() error, still func(live bool) error) (err error) {
 	if err := n.switchingRefusal(id); err != nil { // a launcher switch, maybe on the last connection's Node
 		return err
@@ -984,15 +985,15 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 	pane, paneGone := a.PaneID, false
 	was, itself := n.agentInFront(ctx, id, a, 0) // its host lists it a while longer when something else took its place
 	if cause == proto.StopUser {
-		if err := n.saveStopCause(ctx, id, proto.StopUser); err != nil {
+		var settle func(error)
+		if ctx, settle, err = n.userStops(ctx, id, cause); err != nil {
 			return err
 		}
-		defer func() { n.state.stopped(id, cause) }()
+		defer func() { settle(err) }()
 		if err = look(); err == nil && live && pane != "" && a.PaneID != pane {
 			err = terminalChangedRefusal()
 		}
 		if err != nil {
-			cause = proto.StopUnknown
 			return err
 		}
 	} else {
@@ -1005,7 +1006,6 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 	}
 	if !live {
 		if still != nil {
-			cause = proto.StopUnknown
 			return still(false)
 		}
 		if st, mine := n.state.get(id); mine {
@@ -1042,12 +1042,11 @@ func (n *Node) closeWithCauseChecked(ctx context.Context, id string, cause proto
 		if still != nil && !touched {
 			err = still(live)
 		}
-		if err != nil && !touched && !herdr.IsPaneNotFound(err) {
-			cause = proto.StopUnknown
-		}
 		return p, live, err
-	}, func() error { return n.sendKeys(ctx, pane, "ctrl+c") },
-		func(p host.Agent) error { return org.Close(ctx, ref, p.WorkspaceID, p.TabID) }, herdr.IsPaneNotFound)
+	}, func() error { return n.sendKeys(ctx, pane, "ctrl+c") }, func(p host.Agent) error {
+		sessionexec.Touch(ctx)
+		return org.Close(ctx, ref, p.WorkspaceID, p.TabID)
+	}, herdr.IsPaneNotFound)
 	if gone {
 		paneGone = true
 		return n.confirmHerdrPaneGone(ctx, id, pane)
@@ -1127,17 +1126,18 @@ func exitCommand(text string) bool {
 // exitAgent is a message that only says to quit: a running agent is stopped as session.stop does (its tab stays with
 // the shell, retire.go), and one already stopped is left as it is rather than resumed in a new tab just to quit there.
 // It runs inside send's turn for the session, so it does not take the typing lock again as stop does.
-func (n *Node) exitAgent(ctx context.Context, id string) error {
+func (n *Node) exitAgent(ctx context.Context, id string) (err error) {
 	// Recorded as an exit, not the user's Stop: the session ended (the owner's close-on-end setting, #10355, closes
 	// its terminal; a Stop keeps it). Neither permits a supervisor resume.
-	if err := n.saveStopCause(ctx, id, proto.StopExit); err != nil {
+	ctx, settle, err := n.userStops(ctx, id, proto.StopExit)
+	if err != nil {
 		return err
 	}
-	defer n.state.stopped(id, proto.StopExit)
+	defer func() { settle(err) }()
 	a, ok := n.agent(id)
 	if !ok {
 		return nil
 	}
-	_, err := n.quitAgent(ctx, id, a.PaneID)
+	_, err = n.quitAgent(ctx, id, a.PaneID)
 	return err
 }

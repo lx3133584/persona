@@ -212,6 +212,7 @@ func (n *Node) runtimeClose(ctx context.Context, h *runtimeConn, id string) (boo
 func (n *Node) closeRuntimeWithCause(ctx context.Context, h *runtimeConn, id string, cause proto.StopCause) (closed bool, err error) {
 	if cause == proto.StopUser {
 		if err := n.runtimeStopCause(ctx, h, id, proto.StopUser, true); err != nil {
+			h.clearStopCause(id)
 			return false, err
 		}
 		if now, ok := n.runtimeCloseTarget(id); !ok || now != h { // the save can take long: it can work again by now
@@ -239,7 +240,8 @@ func (n *Node) runtimeStopCause(ctx context.Context, h *runtimeConn, id string, 
 		return nil
 	}
 	if durable && cause == proto.StopUser {
-		return n.saveStopCause(ctx, id, cause)
+		_, err := n.saveStopCause(ctx, id, cause)
+		return err
 	}
 	n.state.stopped(id, cause)
 	return nil
@@ -502,10 +504,11 @@ func (n *Node) stopWithGuard(ctx context.Context, id string, retire bool, cause 
 		return false, err
 	}
 	if cause == proto.StopUser {
-		if err := n.saveStopCause(ctx, id, proto.StopUser); err != nil {
+		var settle func(error)
+		if ctx, settle, err = n.userStops(ctx, id, cause); err != nil {
 			return false, err
 		}
-		defer n.state.stopped(id, cause)
+		defer func() { settle(err) }()
 	}
 	unlock, a, ok, err := n.stoppable(id, retire)
 	if err != nil {

@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 	localws "github.com/nwverse/persona/server/internal/taskworkspace/local"
 )
 
@@ -132,7 +133,7 @@ func (n *Node) renameTab(ctx context.Context, kind, tab, label string) error {
 
 // closePane closes a pane: an agent's goes through the session close (it is asked to quit first), a shell's is closed
 // as it is. Only the pane is closed; a tab this leaves empty goes by the host's own rule.
-func (n *Node) closePane(ctx context.Context, pane string) error {
+func (n *Node) closePane(ctx context.Context, pane string) (err error) {
 	p, err := n.listedPane(ctx, pane)
 	if err != nil {
 		return err
@@ -150,10 +151,11 @@ func (n *Node) closePane(ctx context.Context, pane string) error {
 	if validID(mark) {
 		release := n.execution().Recovery().Take(mark)
 		defer release()
-		if err := n.saveStopCause(ctx, mark, proto.StopUser); err != nil {
+		var settle func(error)
+		if ctx, settle, err = n.userStops(ctx, mark, proto.StopUser); err != nil {
 			return err
 		}
-		defer n.state.stopped(mark, proto.StopUser)
+		defer func() { settle(err) }()
 		if p, err = n.stillLeft(ctx, p, mark); err != nil {
 			return err
 		}
@@ -162,6 +164,7 @@ func (n *Node) closePane(ctx context.Context, pane string) error {
 	if err != nil {
 		return err
 	}
+	sessionexec.Touch(ctx)
 	if err := org.Close(ctx, ref, p.WorkspaceID, p.TabID); err != nil {
 		return hostFailure(ctx, "pane_close_failed", err)
 	}

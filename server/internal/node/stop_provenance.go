@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/host"
+	"github.com/nwverse/persona/server/internal/procinfo"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/sessionexec"
 	"github.com/nwverse/persona/server/internal/transcript"
@@ -52,14 +53,33 @@ func (s *stateFile) clearStopAfterAssistantInput(id string, previousStopAt int64
 	})
 }
 
-// A new running observation invalidates the previous stopped-session capability.
-func (n *Node) observedRunning(id string) {
+// A new running observation invalidates the previous stopped-session capability; what a host listed has to be since then.
+func (n *Node) observedRunning(id string, listed map[string]host.Agent, pass *codexListPass) {
 	release, ok := n.execution().Recovery().TryTake(id)
 	if !ok {
 		return // Never clear a user stop while its close/quit is still in progress.
 	}
 	defer release()
-	n.recordRunning(id)
+	if a, ok := listed[id]; !ok || n.runsSinceStop(id, a, pass) {
+		n.recordRunning(id)
+	}
+}
+
+// runsSinceStop: listed, from a host's list, says that session id runs again when the user stopped it. The host has to
+// have been asked for it since then, and a claude that started since then to have the session open: herdr goes on listing
+// one that quit, and one that is quitting is still there. An automatic stop is cleared by any list, as before.
+func (n *Node) runsSinceStop(id string, listed host.Agent, pass *codexListPass) bool {
+	st, _ := n.state.get(id)
+	switch {
+	case st.StopCause.SupervisorMayResume():
+		return true
+	case listed.Asked.UnixNano() <= st.StopCauseAt:
+		return false
+	case listed.Agent != "claude":
+		return true
+	}
+	pid, _ := n.agentProcessIn(id, pass)
+	return procinfo.StartedAfter(time.Unix(0, st.StopCauseAt), append([]int{pid}, n.openClaudesIn(pass)[id]...)...)
 }
 
 func (n *Node) recordRunning(id string) {
@@ -92,36 +112,51 @@ const (
 	restartWindow = 2 * ranAtEvery
 )
 
-// Verify the exact revision sent by state.put before changing the terminal or consuming a resume. The stop a refused
-// resume meant to consume (StopUnknown) is put back: consumed here alone, it would let the next resume go unsaved.
+// userStops saves the user's stop of session id (cause) ahead of what the call does to its terminal with the context it
+// returns, and settles it by the call's result (sessionexec.Settle). One that was not saved is put back already.
+func (n *Node) userStops(ctx context.Context, id string, cause proto.StopCause) (_ context.Context, settle func(error), err error) {
+	takeBack, err := n.saveStopCause(ctx, id, cause)
+	if err != nil {
+		return ctx, func(error) {}, err
+	}
+	ctx, settle = sessionexec.Settle(ctx, takeBack, func() { n.state.stopped(id, cause) })
+	return ctx, settle, nil
+}
+
+// Verify the exact revision sent by state.put before changing the terminal or consuming a resume. Refused, the call goes
+// no further and what it replaced is put back: a stop consumed here alone would let the next resume go unsaved.
 // After a stop the session's host is read again: its caller takes the Agent and its pane from there, not from before.
-func (n *Node) saveStopCause(ctx context.Context, id string, cause proto.StopCause) error {
+// takeBack undoes this very write; a stop recorded since stays.
+func (n *Node) saveStopCause(ctx context.Context, id string, cause proto.StopCause) (takeBack func(), err error) {
 	if cause == proto.StopUser {
 		n.noteAgyStopped(id) // an agy pane's conversation is listed as stopped next (agystopped.go)
 	}
 	at, was := n.state.replaceStop(id, cause)
+	takeBack = func() { n.state.putBackStop(id, at, was) }
+	defer func() {
+		if err != nil {
+			takeBack()
+		}
+	}()
 	if _, known := n.state.get(id); (at == 0 && !known) || n.peer == nil {
-		return nil
+		return takeBack, nil
 	}
 	cctx, cancel := context.WithTimeout(ctx, stateLoadTimeout)
 	defer cancel()
 	var saved stateFile
-	err := n.peer.Call(cctx, "state.load", map[string]string{"stop_session_id": id}, &saved)
+	err = n.peer.Call(cctx, "state.load", map[string]string{"stop_session_id": id}, &saved)
 	got, ok := saved.Sessions[id]
 	cur, _ := n.state.get(id)
 	if err != nil || !ok || at == 0 || got.StopCause != cause || got.StopCauseAt != at ||
 		cur.StopCause != cause || cur.StopCauseAt != at {
 		n.logf("session %s: stop_not_saved err=%v found=%t saved=%s@%d want=%s@%d local=%s@%d", short(id), err, ok, got.StopCause, got.StopCauseAt, cause, at, cur.StopCause, cur.StopCauseAt)
-		if cause == proto.StopUnknown {
-			n.state.putBackStop(id, at, was)
-		}
-		return sessionexec.StopNotSaved(err)
+		return takeBack, sessionexec.StopNotSaved(err)
 	}
 	if cause == proto.StopUnknown {
-		return nil
+		return takeBack, nil
 	}
 	a, _ := n.agent(id)
-	return n.lookAgain(ctx, cmp.Or(a.PaneID, cur.Pane))
+	return takeBack, n.lookAgain(ctx, cmp.Or(a.PaneID, cur.Pane))
 }
 
 // lookAgain reads pane's host again: what it said before a stop's long save is no ground to type into or close a pane.

@@ -379,6 +379,7 @@ func TestNamedSessionThatHangsHoldsNothingUp(t *testing.T) {
 	if got := panes(l); !slices.Equal(got, []string{"w4:p1", "@build:w4:p1", "@review:w4:p1"}) {
 		t.Fatalf("panes %v", got)
 	}
+	answered := l.Agents[1].Asked
 	blocked, release := context.WithCancel(context.Background())
 	defer release()
 	var calls sync.WaitGroup
@@ -397,8 +398,9 @@ func TestNamedSessionThatHangsHoldsNothingUp(t *testing.T) {
 		if took := time.Since(start); took > 700*time.Millisecond {
 			t.Errorf("listing %d took %s: the hung session held it up", i, took)
 		}
-		if got := panes(l); !slices.Equal(got, []string{"w4:p1", "@build:w4:p1", "@review:w4:p1"}) {
-			t.Errorf("listing %d: panes %v, want build's from its last answer", i, got)
+		if got := panes(l); !slices.Equal(got, []string{"w4:p1", "@build:w4:p1", "@review:w4:p1"}) ||
+			!l.Agents[1].Asked.Equal(answered) || l.Agents[0].Asked.Before(start) {
+			t.Errorf("listing %d: panes %v, want build's from its last answer and the time of that", i, got)
 		}
 	}
 	release()

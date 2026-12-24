@@ -279,7 +279,7 @@ func (n *Node) publishRuntimeList(h *runtimeConn, params json.RawMessage, list [
 		for _, s := range list {
 			if (s.Status == proto.StatusWorking || s.Status == proto.StatusBlocked) && !s.Assistant && !n.runtimeAssistant(s.SessionID) {
 				h.clearStopCause(s.SessionID)
-				n.observedRunning(s.SessionID)
+				n.observedRunning(s.SessionID, nil, nil)
 			}
 		}
 	}

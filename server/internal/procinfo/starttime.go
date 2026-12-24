@@ -2,6 +2,7 @@ package procinfo
 
 import (
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -12,7 +13,22 @@ const UserHZ = 100
 
 // StartTime is when pid started, from the system's own record of it (StartMark): seconds on macOS, clock ticks since
 // boot on Linux. ok is false where the system does not tell (Windows: WindowsStartMarkTime).
-func StartTime(pid int) (time.Time, bool) {
+func StartTime(pid int) (time.Time, bool) { return startTime(pid, bootTime) }
+
+// StartedAfter says that one of pids runs and started after at, by the same record. StartTime can be a second early on
+// Linux (bootTime); this is off by no more than that record's own hundredth of a second, within which it says no, as it
+// does where the system does not tell.
+func StartedAfter(at time.Time, pids ...int) bool {
+	return slices.ContainsFunc(pids, func(pid int) bool {
+		t, ok := startTime(pid, exactBootTime)
+		if !ok {
+			t, ok = WindowsStartMarkTime(StartMark(pid))
+		}
+		return ok && t.After(at)
+	})
+}
+
+func startTime(pid int, bootTime func() (time.Time, bool)) (time.Time, bool) {
 	mark := StartMark(pid)
 	switch {
 	case strings.HasPrefix(mark, "darwin:"):
@@ -45,7 +61,7 @@ func linuxStartTime(boot time.Time, ticks int64) (time.Time, bool) {
 	return time.Unix(boot.Unix()+sec, int64(boot.Nanosecond())+rem*(int64(time.Second)/UserHZ)).In(boot.Location()), true
 }
 
-// bootTime is when the system booted (/proc/stat's btime).
+// bootTime is when the system booted (/proc/stat's btime), in whole seconds.
 func bootTime() (time.Time, bool) {
 	data, err := os.ReadFile("/proc/stat")
 	if err != nil {

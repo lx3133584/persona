@@ -265,16 +265,6 @@ func TestLiveClaudeRecoveryBySessionIDAndOpenFD(t *testing.T) {
 	})
 
 	t.Run("fork-session argv never matches the original session ID", func(t *testing.T) {
-		for _, argv := range [][]string{
-			{"claude", "--resume", sidA, "--fork-session"},
-			{"claude", "-r", sidA, "--fork-session"},
-			{"claude", "--fork-session", "--resume=" + sidA},
-			{"claude", "--session-id", sidA, "--fork-session"},
-		} {
-			if got := argvSessionID(argv); got != "" {
-				t.Errorf("argvSessionID(%v) = %q, want empty for --fork-session", argv, got)
-			}
-		}
 		n, _, _ := herdrNode(t)
 		const forkedPID = 5401
 		run := withProcesses(t)

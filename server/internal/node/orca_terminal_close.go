@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
 const (
@@ -204,6 +205,7 @@ func (n *Node) closeStoppedOrca(ctx context.Context, h *orcaHost, id, pane strin
 	if shell != current || n.hosts.Get(host.Orca) != h {
 		return false, orcaTerminalRefusal()
 	}
+	sessionexec.Touch(ctx)
 	err = h.CloseVerified(ctx, after)
 	return err == nil, orcaErr(err)
 }

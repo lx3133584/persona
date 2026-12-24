@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -67,6 +68,7 @@ type terminals struct {
 	otherStatus string                 // of the other Agent
 	tab         string                 // w1:p1's tab; once it is not w1:t1, that one holds only w1:p4, somebody else's
 	onKey       func(h *terminals)     // happens at the next key
+	onShut      func(h *terminals)     // happens when w1:p1 is closed
 	onList      func(h *terminals) any // answers the next lists of panes in its place, unless nil
 	split       bool                   // w1:p5 shares w1:p1's tab
 	front       string                 // the program in front of the shell an Agent left in w1:p1
@@ -75,6 +77,8 @@ type terminals struct {
 	blind       bool                   // it does not say what is in front of a pane
 	blank       bool                   // it says nothing is
 	gone        bool                   // w1:p1 was closed
+	stuck       chan struct{}          // it says what is in front of w1:p1 once this is closed, unless nil
+	otherStop   db.NodeSession         // how the other session is recorded as stopped
 	mark        string                 // the session w1:p1 was opened for
 	touched     []string
 	aimed       []string // what each of them was for
@@ -179,6 +183,12 @@ func (h *terminals) panes() []map[string]any {
 
 func (h *terminals) answer(method string, params map[string]any) any {
 	h.mu.Lock()
+	stuck := h.stuck
+	h.mu.Unlock()
+	if method == "pane.process_info" && params["pane_id"] == "w1:p1" && stuck != nil {
+		<-stuck
+	}
+	h.mu.Lock()
 	defer h.mu.Unlock()
 	pane, _ := params["pane_id"].(string)
 	touch := func() {
@@ -208,6 +218,10 @@ func (h *terminals) answer(method string, params map[string]any) any {
 		}
 		return map[string]any{"snapshot": map[string]any{"workspaces": []any{map[string]any{"workspace_id": "w1", "label": "work"}},
 			"tabs": tabs, "panes": h.panes(), "agents": agents}}
+	case "agent.list":
+		if h.deaf {
+			return herdr.Error{Code: "internal", Message: "unavailable"}
+		}
 	case "pane.list":
 		if h.onList != nil {
 			if a := h.onList(h); a != nil {
@@ -254,6 +268,9 @@ func (h *terminals) answer(method string, params map[string]any) any {
 		}
 		if strings.HasSuffix(method, ".close") {
 			h.running = false
+			if h.onShut != nil {
+				h.onShut(h)
+			}
 		}
 	}
 	return map[string]any{}
@@ -386,7 +403,11 @@ func newWorld(t *testing.T, running bool, set ...func(h *terminals, row *db.Node
 		t.Setenv(k, v)
 	}
 	rows := map[string]db.NodeSession{target: {Pane: "w1:p1", StopCauseAt: 1}, other: {Pane: "w1:p2", StopCauseAt: 1}}
-	for id, row := range rows {
+	for _, id := range []string{target, other} {
+		row := rows[id]
+		if id == other {
+			row.StopCause, row.StopCauseAt = term.otherStop.StopCause, max(row.StopCauseAt, term.otherStop.StopCauseAt)
+		}
 		row.Launcher, row.Cwd, row.StartedAt = "claude", cwd, time.Now().Add(-time.Hour)
 		if id == target && !running {
 			row.StopCause = proto.StopIdle
@@ -951,14 +972,7 @@ func TestCloseKnowsTheAgentBeforeItsFirstKey(t *testing.T) {
 			{"another kind of Agent", when(left("codex")), nil, 0, false},
 			{"another session's claude", func(t *testing.T, w *world) {
 				w.ranUnder(t, self, procinfo.StartMark(self)) // recorded as the target's before it wrote down its own
-				file := filepath.Join(filepath.Dir(w.term.cwd), ".claude", "sessions", strconv.Itoa(self)+".json")
-				err := os.MkdirAll(filepath.Dir(file), 0o700)
-				if err == nil {
-					err = os.WriteFile(file, []byte(`{"pid":`+strconv.Itoa(self)+`,"sessionId":"0d000000-0000-4000-8000-0000000000dd","cwd":"/"}`), 0o600)
-				}
-				if err != nil {
-					t.Fatal(err)
-				}
+				w.runs(t, self, another)
 				w.term.set(func() { w.term.pid = self })
 			}, nil, 0, false},
 			{"the one recorded, under another name", func(t *testing.T, w *world) {
@@ -985,6 +999,21 @@ func TestCloseKnowsTheAgentBeforeItsFirstKey(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+const another = "0d000000-0000-4000-8000-0000000000dd"
+
+// runs is the record claude keeps of its session: process pid runs that one.
+func (w *world) runs(t *testing.T, pid int, session string) {
+	t.Helper()
+	file := filepath.Join(filepath.Dir(w.term.cwd), ".claude", "sessions", strconv.Itoa(pid)+".json")
+	err := os.MkdirAll(filepath.Dir(file), 0o700)
+	if err == nil {
+		err = os.WriteFile(file, []byte(`{"pid":`+strconv.Itoa(pid)+`,"sessionId":"`+session+`","cwd":"/"}`), 0o600)
+	}
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -1060,6 +1089,309 @@ func TestResumeLooksForItsTerminalAfterTheSave(t *testing.T) {
 			}
 			if tc.calls == 0 {
 				waitFor(t, "Postgres holds why it stopped", func() bool { cause, at := w.saved(t); return cause == proto.StopUsageLimit && at > 1 })
+			}
+		})
+	}
+}
+
+// rows has the node list its sessions, as it does all the time, and returns the target's.
+func (w *world) rows(t *testing.T) (row proto.Session) {
+	t.Helper()
+	raw, err := w.d.Call(context.Background(), devicewire.NodeCall{MachineID: machine, Method: "sessions.list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list struct {
+		Sessions []proto.Session `json:"sessions"`
+	}
+	if err := json.Unmarshal(raw, &list); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range list.Sessions {
+		if s.SessionID == target {
+			row = s
+		}
+	}
+	return row
+}
+
+// knows waits until the node has read what Postgres holds of its sessions: until then it knows of no stop.
+func (w *world) knows(t *testing.T) {
+	t.Helper()
+	waitFor(t, "the node knows its sessions", func() bool { return w.rows(t).StartedByPersona })
+}
+
+// Nothing the node reads of a terminal once its Agent was closed or stopped makes it forget who did that: herdr does not
+// answer any more, or its answer is from before, also when another session's Agent runs there by now. The node lists the
+// Agent as running all the while. Once herdr is itself again the assistant does not bring the session back; the user
+// does, and then nobody has stopped it.
+func TestAnOldLookDoesNotForgetTheUsersStop(t *testing.T) {
+	self := os.Getpid()
+	for _, o := range touching {
+		if o.status == "" {
+			continue
+		}
+		for _, after := range []struct {
+			name string
+			set  func(h *terminals)
+		}{
+			{"herdr does not answer", func(h *terminals) { h.deaf = true }},
+			{"herdr answers as before", func(h *terminals) { h.late = true }},
+			{"another session runs there and herdr answers as before", func(h *terminals) { h.running, h.pid = true, self }},
+		} {
+			took := strings.HasPrefix(after.name, "another")
+			if took && o.closing {
+				continue
+			}
+			t.Run(o.name+"/"+after.name, func(t *testing.T) {
+				want := proto.StopUser
+				if o.name == "quit" {
+					want = proto.StopExit
+				}
+				w := opened(t, o.status)
+				if took {
+					w.runs(t, self, another)
+				}
+				ends := func(h *terminals) { h.running = false; after.set(h) }
+				w.term.set(func() {
+					w.term.onShut = ends
+					if !o.closing {
+						w.term.onKey = func(h *terminals) { h.onKey = ends }
+					}
+				})
+				did, keys, code := w.closes(t, o.op)
+				if o.closing && (code != "" || keys != 2 || len(did) != 1) {
+					t.Fatalf("%d keys, then %q and %q: not closed", keys, did, code)
+				}
+				for range 3 {
+					if row := w.rows(t); row.PaneID != "w1:p1" || row.Status == proto.StatusOffline {
+						t.Fatalf("the list has the Agent as %q in %q: not what it was before", row.Status, row.PaneID)
+					}
+				}
+
+				w.term.set(func() {
+					w.term.deaf, w.term.late = false, false
+					if took {
+						w.term.session = another
+					}
+				})
+				waitFor(t, "the node lists it no more", func() bool { return w.rows(t).PaneID == "" })
+				if cause, _ := w.saved(t); cause != want {
+					t.Errorf("Postgres holds %s, want %s", cause, want)
+				}
+				before := len(w.term.aims())
+				if code := w.run(t, ops[1]); code != "resume_not_allowed" {
+					t.Errorf("the assistant's resume was answered %q", code)
+				}
+				if did := w.term.aims()[before:]; len(did) != 0 {
+					t.Fatalf("the assistant brought it back: %q", did)
+				}
+
+				_, at := w.saved(t)
+				waitFor(t, "a start that can be told from the stop", func() bool { return time.Since(time.Unix(0, at)) > 20*time.Millisecond })
+				again := process(t)
+				w.runs(t, again, target)
+				w.term.set(func() { w.term.running, w.term.session, w.term.pid = true, target, again })
+				waitFor(t, "Postgres holds it as not stopped by anyone", func() bool {
+					w.rows(t)
+					cause, _ := w.saved(t)
+					return cause == proto.StopUnknown
+				})
+			})
+		}
+	}
+}
+
+// A call that is refused before it touched anything leaves the session as it found it, not as stopped by the user.
+func TestARefusedCallIsNoStop(t *testing.T) {
+	for _, o := range touching {
+		for _, why := range []struct {
+			name string
+			set  func(h *terminals)
+			only string // the calls this is about: a close of a running Agent, or of what one left
+		}{
+			{"herdr does not answer after the save", func(h *terminals) { h.deaf = true }, ""},
+			{"something else is in front", func(h *terminals) { h.running, h.late, h.front = false, true, "vim" }, "closing"},
+			{"the user runs something in it", func(h *terminals) { h.front = "vim" }, "left"},
+		} {
+			if why.only == "closing" && (o.status == "" || !o.closing) || why.only == "left" && o.op.method != "panes.close_finished" {
+				continue // a pane that has no Agent any more is closed whatever runs there
+			}
+			t.Run(o.name+"/"+why.name, func(t *testing.T) {
+				want := proto.StopUnknown
+				if o.status == "" {
+					want = proto.StopIdle
+				}
+				w := opened(t, o.status)
+				code := w.meanwhile(t, o.op, why.set)
+				if code == "" && o.op.method != "panes.close_finished" {
+					t.Error("not refused")
+				}
+				if did := w.term.aims(); len(did) != 0 {
+					t.Fatalf("refused, yet did %q", did)
+				}
+				waitFor(t, "Postgres holds the session as before", func() bool {
+					cause, at := w.saved(t)
+					return cause == want && at > 1
+				})
+			})
+		}
+	}
+	t.Run("close/what the Agent left holds something else", func(t *testing.T) {
+		w := opened(t, "")
+		w.term.set(func() { w.term.front = "vim" })
+		if did, keys, code := w.closes(t, ops[0]); code == "" || keys+len(did) != 0 {
+			t.Fatalf("%d keys, then %q and %q, want a refusal", keys, did, code)
+		}
+		waitFor(t, "Postgres holds why it stopped", func() bool { cause, at := w.saved(t); return cause == proto.StopIdle && at > 1 })
+	})
+}
+
+// process starts one that stays until the test ends.
+func process(t *testing.T) int {
+	t.Helper()
+	cmd := exec.Command("sleep", "120")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	return cmd.Process.Pid
+}
+
+// Sessions the user stopped that run again are known by the next list, which asks herdr nothing for it: a pane it does
+// not answer about holds up neither the list nor the other session.
+func TestAPaneThatDoesNotAnswerHoldsUpNoOtherSession(t *testing.T) {
+	stuck := make(chan struct{})
+	defer close(stuck)
+	again := map[string]int{target: process(t), other: process(t)}
+	w := newWorld(t, true, func(h *terminals, row *db.NodeSession) {
+		row.StopCause, row.StopCauseAt = proto.StopUser, time.Now().Add(-time.Hour).UnixNano()
+		h.otherStop, h.stuck = *row, stuck
+	})
+	for id, pid := range again {
+		w.runs(t, pid, id)
+	}
+	stopped := func(id string) proto.StopCause {
+		row, _, err := w.store.NodeSessionStop(t.Context(), machine, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return row.StopCause
+	}
+	waitFor(t, "Postgres holds neither as stopped by the user", func() bool {
+		start := time.Now()
+		w.rows(t)
+		if took := time.Since(start); took > 1500*time.Millisecond {
+			t.Errorf("a list took %s", took.Round(time.Millisecond))
+		}
+		return stopped(target) == proto.StopUnknown && stopped(other) == proto.StopUnknown
+	})
+}
+
+// tells is what says that a claude has the target open, besides its hooks.
+type tells struct{ name, args, file, record string }
+
+var telling = []tells{
+	{name: "its command line", args: "--resume " + target},
+	{name: "the transcript it has open", file: "projects/-project/" + target + ".jsonl"},
+	{name: "its session file", record: target},
+}
+
+// claude starts one that quits when told to. cwd is what the world's terminals run in.
+func (c tells) claude(t *testing.T, cwd string) (pid int, quits func()) {
+	t.Helper()
+	file := filepath.Join(filepath.Dir(cwd), ".claude", cmp.Or(c.file, "notes.jsonl"))
+	err := os.MkdirAll(filepath.Dir(file), 0o700)
+	if err == nil {
+		err = os.WriteFile(file, []byte(`{"type":"user","cwd":"`+cwd+`","message":{"role":"user","content":"hi"},"uuid":"u1"}`+"\n"), 0o600)
+	}
+	cmd := exec.Command("/bin/sh")
+	cmd.Args = append([]string{"claude", "-c", `exec 3<"` + file + `"; echo; read end`}, strings.Fields(c.args)...)
+	end, err1 := cmd.StdinPipe()
+	ready, err2 := cmd.StdoutPipe()
+	if err = errors.Join(err, err1, err2); err == nil {
+		err = cmd.Start()
+	}
+	if err == nil {
+		_, err = ready.Read(make([]byte, 1)) // it has the file open by now
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	quits = sync.OnceFunc(func() { _ = end.Close(); _ = cmd.Wait() })
+	t.Cleanup(quits)
+	return cmd.Process.Pid, quits
+}
+
+// The claude that was closed can take a while to quit, and herdr goes on listing it. Whatever still says that it has the
+// session open, nobody opened that again: the assistant may not resume it then, nor when it is gone.
+func TestAClaudeThatIsStillQuittingWasNotOpenedAgain(t *testing.T) {
+	for _, c := range telling {
+		t.Run(c.name, func(t *testing.T) {
+			var pid int
+			var quits func()
+			w := newWorld(t, true, marked, func(h *terminals, _ *db.NodeSession) { pid, quits = c.claude(t, h.cwd); h.pid = pid })
+			if c.record != "" {
+				w.runs(t, pid, c.record)
+			}
+			w.knows(t)
+			w.term.set(func() { w.term.onShut = func(h *terminals) { h.running, h.late = false, true } })
+			if code := w.run(t, ops[0]); code != "" {
+				t.Fatalf("the close was answered %q", code)
+			}
+			for range 10 {
+				if row := w.rows(t); row.PaneID != "w1:p1" {
+					t.Fatalf("herdr's list has it in %q", row.PaneID)
+				}
+				if cause, _ := w.saved(t); cause != proto.StopUser {
+					t.Fatalf("Postgres holds %s while the closed claude quits", cause)
+				}
+			}
+			quits()
+			w.term.set(func() { w.term.late = false })
+			waitFor(t, "the node lists it no more", func() bool { return w.rows(t).PaneID == "" })
+			if code := w.run(t, ops[1]); code != "resume_not_allowed" {
+				t.Errorf("the assistant's resume was answered %q", code)
+			}
+		})
+	}
+}
+
+// A session that the user stopped and opened again by hand is known by the claude that started since, and the assistant
+// may resume it once that quits by itself. When nothing tells of one, herdr can as well be listing the Agent that was
+// stopped, and the stop stays.
+func TestOpenedByHandAgainItIsNotStoppedByTheUser(t *testing.T) {
+	for _, c := range append([]tells{{name: "a copy of its transcript", file: "backup/" + target + ".jsonl"}, {name: "nothing"}}, telling...) {
+		t.Run(c.name, func(t *testing.T) {
+			var pid int
+			var quits func()
+			w := newWorld(t, true, func(h *terminals, row *db.NodeSession) {
+				row.StopCause, row.StopCauseAt = proto.StopUser, time.Now().Add(-time.Hour).UnixNano()
+				pid, quits = c.claude(t, h.cwd)
+			})
+			want, answer := proto.StopUser, "resume_not_allowed"
+			if slices.Contains(telling, c) {
+				want, answer = proto.StopUnknown, ""
+			}
+			if c.record != "" {
+				w.runs(t, pid, c.record)
+			}
+			w.knows(t)
+			lists := 0
+			waitFor(t, "Postgres says who stopped it", func() bool {
+				w.rows(t)
+				lists++
+				cause, _ := w.saved(t)
+				return cause == want && lists > 5
+			})
+			quits()
+			w.term.set(func() { w.term.running = false })
+			waitFor(t, "the node lists it no more", func() bool { return w.rows(t).PaneID == "" })
+			if cause, _ := w.saved(t); cause != want {
+				t.Errorf("Postgres holds %s, want %s", cause, want)
+			}
+			if code := w.run(t, ops[1]); code != answer {
+				t.Errorf("the assistant's resume was answered %q, want %q", code, answer)
 			}
 		})
 	}

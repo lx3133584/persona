@@ -7,7 +7,18 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
 )
+
+// exactBootTime is when the system booted, to the clock's own precision: what /proc counts a process's start from.
+func exactBootTime() (time.Time, bool) {
+	now := time.Now()
+	var up unix.Timespec
+	err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &up)
+	return now.Add(-time.Duration(up.Nano())), err == nil
+}
 
 // Stat is the fields of /proc/<pid>/stat after the process name (which may hold spaces and parentheses, so it is found
 // from the right): index 0 is field 3, the state.

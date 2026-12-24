@@ -308,6 +308,7 @@ type relayMsg struct {
 	EndTold      bool                 `json:"end_told,omitempty"` // it stays all the same (relayRefused), and whoever has to hear why was told
 	// DeliveryQueued records that the logical input queue or runtime accepted this exact send for later execution.
 	DeliveryQueued bool `json:"delivery_queued,omitempty"`
+	TakenBack      bool `json:"taken_back,omitempty"` // the user took it out of its receiver's queue there (supervisequeue.NoteTakenBack)
 	// Awaits is the id of the message in the queue of From that a queue-wait reminder tells of (awaitedLocked).
 	Awaits string `json:"awaits,omitempty"`
 	// Quote: the owner's message the sender carried (conversation_send / conversation_new quote), as the hub verified

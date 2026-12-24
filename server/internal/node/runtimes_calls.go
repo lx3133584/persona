@@ -891,8 +891,10 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 			return nil, err, true
 		}
 		editParams := map[string]any{"session_id": p.SessionID}
-		if edit.ExpectedUnconfirmed != nil {
+		if edit.ExpectedQueue != nil || edit.ExpectedUnconfirmed != nil {
 			editParams["expected_queue"] = edit.ExpectedQueue
+		}
+		if edit.ExpectedUnconfirmed != nil {
 			editParams["expected_unconfirmed"] = edit.ExpectedUnconfirmed
 		}
 		if keep := bytes.TrimSpace(edit.Keep); len(keep) > 0 && !bytes.Equal(keep, []byte("null")) {
@@ -902,6 +904,9 @@ func (n *Node) runtimeHandle(ctx context.Context, h *runtimeConn, method string,
 		defer n.invalidateRuntimeReadFlights(p.SessionID)
 		out, err := call(method, editParams)
 		n.resident.LeaderGuard().RequeuedRaw(p.SessionID, out, edit.Keep)
+		if err == nil && n.codexWithdrawals.MarkTakenOut(p.SessionID, out, edit.Keep, edit.ExpectedQueue, time.Now()) {
+			n.notifySessionsSoon() // the runtime's own row may be out already, without the names
+		}
 		return out, err, true
 	case "session.queue.send_now":
 		if !caps.QueueSendNow || strings.Contains(p.SessionID, subagentSep) {

@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "./api";
 import { AGENT_ARCHIVES_FEATURE, archivedNow, noteArchived, noteArchivedList } from "./agent-archives";
 import { SESSIONS_LOOKUP_FEATURE } from "./runtime-list";
-import { exactSession, MISSING_RETRIES, SessionDetailLoader, UnsupportedSessionLookup, useRuntimeSession, type DetailState } from "./runtime-session";
-import { getState, reset, upsertSession } from "./store";
+import { exactSession, MISSING_RETRIES, refreshSession, SessionDetailLoader, UnsupportedSessionLookup, useRuntimeSession, type DetailState } from "./runtime-session";
+import { getSession, getState, reset, upsertSession } from "./store";
 import type { Session } from "./types";
 import { t } from "../i18n";
 
@@ -45,6 +45,103 @@ describe("exact full-session query", () => {
     expect(full).toEqual(row());
     const params = new URL(vi.mocked(api).mock.calls[0][0], "http://demo").searchParams;
     expect(Object.fromEntries(params)).toEqual({ summary: "0", limit: "50", machine_id: "demo", session_id: "row/with/slashes" });
+  });
+  it("shows the queue that the computer has now, once it refused an edit of another", async () => {
+    Object.assign(getState(), { features: [SESSIONS_LOOKUP_FEATURE] });
+    upsertSession(row());
+    vi.mocked(api).mockResolvedValueOnce(page([{ ...row(), queued: ["Another instruction"] }]));
+    try {
+      await refreshSession("demo", "row/with/slashes");
+      expect(getSession("demo", "row/with/slashes")?.queued).toEqual(["Another instruction"]);
+    } finally { reset(); }
+  });
+  describe("a queue read again after a refused edit", () => {
+    const sid = "row/with/slashes";
+    const drawn = () => { const s = getSession("demo", sid); return [s?.title, s?.queued]; };
+    const answer = (queued: string[] | undefined, title = "Old title") => page([{ ...row(title), queued }]);
+    const started: ReturnType<typeof deferred<ReturnType<typeof page>>>[] = [];
+    beforeEach(() => {
+      started.length = 0;
+      vi.mocked(api).mockImplementation(() => { const read = deferred<ReturnType<typeof page>>(); started.push(read); return read.promise; });
+      Object.assign(getState(), { features: [SESSIONS_LOOKUP_FEATURE] });
+      upsertSession({ ...row("Old title"), queued: ["A"] });
+    });
+    afterEach(() => reset());
+    it("keeps a title changed meanwhile, and takes the new queue", async () => {
+      void refreshSession("demo", sid);
+      upsertSession({ ...getSession("demo", sid)!, title: "New title" });
+      started[0].resolve(answer(["B"]));
+      await tick();
+      expect(drawn()).toEqual(["New title", ["B"]]);
+      started[1].resolve(answer(["B", "C"])); // the hub does not have the title yet
+      await tick();
+      expect(drawn()).toEqual(["New title", ["B", "C"]]);
+      expect(started).toHaveLength(2);
+    });
+    it("empties a queue that was read by now", async () => {
+      void refreshSession("demo", sid);
+      upsertSession({ ...getSession("demo", sid)!, title: "New title" });
+      started[0].resolve(answer(undefined));
+      await tick();
+      expect(drawn()).toEqual(["New title", undefined]);
+    });
+    it.each([[0, 1], [1, 0]])("ends at the newest queue of two reads, answered in the order %i %i", async (first, second) => {
+      void refreshSession("demo", sid);
+      void refreshSession("demo", sid);
+      started[first].resolve(answer(["A"], "New title"));
+      await tick();
+      started[second].resolve(answer(["B"], "New title"));
+      await tick();
+      expect(drawn()).toEqual(["New title", ["B"]]);
+      started[2].resolve(answer(["B"], "New title"));
+      await tick();
+      expect(started).toHaveLength(3);
+    });
+    it("does not put an old queue back over one that came meanwhile, and asks once more which is right", async () => {
+      void refreshSession("demo", sid);
+      upsertSession({ ...row("New title"), queued: ["B"] });
+      started[0].resolve(answer(["A"]));
+      await tick();
+      expect(drawn()).toEqual(["New title", ["B"]]);
+      started[1].resolve(answer(["C"], "New title"));
+      await tick();
+      expect(drawn()).toEqual(["New title", ["C"]]);
+      expect(started).toHaveLength(2);
+    });
+    it("does not put an old queue back over a later read's", async () => {
+      void refreshSession("demo", sid);
+      void refreshSession("demo", sid);
+      started[1].resolve(answer(["B"]));
+      await tick();
+      started[0].resolve(answer(["A"]));
+      await tick();
+      expect(drawn()).toEqual(["Old title", ["B"]]);
+      started[2].resolve(answer(["B"]));
+      await tick();
+      expect(drawn()).toEqual(["Old title", ["B"]]);
+      expect(started).toHaveLength(3);
+    });
+    it("reads twice at most, however often the queue changes meanwhile", async () => {
+      void refreshSession("demo", sid);
+      for (let i = 0; i < 6 && started[i]; i++) {
+        upsertSession({ ...row("Old title"), queued: [`Pushed ${i}`] });
+        started[i].resolve(answer([`Before ${i}`]));
+        await tick();
+      }
+      expect(started).toHaveLength(2);
+      expect(drawn()).toEqual(["Old title", ["Pushed 1"]]);
+    });
+    it("leaves what is drawn when the read fails or the page signed out meanwhile", async () => {
+      const failed = refreshSession("demo", sid);
+      vi.mocked(api).mockRejectedValueOnce(new Error("offline"));
+      await expect(refreshSession("demo", sid)).rejects.toThrow("offline");
+      expect(drawn()).toEqual(["Old title", ["A"]]);
+      reset();
+      started[0].resolve(answer(["B"]));
+      await failed;
+      expect(getSession("demo", sid)).toBeUndefined();
+      expect(started).toHaveLength(1);
+    });
   });
   it("reads the exact archived row directly via include_archived=1 and falls back to /info on older hubs", async () => {
     Object.assign(getState(), { features: [AGENT_ARCHIVES_FEATURE] });

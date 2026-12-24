@@ -978,8 +978,11 @@ func (n *Node) decorateIn(s *proto.Session, pass *codexListPass) {
 	n.assistantRewindCaps(s, st, pass)
 }
 
-// decorateState restores metadata recorded when Persona started the session.
+// decorateState restores metadata recorded when Persona started the session, and names what was taken out of its queue.
 func (n *Node) decorateState(s *proto.Session, managesModel bool) (sessionState, bool) {
+	if withdrawn := n.withdrawnQueuedIDs(s.SessionID); len(withdrawn) > 0 {
+		s.SetWithdrawnQueuedIDs(withdrawn)
+	}
 	// A launcher describes the current process, even on a same-ID external resume.
 	s.StartedByPersona = n.startedByPersona(s)
 	st, ok := n.state.personaStart(s.SessionID)

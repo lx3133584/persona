@@ -14,13 +14,14 @@
 // (QueueStrip.tsx loads it).
 import { COMPOSER_INPUT } from "../../../lib/dock-focus";
 import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { api, enc, errorText, fileDownloadURL, fileThumbURL, sessionPath } from "../../../lib/api";
+import { api, ApiError, enc, errorText, fileDownloadURL, fileThumbURL, sessionPath } from "../../../lib/api";
 import { activityOf } from "../../../lib/format";
 import { agentLabel } from "../../../lib/mentions";
 import { useMessageFeedback, type SendFeedback } from "../../../lib/message-send";
 import { inSendOrder, outboxKey } from "../../../lib/outbox";
 import { keepAllBut, moved, movedTo, parseQueued, queuedMarks, queuedQuotes, type QueuedParts } from "../../../lib/queue";
 import { relayedFrom } from "../../../lib/queue-relayed";
+import { refreshSession } from "../../../lib/runtime-session";
 import { useStore } from "../../../lib/store";
 import type { DraftQuote } from "../../../lib/drafts";
 import type { BackgroundTask, Session } from "../../../lib/types";
@@ -375,7 +376,7 @@ function QueuePanelBody({
               method: "POST",
               json: {
                 keep,
-                ...(session.agent === "codex" || session.queued_unconfirmed?.length ? { expected_queue: ownRows.map((row) => row.raw) } : {}),
+                expected_queue: ownRows.map((row) => row.raw), // what this page shows: the computer refuses when it is not that any more
                 ...(session.queued_unconfirmed?.length ? { expected_unconfirmed: session.queued_unconfirmed } : {}),
               },
             });
@@ -384,6 +385,10 @@ function QueuePanelBody({
           ? result.queue.length === own && result.queue.every((raw, i) => raw === ownRows[i].raw)
           : Boolean(targetEdit);
         return { sent: true, result };
+      } catch (e) {
+        if (!(e instanceof ApiError) || e.code !== "queue_changed") throw e;
+        void refreshSession(targetMid, targetSid).catch(() => {}); // the rows to choose from again: nothing waits for a slow read
+        throw new Error(t("chat-queuepanel.changed"));
       } finally {
         if (mounted.current) finish(matched);
       }

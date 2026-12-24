@@ -568,7 +568,7 @@ struct QueueRowsView: View {
     private func act(_ i: Int, delete: Bool) {
         busy = true
         Task {
-            await model.editQueued(key, index: i, delete: delete)
+            await model.editQueued(key, in: Array(queued.prefix(own)), index: i, delete: delete)
             busy = false
         }
     }
@@ -576,7 +576,7 @@ struct QueueRowsView: View {
     private func move(_ i: Int, by step: Int) {
         busy = true
         Task {
-            await model.moveQueued(key, index: i, by: step)
+            await model.moveQueued(key, in: Array(queued.prefix(own)), index: i, by: step)
             busy = false
         }
     }

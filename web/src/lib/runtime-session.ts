@@ -2,11 +2,12 @@
 import { useEffect, useState } from "react";
 import { api, ApiError, enc, errorText, sessionPath } from "./api";
 import { noteArchived } from "./agent-archives";
-import { applyCompleteSessions, getSession, getState, markConversationDeleted, onHubEvent, subscribe, useStore } from "./store";
+import { applyCompleteSessions, getSession, getState, markConversationDeleted, onHubEvent, refreshSessions, subscribe, upsertSession, useStore } from "./store";
 import { MANAGER_HEADER } from "./manager-choice";
 import { navigate } from "./router";
 import { SESSIONS_LOOKUP_FEATURE } from "./runtime-list";
 import { MIN_PREFIX } from "./session-link";
+import { sameValue } from "./stable-lines";
 import type { ListPage } from "./session-list";
 import type { Session } from "./types";
 import { t } from "../i18n";
@@ -28,6 +29,24 @@ export async function exactSession(mid: string, sid: string, signal?: AbortSigna
 /** Only a fresh, exact answer can authorize a send. A missing row must never open an archived prefix match. */
 export async function deliverySession(mid: string, sid: string, manager: string): Promise<Session | undefined> {
   return (await exactLookup(mid, sid, undefined, manager, true)).row;
+}
+
+const queueOf = (s?: Session) => ({ queued: s?.queued, queued_relayed: s?.queued_relayed, queued_unconfirmed: s?.queued_unconfirmed, withdrawn_queued_ids: s?.withdrawn_queued_ids });
+
+/** Reads a chat's row again, when the computer said that this page shows an old queue. The read is not shared, or the hint of
+ *  the new row would only wait for this answer, which can still be the old one. An answer does not say when it was true. So
+ *  when the row changed meanwhile, only the queue is taken from it, and only while the same queue is still drawn (a new title,
+ *  or an earlier read); another one stays. One more read, of the queue alone, then tells which is right; there is no
+ *  third: a queue that keeps changing is right again with the next list. */
+export async function refreshSession(mid: string, sid: string, queueOnly = false): Promise<void> {
+  if (!getState().features.includes(SESSIONS_LOOKUP_FEATURE)) return refreshSessions();
+  const shown = getSession(mid, sid);
+  const { row } = await exactLookup(mid, sid, undefined, undefined, true);
+  const now = getSession(mid, sid);
+  if (row && now === shown && !queueOnly) return applyCompleteSessions([row]);
+  if (!row || !now || sameValue(queueOf(row), queueOf(now))) return;
+  if (sameValue(queueOf(now), queueOf(shown))) upsertSession({ ...now, ...queueOf(row) });
+  if (now !== shown && !queueOnly) void refreshSession(mid, sid, true).catch(() => {});
 }
 
 /** exactSession's row, and the revision of the index it was read at. */

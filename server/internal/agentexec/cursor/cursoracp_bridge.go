@@ -880,8 +880,9 @@ func (b *cursorACPBridge) handleInterrupt(_ context.Context, params json.RawMess
 
 func (b *cursorACPBridge) handleQueueEdit(_ context.Context, params json.RawMessage) (any, error) {
 	var p struct {
-		SessionID string `json:"session_id"`
-		Keep      []int  `json:"keep"`
+		SessionID     string   `json:"session_id"`
+		Keep          []int    `json:"keep"`
+		ExpectedQueue []string `json:"expected_queue"` // the queue that the user edited, when the app says it
 	}
 	if err := json.Unmarshal(params, &p); err != nil {
 		return nil, &rpc.Error{Code: "invalid_params", Message: err.Error()}
@@ -909,12 +910,17 @@ func (b *cursorACPBridge) handleQueueEdit(_ context.Context, params json.RawMess
 	if !hasImages {
 		answer.Images = nil
 	}
+	changed := &rpc.Error{Code: "queue_changed", Message: "the queue changed meanwhile: look again"}
+	if p.ExpectedQueue != nil && !slices.Equal(p.ExpectedQueue, answer.Queue) {
+		s.mu.Unlock()
+		return nil, changed
+	}
 	seen := make(map[int]bool, len(p.Keep))
 	next := make([]cursorACPQueuedPrompt, 0, len(p.Keep))
 	for _, k := range p.Keep {
 		if k < 0 || k >= len(s.queued) || seen[k] {
 			s.mu.Unlock()
-			return nil, &rpc.Error{Code: "queue_changed", Message: "the queue changed meanwhile: look again"}
+			return nil, changed
 		}
 		seen[k] = true
 		next = append(next, s.queued[k])

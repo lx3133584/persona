@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/wireids"
 )
 
 // RelayWords strips Persona context blocks from a transcript or relay message.
@@ -151,4 +152,10 @@ func InReceiversQueue(row proto.Session, id string) (listed, live bool) {
 	own := max(len(row.Queued)-int(row.QueuedRelayed), 0)
 	listed = slices.ContainsFunc(row.Queued[:own], func(text string) bool { return prompts.RelayMessageID(text) == id })
 	return listed, listed && !row.Archived && row.Status != proto.StatusOffline && row.Status != proto.StatusUnknown
+}
+
+// NamedAsTakenBack reports whether row's computer names relay id among the messages that its user took out of the conversation's input
+// queue. It names one for some minutes only, and may be wrong about one that the conversation has just read.
+func NamedAsTakenBack(row proto.Session, id string) bool {
+	return slices.Contains(row.WithdrawnQueuedIDs(), wireids.ClientMsgID(proto.SegmentOnceIDPrefix+id))
 }

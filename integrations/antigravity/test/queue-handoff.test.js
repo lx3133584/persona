@@ -530,6 +530,17 @@ test('a shifted dispatch still reconciles on a live history read without marking
   assert.deepEqual(history.prompts(), ['Opening turn', 'First'])
 })
 
+test('an edit of a queue that is not the one shown any more takes nothing out', async t => {
+  const { fx, call, queue } = await heldQueue(t)
+  await queue('Chosen', 'chosen')
+  await queue('Another', 'another')
+  await assert.rejects(call('session.queue.edit', { keep: [], expected_queue: ['Chosen'] }), { code: 'queue_changed' })
+  assert.deepEqual(fx.row().queued, ['Chosen', 'Another'])
+  await call('session.queue.edit', { keep: [1], expected_queue: ['Chosen', 'Another'] })
+  await until('only the other one waits', () => fx.row()?.queued?.length === 1, SLOW)
+  assert.deepEqual(fx.row().queued, ['Another'])
+})
+
 test('queue diagnostics redact payloads and log once per dispatch and reason', async t => {
   const { events, brain, q, input, step, check } = nativeQueue(t, 'Private prompt', [photo])
   const file = join(brain, 'private.jpg')

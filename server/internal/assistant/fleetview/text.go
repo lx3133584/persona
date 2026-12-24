@@ -97,6 +97,9 @@ func LocalizeSession(l i18n.Lang, s *proto.Session) {
 			s.Background[i].Description = tt(l, "background_moved")
 		}
 	}
+	if s.Assistant || s.SourceKind == proto.SourceRuntime {
+		return // its queue is what was sent, whose words the app sends back with an edit (expected_queue)
+	}
 	copied = false
 	for i, q := range s.Queued {
 		rest, ok := strings.CutPrefix(q, queuedFrom)

@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
-import { api, setToken } from "../../lib/api";
+import { api, ApiError, setToken } from "../../lib/api";
 import { getQuotes, onDraftEvent, setQuotes, withQuoteBlock, type DraftEvent } from "../../lib/drafts";
 import type { Session } from "../../lib/types";
 import { resetSignedURLCache } from "../../lib/url-sign";
@@ -83,8 +83,8 @@ describe("QueuePanel row actions", () => {
     click(within(1, "[data-queue-delete]"));
     await settle();
     expect(calls()).toEqual([
-      ["/sessions/m/s/queue", { keep: [0, 2] }],
-      ["/sessions/m/s/queue", { keep: [0] }],
+      ["/sessions/m/s/queue", { keep: [0, 2], expected_queue: ["第一条", "第二条", "第三条"] }],
+      ["/sessions/m/s/queue", { keep: [0], expected_queue: ["第一条", "第三条"] }],
     ]);
   });
 
@@ -172,7 +172,7 @@ describe("QueuePanel row actions", () => {
     expect(api).not.toHaveBeenCalled();
     view(["确认后"], false);
     await settle();
-    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [] }]]);
+    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [], expected_queue: ["确认后"] }]]);
     expect(rows()).toHaveLength(0);
   });
 
@@ -277,13 +277,30 @@ describe("QueuePanel row actions", () => {
     expect(Boolean(rows()[0].querySelector("[data-send-now]"))).toBe(queue_send_now);
   });
 
-  it.each(["edit", "delete"])("sends the visible Codex queue when choosing %s", async (action) => {
-    const queued = ["First Codex note", "Second Codex note"];
-    vi.mocked(api).mockResolvedValue({ queue: queued });
-    render(<QueuePanel session={{ ...session, agent: "codex", source_kind: "codex_app_server", queued }} draftKey="qp-codex-edit" canEdit />);
+  const runtime = { source_kind: "runtime", capabilities: { queue_edit: true } };
+  it.each<[string, string, Partial<Session>, string?]>([
+    ["Codex", "edit", { agent: "codex", source_kind: "codex_app_server" }],
+    ["Codex", "delete", { agent: "codex", source_kind: "codex_app_server" }],
+    ["Claude", "delete", { agent: "claude" }],
+    ["a Persona chat", "delete", { agent: "claude", assistant: true }, "Persona"],
+    ["Cursor", "delete", { agent: "cursor", ...runtime } as Partial<Session>],
+    ["Antigravity", "delete", { agent: "agy", ...runtime } as Partial<Session>],
+  ])("sends the visible queue of %s when choosing %s, and shows the new one when it changed", async (_name, action, row, persona) => {
+    const queued = ["First note", "Second note"];
+    vi.mocked(api).mockImplementation(async (path) => {
+      if (String(path).endsWith("/queue")) throw new ApiError(409, "the queue changed meanwhile: look again", { code: "queue_changed" });
+      return new Promise(() => {}); // the new queue is slow to come: neither the words nor the next choice wait for it
+    });
+    const onNotify = vi.fn();
+    render(<QueuePanel session={{ ...session, ...row, queued }} draftKey="qp-shown-queue" canEdit persona={persona} onNotify={onNotify} />);
     click(within(1, `[data-queue-${action}]`));
     await settle();
-    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [0], expected_queue: queued }]]);
+    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [0], expected_queue: queued }], ["/sessions", undefined]]);
+    expect(onNotify).toHaveBeenCalledExactlyOnceWith(t("chat-queuepanel.failed", { error: t("chat-queuepanel.changed") }), "error");
+    expect(texts()).toEqual(queued);
+    click(within(1, "[data-queue-delete]"));
+    await settle();
+    expect(calls().filter(([path]) => path === "/sessions/m/s/queue")).toHaveLength(2);
   });
 
   it("offers Send now for a pane Codex session whose node advertises no explicit queue capability (#21867)", async () => {
@@ -542,7 +559,7 @@ describe("QueuePanel reorder", () => {
     const handle = within(2, "[data-queue-handle]");
     handle.focus();
     key(handle, "ArrowUp");
-    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [0, 2, 1] }]]);
+    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [0, 2, 1], expected_queue: ["第一条", "第二条", "第三条"] }]]);
     // shown in its new place at once, and the focus stays on it
     expect(texts()).toEqual(["第一条", "第三条", "第二条"]);
     expect(document.activeElement).toBe(handle);
@@ -553,12 +570,12 @@ describe("QueuePanel reorder", () => {
     render(<QueuePanel session={{ ...session, queued: ["第一条", "第三条", "第二条"] }} draftKey="qp-keys" canEdit />);
     key(within(1, "[data-queue-handle]"), "Home");
     key(within(0, "[data-queue-handle]"), "End");
-    expect(calls().slice(1)).toEqual([["/sessions/m/s/queue", { keep: [1, 0, 2] }]]);
+    expect(calls().slice(1)).toEqual([["/sessions/m/s/queue", { keep: [1, 0, 2], expected_queue: ["第一条", "第三条", "第二条"] }]]);
     await settle();
     render(<QueuePanel session={{ ...session, queued: ["第三条", "第一条", "第二条"] }} draftKey="qp-keys" canEdit />);
     key(within(0, "[data-queue-handle]"), "End");
     key(within(2, "[data-queue-handle]"), "ArrowDown");
-    expect(calls().slice(2)).toEqual([["/sessions/m/s/queue", { keep: [1, 2, 0] }]]);
+    expect(calls().slice(2)).toEqual([["/sessions/m/s/queue", { keep: [1, 2, 0], expected_queue: ["第三条", "第一条", "第二条"] }]]);
   });
 
   it("goes back to the hub's order when the reorder fails", async () => {
@@ -583,7 +600,7 @@ describe("QueuePanel reorder", () => {
     expect(texts()).toEqual(["第二条", "第三条", "第一条"]);
     expect(api).not.toHaveBeenCalled();
     pointer("pointerup", 70);
-    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [1, 2, 0] }]]);
+    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [1, 2, 0], expected_queue: ["第一条", "第二条", "第三条"] }]]);
     await settle();
     // let go where it started: nothing sent
     render(<QueuePanel session={{ ...session, queued: ["第二条", "第三条", "第一条"] }} draftKey="qp-drag" canEdit />);
@@ -613,7 +630,7 @@ describe("QueuePanel fold", () => {
     vi.mocked(api).mockResolvedValue({});
     render(<QueuePanel session={{ ...session, queued: ["一", "二", "三", "四", "五"] }} draftKey="qp-fold-move" canEdit />);
     key(within(0, "[data-queue-handle]"), "End");
-    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [1, 2, 3, 4, 0] }]]);
+    expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [1, 2, 3, 4, 0], expected_queue: ["一", "二", "三", "四", "五"] }]]);
     expect(texts()).toEqual(["二", "三", "四", "五", "一"]);
   });
 });
@@ -987,7 +1004,7 @@ describe("QueuePanel pull-back lifecycle and cross-session isolation", () => {
       const single = { ...session, queued: ["最后一条排队消息"] } as unknown as Session;
       render(<QueuePanel session={single} draftKey="qp-unmount-last" canEdit />);
       click(within(0, "[data-queue-edit]"));
-      expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [] }]]);
+      expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [], expected_queue: ["最后一条排队消息"] }]]);
 
       // Queue-emptying push unmounts QueuePanel while the composer for qp-unmount-last stays mounted.
       render(null);
@@ -1134,7 +1151,7 @@ describe("QueuePanel quotes and comments (#27291)", () => {
       render(<QueuePanel session={{ ...session, queued: [raw, "第二条"] }} draftKey="qp-quotes-edit" canEdit />);
       click(within(0, "[data-queue-edit]"));
       await settle();
-      expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [1] }]]);
+      expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [1], expected_queue: [raw, "第二条"] }]]);
       expect(events).toEqual([{ type: "append", text: "周五前提醒我" }]);
       expect(getQuotes("qp-quotes-edit").list.map((q) => [q.text, q.comment?.body])).toEqual(two.map((q) => [q.text, q.comment.body]));
       // sent again, it is the same message

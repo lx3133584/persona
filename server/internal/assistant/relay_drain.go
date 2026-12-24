@@ -276,20 +276,19 @@ func (b *relayBook) awaitedLocked(alert relayMsg) *relayMsg {
 	return nil
 }
 
-// expiredLocked is the place in conversation to's queue of a message that only goes back to its sender, -1 without one.
+// expiredLocked is the place in conversation to's queue of a message that only goes back to its sender, -1 without one. One that was taken back is looked for first.
 func (b *relayBook) expiredLocked(to string, now time.Time) int {
-	return slices.IndexFunc(b.st.Queue[to], func(m relayMsg) bool { return m.expired(to, now) })
+	return slices.IndexFunc(b.st.Queue[to], func(m relayMsg) bool { return m.expired(to, now) || m.TakenBack && !m.LookAfter.After(now) })
 }
 
-// frontLocked moves message i of conversation to's queue to its head, where the message going in is (what replaces
-func (b *relayBook) frontLocked(to string, i int) {
-	q := b.st.Queue[to]
-	if i <= 0 || i >= len(q) {
-		return
+// noteTakenBackLocked saves which messages of other conversations the computer of conversation c names as taken back by its user.
+func (s *Service) noteTakenBackLocked(c proto.Session) {
+	for i := range s.relays.st.Queue[c.SessionID] {
+		if m := &s.relays.st.Queue[c.SessionID][i]; m.ordinary(c.SessionID) && m.Ended == "" && (!m.TriedAt.IsZero() || !m.DoubtedAt.IsZero()) &&
+			supervisequeue.NoteTakenBack(c, relayMsgID(c.SessionID, *m), &m.TakenBack, &m.DeliveryQueued, &m.Looks, &m.LookAfter) {
+			s.saveRelayBestEffortLocked() // now: it is named for some minutes only
+		}
 	}
-	msg := q[i]
-	copy(q[1:i+1], q[:i])
-	q[0] = msg
 }
 
 // ownerSpokeLocked notes that the owner sent conversation id a message at now; b.mu is held. It also arms the
@@ -439,14 +438,11 @@ func (b *relayBook) endInflight() {
 
 // sameRelayHeadContent compares the message generation, ignoring only the attempt progress the draining writer saves
 func sameRelayHeadContent(a, b relayMsg) bool {
-	a.TriedAt, b.TriedAt = time.Time{}, time.Time{}
-	a.Looks, b.Looks = 0, 0
-	a.LookAfter, b.LookAfter = time.Time{}, time.Time{}
-	a.DoubtedAt, b.DoubtedAt = time.Time{}, time.Time{}
-	a.ConfirmFails, b.ConfirmFails = 0, 0
-	a.Stall, b.Stall, a.Ended, b.Ended = supervisequeue.Stall{}, supervisequeue.Stall{}, "", ""
-	a.DeliveryQueued, b.DeliveryQueued = false, false
-	a.QueueAlerted, b.QueueAlerted, a.EndTold, b.EndTold = false, false, false, false
+	for _, m := range []*relayMsg{&a, &b} {
+		m.TriedAt, m.DoubtedAt, m.LookAfter, m.Looks, m.ConfirmFails = time.Time{}, time.Time{}, time.Time{}, 0, 0
+		m.Stall, m.Ended, m.DeliveryQueued, m.TakenBack = supervisequeue.Stall{}, "", false, false
+		m.QueueAlerted, m.EndTold = false, false
+	}
 	return sameRelayValue(a, b)
 }
 
@@ -594,7 +590,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 	now := b.clock()
 	b.ownerRoundsSeenLocked(list, now)
 	take := func(i int, r dueRelay) {
-		b.frontLocked(r.id, i)
+		supervisequeue.ToFront(b.st.Queue[r.id], i) // where the message going in is
 		b.draining[r.id] = true
 		supervisequeue.CountUp(&b.drainActive, r.id)
 		b.drainTurns.Begin(r.id)
@@ -605,6 +601,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 		if len(b.st.Queue[id]) == 0 || b.replacingLocked(id) || b.draining[id] || shadowed[i] {
 			continue
 		}
+		s.noteTakenBackLocked(c)
 		if over := b.expiredLocked(id, now); over >= 0 { // whatever the conversation is doing: nothing is sent to it
 			if s.a2aInTurn.Busy(id) {
 				held[id] = time.Second // a tool call that just took it may still confirm that
@@ -775,6 +772,8 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 				if lost := outcome == proto.SendInDoubt && msg.Stall.Lost(b.clock()) ||
 					outcome == proto.SendNotTaken && !msg.retainsUnavailableSupervision() && !msg.EndTold && msg.Stall.EndsUnanswered(b.clock()); lost && !msg.keepsTrying() && !msg.ordinary(id) {
 					keep, ending = true, supervisequeue.ErrUnconfirmed
+				} else if outcome == proto.SendNotTaken && msg.TakenBack {
+					keep, over, ending = true, false, supervisequeue.ErrTakenBack // it is not there, and that is why
 				}
 			}
 			if over && !landed && !stale && msg.Ended == "" {

@@ -57,6 +57,16 @@ func Put[V any](m *map[string]V, key string, value V) {
 	(*m)[key] = value
 }
 
+// ToFront moves message i of a queue to its head and keeps the order of the others.
+func ToFront[M any](q []M, i int) {
+	if i <= 0 || i >= len(q) {
+		return
+	}
+	msg := q[i]
+	copy(q[1:i+1], q[:i])
+	q[0] = msg
+}
+
 // Enqueue adds msg to conversation to's queue when there is one to add.
 func Enqueue[M any](queue map[string][]M, to string, msg M, some bool) {
 	if some {

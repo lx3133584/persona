@@ -486,7 +486,7 @@ describe("QueueStrip and QueuePanel default compatibility", () => {
     expect(mocks.outboxKey).toHaveBeenCalledWith("host-a", "s-1");
     expect(mocks.inSendOrder).toHaveBeenCalled();
     expect(mocks.sessionPath).toHaveBeenCalledWith("host-a", "s-1");
-    expect(mocks.api).toHaveBeenCalledWith("/sessions/host-a/s-1/queue", { method: "POST", json: { keep: [] } });
+    expect(mocks.api).toHaveBeenCalledWith("/sessions/host-a/s-1/queue", { method: "POST", json: { keep: [], expected_queue: [withPhoto] } });
     expect(mocks.restoreQueued).toHaveBeenCalledTimes(1);
     expect(mocks.toast).toHaveBeenCalledWith(t("chat-queuepanel.pulled_back"), "ok");
 
@@ -516,7 +516,7 @@ describe("QueueStrip and QueuePanel default compatibility", () => {
     await flush();
 
     click(within(0, "[data-queue-edit]"));
-    expect(mocks.api).toHaveBeenCalledWith("/sessions/host-a/s-last-default/queue", { method: "POST", json: { keep: [] } });
+    expect(mocks.api).toHaveBeenCalledWith("/sessions/host-a/s-last-default/queue", { method: "POST", json: { keep: [], expected_queue: ["Last default item"] } });
 
     // Unmount QueueStrip before HTTP resolves (simulating queued becoming empty).
     await act(async () => { root.render(null); });

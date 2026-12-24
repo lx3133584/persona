@@ -2285,7 +2285,7 @@ nonisolated struct APIClient: Sendable {
 
     struct QueueEdit: Encodable {
         var keep: [Int]
-        var expected_queue: [String]? = nil
+        var expected_queue: [String]
         var expected_unconfirmed: [Int]? = nil
     }
     struct QueueResponse: Decodable {
@@ -2305,9 +2305,9 @@ nonisolated struct APIClient: Sendable {
         }
     }
     /// Pulls the queued input back out of claude and re-queues the indexes in `keep`; returns what was queued.
-    /// When reviewing unconfirmed entries (#31848, #32222), passes `expectedQueue` and `expectedUnconfirmed` so the
-    /// runtime rejects stale edits if a late receipt changed the queue in transit.
-    func editQueue(_ k: SessionKey, keep: [Int], expectedQueue: [String]? = nil, expectedUnconfirmed: [Int]? = nil) async throws -> QueueResponse {
+    /// `expectedQueue` is the queue shown: the computer refuses the edit (409 `queue_changed`) when it has another by then. When
+    /// reviewing unconfirmed entries (#31848, #32222), `expectedUnconfirmed` says which ones were shown as such.
+    func editQueue(_ k: SessionKey, keep: [Int], expectedQueue: [String], expectedUnconfirmed: [Int]? = nil) async throws -> QueueResponse {
         try await post(
             sp(k) + "/queue",
             body: QueueEdit(keep: keep, expected_queue: expectedQueue, expected_unconfirmed: expectedUnconfirmed),

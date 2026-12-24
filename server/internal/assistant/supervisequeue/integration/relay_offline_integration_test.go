@@ -31,6 +31,7 @@ type laptopHub struct {
 	forgot   bool            // the hub restarted: of a computer that is off it shows nothing any more
 	asked    int             // how often a computer that is off was asked for a transcript
 	mute     bool            // no transcript can be read, although the computer is there
+	hang     bool            // nor does it say so: whoever asks for one waits
 	silent   bool            // the server takes what it is sent, and never says so
 	knocks   int             // how often the server was sent something while it was off
 	look     func()          // runs before anything is said of the sender
@@ -92,8 +93,12 @@ func (h *laptopHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (
 		}
 	}
 	h.mu.Lock()
-	if h.mute && call.Method == assistant.DeviceSessionItems {
+	if (h.mute || h.hang) && call.Method == assistant.DeviceSessionItems {
+		hang := h.hang
 		h.mu.Unlock()
+		if hang {
+			<-ctx.Done()
+		}
 		return nil, context.DeadlineExceeded
 	}
 	sends := call.Device == "laptop" && slices.Contains([]string{assistant.DeviceSessionSend, assistant.DeviceSessionSendOnce, assistantwire.DeviceAssistantSend}, call.Method)

@@ -5892,8 +5892,8 @@ function editQueue({ session_id, keep, expected_queue, expected_unconfirmed }) {
   const kept = Array.isArray(indexes) ? new Set(indexes) : null;
   const queue = queued.map(entry => entry.queueText);
   // A late receipt can move a different photo into the position under review.
-  const stale = expected_unconfirmed && (JSON.stringify(expected_queue) !== JSON.stringify(queue) ||
-      JSON.stringify(expected_unconfirmed) !== JSON.stringify(reviewIndexes(queued)));
+  const stale = (expected_queue || expected_unconfirmed) && JSON.stringify(expected_queue) !== JSON.stringify(queue) ||
+      expected_unconfirmed && JSON.stringify(expected_unconfirmed) !== JSON.stringify(reviewIndexes(queued));
   if (stale || !kept || kept.size !== indexes.length ||
       indexes.some(index => !Number.isInteger(index) || index < 0 || index >= queued.length)) {
     throw queueRejected(pid, "edit_queue", stale ? "stale_snapshot" : "invalid_indexes",

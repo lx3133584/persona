@@ -5,8 +5,8 @@ import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useCodexThread } from "./codex-waiting";
-import { useRuntimeSession } from "./runtime-session";
-import { applyCompleteSessions, connect, getState, reset } from "./store";
+import { refreshSession, useRuntimeSession } from "./runtime-session";
+import { applyCompleteSessions, connect, getSession, getState, reset } from "./store";
 import type { Session } from "./types";
 
 class Socket {
@@ -44,6 +44,39 @@ afterEach(() => { reset(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 const settle = () => act(() => vi.advanceTimersByTimeAsync(200));
 
 describe("an open chat and sessions_list hints", () => {
+  it("shows the new queue when its hint comes while the read after a refused edit still holds the old one", async () => {
+    let queued = ["Read by now"];
+    const held: (() => void)[] = [];
+    let hold = false;
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => {
+      const url = new URL(path, "http://demo");
+      if (!url.pathname.endsWith("/api/v1/sessions") || url.searchParams.get("session_id") !== "open") return Response.json({});
+      const answer = Response.json({ sessions: [{ ...open, queued }], remove: [], total: 1, has_more: false, revision: indexAt });
+      if (hold) { hold = false; await new Promise<void>((resolve) => held.push(resolve)); }
+      return answer;
+    }));
+    connect();
+    Socket.last.push({ type: "hello", features: ["sessions_list", "sessions_lookup"] });
+    const Probe = () => createElement("div", null, useRuntimeSession("demo", "open").session?.queued?.join());
+    const root = createRoot(document.createElement("div"));
+    try {
+      await act(async () => root.render(createElement(Probe)));
+      await settle();
+      expect(getSession("demo", "open")?.queued).toEqual(["Read by now"]);
+      hold = true;
+      const refreshed = refreshSession("demo", "open");
+      await settle();
+      expect(held).toHaveLength(1);
+      queued = ["Came meanwhile"];
+      indexAt = "r2";
+      Socket.last.push({ type: "sessions_list", since: "r1", revision: "r2", changed: [["demo", "open"]] });
+      await act(() => vi.advanceTimersByTimeAsync(2_100));
+      expect(getSession("demo", "open")?.queued).toEqual(["Came meanwhile"]);
+      held[0]();
+      await act(async () => refreshed);
+      expect(getSession("demo", "open")?.queued).toEqual(["Came meanwhile"]);
+    } finally { await act(async () => root.unmount()); }
+  });
   it("follows a waiting Codex into a compact list row and reads its complete controls", async () => {
     const waiting = { ...open, session_id: "waiting", agent: "codex", pane_id: "p1", awaiting_first_message: true };
     const thread = { ...open, agent: "codex", pane_id: "p1", capabilities: { model: true }, model: "gpt-test", effort: "high", efforts: ["high"] };

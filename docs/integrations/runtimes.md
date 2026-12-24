@@ -66,7 +66,7 @@ Optional (for each one present, the SDK declares the capability in `runtime.hell
 | `image(params)` / `item(params)` | Raw image data / the full text of a truncated item |
 | `send({session_id, text, images, client_msg_id, steer?})` | Sending a message from the phone. **Dedup by `client_msg_id`**: the App resends on reconnect. Resolve to `{queued: true}` when the message only waits behind the running turn, so that nobody takes it for read (#8097). With `caps.steer` (or on `agy`), the node forwards `steer: true` for mid-turn interjections such as `agent_send` (#24726) |
 | `input({session_id, task, wait_id, line})` | `caps.input` on the local runtime socket. Deliver one owner-supplied line to the waiting command. See "Commands waiting for input" below. |
-| `editQueue({session_id, keep})` | `caps.queue_edit`: keep the given queue indexes in that order. Return the original `{queue, images?}`; each `images` entry is the message's image array or `null`. Refuse an empty queue with `nothing_queued`, and invalid indexes with `queue_changed`. |
+| `editQueue({session_id, keep, expected_queue?})` | `caps.queue_edit`: keep the given queue indexes in that order. Return the original `{queue, images?}`; each `images` entry is the message's image array or `null`. Refuse an empty queue with `nothing_queued`, and invalid indexes with `queue_changed`. `expected_queue` is the queue that the user saw: refuse with `queue_changed` when the texts are not the same any more, and change nothing. A runtime that does not compare it may take out another message than the user chose. |
 | `sendNow({session_id})` | `caps.queue_send_now`: start delivering the waiting messages without waiting for the active turn to finish naturally. Refuse an empty queue with `nothing_queued`. The SDK answers `{sent: true}` on success. |
 | `interrupt({session_id})` | Stop the running turn. Resolve to `{settled: true}` once the turn has actually ended, and throw when it could not be stopped; resolving to nothing means "asked to stop, not confirmed" (#8097). A turn waiting on the user (a dialog, a card) must end too |
 | `rename` / `close` / `start({cwd, prompt, client_msg_id, defer_mcp?})` | Interrupt, rename, close, create from the phone (with `start` and a configured `launcher`, the new-session form gains a launcher field). If present, `client_msg_id` identifies the first message, just as in `send`. Antigravity can also receive `images` on start, with or without text. The apps offer Rename and Close on its rows from `capabilities.rename` / `capabilities.close`, which carry `caps.rename` (not on a sub-Agent's row) and `caps.close` (#6294) |
@@ -1583,8 +1583,8 @@ non-steered user input, so the client keeps it with the exchange instead of repo
 Before writing a queued prompt to ACP, including a steer into a running turn, the companion saves a dispatch
 marker. If delivery is uncertain, the input stays visible for review. Its zero-based index in `Session.queued`
 appears in `queued_unconfirmed`. Send Now and automatic handoff skip these inputs. Check the conversation before
-using Edit to recover one or Delete to withdraw it. A review edit can include `expected_queue` and
-`expected_unconfirmed` so a late receipt cannot shift a different input into the selected position.
+using Edit to recover one or Delete to withdraw it. A review edit includes `expected_unconfirmed` besides
+`expected_queue`, so a late receipt cannot shift a different input into the selected position.
 
 An explicit native user input with a matching client ID clears the marker and payload. Without a client ID, a
 completed input must match the expected ordinal, follow the saved step and have a timestamp at or after dispatch.

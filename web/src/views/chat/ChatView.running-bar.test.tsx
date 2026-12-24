@@ -235,7 +235,7 @@ describe("queued messages around a collapsible composer", () => {
     await flush();
     await act(async () => { await new Promise<void>((done) => requestAnimationFrame(() => done())); });
 
-    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/queue$/), expect.objectContaining({ body: JSON.stringify({ keep: [] }) }));
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/queue$/), expect.objectContaining({ body: JSON.stringify({ keep: [], expected_queue: [queued] }) }));
     expect(collapsed()).toBeNull();
     expect(document.activeElement).toBe(editor);
     expect(editor.value).toBe("Keep these words");

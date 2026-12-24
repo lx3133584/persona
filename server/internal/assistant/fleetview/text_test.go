@@ -60,6 +60,11 @@ func TestLocalizeSession(t *testing.T) {
 	if bg[0].Description != "超时转到后台的命令" || queued[0] != "【来自 另一个会话】look at this" {
 		t.Fatal("the node's slices were written to")
 	}
+	for _, own := range []proto.Session{{Assistant: true, Queued: queued}, {SourceKind: proto.SourceRuntime, Queued: queued}} {
+		if LocalizeSession(i18n.Ja, &own); !slices.Equal(own.Queued, queued) {
+			t.Errorf("a queue of what was sent reads %q, which its computer does not know", own.Queued)
+		}
+	}
 }
 
 // A runtime session's last words, when its agent stopped on a failure, are the bridge's own (transcript.RuntimeError…,

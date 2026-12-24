@@ -242493,6 +242493,29 @@
         }
       }
     },
+    "The queue changed. Try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The queue changed. Try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キューが変わりました。もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "队列已变化，请重试。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "The question expired; your answer wasn't delivered": {
       "localizations": {
         "en": {

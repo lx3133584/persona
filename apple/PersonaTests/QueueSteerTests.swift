@@ -197,8 +197,8 @@ struct QueueSteerTests {
     }
 
     /// A Cursor ACP queue edit rides the same hub REST route as every agent (`POST …/queue` → node
-    /// `session.queue.edit`, `cursoracp_bridge.go`): `keep` are the original indexes in the wanted order, and the
-    /// Codex-only `expected_queue` is absent. The capability (`queue_edit: true`) is what lets the UI offer it.
+    /// `session.queue.edit`, `cursoracp_bridge.go`): `keep` are the original indexes in the wanted order, and
+    /// `expected_queue` is the queue shown. The capability (`queue_edit: true`) is what lets the UI offer it.
     @Test func cursorQueueEditAndMoveUseTheKeepContract() async throws {
         let hub = FakeHub()
         // The bridge answers the full pre-edit queue in original index order (its `QueueEdit.queue`).
@@ -210,16 +210,16 @@ struct QueueSteerTests {
         model.applySessions([MachineRef(group: "", id: "m"): [cursor]])
         let key = SessionKey(machineID: "m", sessionID: "s")
 
-        await model.editQueued(key, index: 0, delete: true)
+        await model.editQueued(key, in: ["one", "two"], index: 0, delete: true)
         let edits = hub.sent("POST", "/api/v1/sessions/m/s/queue")
         #expect(edits.count == 1)
         let editBody = try #require(edits.first?.body)
         let editJSON = try #require(JSONSerialization.jsonObject(with: editBody) as? [String: Any])
         #expect(editJSON["keep"] as? [Int] == [1], "delete index 0 keeps index 1")
-        #expect(editJSON["expected_queue"] == nil, "only Codex sends expected_queue")
+        #expect(editJSON["expected_queue"] as? [String] == ["one", "two"])
         #expect(model.toast?.style != .error, "\(String(describing: model.toast?.message))")
 
-        await model.moveQueued(key, index: 0, by: 1)
+        await model.moveQueued(key, in: ["one", "two"], index: 0, by: 1)
         let moves = hub.sent("POST", "/api/v1/sessions/m/s/queue")
         #expect(moves.count == 2)
         let moveBody = try #require(moves.last?.body)
@@ -245,8 +245,8 @@ struct QueueSteerTests {
         let ref = MachineRef(group: "", id: "m")
         model.applySessions([ref: [try session(#","assistant":true,"queued":["one","two","relay"],"queued_relayed":1"#)]])
         let key = SessionKey(machineID: "m", sessionID: "s")
-        await model.editQueued(key, index: 2, delete: true)
-        await model.moveQueued(key, index: 2, by: -1)
+        await model.editQueued(key, in: ["one", "two"], index: 2, delete: true)
+        await model.moveQueued(key, in: ["one", "two"], index: 2, by: -1)
 
         model.applySessions([ref: [try session(#","assistant":true,"queued":["relay"],"queued_relayed":1"#)]])
         await model.sendQueuedNow(key)
@@ -283,7 +283,7 @@ struct QueueSteerTests {
             model.apiForTests = hub.client
             model.applySessions([MachineRef(group: "", id: "m"): [try session(#","assistant":true,"queued":["请看这张图。","再检查一遍。"]"#)]])
             let key = SessionKey(machineID: "m", sessionID: "s")
-            await model.editQueued(key, index: index, delete: false)
+            await model.editQueued(key, in: ["请看这张图。", "再检查一遍。"], index: index, delete: false)
             #expect(model.toast?.style != .error, "message \(index): \(String(describing: model.toast?.message))")
             #expect(model.drafts[key] == text)
             #expect(model.composerAttachments(key).images.count == photos)
@@ -293,7 +293,7 @@ struct QueueSteerTests {
     @Test func personaPhotoOnlyTakeBackOmitsStandInWords() async throws {
         let standIn = String(localized: "Please look at the image [Assistant View 5ad878]")
         let (model, key) = try personaModel(standIn, payload: photoPayload())
-        await model.editQueued(key, index: 0, delete: false)
+        await model.editQueued(key, in: [standIn], index: 0, delete: false)
         #expect((model.drafts[key] ?? "").isEmpty, "the composer wrote these words, not the person taking the photo back")
         #expect(model.composerAttachments(key).images.count == 1)
     }
@@ -306,7 +306,7 @@ struct QueueSteerTests {
         let limit = model.imageLimits(key).perMessage // the hub's (#12973): the standard 20 with no hello
         held.images = (0..<limit).map { _ in (UIImage(), existing) }
 
-        await model.editQueued(key, index: 0, delete: false)
+        await model.editQueued(key, in: ["photo"], index: 0, delete: false)
         #expect(held.images.count == limit + 1, "a pathless hub photo must not disappear when the composer is full")
         #expect(held.images.last?.1.data == restored.data)
 
@@ -319,7 +319,7 @@ struct QueueSteerTests {
     @Test func personaTakeBackKeepsAPhotoThatCannotBePreviewed() async throws {
         let invalid = ImagePayload(mime: "image/png", data: "AA==")
         let (model, key) = try personaModel("photo", payload: invalid)
-        await model.editQueued(key, index: 0, delete: false)
+        await model.editQueued(key, in: ["photo"], index: 0, delete: false)
         let held = model.composerAttachments(key)
         #expect(held.images.count == 1, "an undecodable thumbnail must not drop the original payload")
         #expect(held.images.first?.1.data == invalid.data)
@@ -657,7 +657,7 @@ struct QueueSteerTests {
             )
             model.applySessions([ref: [runtime]])
 
-            await model.editQueued(key, index: 0, delete: true)
+            await model.editQueued(key, in: ["", ""], index: 0, delete: true)
             let req = try #require(hub.sent("POST", "/api/v1/sessions/m/s/queue").first)
             let body = try #require(req.body)
             let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
@@ -684,7 +684,7 @@ struct QueueSteerTests {
             )
             model.applySessions([ref: [runtime]])
 
-            await model.editQueued(key, index: 0, delete: false)
+            await model.editQueued(key, in: ["Earlier", "Next"], index: 0, delete: false)
             let req = try #require(hub.sent("POST", "/api/v1/sessions/m/s/queue").first)
             let body = try #require(req.body)
             let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
@@ -708,7 +708,7 @@ struct QueueSteerTests {
             )
             model.applySessions([ref: [runtime]])
 
-            await model.moveQueued(key, index: 0, by: 1)
+            await model.moveQueued(key, in: ["Earlier", "Next"], index: 0, by: 1)
             let req = try #require(hub.sent("POST", "/api/v1/sessions/m/s/queue").first)
             let body = try #require(req.body)
             let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
@@ -731,9 +731,46 @@ struct QueueSteerTests {
             )
             model.applySessions([ref: [runtime]])
 
-            await model.editQueued(key, index: 0, delete: false)
+            await model.editQueued(key, in: ["Earlier", "Next"], index: 0, delete: false)
             #expect((model.drafts[key] ?? "").isEmpty, "rejected stale edit must not mutate the composer draft")
             #expect(model.toast?.style == .error)
         }
+    }
+
+    /// Every Agent's edit says which queue the strip showed, not the one the session has by then: a message that took the place of
+    /// the chosen one meanwhile must not go for it. The computer refuses such an edit, and the app reads the new queue at once.
+    /// A read that is slow holds up neither the words nor the strip's next choice.
+    @Test(arguments: [
+        #","agent":"claude","assistant":true"#,
+        #","agent":"claude","pane_id":"w1:p1""#,
+        #","agent":"codex""#,
+        #","agent":"cursor","source_kind":"runtime""#,
+        #","agent":"agy","source_kind":"runtime""#,
+    ])
+    func everyQueueEditSaysWhichQueueWasShown(_ agent: String) async throws {
+        let held = HeldHub("GET", "/api/v1/sessions"), hub = held.hub
+        hub.on("POST", "/api/v1/sessions/m/s/queue") { _ in
+            throw APIError(status: 409, message: "the queue changed meanwhile: look again", fields: ["code": "queue_changed"])
+        }
+        let model = AppModel(stateFolder: Self.scratch())
+        model.apiForTests = hub.client
+        let key = SessionKey(machineID: "m", sessionID: "s")
+        // The menu was opened on "chosen", which the Agent has read since: another message is in its place.
+        model.applySessions([MachineRef(group: "", id: "m"): [try session(agent + #","queued":["another"]"# + Self.caps(sendNow: true, queueEdit: true))]])
+
+        let edits = Task { for _ in 0..<2 { await model.editQueued(key, in: ["chosen"], index: 0, delete: true) } }
+        #expect(await held.asked(1), "the new queue is read at once")
+        #expect(model.toast?.message == String(localized: "The queue changed. Try again."))
+        let end = ContinuousClock.now + .seconds(5)
+        while hub.sent("POST", "/api/v1/sessions/m/s/queue").count < 2, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(2)) }
+        #expect(hub.sent("POST", "/api/v1/sessions/m/s/queue").count == 2, "the strip takes another choice before the new queue came")
+        held.answer(0, nil)
+        #expect(await held.asked(2))
+        held.answer(1, nil)
+        await edits.value
+        let body = try #require(hub.sent("POST", "/api/v1/sessions/m/s/queue").first?.body)
+        let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
+        #expect(json["keep"] as? [Int] == [])
+        #expect(json["expected_queue"] as? [String] == ["chosen"])
     }
 }

@@ -877,7 +877,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 		n.external.SetOnChange(func() { _ = peer.Notify("launchers.changed", map[string]any{}) })
 		defer n.external.Close()
 	}
-	n.peer.TrackReplies = n.reload != nil
+	n.peer.TrackReplies = true
 	n.reload.peer(n.peer, func() {
 		cancel()
 		if closer, ok := r.(io.Closer); ok {
@@ -1181,6 +1181,9 @@ func (n *Node) handle(ctx context.Context, method string, params json.RawMessage
 	result, resultErr = n.handleMethod(ctx, method, params)
 	if resultErr == nil {
 		n.markHubServing(method)
+	} else if method == "session.queue.edit" && rpcCode(resultErr) == "queue_changed" {
+		// The app shows the queue there is now, to choose again. After the refusal: a list that is slow to write would hold it up.
+		rpc.AfterReply(ctx, func() { n.notifySessionsSoon() })
 	}
 	return result, resultErr
 }
@@ -4186,11 +4189,12 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		return n.sessionSwarm(ctx, p.SessionID, params)
 	case "session.queue.edit":
 		var a struct {
-			Keep []int `json:"keep"`
+			Keep          []int    `json:"keep"`
+			ExpectedQueue []string `json:"expected_queue"`
 		}
 		_ = json.Unmarshal(params, &a)
 		if n.isAssistantSession(p.SessionID) { // a Persona conversation's queue is claude's, over stream-json (#4342)
-			return n.assistantEditQueue(ctx, p.SessionID, a.Keep)
+			return n.assistantEditQueue(ctx, p.SessionID, a.Keep, a.ExpectedQueue)
 		}
 		queue, err := n.editQueue(ctx, p.SessionID, a.Keep)
 		return map[string]any{"queue": queue}, err

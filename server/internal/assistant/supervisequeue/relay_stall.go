@@ -296,6 +296,8 @@ func GivenUpLine(lang i18n.Lang, s Stall, tool, to, name, code string) string {
 		key = "assistant-conversations.relay_not_in_time"
 	case code == CodeNotSeenInTime:
 		key = "assistant-conversations.relay_not_seen_in_time"
+	case code == CodeTakenBack:
+		key = "assistant-conversations.relay_taken_back"
 	case !unconfirmed && !s.WaitedOut() && s.tries < StallGiveUpTries:
 		return ""
 	case supervision && unconfirmed:

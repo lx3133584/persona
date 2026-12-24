@@ -2783,6 +2783,36 @@ operation then read as accepted and the bubble waited for the transcript and wen
   Only a conversation that takes it each time and never shows it is asked 3 times, about a minute, before the message ends
   as `unconfirmed`.
 
+  A message that another conversation sent (`supervisequeue.Ordinary`) and that the user took out of the receiver's queue, on
+  the computer that had it there, is not sent again. The computer names it in the row's `withdrawn_queued_ids`; the manager
+  saves that on the message (`relayMsg.TakenBack`) when it next goes through the conversation's queue, also while the
+  conversation works, and looks for the message once more. While it sends that conversation a message or looks for one, it
+  does not go through the queue: a later list that still has the name does it. Only when the message proves not to be there
+  does it end with the code `taken_back`, and its sender reads once that the user took it back there. One that was read
+  after all was delivered, and one that waits in that queue again is waited for as before.
+
+  The computer names a message only when it knows that the user chose it: one named wrongly would be lost. An edit of the queue
+  says which places stay, and with them the queue that the app showed (`expected_queue`). When that is not the queue any more
+  (another message came in, or one was read, before the edit arrived), the computer refuses the edit with `queue_changed`, takes
+  nothing out and names nothing. The refusal goes first and the new list after it; the app says at once that the queue changed, and
+  shows the new one when it comes, however slow. An edit made again before that is refused again. The web page reads the queue
+  at most twice for one refusal: when it changed during both reads, the page can show an old one until the next list comes. An
+  edit from an app that does not say what it showed is made as it always was, and names nothing.
+
+  The queues are compared by their words. Two different photos without words are the same to that, so an edit can take out a
+  photo that took the place of the chosen one; that is the user's own message, never another conversation's. And the manager
+  leaves the words of these queues as they were sent (`fleetview.LocalizeSession`), so one that begins with who sent it, in
+  Chinese, shows that in an English or Japanese app too.
+
+  Without the name the message is sent again, as any that did not go in. Besides an app of an older version, that is so when the
+  manager does not learn the name: the computer keeps it for 20 minutes and 16 of them for each conversation, in the memory of one
+  connection (`codexqueue.Withdrawals`), so it is gone when the node restarts or when its connection is not resumed within a
+  minute. A node of a version that names no such message is the same, and so is a message deleted inside the Codex App from a
+  conversation that Persona runs, whose queue there the node does not watch, and a runtime of somebody else's that does not
+  compare `expected_queue`: it takes out what stands at that place, and the node names it only when the queue it answers is the one
+  shown. One limit is on the other side: a Persona conversation on Claude Code answers a send without saying that the message only
+  waits, so the manager takes it as delivered. Taken out later, it is not sent again, but its sender is not told either.
+
   Why a message ends is saved before anybody is told, and the line for its sender is queued in the same save that takes
   the message off the queue: a manager that stops in between tells it afterwards, and one that could not save keeps the
   message and says nothing. The line carries the whole message, since that is the sender's only copy. A supervision message

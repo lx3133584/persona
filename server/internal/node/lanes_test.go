@@ -56,6 +56,9 @@ func TestNodeServesLanes(t *testing.T) {
 		if !slices.Contains(info.Capabilities, nodeproto.NodeLanes) {
 			t.Fatalf("node.info does not announce %s", nodeproto.NodeLanes)
 		}
+		if !n.peer.TrackReplies {
+			t.Fatal("what goes after a reply (rpc.AfterReply) would never go")
+		}
 		if managerLanes {
 			if err := hub.UpgradeLanes(cctx); err != nil {
 				t.Fatal(err)

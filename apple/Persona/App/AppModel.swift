@@ -6043,28 +6043,27 @@ final class AppModel {
     /// A send the computer refused because its input box holds a draft (SendSafety.swift).
     var sendRefusal: SendRefusal?
 
-    /// Snapshot fields required by the runtime's queue edit guard: Codex always binds `expected_queue`, and any session
-    /// with `queued_unconfirmed` entries binds both `expected_queue` and `expected_unconfirmed` (#31848, #32222).
-    nonisolated static func queueEditGuard(for session: Session, ownQueue: [String]) -> (expectedQueue: [String]?, expectedUnconfirmed: [Int]?) {
-        let unconfirmed = session.unconfirmedQueuedIndexes
-        let expectedUnconfirmed = unconfirmed.isEmpty ? nil : unconfirmed
-        let expectedQueue = (session.isCodex || expectedUnconfirmed != nil) ? ownQueue : nil
-        return (expectedQueue, expectedUnconfirmed)
+    /// A queue edit's failure. The computer refuses one of a queue that is not the one shown any more: the new one is read at once, to
+    /// choose from again.
+    private func queueEditFailed(_ key: SessionKey, _ error: Error) {
+        guard (error as? APIError)?.code == "queue_changed" else { return show(error) }
+        toast = Toast(String(localized: "The queue changed. Try again."), style: .error)
+        Haptics.error()
+        Task { await refreshSessionDetail(key, force: true) } // the strip takes the next choice meanwhile
     }
 
     /// Edit or delete one queued message: everything is pulled back out of claude and the others re-queued. One taken
     /// back to edit goes into the composer as it was written (#3022), not as the text Claude's queue keeps of it.
-    func editQueued(_ key: SessionKey, index: Int, delete: Bool) async {
-        guard allowSend(key), let api = api(key.group), let session = session(key), let queue = session.queued,
-              queue.indices.contains(index), index < session.ownQueuedCount else { return }
-        let ownQueue = Array(queue.prefix(session.ownQueuedCount))
-        let guardSnapshot = Self.queueEditGuard(for: session, ownQueue: ownQueue)
+    /// `shown` is the user's own queue as the strip drew it when they chose: the session may have a newer one by now.
+    func editQueued(_ key: SessionKey, in shown: [String], index: Int, delete: Bool) async {
+        guard allowSend(key), let api = api(key.group), let session = session(key), shown.indices.contains(index) else { return }
+        let unconfirmed = session.unconfirmedQueuedIndexes
         do {
             let response = try await api.editQueue(
                 key,
-                keep: queue.indices.filter { $0 < session.ownQueuedCount && $0 != index },
-                expectedQueue: guardSnapshot.expectedQueue,
-                expectedUnconfirmed: guardSnapshot.expectedUnconfirmed
+                keep: shown.indices.filter { $0 != index },
+                expectedQueue: shown,
+                expectedUnconfirmed: unconfirmed.isEmpty ? nil : unconfirmed
             )
             let pulled = response.queue
             let taken = pulled.indices.contains(index) ? pulled[index] : nil
@@ -6087,7 +6086,7 @@ final class AppModel {
                     : Toast(delete ? String(localized: "Removed from the queue") : String(localized: "Moved back to the input box. Edit it and send again."), style: .success)
             }
         } catch {
-            show(error)
+            queueEditFailed(key, error)
         }
     }
 
@@ -6157,21 +6156,20 @@ final class AppModel {
     }
 
     /// Moves a queued message one place up or down (#6088): the queue is pulled back and re-queued in the new order.
-    func moveQueued(_ key: SessionKey, index: Int, by step: Int) async {
-        guard allowSend(key), let api = api(key.group), let session = session(key), let queue = session.queued,
-              let keep = QueueOrder.moved(count: session.ownQueuedCount, index: index, by: step) else { return }
-        let ownQueue = Array(queue.prefix(session.ownQueuedCount))
-        let guardSnapshot = Self.queueEditGuard(for: session, ownQueue: ownQueue)
+    func moveQueued(_ key: SessionKey, in shown: [String], index: Int, by step: Int) async {
+        guard allowSend(key), let api = api(key.group), let session = session(key),
+              let keep = QueueOrder.moved(count: shown.count, index: index, by: step) else { return }
+        let unconfirmed = session.unconfirmedQueuedIndexes
         do {
             _ = try await api.editQueue(
                 key,
                 keep: keep,
-                expectedQueue: guardSnapshot.expectedQueue,
-                expectedUnconfirmed: guardSnapshot.expectedUnconfirmed
+                expectedQueue: shown,
+                expectedUnconfirmed: unconfirmed.isEmpty ? nil : unconfirmed
             )
             Haptics.tap()
         } catch {
-            show(error)
+            queueEditFailed(key, error)
         }
     }
 

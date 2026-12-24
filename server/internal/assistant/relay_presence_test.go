@@ -386,10 +386,6 @@ func TestRelayHoldEndsWithOwnerTurn(t *testing.T) {
 	if i, wait := b.pickLocked("conv1", false, now.Add(time.Minute), false); i != 1 || wait != 0 {
 		t.Fatalf("after the decision's hold: pick %d, wait %s", i, wait)
 	}
-	b.frontLocked("conv1", 1)
-	if q := b.st.Queue["conv1"]; q[0].Text != "soon" || q[1].Text != "other" {
-		t.Fatalf("the picked message is not at the head: %+v", q)
-	}
 }
 
 // End to end: while the owner's round runs, even a decision that has waited its time stays queued; once the round is

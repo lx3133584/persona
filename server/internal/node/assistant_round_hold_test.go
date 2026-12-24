@@ -177,7 +177,7 @@ func TestARetiringRoundProcessWaitsForAQueueEdit(t *testing.T) {
 	}
 	edited := make(chan error, 1)
 	go func() {
-		_, err := n.assistantEditQueue(context.Background(), queueTestID, []int{1, 0})
+		_, err := n.assistantEditQueue(context.Background(), queueTestID, []int{1, 0}, nil)
 		edited <- err
 	}()
 	<-paused

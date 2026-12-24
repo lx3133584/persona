@@ -157,7 +157,10 @@ func (n *Node) assistantQueueProc(id string) (*assistantProc, error) {
 // their order the others are cancelled; otherwise everything from the first moved one on is cancelled and the kept
 // ones are written again in the new order. A message taken in meanwhile can't be cancelled: it is not written again,
 // and when it was one to take out the answer is a refusal (it went to Persona).
-func (n *Node) assistantEditQueue(ctx context.Context, id string, keep []int) (assistantQueueEdit, error) {
+//
+// saw is the queue that the user edited, nil from an app that does not say. When it is not the queue any more, nothing is edited: keep
+// would name the wrong places. Only with it are the relays taken out known to be the user's choice, and named (codexqueue.MarkRelay).
+func (n *Node) assistantEditQueue(ctx context.Context, id string, keep []int, saw []string) (assistantQueueEdit, error) {
 	defer n.execution().Writes().Take(id)() // not while a message is on its way in
 	// Nor while the process is taken or let go (assistantLife: a round's process retiring, assistant_round.go
 	// roundSettled): between the last cancel and the first write again nothing is queued and it may look settled, and
@@ -180,10 +183,14 @@ func (n *Node) assistantEditQueue(ctx context.Context, id string, keep []int) (a
 	if !slices.ContainsFunc(answer.Images, func(im []proto.Image) bool { return len(im) > 0 }) {
 		answer.Images = nil
 	}
+	changed := refusal("queue_changed", "the queue changed meanwhile: look again", nil)
+	if saw != nil && !slices.Equal(saw, answer.Queue) {
+		return answer, changed
+	}
 	seen := map[int]bool{}
 	for _, k := range keep {
 		if k < 0 || k >= len(queue) || seen[k] {
-			return answer, refusal("queue_changed", "the queue changed meanwhile: look again", nil)
+			return answer, changed
 		}
 		seen[k] = true
 	}
@@ -222,6 +229,9 @@ func (n *Node) assistantEditQueue(ctx context.Context, id string, keep []int) (a
 		cancelled[i] = ok
 		if ok {
 			mutated = true
+			if saw != nil && !seen[i] {
+				n.codexWithdrawals.MarkRelay(id, queue[i].text, time.Now())
+			}
 		} else if !seen[i] {
 			taken = true
 		}

@@ -162,8 +162,8 @@ func (h modelsHost) PlacementHit(ctx context.Context, machine string, key string
 
 func (h modelsHost) PlacementReason(ctx context.Context, key string) { h.s.placementReason(ctx, key) }
 func (h modelsHost) ProfileChanged(p0 context.Context)               { h.s.ProfileChanged(p0) }
-func (h modelsHost) ModelPickChanged(ctx context.Context, sid string) {
-	h.s.resumeSetupRelays(ctx, "", sid, true)
+func (h modelsHost) ModelPickChanged(ctx context.Context, sid string, same bool) {
+	h.s.resumeSetupRelays(ctx, "", sid, !same)
 }
 func (h modelsHost) SameMachine(a string, b string) bool { return h.s.sameMachine(a, b) }
 

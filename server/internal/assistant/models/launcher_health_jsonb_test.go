@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models/launcherretry"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -253,7 +254,7 @@ func TestLauncherHealthLoadMigratesLegacyNULKeysAndStrings(t *testing.T) {
 			ChannelHealthKey("box", "orphan"):  older,
 			"ghost\x00native:orphan_nul_entry": older,
 		},
-		TransientMisses: map[string]map[string]transientHealthMiss{
+		TransientMisses: map[string]launcherretry.Misses{
 			"box\x00shell:work": {
 				"work\x00": {Count: 2, At: newer},
 			},

@@ -489,8 +489,7 @@ func (c *Component) RecordHealth(ctx context.Context, machine, launcher string, 
 	}
 	if !transientHealthKind(kind) && len(rec.TransientMisses) > 0 {
 		if target.multiProto && target.protocol != "" {
-			rec.TransientMisses = maps.Clone(rec.TransientMisses)
-			delete(rec.TransientMisses, launcher)
+			rec.TransientMisses = rec.TransientMisses.Without(launcher)
 		} else {
 			rec.TransientMisses = nil
 		}
@@ -1002,13 +1001,7 @@ func (c *Component) forgetLauncherFailures(ctx context.Context, launcher string)
 			continue
 		}
 		if epChanged {
-			if len(r.TransientMisses) > 0 {
-				if r.TransientMisses = maps.Clone(r.TransientMisses); len(r.TransientMisses) == 1 && r.TransientMisses[launcher] != (transientHealthMiss{}) {
-					r.TransientMisses = nil
-				} else {
-					delete(r.TransientMisses, launcher)
-				}
-			}
+			r.TransientMisses = r.TransientMisses.Without(launcher)
 			r.Endpoints = kept
 			aggregateEndpoints(r, cmp.Or(kept[0].Launcher, r.Launcher))
 			if r.Kind == ErrKindUsageLimit {

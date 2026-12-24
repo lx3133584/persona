@@ -38,6 +38,7 @@ type stallWorld struct {
 	front assistant.Hub   // what the manager talks to when it is not hub itself
 	store assistant.Store // what it saves in when it is not st itself
 	start time.Time
+	key   string // the file of the manager's own secret, for what needs one
 }
 
 // stallBubble runs test in a world where conversation "stuck" refuses every message with refusal and has queued ones.
@@ -72,7 +73,7 @@ func (w *stallWorld) open(t *testing.T) {
 	if store == nil {
 		store = w.st
 	}
-	w.svc = assistant.New(assistant.Options{Hub: front, Store: func() assistant.Store { return store }, Modules: []modapi.Module{},
+	w.svc = assistant.New(assistant.Options{Hub: front, SecretKey: w.key, Store: func() assistant.Store { return store }, Modules: []modapi.Module{},
 		Logf: func(format string, args ...any) {
 			if testing.Verbose() && !strings.HasPrefix(format, "modules:") {
 				t.Logf("%s "+format, append([]any{time.Since(w.start).Round(time.Second)}, args...)...)

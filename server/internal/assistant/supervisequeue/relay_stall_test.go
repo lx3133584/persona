@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -72,12 +73,12 @@ func TestWaitEndedDuringATryStaysEnded(t *testing.T) {
 	if HeadStall(q, of, &picked, &refused); picked != q[0] || refused.stall.tries != 2 {
 		t.Fatalf("nothing changed: picked %v, refused %v", picked, refused)
 	}
-	ResumeStalled(q, of, false)
+	ResumeStalled(q, of, false, false, now)
 	if HeadStall(q, of, &picked, &refused); picked != q[0] || refused.stall.tries != 2 || refused.stall.Remaining(now) != 0 {
 		t.Fatalf("its wait ended: picked %v, refused %v, queued %v", picked, refused, q[0])
 	}
-	ResumeStalled(q, of, true)
-	if HeadStall(q, of, &picked, &refused); picked != q[0] || refused != (message{}) {
+	ResumeStalled(q, of, true, true, now)
+	if HeadStall(q, of, &picked, &refused); picked != q[0] || refused.stall != (Stall{since: now.UTC()}) {
 		t.Fatalf("its count began again: picked %v, refused %v, queued %v", picked, refused, q[0])
 	}
 	if HeadStall(nil, of, &picked) != nil {
@@ -121,6 +122,7 @@ func TestStallCountsOnlyWhatTheConversationCannotTake(t *testing.T) {
 		{"origin refused", FailureNotNow, &rpc.Error{Message: "manager origin attestation unavailable; resume refused"}, true},
 		{"in doubt", FailureInDoubt, errors.New("connection reset"), false},
 		{"busy", FailureBusy, &rpc.Error{Code: assistantwire.CodeConversationBusy}, false},
+		{"launcher not ready", FailureBusy, &rpc.Error{Code: devicewire.CodeDeadline}, false},
 		{"another writer", FailureNotNow, &rpc.Error{Code: assistantwire.CodeCodexWriterBusy}, false},
 		{"computer offline", FailureNotNow, &rpc.Error{Code: assistantwire.CodeMachineOffline}, false},
 		{"node restarting", FailureNotNow, &rpc.Error{Code: devicewire.CodeNodeReconnecting}, false},
@@ -131,6 +133,46 @@ func TestStallCountsOnlyWhatTheConversationCannotTake(t *testing.T) {
 		_ = s.Fail(30*time.Second, time.Now(), tc.failure, tc.err, false)
 		if (s.tries == 1) != tc.counts {
 			t.Errorf("%s: %d tries counted, want counted: %v", tc.name, s.tries, tc.counts)
+		}
+	}
+}
+
+// Waiting for a launcher that is not ready ends after two hours of it, however long the computer was off between, and a
+// restart of the manager does not start it again. What is kept for ever is not ended.
+func TestWaitingForALauncherEndsAfterTwoHoursOfIt(t *testing.T) {
+	notReady := &rpc.Error{Code: devicewire.CodeDeadline, Message: "probe did not answer"}
+	for _, keeps := range []bool{false, true} {
+		start := time.Date(2026, 12, 23, 6, 0, 0, 0, time.UTC)
+		var s Stall
+		now, held := start, time.Duration(0)
+		for i := 0; held <= StallGiveUpAfter-time.Minute; i++ {
+			if end := s.Fail(30*time.Second, now, FailureBusy, notReady, keeps); end != nil || s.tries != 0 {
+				t.Fatalf("keeps trying %v, after %v: ended with %v, %d tries counted", keeps, held, end, s.tries)
+			}
+			gap := s.Remaining(now)
+			if gap < 30*time.Second || gap > time.Minute {
+				t.Fatalf("try %d waits %v, want between 30 s and a minute", i+1, gap)
+			}
+			held += gap
+			if now = now.Add(gap); i == 10 {
+				now = now.Add(10 * time.Hour) // the computer was off
+				raw, err := json.Marshal(s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s = Stall{}
+				if err := json.Unmarshal(raw, &s); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		var end error
+		for range 3 {
+			end = errors.Join(end, s.Fail(30*time.Second, now, FailureBusy, notReady, keeps))
+			now = now.Add(s.Remaining(now))
+		}
+		if (end != nil) == keeps || !s.WaitedOut() {
+			t.Fatalf("keeps trying %v: after two hours it ended with %v (%v)", keeps, end, s)
 		}
 	}
 }
@@ -187,7 +229,7 @@ func TestDoubtIsLookedForRarelyAndEnds(t *testing.T) {
 		if err := json.Unmarshal(raw, &q[0]); err != nil {
 			t.Fatal(err)
 		}
-		ResumeStalled(q, func(s *Stall) *Stall { return s }, true)
+		ResumeOthers(q, func(s *Stall) *Stall { return s })
 		s = q[0]
 	}
 	if took := now.Sub(start); took < StallGiveUpAfter || took > StallGiveUpAfter+time.Minute || looks > 140 {
@@ -236,12 +278,113 @@ func TestWhatKeepsTryingCountsEveryRefusal(t *testing.T) {
 }
 
 func TestReturnedTextIsWhole(t *testing.T) {
-	line := GivenUpLine(i18n.En, Stall{}, "conversation_send", "c1", "Build", CodeUnconfirmed)
-	got := ReturnedText(i18n.En, line, "two\nlines")
-	if line == "" || !strings.HasPrefix(got, line) || !strings.HasSuffix(got, "\ntwo\nlines") {
-		t.Fatalf("line %q, returned %q", line, got)
+	for _, tc := range []struct{ tool, sent string }{{"conversation_send", "you sent"}, {superviseTool, "task follow-up"}} {
+		line := GivenUpLine(i18n.En, Stall{}, tc.tool, "c1", "Build", CodeUnconfirmed)
+		got := ReturnedText(i18n.En, tc.tool, line, "two\nlines")
+		if !strings.Contains(line, tc.sent) || !strings.HasPrefix(got, line) || !strings.HasSuffix(got, "\ntwo\nlines") {
+			t.Fatalf("%s: line %q, returned %q", tc.tool, line, got)
+		}
+		if ReturnedText(i18n.En, tc.tool, line, " \n") != line {
+			t.Fatalf("%s: quotes a message without words", tc.tool)
+		}
 	}
-	if ReturnedText(i18n.En, line, " \n") != line {
-		t.Fatal("quotes a message without words")
+}
+
+// What nobody answered twice is passed by what comes later. That says nothing of its own tries: those go on, are counted and
+// end, however many messages the conversation takes meanwhile. Any other failure starts the count again then.
+func TestAPassedMessageKeepsItsOwnCount(t *testing.T) {
+	start := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
+	of := func(s *Stall) *Stall { return s }
+	refused, silent := []Stall{Stall{}.Failed(time.Minute, start)}, []Stall{Stall{}.NoAnswer(time.Minute, start)}
+	if refused[0].Passed() || !silent[0].Passed() {
+		t.Fatalf("passed: refused %v, unanswered %v", refused[0].Passed(), silent[0].Passed())
+	}
+	now := start
+	for silent[0].tries < StallGiveUpTries {
+		now = now.Add(20 * time.Minute)
+		ResumeOthers(silent, of) // it took another message
+		ResumeOthers(refused, of)
+		if silent[0].Remaining(now) != 0 || refused[0] != (Stall{}) {
+			t.Fatalf("after another message went in: %v, %v", silent[0], refused[0])
+		}
+		silent[0] = silent[0].NoAnswer(time.Minute, now)
+		raw, _ := json.Marshal(silent[0])
+		if silent[0] = (Stall{}); json.Unmarshal(raw, &silent[0]) != nil || !silent[0].Passed() {
+			t.Fatalf("read back from %s: %v", raw, silent[0])
+		}
+	}
+	if !silent[0].EndsUnanswered(now) || now.Sub(start) > StallGiveUpAfter+20*time.Minute {
+		t.Fatalf("%v after %v, want it given up", silent[0], now.Sub(start))
+	}
+	// The count began again while a try was under way that nobody answered either: it is still passed.
+	q := []Stall{{since: now}}
+	picked := Stall{}.Failed(time.Minute, start)
+	tried := picked.NoAnswer(time.Minute, start)
+	if HeadStall(q, of, &picked, &tried); !tried.Passed() || tried.tries != 0 {
+		t.Fatalf("%v", tried)
+	}
+}
+
+// Three things end a wait. A process that runs or a computer that reports its launchers may help: nothing is forgotten. Another
+// message that went in says that this one may too, except where later ones already passed it. Only a conversation that was
+// itself given another launcher or model starts every count again, whatever its messages wait for.
+func TestOnlyAConversationSetRightStartsEveryCountAgain(t *testing.T) {
+	start := time.Date(2026, 12, 24, 8, 0, 0, 0, time.UTC)
+	of := func(s *Stall) *Stall { return s }
+	silent := Stall{}
+	for i := range StallGiveUpTries {
+		silent = silent.NoAnswer(time.Minute, start.Add(time.Duration(i)*20*time.Minute))
+	}
+	now := start.Add(StallGiveUpAfter + 25*time.Minute)
+	var unknown Stall
+	unknown.Looked(true, start, time.Minute)
+	refused, held := silent.Failed(time.Minute, now), Stall{}.Waited(time.Minute, now)
+	refused.passed = false
+	if !silent.EndsUnanswered(now) || !unknown.Lost(now) || !refused.Lasting(now) {
+		t.Fatalf("unanswered %v, unknown %v, refused %v: want all at their end", silent, unknown, refused)
+	}
+	all, again := []Stall{silent, unknown, refused, held, {}}, Stall{since: now} // the last was never tried
+	for name, tc := range map[string]struct {
+		event func([]Stall)
+		want  []Stall
+	}{
+		"it may help":         {func(q []Stall) { ResumeStalled(q, of, false, false, now) }, []Stall{silent, unknown, refused, held, {}}},
+		"another one went in": {func(q []Stall) { ResumeOthers(q, of) }, []Stall{silent, unknown, {}, {}, {}}},
+		"it was set right":    {func(q []Stall) { ResumeStalled(q, of, true, false, now) }, []Stall{{passed: true}, {}, {}, {}, {}}},
+		"it was during a try": {func(q []Stall) { ResumeStalled(q, of, true, true, now) }, []Stall{{since: now, passed: true}, {}, {}, {}, {}}},
+	} {
+		q := slices.Clone(all)
+		tc.event(q)
+		for i, want := range tc.want {
+			if want.until = (time.Time{}); q[i] != want {
+				t.Errorf("%s: message %d is %+v, want %+v", name, i, q[i], want)
+			}
+		}
+	}
+	if later := again.Failed(time.Minute, now.Add(time.Hour)); later != (Stall{}).Failed(time.Minute, now.Add(time.Hour)) {
+		t.Fatalf("its two hours began before it failed: %+v", later)
+	}
+	// The one that was set right is among those to look at although nothing of it waits for a time: a first try may be under way.
+	queue := map[string][]Stall{"right": {unknown}, "fresh": {{}}, "waits": {held}, "empty": {}}
+	for named, want := range map[string][]string{"right": {"right", "waits"}, "fresh": {"fresh", "waits"}, "empty": {"waits"}, "": {"waits"}} {
+		if got := StalledQueues(queue, of, named, true); !slices.Equal(got, want) {
+			t.Errorf("%q set right: %q, want %q", named, got, want)
+		}
+		if got := StalledQueues(queue, of, named, false); !slices.Equal(got, []string{"waits"}) {
+			t.Errorf("%q named without a change: %q", named, got)
+		}
+	}
+	// It was set right while a try was under way: that one ends nothing. A wait that merely ended, or no change, is no such thing.
+	for i, was := range all {
+		q, picked, msg := []Stall{was}, was, was.NoAnswer(time.Minute, now)
+		if ResumeStalled(q, of, false, false, now); HeadSetRight(q, of, &picked, &msg) || picked != was || msg != was.NoAnswer(time.Minute, now) {
+			t.Fatalf("message %d: its wait ended, and that set it right: %+v, %+v", i, picked, msg)
+		}
+		if ResumeStalled(q, of, true, true, now); !HeadSetRight(q, of, &picked, &msg) || picked != q[0] || msg != (Stall{since: now, passed: true}) {
+			t.Fatalf("message %d: set right, picked %+v, tried %+v, queued %+v", i, picked, msg, q[0])
+		}
+	}
+	if first := (Stall{}); HeadSetRight(nil, of, &first, &first) {
+		t.Fatal("an empty queue was set right")
 	}
 }

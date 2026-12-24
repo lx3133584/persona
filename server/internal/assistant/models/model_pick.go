@@ -301,8 +301,10 @@ func (c *Component) UpdateModelPick(ctx context.Context, sid string, change func
 		c.DropFollowMark(ctx, sid) // a model picked again: it no longer follows the defaults
 	}
 	c.host.Publish(ctx) // the apps get the conversation with its model_pick now
-	if r, ok := c.host.(interface{ ModelPickChanged(context.Context, string) }); ok {
-		r.ModelPickChanged(ctx, sid)
+	if r, ok := c.host.(interface {
+		ModelPickChanged(context.Context, string, bool)
+	}); ok { // each message that names its model comes by here too, and the same choice again changes nothing
+		r.ModelPickChanged(ctx, sid, had == (p != nil) && (p == nil || *p.ProtoPick() == *old.ProtoPick()))
 	}
 	return nil
 }

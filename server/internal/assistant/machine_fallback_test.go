@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -114,9 +115,12 @@ func TestMachineFallbackMovesLeaderPreservesSupervisionAndDrainsRelay(t *testing
 	r.s.relays.mu.Lock()
 	r.s.relayLocked(ctx)
 	r.s.relays.st.Queue["leader-1"] = []relayMsg{{
-		From: "todo_42", Tool: superviseTool, Text: "Task T-42 finished and awaits review.", At: time.Now().Add(-time.Minute),
+		From: "todo_42", Tool: superviseTool, Text: "Task T-42 finished and awaits review.", At: time.Now().Add(-time.Minute), Stall: supervisequeue.Stall{}.Failed(time.Hour, time.Now()),
 	}}
-	_ = r.d.PutSetting(ctx, relayKey, r.s.relays.st)
+	for range supervisequeue.BroadResumeLimit { // nothing but the move ends the wait of what failed on the computer it leaves
+		r.s.relays.setup.Resume("", r.s.relays.clock(), []string{"leader-1"}, func(string, string) bool { return true })
+	}
+	mustDo(t, r.s.saveRelayLocked())
 	r.s.relays.mu.Unlock()
 	text := r.moveFromAlias(t, "leader-1", "backup-b", "Supervising task T-42.")
 	if !strings.Contains(text, "Task T-42 finished") {

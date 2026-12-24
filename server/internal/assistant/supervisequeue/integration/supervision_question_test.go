@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -266,6 +267,10 @@ func TestQuestionOutlivesTheLetterItWentWith(t *testing.T) {
 			func(_ *wakeWorld, h *lossyHub) { h.unreadable = false }, 3 * time.Hour, asked + time.Minute},
 		{"lost again and again for half an hour", func(_ *wakeWorld, h *lossyHub) { h.lose = 1000 },
 			func(_ *wakeWorld, h *lossyHub) { h.lose = 0 }, 30 * time.Minute, 2*time.Hour + 15*time.Minute},
+		{"lost again and again for four hours", func(_ *wakeWorld, h *lossyHub) { h.lose = 1000 },
+			func(_ *wakeWorld, h *lossyHub) { h.lose = 0 }, 4 * time.Hour, asked + 5*time.Hour + 5*time.Minute},
+		{"its launcher is not ready for three hours", func(w *wakeWorld, _ *lossyHub) { w.hub.setFail(wakeLead, launcherNotReady) },
+			func(w *wakeWorld, _ *lossyHub) { w.hub.setFail(wakeLead, nil) }, 3 * time.Hour, asked + 4*time.Hour + 5*time.Minute},
 		{"refused for three hours", func(w *wakeWorld, _ *lossyHub) { w.hub.setFail(wakeLead, launcherGone) },
 			func(w *wakeWorld, _ *lossyHub) { w.hub.setFail(wakeLead, nil) }, 3 * time.Hour, asked + 4*time.Hour + 5*time.Minute},
 	} {
@@ -488,5 +493,65 @@ func TestSecondQuestionOfAnAssignmentIsReminded(t *testing.T) {
 			}
 		}
 		w.letters(t)
+	})
+}
+
+// silentOn is a computer that answers everything but the letters that say text, until it answers those too.
+type silentOn struct {
+	*setupTestHub
+	text    string
+	answers atomic.Bool
+}
+
+func (h *silentOn) DeviceCall(ctx context.Context, c assistant.DeviceCall) (json.RawMessage, error) {
+	if c.Method == assistantwire.DeviceAssistantSend && strings.Contains(string(c.Params), h.text) && !h.answers.Load() {
+		return nil, context.DeadlineExceeded
+	}
+	return h.setupTestHub.DeviceCall(ctx, c)
+}
+
+// Nobody answers the letter with one question. Those that come later go in as they come, and that they do does not put off
+// the time when it is said that the one did not arrive. Once the computer answers it goes in too, one time.
+func TestLaterQuestionsDoNotPutOffTheEndOfASilentOne(t *testing.T) {
+	wakeBubble(t, "", func(t *testing.T, w *wakeWorld) {
+		w.supervise(wakeTodo)
+		w.matter(wakeStep, "", 3*time.Hour)
+		w.second(wakeStep)
+		w.worker(func(s *proto.Session) {
+			s.Status, s.State, s.UpdatedAt = proto.StatusWorking, proto.StateWorking, w.now
+		})
+		front := &silentOn{setupTestHub: w.hub, text: "which window?"}
+		w.front = front
+		w.run(t)
+		w.working(40 * time.Minute)
+		w.question(t, "worker", "which window?")
+		ended := func() (yes bool) {
+			for _, m := range savedQueueHeads(w.st.setupTestStore, wakeLead) {
+				yes = yes || strings.Contains(m["text"].(string), "which window?") && m["end_told"] == true
+			}
+			return yes
+		}
+		for i := range 9 {
+			at := time.Duration(i+4) * 15 * time.Minute
+			w.working(at)
+			ask := fmt.Sprintf("which setting, %d?", i)
+			w.question(t, "second", ask)
+			w.working(at + 5*time.Minute)
+			if told := w.toldAt(ask); len(told) != 1 {
+				t.Errorf("later question %d was told at %v, want once within five minutes", i, told)
+			}
+			if at < 2*time.Hour && ended() {
+				t.Errorf("the one was called undelivered before %v", at)
+			}
+		}
+		w.working(3*time.Hour + 5*time.Minute)
+		if !ended() {
+			t.Errorf("two hours and a half after it was sent: nobody is told that the one did not arrive")
+		}
+		front.answers.Store(true)
+		w.working(5 * time.Hour)
+		if told := w.toldAt("which window?"); len(told) != 1 {
+			t.Errorf("the one was told at %v, want once", told)
+		}
 	})
 }

@@ -91,7 +91,7 @@ func (s *Service) logicalUpdatePick(ctx context.Context, session string, change 
 		}
 		s.logicalChanged()
 		s.publish(ctx)
-		s.resumeSetupRelays(ctx, "", session, true)
+		s.resumeSetupRelays(ctx, c.MachineID, session, *next.ProtoPick() != *old.ProtoPick())
 		return true, nil
 	}
 	return false, nil

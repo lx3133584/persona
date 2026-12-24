@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/models/launcherretry"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -158,7 +159,11 @@ type LauncherHealth struct {
 	// it read.
 	Rev uint64 `json:"-"`
 	// Unanswered recovery probes spend a retry without changing the launcher's health evidence.
-	TransientMisses map[string]transientHealthMiss `json:"-"` // by launcher, including individual channel endpoints
+	TransientMisses launcherretry.Misses `json:"-"` // by launcher, including individual channel endpoints
+	// reconnectChecks: when the one more check is due that the computer's new connection gives a failure whose automatic
+	// checks were used up. By launcher, as the endpoints of a channel share Fails: one that fails again leaves the others
+	// theirs. Any check since then uses it up (TransientRetryAt). In memory: a hub that restarts connects anew.
+	reconnectChecks map[string]time.Time
 	// SignedOutAt: State is not_logged_in and this is when an explicit sign-in check last found the channel signed out:
 	// the node's zero-model sign-in pre-check (a check's not_logged_in flag) or a start the node refused for it
 	// (claude_not_logged_in, codex_not_logged_in). Zero: the state rests on an error's words only (a turn's or a start's
@@ -199,10 +204,10 @@ type machineRepair struct {
 
 // HealthStore is what launchersHealthKey holds.
 type HealthStore struct {
-	Records         []LauncherHealth                          `json:"records"`
-	Repairs         []machineRepair                           `json:"repairs,omitempty"`
-	QuotaLimits     []AccountQuotaLimit                       `json:"quota_limits,omitempty"`
-	TransientMisses map[string]map[string]transientHealthMiss `json:"transient_misses,omitempty"` // by record key
+	Records         []LauncherHealth                `json:"records"`
+	Repairs         []machineRepair                 `json:"repairs,omitempty"`
+	QuotaLimits     []AccountQuotaLimit             `json:"quota_limits,omitempty"`
+	TransientMisses map[string]launcherretry.Misses `json:"transient_misses,omitempty"` // by record key
 	// SignedOut: LauncherHealth.SignedOutAt by record key, for the not_logged_in records an explicit sign-in check
 	// confirmed. An older hub drops it on its next save; the next round's check puts it back.
 	SignedOut         map[string]time.Time                               `json:"signed_out,omitempty"`
@@ -223,8 +228,9 @@ type healthBook struct {
 	Repairs           map[string]*machineRepair                     `json:"-"` // by broken machine
 	online            map[string]bool                               // reachable at the last look
 	reconnectPending  map[string]bool                               // reconnected since last round (< HealthTick restarts)
-	checking          map[string]bool                               // machines being checked now
-	wake              chan struct{}                                 // new recovery deadlines to consider before the next round
+	nodeBuilds        launcherretry.Builds
+	checking          map[string]bool // machines being checked now
+	wake              chan struct{}   // new recovery deadlines to consider before the next round
 
 	startReports map[assistantwire.AgentStartResultID]time.Time // recent negotiated replies, by dispatch
 	// Background starts by machine and session. Only counted failures persist in healthStore.Counted.
@@ -508,36 +514,6 @@ func hasNULMapKey[V any](m map[string]V) bool {
 	return false
 }
 
-func mergeTransientMisses(dst, src map[string]transientHealthMiss) map[string]transientHealthMiss {
-	if len(src) == 0 {
-		return dst
-	}
-	out := maps.Clone(dst)
-	if out == nil {
-		out = make(map[string]transientHealthMiss, len(src))
-	}
-	for k, v := range src {
-		if cur, ok := out[k]; !ok || v.Count > cur.Count || (v.Count == cur.Count && v.At.After(cur.At)) {
-			out[k] = v
-		}
-	}
-	return out
-}
-
-func sanitizeTransientMisses(in map[string]transientHealthMiss) (map[string]transientHealthMiss, bool) {
-	if !hasNULMapKey(in) {
-		return in, false
-	}
-	out := make(map[string]transientHealthMiss, len(in))
-	for k, v := range in {
-		cleanKey := stripNUL(k)
-		if cur, ok := out[cleanKey]; !ok || v.Count > cur.Count || (v.Count == cur.Count && v.At.After(cur.At)) {
-			out[cleanKey] = v
-		}
-	}
-	return out, true
-}
-
 func sanitizeLauncherHealth(r LauncherHealth) (LauncherHealth, bool) {
 	changed := false
 	clean := func(s string) string {
@@ -747,17 +723,12 @@ func (s *Component) HealthLoadLocked(ctx context.Context) {
 		key := ChannelHealthKey(r.Machine, channel)
 		legacyKey := legacyChannelHealthKey(rawMachine, rawChannel)
 		if misses, ok := stored.TransientMisses[key]; ok {
-			if cleaned, changed := sanitizeTransientMisses(misses); changed {
-				r.TransientMisses = cleaned
-				migrated = true
-			} else {
-				r.TransientMisses = misses
-			}
+			migrated = migrated || hasNULMapKey(misses)
+			r.TransientMisses = r.TransientMisses.Merge(misses, stripNUL)
 		}
 		if legacyMisses, ok := stored.TransientMisses[legacyKey]; ok {
 			migrated = true
-			cleaned, _ := sanitizeTransientMisses(legacyMisses)
-			r.TransientMisses = mergeTransientMisses(r.TransientMisses, cleaned)
+			r.TransientMisses = r.TransientMisses.Merge(legacyMisses, stripNUL)
 		}
 		if r.State == HealthNotLoggedIn {
 			if at, ok := stored.SignedOut[key]; ok {
@@ -837,10 +808,9 @@ func (c *Component) healthSaveLocked(ctx context.Context) {
 		key := ChannelHealthKey(rec.Machine, cmp.Or(rec.Channel, rec.Launcher))
 		if len(r.TransientMisses) > 0 {
 			if out.TransientMisses == nil {
-				out.TransientMisses = make(map[string]map[string]transientHealthMiss)
+				out.TransientMisses = make(map[string]launcherretry.Misses)
 			}
-			misses, _ := sanitizeTransientMisses(r.TransientMisses)
-			out.TransientMisses[key] = misses
+			out.TransientMisses[key] = launcherretry.Misses(nil).Merge(r.TransientMisses, stripNUL)
 		}
 		if rec.State == HealthNotLoggedIn && !r.SignedOutAt.IsZero() {
 			if out.SignedOut == nil {

@@ -2657,7 +2657,7 @@ operation then read as accepted and the bubble waited for the transcript and wen
 
   | Message | Then |
   | --- | --- |
-  | Supervision message | One try, then the owner's push ("Message could not be delivered"; with `assistant_supervision_runtime` it asks for a Claude Code or Codex supervisor, otherwise it says the follow-up was refused). It is not moved to another conversation, and its task stays open for review. Whether it should move to the main conversation's supervision route is decision 2 of #11393. One that asks for a decision stays queued instead (below). |
+  | Supervision message | One try, then the owner's push ("Message could not be delivered"; with `assistant_supervision_runtime` it asks for a Claude Code or Codex supervisor, otherwise it says the follow-up was refused). It is not moved to another conversation, and its task stays open for review. Whether it should move to the main conversation's supervision route is decision 2 of #11393. One given up after hours, or whose arrival nobody could confirm, also comes back to the conversation that can act on it (`nonOwnerCardTarget`: the task's supervisor, else the main conversation, or the background supervisor for the main one's), which is woken for it. It comes back whole only where that conversation may read it anyway: it is known to be in one space with the conversation the message was for and with every task the message is about (`supervisionstore.Directory.OneSpace`). Across spaces, or where one of them cannot be told, the notice says no more than that a message did not arrive: no title, text, evidence or conversation name is sent, or saved in its queue ("Private spaces" in [unified-entry.md](unified-entry.md)). An unconfirmed one is pushed to the owner only where no other conversation can, and is not said again to the one that may have it. One that asks for a decision stays queued instead (below). |
   | The owner's answer to a card | It moves to the main conversation, as it does when the conversation that asked is gone (`askTarget`), and a turn the main conversation holds with its own question lets go for it, as for any message queued there. One the main conversation refuses as well stays queued there. |
   | Approval result | It stays queued for the conversation the approval came from: approval results have no fallback. One refused with `assistant_supervision_runtime` ends with the owner's push instead, as it did before. |
   | The line to a sender whose message was not delivered | It stays queued, for good if need be: it carries the message itself, whole. |
@@ -2669,9 +2669,18 @@ operation then read as accepted and the bubble waited for the transcript and wen
   over at least 2 hours the message leaves the queue as if refused for good, by its kind in the table above, with the last
   failure's code: `origin_unattested` for a node that refuses to resume a conversation whose origin the manager did not
   attest (the refusal itself stands). Not counted: the computer is offline, the conversation is busy or compacting, its
-  node restarts, another writer holds it. A change that may fix it (a launcher, the setup, the conversation's own process
+  node restarts, another writer holds it. Nor is a launcher that is not ready yet, as in the first minute after its node
+  restarted, when a first probe takes longer than the send may (`deadline`, nothing sent): the message is tried again
+  every 30 to 60 seconds and goes in once the launcher is ready. Only that waiting is added up (`Stall.waited`; not the
+  time the computer was off), and 2 hours of it end the message as above. A change that may fix it (a launcher, the setup, the conversation's own process
   running) tries again at once; one that does not name the conversation, such as a computer reporting its launchers, does
-  so 3 times an hour at most.
+  so 3 times an hour at most. None of these forgets what was counted or has the owner told of the same setup failure once
+  more, and neither does the model the conversation already has, picked or sent again, or a clear that was refused or
+  cancelled. Only a change to the conversation itself starts the count again: another launcher, model or effort, or
+  another segment (switched, moved to a backup computer, cleared). Each of its messages is then looked for under its id
+  and, where it did not go in, tried with what the conversation has now before anything ends it, also when a try, be it
+  the first, was under way meanwhile. Another message that went in starts the count again as well, except for a message
+  that later ones already passed (`Stall.passed`): that one keeps its two hours.
 
   An approval result has nobody else to go to, and the line to a sender carries the only copy of its message. Neither is
   ever given up: whatever it is refused with (an archived conversation, a computer that does not find it), it waits, up
@@ -2699,12 +2708,19 @@ operation then read as accepted and the bubble waited for the transcript and wen
   for: it is in the `queued` of a session row whose process runs, for as long as it is there, or the conversation is
   compacting its context, up to 10 minutes. A row whose process ended, whose computer is away or that left the list proves
   nothing, however long it lists the message. After 2 hours in which nobody could learn what became of it the message
-  ends with the code `unconfirmed`. A supervision message is confirmed the same way after every send, and the
-  third try without a match is reported as not confirmed, about a minute after the first.
+  ends with the code `unconfirmed`. A supervision message is confirmed the same way after every send. One whose
+  try is proven not to have gone in goes again word for word under its `once_id`, even if its tasks changed since: a
+  receiver that has it after all recognizes it, which it could not with other words or another id. Tries nobody answered
+  count as failed ones, so it takes 2 hours until somebody is told that nobody answers it. Nothing else waits for that:
+  once it was sent again and that was not answered either (`Stall.Passed`), about a minute after the first try, what comes
+  later goes as if it had left, unless it is on its way just then. What goes in meanwhile does not start its count again.
+  Only a conversation that takes it each time and never shows it is asked 3 times, about a minute, before the message ends
+  as `unconfirmed`.
 
   Why a message ends is saved before anybody is told, and the line for its sender is queued in the same save that takes
   the message off the queue: a manager that stops in between tells it afterwards, and one that could not save keeps the
-  message and says nothing. The line carries the whole message, since that is the sender's only copy.
+  message and says nothing. The line carries the whole message, since that is the sender's only copy. A supervision message
+  has no sender but Persona: its words come back only within its space (the table above).
 
   Each refusal for good is logged once; no work event records it yet (#11399), which is why Persona's own notices
   end with a push. A queued hand-over dropped because its receiver is gone becomes `not_delivered` with `gone`.
@@ -3067,8 +3083,9 @@ mixes a direction with a fact only the owner knows stays kind 2, and words that 
 not. The same question is pushed once; a second card for that ask does not ring again. A question from an Agent within the active `agent_card_supervision` scope (by default, an open supervised task
 originated by Persona's main conversation) stays `agent_question` and goes to its supervisor, with no owner push; an
 ordinary Agent outside that scope goes straight to the owner and records as `agent_cards_to_owner` (kind 7). An unconfirmed supervision delivery
-(`reportSupervisionUnconfirmed`) is not one of the six: the stuck head is retired, unless it asks for a decision, and the
-notice is kept, without a push, for the conversation `nonOwnerCardTarget` names. A test holds every source constant to having a
+is not one of the six: the stuck head is retired and comes back, whole within one space, without a push, to the conversation
+`nonOwnerCardTarget` names; the owner is pushed only where it names no other one. One that asks for a decision stays, and
+that conversation is told without a push that it waits (`reportSupervisionWaits`). A test holds every source constant to having a
 kind. Counts are
 kept per day of the owner's time zone in the setting `assistant.card_ledger` (eight days; in memory only without a
 database). Once a day, from the morning briefing's time (`acceptLoop`'s tick), the day before's count goes to the main

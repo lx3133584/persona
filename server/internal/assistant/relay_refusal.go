@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"path"
 	"slices"
@@ -106,7 +107,7 @@ func (s *Service) markRelayHead(to string, head, msg *relayMsg, mark func(*relay
 // relayRefused is what becomes of message msg once conversation to will not get it (err: refused for good, gone, given
 // up or never confirmed), by the message's kind: it stays queued, or it leaves and notice goes to its sender, or then
 // tells whoever has to hear of it. The caller tells nobody before the queue without it is saved.
-func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (stays bool, notice relayMsg, then func(context.Context)) {
+func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (stays bool, notice returnedRelay, then func(context.Context)) {
 	code, _ := relayErrCode(err)
 	ctx := context.Background()
 	what := "it leaves the queue; the owner is told"
@@ -121,7 +122,7 @@ func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (sta
 		what = "it stays queued until it is told or no longer holds; the owner is told once"
 		switch code {
 		case supervisequeue.CodeUnconfirmed:
-			return true, notice, func(ctx context.Context) { s.reportSupervisionUnconfirmed(ctx, machine, to, true) }
+			return true, notice, func(ctx context.Context) { s.reportSupervisionWaits(ctx, machine, to) }
 		case handoverGone: // the task's own checks go on
 			return true, notice, nil
 		}
@@ -129,6 +130,10 @@ func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (sta
 	case msg.Tool == superviseTool:
 		// One try and the owner's push; the task stays open for review. Whether it should move to the main
 		what = "delivery stopped; the owner is told"
+		if code == supervisequeue.CodeUnconfirmed || msg.Stall.Lasting(s.relays.clock()) || msg.Stall.WaitedOut() {
+			what = "delivery stopped; it comes back to who can act on it"
+			notice = s.refusedNotice(ctx, machine, to, msg, code)
+		}
 		return false, notice, func(ctx context.Context) {
 			outcome := taskResultRetryable
 			if !msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero() || code == handoverGone {
@@ -138,7 +143,9 @@ func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (sta
 			switch code {
 			case supervisequeue.CodeUnconfirmed:
 				s.endCarriedLater(ctx, laterCarrier{machine: machine, to: to, once: relayMsgID(to, msg)})
-				s.reportSupervisionUnconfirmed(ctx, machine, to, false)
+				if notice.Tool == "" {
+					push(ctx) // no other conversation can act on it
+				}
 			case handoverGone: // the task's own checks go on
 			default:
 				push(ctx)
@@ -222,7 +229,7 @@ func (s *Service) reportRelayRefused(ctx context.Context, machine, to, tool, cod
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	lang := s.lang(ctx)
-	body, args := relayRefusedBody(tool, code), i18n.Args{}
+	body, args := supervisequeue.RefusedBodyKey(tool, superviseTool, code, supervisionRefusalCode(code)), i18n.Args{}
 	if supervisionRefusalCode(code) {
 		args = s.supervisionLauncherArgs(ctx, machine, lang)
 	} else if stays {
@@ -258,50 +265,54 @@ func (s *Service) reportRelaySetupHeld(ctx context.Context, machine, to, code st
 	s.push(withCard(ctx, cardRelayRefusal), supervisequeue.SetupHeldNotice(lang, machine, to, name, code, launcher))
 }
 
-// supervisionUnconfirmedTarget is who hears that a supervision send could not be confirmed. It reuses
-func (s *Service) supervisionUnconfirmedTarget(ctx context.Context, machine, to string) string {
-	target, _ := s.nonOwnerCardTarget(ctx, machine, to)
-	return target
+// returnedRelay is a message that did not go in, on its way back to conversation to with why. No Tool: it does not go back.
+type returnedRelay struct {
+	relayMsg
+	to string
 }
 
-// reportSupervisionUnconfirmed tells a conversation that can act when an unconfirmed supervision relay
-// ends in doubt. stays: it is looked for and tried again all the same.
-func (s *Service) reportSupervisionUnconfirmed(ctx context.Context, machine, to string, stays bool) {
+// reportSupervisionWaits tells who can act that nobody knows whether a supervision message's question arrived at to: it stays.
+func (s *Service) reportSupervisionWaits(ctx context.Context, machine, to string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	lang := s.lang(ctx)
-	title := i18n.T(lang, "assistant-conversations.relay_delivery_failed")
-	body := i18n.T(lang, "assistant-conversations.supervision_delivery_unconfirmed")
-	if stays {
-		body = i18n.T(lang, supervisionWaitsBody)
+	target, _ := s.nonOwnerCardTarget(ctx, machine, to)
+	title, kept := i18n.T(s.lang(ctx), "assistant-conversations.relay_delivery_failed"), false
+	if target != "" {
+		_, kept = s.keepRelayLater(target, relayMsg{From: to, FromTitle: title, Tool: cardRelayRefusal, Text: title + "\n" + i18n.T(s.lang(ctx), supervisionWaitsBody), At: time.Now().UTC()})
 	}
-	target := s.supervisionUnconfirmedTarget(ctx, machine, to)
-	if target == "" {
-		s.logf("relay to %s: supervision send unconfirmed; no conversation is configured to take the notice", short(to))
-		return
-	}
-	if _, ok := s.keepRelayLater(target, relayMsg{
-		From: to, FromTitle: title, Tool: cardRelayRefusal, Text: title + "\n" + body, At: time.Now().UTC()}); !ok {
-		s.logf("relay to %s: supervision send unconfirmed; the notice for %s could not be kept", short(to), short(target))
+	if !kept {
+		s.logf("relay to %s: supervision send unconfirmed; the notice for conversation %q could not be kept", short(to), short(target))
 		return
 	}
 	s.publish(ctx)
 }
 
+// mayRead reports whether conversation back may have what supervision message msg says: msg was written for it, or OneSpace.
+func (s *Service) mayRead(ctx context.Context, back, to string, msg relayMsg) bool {
+	return back == to || s.supervisors(ctx).OneSpace(ctx, msg.Signals, []string{back, to}, func(id string) ([]string, bool) {
+		t, found, _ := s.todo(ctx, id)
+		return []string{cmp.Or(t.ConversationID, t.Origin), cmp.Or(supervisorOf(t), t.ConversationID, t.Origin)}, found
+	}, s.readNotedSpaces, s.conversationSpace)
+}
+
 // supervisionWaitsBody says that a supervision message that asks for a decision has not gone in yet.
 const supervisionWaitsBody = "assistant-conversations.supervision_delivery_waiting"
-
-func relayRefusedBody(tool, code string) string {
-	return supervisequeue.RefusedBodyKey(tool, superviseTool, code, supervisionRefusalCode(code))
-}
 
 // relayRefusedTool marks the line that tells a conversation its message was refused for good (relayMsg.Tool);
 const relayRefusedTool = "relay_refused"
 
-// refusedNotice tells msg's sender that conversation to does not get its message and why, with the whole of it.
-func (s *Service) refusedNotice(ctx context.Context, machine, to string, msg relayMsg, code string) relayMsg {
-	if msg.From == "" || msg.From == to {
-		return relayMsg{}
+// refusedNotice tells msg's sender, or who can act on a supervision message, that to does not get it and why, whole (mayRead).
+func (s *Service) refusedNotice(ctx context.Context, machine, to string, msg relayMsg, code string) returnedRelay {
+	back, now := msg.From, time.Now().UTC()
+	if msg.Tool == superviseTool {
+		back, _ = s.nonOwnerCardTarget(ctx, machine, to)
+	}
+	if back == "" || back == to && (msg.Tool != superviseTool || code == supervisequeue.CodeUnconfirmed) {
+		return returnedRelay{} // to itself waits only for what is known not to have gone in
+	}
+	if msg.Tool == superviseTool && !s.mayRead(ctx, back, to, msg) {
+		title, text := supervisequeue.ReturnedUnread(s.lang(ctx), code)
+		return returnedRelay{relayMsg{From: to, FromTitle: title, Tool: relayRefusedTool, Text: text, At: now, QueuedAt: now}, back}
 	}
 	name := short(to)
 	if c, ok := s.session(ctx, machine, to); ok {
@@ -311,8 +322,7 @@ func (s *Service) refusedNotice(ctx context.Context, machine, to string, msg rel
 	if text == "" {
 		text = prompts.RenderRelayRefused(prompts.RelayRefused{Language: answerLanguage(s.hello(ctx).Locale), Tool: msg.Tool, ID: to, Title: name, Code: code})
 	}
-	now := time.Now().UTC()
-	return relayMsg{From: to, FromTitle: "对话「" + name + "」", Tool: relayRefusedTool, Text: supervisequeue.ReturnedText(s.lang(ctx), text, msg.Text), At: now, QueuedAt: now} // i18n-ignore: the queue's label, as the task notices'
+	return returnedRelay{relayMsg{From: to, FromTitle: "对话「" + name + "」", Tool: relayRefusedTool, Text: supervisequeue.ReturnedText(s.lang(ctx), msg.Tool, text, msg.Text), At: now, QueuedAt: now}, back} // i18n-ignore: the queue's label, as the task notices'
 }
 
 // quietNoticeRefused: the conversation refused quiet task msg.From's notice for good, so the push the notice stood
@@ -410,7 +420,7 @@ func (s *Service) refusedDirect(ctx context.Context, machine, to string, msg rel
 		then(ctx)
 	}
 	if notice.Tool != "" {
-		s.relayOrQueue(ctx, msg.From, notice)
+		s.relayOrQueue(ctx, notice.to, notice.relayMsg)
 	}
 	return !stays
 }

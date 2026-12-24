@@ -637,7 +637,7 @@ func (s *Service) expireLogicalSwitch(ctx context.Context, st logicalSwitchStore
 	s.followHandoffEnded(c, op, reason)
 	s.afterLogicalSwitchCancel(ctx, st, c.MachineID, c.SessionID)
 	if clearIntent(op) != nil {
-		s.resumeDirectionClearDeliveries(c.MachineID, c.SessionID)
+		s.resumeDirectionClearDeliveries(c.MachineID, c.SessionID, false)
 	} else {
 		s.logicalSwitchExpiredNotice(ctx, c, op)
 	}
@@ -731,7 +731,7 @@ func (s *Service) rejectLogicalSwitchPreparation(ctx context.Context, st logical
 		return err
 	}
 	if clear != nil {
-		s.resumeDirectionClearDeliveries(c.MachineID, c.SessionID)
+		s.resumeDirectionClearDeliveries(c.MachineID, c.SessionID, false)
 	} else {
 		detail := storedReason
 		if cause != nil {
@@ -1136,8 +1136,10 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 		}
 		s.logicalRebind(ctx, c)
 		if clear != nil && c != nil {
-			defer s.resumeDirectionClearDeliveries(c.MachineID, c.SessionID)
+			defer s.resumeDirectionClearDeliveries(c.MachineID, c.SessionID, true)
 			s.clearSignedOutNotice(ctx, c, op.OperationID, clear)
+		} else if c != nil {
+			s.wakeRelaysFor(c.MachineID, c.SessionID, true)
 		}
 		if c != nil && s.supervises(ctx, c.SessionID) {
 			s.syncAgyIdleCompactionToNodes(ctx)

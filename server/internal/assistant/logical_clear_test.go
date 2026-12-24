@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -395,6 +396,54 @@ func TestDirectionClearPreservesConversationRelay(t *testing.T) {
 		}
 		return len(calls) == 1 && strings.Contains(string(calls[0]), `"session_id":"empty-chat"`) && strings.Contains(string(calls[0]), "Relay during clear")
 	})
+}
+
+// A refused clear changes nothing: what the owner heard about the conversation's launcher is not said again.
+func TestRefusedDirectionClearTellsNothingAgain(t *testing.T) {
+	s, _, devices := clearTestFixture(t, proto.StatusIdle, true)
+	told := func() bool {
+		s.relays.mu.Lock()
+		defer s.relays.mu.Unlock()
+		_, tell := s.recordSetupFailureLocked("server", "lead-chat", &rpc.Error{Code: proto.CodeLauncherMissing, Message: "launcher codex is not on server"}, time.Now())
+		return tell != nil
+	}
+	if !told() || told() {
+		t.Fatal("want it told once")
+	}
+	clearTestWrapNode(devices, func(previous func(string, json.RawMessage) (any, error), method string, raw json.RawMessage) (any, error) {
+		if method == "assistant.segment.prepare" {
+			return nil, &rpc.Error{Code: "bad_request", Message: "no new segment", Data: json.RawMessage(`{"delivered":"none"}`)}
+		}
+		return previous(method, raw)
+	})
+	if status, out := clearTestPost(t, s, "lead-chat", ""); status == http.StatusOK || told() {
+		t.Fatalf("told again after a clear that was refused with %d %v", status, out)
+	}
+}
+
+// What failed before a conversation was cleared failed in the segment that is gone: it is tried in the new one before it ends.
+func TestDirectionClearTriesWhatFailedBefore(t *testing.T) {
+	s, _, devices := clearTestFixture(t, proto.StatusIdle, true)
+	first := time.Now().UTC().Add(-3 * time.Hour)
+	msg := relayMsg{From: "side-chat", Tool: "conversation_send", Text: "Failed before the clear", OnceID: "relay-before-clear", At: first, TriedAt: first, DoubtedAt: first, Looks: relayLookLimit - 1}
+	for i := range supervisequeue.StallGiveUpTries {
+		msg.Stall = msg.Stall.NoAnswer(relayRetryGap, first.Add(time.Duration(i)*25*time.Minute))
+	}
+	if !msg.Stall.EndsUnanswered(time.Now()) || msg.Stall.Remaining(time.Now()) == 0 || s.queueRelay("lead-chat", msg) != 1 {
+		t.Fatalf("want it queued, at its end and waiting: %v", msg.Stall)
+	}
+	if status, out := clearTestPost(t, s, "lead-chat", ""); status != http.StatusOK {
+		t.Fatalf("clear: %d %v", status, out)
+	}
+	var calls []json.RawMessage
+	waitFor(t, "the message to be tried or given up", func() bool {
+		s.logicalSweep(t.Context())
+		calls = devices.callsTo("server", DeviceAssistantSend)
+		return len(calls) != 0 || s.queuedFor("lead-chat") == 0
+	})
+	if len(calls) != 1 || !strings.Contains(string(calls[0]), `"session_id":"empty-chat"`) || !strings.Contains(string(calls[0]), msg.Text) || s.queuedFor("side-chat") != 0 {
+		t.Fatalf("want it once in the new segment and nobody told: %s", calls)
+	}
 }
 
 func TestDirectionClearPreservesSupervisionReport(t *testing.T) {

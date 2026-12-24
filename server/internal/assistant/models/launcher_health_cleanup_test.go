@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models/launcherretry"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -1254,7 +1255,7 @@ func TestCheckMachinePrunesRemovedMultiProtocolEndpoints(t *testing.T) {
 		key := ChannelHealthKey("box", "relay-mp")
 		c.health.Mu.Lock()
 		beforeRev := c.health.Recs[key].Rev
-		c.health.Recs[key].TransientMisses = map[string]transientHealthMiss{
+		c.health.Recs[key].TransientMisses = launcherretry.Misses{
 			"relay-claude": {Count: 2, At: time.Now().UTC()},
 			"relay-codex":  {Count: 1, At: time.Now().UTC()},
 		}

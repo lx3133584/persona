@@ -276,6 +276,7 @@ func TestQueuedDigestUncertainDeliveryKeepsIdentity(t *testing.T) {
 	for _, landed := range []bool{false, true} {
 		t.Run(fmt.Sprint(landed), func(t *testing.T) {
 			s, f, tasks := queuedDigestFixture(t, "Accepted example", "Actionable example")
+			tries := relayTries(f, "conv1")
 			s.relays.mu.Lock()
 			msg := s.relays.st.Queue["conv1"][0]
 			msg.TriedAt = time.Now().Add(-time.Second)
@@ -287,18 +288,14 @@ func TestQueuedDigestUncertainDeliveryKeepsIdentity(t *testing.T) {
 			}
 			closeTodo(t, s, tasks[0].ID)
 			drainQueuedDigest(t, s, f)
-			failSupervisionIf(t, len(f.notices()) != 0, "uncertain send repeated under a new identity")
+			ids, sent := triesOf(f, tries), f.notices()
 			if landed {
-				failSupervisionIf(t, s.queuedFor("conv1") != 0, "confirmed old delivery remains queued")
-			} else {
-				s.relays.mu.Lock()
-				defer s.relays.mu.Unlock()
-				q := s.relays.st.Queue["conv1"]
-				failSupervisionIf(t, len(q) != 1 || q[0].Looks != relayLookLimit || q[0].LookAfter.IsZero(), "want an uncertain payload after the final check, got %+v", q)
-				got := q[0]
-				got.Looks, got.LookAfter = msg.Looks, msg.LookAfter
-				failSupervisionIf(t, got != msg, "uncertain payload changed")
+				failSupervisionIf(t, len(sent) != 0, "a message that is in was sent again")
+			} else { // proven not to be in: it goes again, as it was
+				failSupervisionIf(t, !slices.Equal(ids, []string{relayMsgID("conv1", msg)}), "sent again under a new identity: %q", ids)
+				failSupervisionIf(t, len(sent) != 1 || !strings.Contains(sent[0], msg.Text), "sent again with other words: %q", sent)
 			}
+			failSupervisionIf(t, s.queuedFor("conv1") != 0, "delivered message remains queued")
 		})
 	}
 }

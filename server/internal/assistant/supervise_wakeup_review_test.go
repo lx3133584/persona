@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -758,5 +760,72 @@ func handDecisionOver(t *testing.T, kind string, raise func(*testing.T, *Service
 	drainRelayTest(t, s, idle)
 	if n, left := told(), queuedRelays(s, "conv1"); n != want || len(left) != 0 {
 		t.Errorf("told %d times, want %d; still queued %+v", n, want, left)
+	}
+}
+
+// How long an old message is tried before somebody is told that nobody answers it is no wait for what comes later: a decision
+// reply goes out as soon (by) as when that took a minute. The old one keeps its id and words, and goes in once.
+func TestDecisionReplyPassesAMessageNobodyAnswers(t *testing.T) {
+	for report, by := range map[string]time.Duration{upReportQuestion: 70 * time.Second, upReportDone: time.Minute} {
+		t.Run(report, func(t *testing.T) {
+			s, f, todo := decisionAgentReplyService(t)
+			s.stopSuperviseTimers()
+			t.Cleanup(func() { stopRelayTimer(s, "conv1") })
+			reply, start := pendingDecisionReply(t, s, todo), time.Now().UTC()
+			old := digestRelayMsg([]superviseSignal{{Todo: todo.ID, Kind: sigReport, Report: report, Key: "old", Detail: "Keep the flag?", At: start}}, start)
+			old.Text, old.OnceID, old.TriedAt, old.DoubtedAt = "Keep the flag?", "relay-old", start, start
+			idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+			f.setSessions("server", idle)
+			var mu sync.Mutex
+			var in []proto.Item
+			var olds []string
+			replies, answers := 0, false
+			f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) {
+				mu.Lock()
+				defer mu.Unlock()
+				return map[string]any{"items": slices.Clone(in), "has_more": false}, nil
+			})
+			f.answerNode(DeviceAssistantSend, func(_ string, data json.RawMessage) (any, error) {
+				var p map[string]any
+				_ = json.Unmarshal(data, &p)
+				mu.Lock()
+				defer mu.Unlock()
+				text, _ := p["text"].(string)
+				if p["once_id"] != old.OnceID {
+					replies++
+				} else if olds = append(olds, text); !answers {
+					return nil, context.DeadlineExceeded
+				}
+				in = append(in, proto.Item{Role: "user", Kind: proto.KindText, Text: text, TS: time.Now()})
+				return map[string]any{"session_id": "conv1"}, nil
+			})
+			if n := s.queueRelay("conv1", old); n != 1 {
+				t.Fatalf("queued %d", n)
+			}
+			after := time.Duration(0)
+			step := func() {
+				after += 10 * time.Second
+				now := start.Add(after)
+				s.relays.mu.Lock()
+				s.relays.now = func() time.Time { return now }
+				s.relays.mu.Unlock()
+				drainRelayTest(t, s, idle)
+				stopRelayTimer(s, "conv1")
+			}
+			for replies == 0 && after < 3*time.Hour {
+				step()
+				dispatchSupervisionNow(t, s, reply)
+			}
+			if q := queuedRelays(s, "conv1"); replies != 1 || after > by || len(q) == 0 || q[0].OnceID != old.OnceID || q[0].EndTold {
+				t.Errorf("the reply went out %d times after %v, want once within %v and the old message kept, nobody told: %+v", replies, after, by, q)
+			}
+			answers = true
+			for range 30 {
+				step()
+			}
+			if q := queuedRelays(s, "conv1"); len(q) != 0 || len(in) != 2 || replies != 1 || len(slices.Compact(olds)) != 1 || !strings.HasSuffix(olds[0], old.Text) {
+				t.Errorf("%d queued, %d in the conversation, %d replies, the old message as %q; want both in once, in the same words", len(q), len(in), replies, olds)
+			}
+		})
 	}
 }

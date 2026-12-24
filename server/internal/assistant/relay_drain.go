@@ -377,12 +377,12 @@ func (s *Service) relayWaitsWith(to string, msg relayMsg, urgentRelay bool) bool
 }
 
 // aheadLocked is what of conversation to's queue a new message waits for. A supervision message that stays past its end
-// (EndTold) is looked for and tried again by itself: unless it is on its way, what comes later goes as if it had left.
+// (EndTold), or that nobody answers (Stall.Passed), is tried again by itself: unless it is on its way, it holds up nothing.
 func (b *relayBook) aheadLocked(to string) []relayMsg {
 	if b.draining[to] {
 		return b.st.Queue[to]
 	}
-	return slices.DeleteFunc(slices.Clone(b.st.Queue[to]), func(m relayMsg) bool { return m.EndTold })
+	return slices.DeleteFunc(slices.Clone(b.st.Queue[to]), func(m relayMsg) bool { return m.EndTold || m.Tool == superviseTool && m.Stall.Passed() })
 }
 
 // unresolvedSupervision reports whether msg is a supervision relay whose transcript outcome is not yet reconciled:
@@ -611,7 +611,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			continue
 		}
 		if c.Status == proto.StatusWorking {
-			supervisequeue.ResumeStalled(b.st.Queue[id], (*relayMsg).stall, false) // its process runs: what waits goes in at the next pause
+			supervisequeue.ResumeStalled(b.st.Queue[id], (*relayMsg).stall, false, false, now) // its process runs: what waits goes in at the next pause
 		}
 		if c.Status == proto.StatusWorking || c.Starting {
 			// The normal drain owns the single timer for rate-limited relays.
@@ -669,12 +669,12 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 	for range due {
 		b.startInflight()
 	}
+	for id, wait := range held { // under the lock that found it: a change that ends the wait meanwhile keeps the last word
+		s.drainAfterLocked(machine, id, wait)
+	}
 	b.mu.Unlock()
 	for _, id := range pending {
 		s.signalInTurn(ctx, machine, id)
-	}
-	for id, wait := range held {
-		s.drainAfter(machine, id, wait)
 	}
 	for _, next := range due {
 		go func(id string, background, placeholder bool) {
@@ -739,7 +739,6 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			var err error
 			var retry time.Duration
 			landed := false
-			previousLooks := msg.Looks
 			wasDeliveryQueued := msg.DeliveryQueued
 			if !stale && !keep && (!msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero()) {
 				if msg.TriedAt.IsZero() {
@@ -751,7 +750,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 					keep, retry = true, lookWait
 				}
 				if outcome == proto.SendInDoubt && !msg.keepsTrying() && msg.Stall.Lost(b.clock()) ||
-					outcome == proto.SendNotTaken && msg.Tool != superviseTool && !msg.keepsTrying() && msg.Stall.EndsUnanswered(b.clock()) {
+					outcome == proto.SendNotTaken && !msg.keepsTrying() && !msg.retainsUnavailableSupervision() && !msg.EndTold && msg.Stall.EndsUnanswered(b.clock()) {
 					keep, ending = true, supervisequeue.ErrUnconfirmed
 				}
 			}
@@ -773,28 +772,13 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			suppressed := false // it was not sent because automatic supervision messages are off (supervise_switch.go)
 			validationDeferred := false
 			if !stale && !keep && !landed && msg.Tool == superviseTool {
-				var checked relayMsg
-				var triedMismatch bool
-				checked, stale, keep, triedMismatch = s.recheckQueuedDigestDetailed(ctx, id, original)
-				validationDeferred = keep && !triedMismatch
-				if triedMismatch && msg.asksDecision() {
-					// Its tasks moved on since a try that did not go in. It goes again word for word: under its once_id the
-					// conversation may still take the first one, and what is new is told by itself.
-					keep = false
-				} else if !stale && !keep {
+				checked, isStale, wait, asWritten := s.recheckQueuedDigestDetailed(ctx, id, original)
+				// asWritten: its tasks moved on since a try that did not go in. It goes again word for word all the same:
+				// under its once_id the conversation may still take the first one, and what is new is told by itself.
+				stale, keep = isStale, wait && !asWritten
+				validationDeferred = keep
+				if !stale && !keep && !asWritten {
 					original, msg = checked, checked
-				} else if triedMismatch {
-					if previousLooks < relayLookLimit {
-						// First pass reaching relayLookLimit: keep the exact uncertain payload and schedule a follow-up look.
-						retry = relayLookGap
-					} else {
-						msg.ConfirmFails++
-						if msg.ConfirmFails >= supervisionConfirmRetryLimit {
-							ending = supervisequeue.ErrUnconfirmed
-						} else {
-							retry = relayLookGap
-						}
-					}
 				}
 			}
 			if !stale && !keep && !landed && msg.Tool == prFollowupTool {
@@ -835,7 +819,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			// What the failure says (relayFailureOf): refused for good, it leaves the queue once unless its kind keeps it
 			var failure relayFailure
 			refused, stays, code := false, false, ""
-			var notice relayMsg // tells its sender: queued in the same save that takes it off this queue
+			var notice returnedRelay // tells its sender: queued in the same save that takes it off this queue
 			var then func(context.Context)
 			refuse := func(why error) {
 				refused = true
@@ -846,6 +830,12 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 						then = nil
 					}
 				}
+			}
+			b.mu.Lock()
+			setRight := supervisequeue.HeadSetRight(b.st.Queue[id], (*relayMsg).stall, &original, &msg)
+			b.mu.Unlock()
+			if setRight && !stale && (err != nil || ending != nil) {
+				keep, retry, err, ending = true, relayLookGap, nil, nil // that was with the launcher or model it had before
 			}
 			if ending != nil && !stale {
 				keep, retry, err = false, 0, ending
@@ -945,7 +935,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			delete(b.roleChange, id)
 			delete(b.placeholderWait, id)
 			if (err == nil && !stale && !keep) || landed {
-				supervisequeue.ResumeStalled(b.st.Queue[id], (*relayMsg).stall, true)
+				supervisequeue.ResumeOthers(b.st.Queue[id], (*relayMsg).stall)
 				delete(b.msgFailedAt, id)
 				delete(b.msgBackoff, id)
 				delete(b.permanentFails, relayMsgID(id, msg))
@@ -1013,7 +1003,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 							replay = append(replay, waiting...)
 						}
 					}
-					supervisequeue.Enqueue(b.st.Queue, msg.From, notice, notice.Tool != "")
+					supervisequeue.Enqueue(b.st.Queue, notice.to, notice.relayMsg, notice.Tool != "")
 					if saveErr := s.saveRelayLocked(); saveErr != nil {
 						// A lost commit reply is ambiguous. Reload before selecting again; never announce a durable removal.
 						b.st = beforeRetirement
@@ -1105,7 +1095,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 				then(context.Background())
 			}
 			if taken && notice.Tool != "" {
-				s.drainIfIdle(context.Background(), s.directionMachine(context.Background(), s.settings(context.Background()), msg.From), msg.From)
+				s.drainIfIdle(context.Background(), s.directionMachine(context.Background(), s.settings(context.Background()), notice.to), notice.to)
 			}
 			if stale || refused && !stays || (taken && err == nil && moreQueued && turnEndedDuringDrain) {
 				if list, err := s.sessions(context.Background(), machine); err == nil {
@@ -1170,46 +1160,38 @@ func (s *Service) scheduleQueuedRetry(machine, id string, err error) {
 		s.drainAfter(machine, id, relayRetryGap)
 	}
 }
-func (s *Service) resumeSetupRelays(ctx context.Context, machine, sid string, clearNotice bool) {
+
+// resumeSetupRelays ends the waits of all on machine ("": any), or of conversation sid there (setRight: it got another launcher or model).
+func (s *Service) resumeSetupRelays(ctx context.Context, machine, sid string, setRight bool) {
 	b := &s.relays
 	b.mu.Lock()
-	stalled := supervisequeue.StalledQueues(b.st.Queue, (*relayMsg).stall)
-	if !clearNotice && b.setup.Len() == 0 && len(stalled) == 0 {
+	loaded := sid != "" && s.relayLocked(ctx) // nothing may have read its queue yet since a restart
+	stalled := supervisequeue.StalledQueues(b.st.Queue, (*relayMsg).stall, sid, setRight)
+	if sid == "" && b.setup.Len() == 0 && len(stalled) == 0 {
 		b.mu.Unlock()
 		return
 	}
-	match := func(conv, recordedMachine string) bool {
-		if sid != "" {
-			return conv == sid
-		}
-		return machine == "" || recordedMachine == "" || s.sameMachine(recordedMachine, machine)
+	match := func(conv, on string) bool {
+		return conv == sid || sid == "" && (machine == "" || on == "" || s.sameMachine(on, machine))
 	}
 	convs, machines := b.setup.Resume(sid, b.clock(), stalled, match)
-	if clearNotice && s.relayLocked(ctx) && len(b.st.SetupNotified) > 0 {
-		changed := false
-		for _, conv := range slices.Collect(maps.Keys(b.st.SetupNotified)) {
-			if match(conv, "") {
-				var c bool
-				b.st.SetupNotified, c = supervisequeue.ClearSetupNotice(b.st.SetupNotified, conv)
-				changed = changed || c
-			}
-		}
-		if changed {
-			s.saveRelayBestEffortLocked()
-		}
-	}
-	type wakeTarget struct{ id, machine string }
-	var wake []wakeTarget
+	var wake []struct{ id, machine string }
 	for i, id := range convs {
 		b.clearRetryLocked(id)
-		supervisequeue.ResumeStalled(b.st.Queue[id], (*relayMsg).stall, sid != "")
+		supervisequeue.ResumeStalled(b.st.Queue[id], (*relayMsg).stall, setRight, b.draining[id], b.clock())
 		if b.loaded && len(b.st.Queue[id]) > 0 && !b.draining[id] {
-			wake = append(wake, wakeTarget{id: id, machine: machines[i]})
+			wake = append(wake, struct{ id, machine string }{id, machines[i]})
+		}
+	}
+	if loaded && setRight { // else what the owner was told of still holds: they do not hear it again
+		var cleared bool
+		if b.st.SetupNotified, cleared = supervisequeue.ClearSetupNotice(b.st.SetupNotified, sid); cleared || len(convs) > 0 {
+			s.saveRelayBestEffortLocked() // a restart, also with a try under way, does not bring the old count back
 		}
 	}
 	b.mu.Unlock()
 	for _, w := range wake {
-		if m := cmp.Or(w.machine, s.conversationMachine(ctx, w.id, ""), s.settings(ctx).MachineID); m != "" {
+		if m := cmp.Or(w.machine, machine, s.conversationMachine(ctx, w.id, ""), s.settings(ctx).MachineID); m != "" {
 			s.drainAfter(m, w.id, 0)
 		}
 	}

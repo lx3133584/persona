@@ -62,7 +62,7 @@ func (h *unreadHub) read(lost bool) {
 }
 
 func TestFollowUpReadMinutesLaterIsNotCalledUndelivered(t *testing.T) {
-	const notConfirmed = "could not be confirmed in this conversation"
+	const notConfirmed = "could not confirm that a task follow-up message" // the line it comes back whole with
 	queued := func(row *proto.Session, text string) {
 		row.Status, row.Queued = proto.StatusBlocked, append(row.Queued, text)
 	}

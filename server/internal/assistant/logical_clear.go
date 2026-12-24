@@ -484,14 +484,14 @@ func (s *Service) rejectDirectionClear(ctx context.Context, st logicalSwitchStor
 	cancelled, err := st.CancelConversationSwitch(ctx, c.MachineID, c.SessionID, c.Switch.OperationID, c.Epoch, reason)
 	if cancelled {
 		s.afterLogicalSwitchCancel(ctx, st, c.MachineID, c.SessionID)
-		s.resumeDirectionClearDeliveries(c.MachineID, c.SessionID)
+		s.resumeDirectionClearDeliveries(c.MachineID, c.SessionID, false)
 	}
 	return err
 }
 
-func (s *Service) resumeDirectionClearDeliveries(machine, session string) {
+func (s *Service) resumeDirectionClearDeliveries(machine, session string, cleared bool) {
 	s.schedule().WakeSchedule()
-	s.wakeRelaysFor(machine, session)
+	s.wakeRelaysFor(machine, session, cleared)
 }
 
 func (s *Service) prepareDirectionClear(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, intent *directionClearIntent) error {
@@ -516,7 +516,7 @@ func (s *Service) prepareDirectionClear(ctx context.Context, st logicalSwitchSto
 		err := st.ResolveConversationPreparation(ctx, c.MachineID, c.SessionID, c.Switch.OperationID, "rejected", reason)
 		if err == nil {
 			s.logicalChanged()
-			s.resumeDirectionClearDeliveries(c.MachineID, c.SessionID)
+			s.resumeDirectionClearDeliveries(c.MachineID, c.SessionID, false)
 		}
 		return err
 	}

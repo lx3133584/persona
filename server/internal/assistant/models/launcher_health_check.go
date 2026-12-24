@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/models/launcherretry"
 	"github.com/nwverse/persona/server/internal/assistant/usagelimit"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
@@ -152,39 +153,54 @@ func (c *Component) StartLauncher(ctx context.Context, launcher string) string {
 	return "claude"
 }
 
-const transientHealthRetry = 5 * time.Minute
-
 // LimitContinueAfter is how long after a usage limit's reset the root continues the turn the limit stopped
 // (limitwait's LimitContinueAfter) and the health check retries the launcher it found at its limit.
 const LimitContinueAfter = time.Minute
-const maxTransientHealthRetries = 3
-
-type transientHealthMiss struct {
-	Count int       `json:"count"`
-	At    time.Time `json:"at"`
-}
 
 func transientHealthKind(kind string) bool {
 	return kind == ErrKindOther || kind == ErrKindTimeout
 }
 
+// transientFault: r is a current failure that may pass by itself.
+func (r LauncherHealth) transientFault(now time.Time) bool {
+	return r.Fails >= 1 && now.Sub(r.CheckedAt) < HealthStale && (r.State == HealthFailing || r.State == HealthBlocked) && transientHealthKind(r.Kind)
+}
+
+func (r LauncherHealth) retry() launcherretry.Failure {
+	return r.TransientMisses.Failure(r.Launcher, r.Fails, r.CheckedAt, r.reconnectChecks[r.Launcher])
+}
+
 // TransientRetryAt uses the persisted streak and latest evidence time. A blocked transient fault can still recover
 // here, including when a repair agent is unavailable. A repair already in progress has its own recheck.
 func (r LauncherHealth) TransientRetryAt(now time.Time, interval time.Duration) time.Time {
-	if interval <= 0 || r.Fails < 1 || r.Fails > maxTransientHealthRetries || now.Sub(r.CheckedAt) >= HealthStale ||
-		(r.State != HealthFailing && r.State != HealthBlocked) || !transientHealthKind(r.Kind) {
+	if interval <= 0 || !r.transientFault(now) {
 		return time.Time{}
 	}
-	miss := r.TransientMisses[r.Launcher]
-	failures := r.Fails + max(0, min(miss.Count, maxTransientHealthRetries))
-	if failures > maxTransientHealthRetries {
-		return time.Time{}
+	return r.retry().Due(interval)
+}
+
+// renewTransientChecks clears r's count of failures over the limit now that its computer has connected again, and gives its
+// launchers the check that brings (launcherretry.Failure.Reconnected). An old failure (HealthStale) keeps its launcher from
+// nothing and needs none: only its count goes, unanswered checks too, so that the next failure is a first one. It reports whether r changed.
+func (r *LauncherHealth) renewTransientChecks(now time.Time, upgraded bool) bool {
+	checks := map[string]time.Time{}
+	maps.Copy(checks, r.reconnectChecks)
+	renewed, old := false, r.Fails > 0 && transientHealthKind(r.Kind)
+	for view := range r.probeRecords {
+		old = old && now.Sub(view.retry().Last()) >= HealthStale
+		if !view.transientFault(now) {
+			continue
+		}
+		if due := view.retry().Reconnected(now, HealthOnlineRecheck, upgraded); !due.IsZero() {
+			checks[view.Launcher], renewed = due, true
+		}
 	}
-	lastAttempt := r.CheckedAt
-	if miss.Count > 0 && miss.At.After(lastAttempt) {
-		lastAttempt = miss.At
+	if renewed {
+		r.Fails, r.reconnectChecks = min(r.Fails, launcherretry.Max), checks
+	} else if old {
+		r.Fails, r.TransientMisses = 0, nil
 	}
-	return lastAttempt.Add(min(interval, transientHealthRetry<<(failures-1)))
+	return renewed || old
 }
 
 func (r LauncherHealth) quotaResetRetryAt() time.Time {
@@ -243,45 +259,68 @@ func (c *Component) recordTransientHealthMiss(ctx context.Context, machine, laun
 	if r == nil || r.Rev != observed.Rev {
 		return // a success or a different failure arrived while the probe was in flight
 	}
-	misses := maps.Clone(r.TransientMisses)
-	if misses == nil {
-		misses = make(map[string]transientHealthMiss)
-	}
-	miss := misses[observed.Launcher]
-	misses[observed.Launcher] = transientHealthMiss{Count: miss.Count + 1, At: time.Now()}
-	r.TransientMisses = misses
+	r.TransientMisses = r.TransientMisses.Add(observed.Launcher, time.Now())
 	c.healthSaveLocked(ctx)
 	b.wakeForRecovery()
 }
 
-// HealthMachineConnected clears machine's cached online state and wakes HealthLoop when a non-OK health record
-// is due for an online recheck, so fast node restarts (< HealthTick) trigger cameOnline recovery promptly.
+// HealthMachineConnected clears machine's cached online state, renews the checks of its transient failures
+// (renewTransientChecks) and wakes HealthLoop when a non-OK health record is due for an online recheck, so fast node
+// restarts (< HealthTick) trigger cameOnline recovery promptly.
 func (c *Component) HealthMachineConnected(ctx context.Context, machine string) {
 	id := cmp.Or(c.host.Canonical(machine), strings.TrimSpace(machine))
 	if id == "" {
 		return
+	}
+	build := ""
+	for _, d := range c.host.DeviceList(ctx) {
+		if d.ID == id {
+			build = d.Version
+		}
 	}
 	b := &c.health
 	b.Mu.Lock()
 	defer b.Mu.Unlock()
 	c.HealthLoadLocked(ctx)
 	delete(b.online, id)
-	now := time.Now()
+	if b.nodeBuilds == nil {
+		b.nodeBuilds = launcherretry.Builds{}
+	}
+	now, renewed, upgraded := time.Now(), false, b.nodeBuilds.Changed(id, build)
+	for _, r := range b.Recs {
+		if r != nil && r.Machine == id && r.renewTransientChecks(now, upgraded) {
+			b.rev++
+			r.Rev, renewed = b.rev, true
+		}
+	}
+	if renewed {
+		c.healthSaveLocked(ctx)
+		b.wakeForRecovery()
+	}
+	if renewed && upgraded {
+		b.recheckOnReconnect(id)
+		return
+	}
 	for _, r := range b.Recs {
 		if r == nil || r.Machine != id {
 			continue
 		}
 		for view := range r.probeRecords {
-			if view.State != HealthOK && !view.CheckedAt.IsZero() && now.Sub(view.CheckedAt) >= HealthOnlineRecheck {
-				if b.reconnectPending == nil {
-					b.reconnectPending = map[string]bool{}
-				}
-				b.reconnectPending[id] = true
-				b.wakeForRecovery()
+			if view.State != HealthOK && !view.CheckedAt.IsZero() && now.Sub(view.retry().Last()) >= HealthOnlineRecheck {
+				b.recheckOnReconnect(id)
 				return
 			}
 		}
 	}
+}
+
+// recheckOnReconnect lets the next round look at machine id at once (b.Mu held).
+func (b *healthBook) recheckOnReconnect(id string) {
+	if b.reconnectPending == nil {
+		b.reconnectPending = map[string]bool{}
+	}
+	b.reconnectPending[id] = true
+	b.wakeForRecovery()
 }
 
 // HealthRound is one look at the machines: the launchers due on each reachable one are checked (each machine's one
@@ -434,17 +473,11 @@ func (c *Component) CheckMachine(ctx context.Context, d assistantwire.Device, cf
 				continue
 			}
 			if len(dropped) > 0 {
-				if len(r.TransientMisses) > 0 {
-					r.TransientMisses = maps.Clone(r.TransientMisses)
-				}
 				for _, ep := range dropped {
 					if ep.Launcher != "" {
 						delete(b.RecheckAt, HealthKey(d.ID, ep.Launcher))
-						delete(r.TransientMisses, ep.Launcher)
+						r.TransientMisses = r.TransientMisses.Without(ep.Launcher)
 					}
-				}
-				if len(r.TransientMisses) == 0 {
-					r.TransientMisses = nil
 				}
 				for _, ep := range dropped {
 					base := materializeEndpointLimits(*r, ep.Protocol)
@@ -499,7 +532,7 @@ func (c *Component) CheckMachine(ctx context.Context, d assistantwire.Device, cf
 		if whileFailing[name] && !(ok && (r.UnusableForDispatch() || r.State == HealthNotLoggedIn)) && !recoverQuota && !(asked && name == only) {
 			continue // a runtime's launcher that works, or was never seen failing here: nothing to recheck (#10369)
 		}
-		since := now.Sub(r.CheckedAt)
+		since := now.Sub(r.retry().Last())
 		if only == "" && recoverQuota && r.AgyQuota() {
 			if _, due := r.AgyQuotaProbe(now); !due && !(cameOnline && since >= HealthOnlineRecheck) {
 				continue
@@ -529,8 +562,9 @@ func (c *Component) CheckMachine(ctx context.Context, d assistantwire.Device, cf
 		}
 		if res, ok := c.probeLauncherWithRetry(ctx, d.ID, name); ok {
 			out = append(out, c.RecordHealth(ctx, d.ID, name, res))
-		} else if only == "" && recoverTransient && ctx.Err() == nil {
-			c.recordTransientHealthMiss(ctx, d.ID, name, r)
+		}
+		if only == "" && recoverTransient && ctx.Err() == nil {
+			c.recordTransientHealthMiss(ctx, d.ID, name, r) // no answer, or one that changed nothing (a 429): it was asked all the same
 		}
 	}
 	return out, eligible

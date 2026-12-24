@@ -314,7 +314,7 @@ func (s *Service) settleMachineFallbacks(ctx context.Context, state *convswitch.
 		for _, item := range b.Items {
 			if item.Outcome == convswitch.Switched {
 				s.keptMessages().WakeFor(item.Machine, item.ConversationID)
-				s.wakeRelaysFor(item.Machine, item.ConversationID)
+				s.wakeRelaysFor(item.Machine, item.ConversationID, true)
 			}
 		}
 
@@ -336,17 +336,16 @@ func pruneMachineFallbacks(state *convswitch.ConversationSwitchState, now time.T
 }
 
 // wakeRelaysFor clears delivery backoff for sid and immediately drains its queued relay messages
-// after a cross-machine failover rebind.
-func (s *Service) wakeRelaysFor(machine, sid string) {
+// after it went to another segment (moved): what failed, failed in the one before.
+func (s *Service) wakeRelaysFor(machine, sid string, moved bool) {
+	s.resumeSetupRelays(context.Background(), machine, sid, moved)
 	b := &s.relays
 	b.mu.Lock()
 	if !s.relayLocked(context.Background()) || len(b.st.Queue[sid]) == 0 {
 		b.mu.Unlock()
 		return
 	}
-	delete(b.failedAt, sid)
-	delete(b.msgFailedAt, sid)
-	delete(b.stuck, sid)
+	b.clearRetryLocked(sid)
 	delete(b.roleChange, sid)
 	b.mu.Unlock()
 	row := proto.Session{MachineID: machine, SessionID: sid, Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle}

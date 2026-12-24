@@ -29,9 +29,9 @@ const (
 // before releasing DeliveryQueued back to staleness recheck and bounded confirmation/retirement.
 var relayDeliveryQueuedMaxWait = 10 * time.Minute
 
-// supervisionConfirmRetryLimit bounds how many transcript-confirmation failure cycles an unconfirmed supervision
-// relay undergoes before retiring the stuck queue head so newer supervision can deliver. The notice goes to another
-// conversation (reportSupervisionUnconfirmed); it is not an owner push.
+// supervisionConfirmRetryLimit bounds how often a supervision relay is sent again to a conversation that takes it each time
+// and never shows it. The stuck queue head then leaves, so newer supervision can deliver, and comes back whole to who can
+// act on it (refusedNotice). A try that nobody answered or that was refused is no such cycle: Stall counts those.
 var supervisionConfirmRetryLimit = 3
 
 // supervisionConfirmDelays bounds brief post-send settle re-checks for a successful supervision RPC whose
@@ -242,7 +242,8 @@ func (s *Service) recordQueuedDoubt(to string, msg *relayMsg, attempted relayMsg
 			if q[i].DoubtedAt.IsZero() {
 				q[i].DoubtedAt = triedAt
 			}
-			q[i].Looks, q[i].LookAfter, q[i].ConfirmFails = msg.Looks, msg.LookAfter, msg.ConfirmFails
+			supervisequeue.HeadStall(q[i:], (*relayMsg).stall, &attempted, msg)
+			q[i].Looks, q[i].LookAfter, q[i].ConfirmFails, q[i].Stall = msg.Looks, msg.LookAfter, msg.ConfirmFails, msg.Stall
 			q[i].DeliveryQueued = msg.DeliveryQueued
 			b.st.Queue[to] = q
 			s.saveRelayBestEffortLocked()
@@ -331,6 +332,8 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 		// Its last try did not go in (proto.SendNotTaken), so it goes again under the same id.
 		s.logf("relay to %s: not in the transcript after %d checks; trying again", short(to), relayLookLimit)
 		s.handoverRetried(msg.Handover) // an answer that went in meanwhile did not answer it (relay_handover.go)
+		// That is known now: a doubt about the next try starts anew.
+		msg.Stall.Looked(false, s.relays.clock(), 0)
 	}
 	msg.Looks, msg.LookAfter, msg.DeliveryQueued = 0, time.Time{}, false
 
@@ -393,10 +396,13 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 		}
 		return msg, 0, nil
 	}
-	if !msg.DeliveryQueued && (!previous.TriedAt.IsZero() || !previous.DoubtedAt.IsZero()) {
+	if again := !msg.DeliveryQueued && (!previous.TriedAt.IsZero() || !previous.DoubtedAt.IsZero()); again && err != nil {
+		msg.Stall = msg.Stall.NoAnswer(relayRetryGap, s.relays.clock()) // as any other message (above): it took nothing it could show
+		wait = max(wait, msg.Stall.Remaining(s.relays.clock()))
+	} else if again {
 		msg.ConfirmFails++
 	}
-	if !msg.DeliveryQueued && msg.ConfirmFails >= supervisionConfirmRetryLimit {
+	if err == nil && !msg.DeliveryQueued && msg.ConfirmFails >= supervisionConfirmRetryLimit {
 		_ = s.rollbackSupervisionHold(context.Background(), to, res.holdLease)
 		s.dropPendingSupervisionHold(context.Background(), to, relayMsgID(to, msg))
 		return msg, 0, errSupervisionConfirmExhausted

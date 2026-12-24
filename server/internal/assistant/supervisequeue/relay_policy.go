@@ -171,6 +171,8 @@ func RefusedBodyKey(tool, superviseTool, code string, runtimeRefusal bool) strin
 	switch {
 	case code == assistantwire.CodeSupervisionAccount:
 		return "rpc-errors.assistant_supervision_account"
+	case tool == superviseTool && code == CodeUnconfirmed:
+		return "assistant-conversations.supervision_delivery_unconfirmed"
 	case tool == superviseTool && runtimeRefusal:
 		return "assistant-conversations.supervision_delivery_failed"
 	case tool == superviseTool:

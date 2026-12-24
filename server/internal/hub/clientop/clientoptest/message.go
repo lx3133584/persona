@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -90,41 +91,60 @@ func CheckMessage(t *testing.T, wrap func(http.HandlerFunc) http.HandlerFunc, re
 	}
 }
 
-// CheckSessionSendSteer exercises both routes against the same operation receipt.
-func CheckSessionSendSteer(t *testing.T, open func(*testing.T, proto.Session, chan<- json.RawMessage) (http.Handler, string)) {
-	const sendPath = "/api/v1/sessions/box/s1/messages"
-	post := func(h http.Handler, token, path, body string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
-		req.Header.Set("Authorization", "Bearer "+token)
-		req.Header.Set("X-Persona-Client-Protocol", "2")
-		req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
-		req.Header.Set("Content-Type", "application/json")
-		req.RemoteAddr = "127.0.0.1:12345"
-		w := httptest.NewRecorder()
-		h.ServeHTTP(w, req)
-		return w
+// SteerHub is a hub that lists one session, s1 of machine box.
+type SteerHub struct {
+	Handler http.Handler
+	Token   string
+	// Cards tells the hub the manager's pending cards. The session's row counts none of them yet.
+	Cards func([]proto.Interaction)
+	// CardLock guards the cards the hub shows.
+	CardLock sync.Locker
+	// Away makes the hub show the computer offline, though its node still answers.
+	Away func()
+}
+
+const steerSendPath = "/api/v1/sessions/box/s1/messages"
+
+// post sends body as an app does, under operation receipt opID ("": a client without receipts).
+func (h SteerHub) post(path, opID, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+h.Token)
+	req.Header.Set("X-Persona-Client-Protocol", "2")
+	req.Header.Set("X-Persona-Min-Hub-Protocol", "1")
+	req.Header.Set("Content-Type", "application/json")
+	if opID != "" {
+		req.Header.Set("X-Persona-Op-Id", opID)
 	}
+	req.RemoteAddr = "127.0.0.1:12345"
+	w := httptest.NewRecorder()
+	h.Handler.ServeHTTP(w, req)
+	return w
+}
+
+// CheckSessionSendSteer exercises both routes against the same operation receipt, and cards the session's row does not
+// count yet. The node of the hub that open makes answers each session.send with what send returns.
+func CheckSessionSendSteer(t *testing.T, open func(t *testing.T, row proto.Session, send func(json.RawMessage) error) SteerHub) {
 	const machinePath = "/api/v1/machines/box/sessions/s1/send"
 	for _, tc := range []struct {
 		name, path, fields string
 		row                proto.Session
 		want               any
 	}{
-		{"omitted", sendPath, "", proto.Session{}, nil},
+		{"omitted", steerSendPath, "", proto.Session{}, nil},
 		{"queue", machinePath, `,"steer":false`, proto.Session{}, false},
 		{"steer", machinePath, `,"steer":true`, proto.Session{}, true},
-		{"existing route", sendPath, `,"steer":true`, proto.Session{}, true},
-		{"normalized key", sendPath, `,"Steer":true`, proto.Session{}, true},
+		{"existing route", steerSendPath, `,"steer":true`, proto.Session{}, true},
+		{"normalized key", steerSendPath, `,"Steer":true`, proto.Session{}, true},
 		{"needs you", machinePath, `,"steer":true`, proto.Session{State: proto.StateNeedsYou}, false},
-		{"approval", sendPath, `,"steer":true,"interject_background":true`, proto.Session{PendingInteractions: 1}, false},
-		{"card with legacy send", sendPath, "", proto.Session{PendingInteractions: 1}, false},
+		{"approval", steerSendPath, `,"steer":true,"interject_background":true`, proto.Session{PendingInteractions: 1}, false},
+		{"card with legacy send", steerSendPath, "", proto.Session{PendingInteractions: 1}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.row.SessionID = "s1"
 			sends := make(chan json.RawMessage, 2)
-			mux, token := open(t, tc.row, sends)
-			for _, path := range []string{tc.path, sendPath} {
-				w := post(mux, token, path, `{"client_msg_id":"follow-up","text":"next"`+tc.fields+`}`)
+			h := open(t, tc.row, func(p json.RawMessage) error { sends <- p; return nil })
+			for _, path := range []string{tc.path, steerSendPath} {
+				w := h.post(path, "", `{"client_msg_id":"follow-up","text":"next"`+tc.fields+`}`)
 				if w.Code != http.StatusOK {
 					t.Fatalf("send: %d %s", w.Code, w.Body)
 				}
@@ -139,10 +159,147 @@ func CheckSessionSendSteer(t *testing.T, open func(*testing.T, proto.Session, ch
 		})
 	}
 	sends := make(chan json.RawMessage, 1)
-	mux, token := open(t, proto.Session{SessionID: "s1"}, sends)
-	if w := post(mux, token, machinePath, `{"text":"next","steer":"true"}`); w.Code != http.StatusBadRequest || len(sends) != 0 {
+	h := open(t, proto.Session{SessionID: "s1"}, func(p json.RawMessage) error { sends <- p; return nil })
+	if w := h.post(machinePath, "", `{"text":"next","steer":"true"}`); w.Code != http.StatusBadRequest || len(sends) != 0 {
 		t.Fatalf("invalid steer returned %d and sent %d messages", w.Code, len(sends))
 	}
+	checkSteerAndCards(t, open)
+}
+
+// checkSteerAndCards: a card the hub shows makes a message to its session wait its turn when that turn is stopped at it,
+// though the session's row does not count the card yet; no other card does, and none keeps a message from going.
+func checkSteerAndCards(t *testing.T, open func(*testing.T, proto.Session, func(json.RawMessage) error) SteerHub) {
+	const first, next = "00000000-0000-4000-8000-0000000000c1", "00000000-0000-4000-8000-0000000000c2"
+	card := func(session string) proto.Interaction {
+		return proto.Interaction{ID: "card-" + session, Kind: proto.IxQuestion, MachineID: "box", SessionID: session, CreatedAt: time.Now()}
+	}
+	working := proto.Session{SessionID: "s1", Status: proto.StatusWorking, State: proto.StateWorking}
+	type sent struct {
+		ID    string `json:"client_msg_id"`
+		Steer *bool  `json:"steer"`
+	}
+	// start opens a hub whose node refuses the first message when refuse is set, nothing typed. sends are what the node
+	// got; say posts message id, to be taken up at once.
+	start := func(t *testing.T, row proto.Session, refuse bool) (h SteerHub, sends func() []sent, say func(id string, want int)) {
+		var mu sync.Mutex
+		var got []sent
+		h = open(t, row, func(raw json.RawMessage) error {
+			var p sent
+			if err := json.Unmarshal(raw, &p); err != nil {
+				return err
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			got = append(got, p)
+			if refuse && len(got) == 1 {
+				return &rpc.Error{Code: "input_draft", Message: "refused", Data: json.RawMessage(`{"delivered":"none"}`)}
+			}
+			return nil
+		})
+		sends = func() []sent { mu.Lock(); defer mu.Unlock(); return slices.Clone(got) }
+		say = func(id string, want int) {
+			t.Helper()
+			if w := h.post(steerSendPath, id, `{"text":"next","client_msg_id":"`+id+`","steer":true}`); w.Code != want {
+				t.Fatalf("send %s: %d %s, want %d", id, w.Code, w.Body, want)
+			}
+		}
+		return h, sends, say
+	}
+	check := func(t *testing.T, got []sent, want ...sent) {
+		t.Helper()
+		if !slices.EqualFunc(got, want, func(a, b sent) bool { return a.ID == b.ID && a.Steer != nil && *a.Steer == *b.Steer }) {
+			g, _ := json.Marshal(got)
+			w, _ := json.Marshal(want)
+			t.Fatalf("the node got %s, want %s", g, w)
+		}
+	}
+	yes, no := true, false
+
+	t.Run("sent again once the hub has a card", func(t *testing.T) {
+		h, sends, say := start(t, working, true)
+		say(first, http.StatusConflict)
+		h.Cards([]proto.Interaction{card("s1")})
+		say(first, http.StatusOK)
+		check(t, sends(), sent{first, &yes}, sent{first, &no})
+		h.Cards(nil) // answered: the message that waits is not sent again, and the next one interrupts as before
+		say(first, http.StatusOK)
+		say(next, http.StatusOK)
+		check(t, sends(), sent{first, &yes}, sent{first, &no}, sent{next, &yes})
+	})
+	t.Run("sent again without a card", func(t *testing.T) {
+		_, sends, say := start(t, working, true)
+		say(first, http.StatusConflict)
+		say(first, http.StatusOK)
+		check(t, sends(), sent{first, &yes}, sent{first, &yes})
+	})
+	for _, tc := range []struct {
+		name  string
+		with  func(*proto.Interaction)
+		steer *bool
+	}{
+		{"another session's card", func(ix *proto.Interaction) { ix.SessionID = "s2" }, &yes},
+		{"a review's result", func(ix *proto.Interaction) { ix.ToolName = "persona_session_review" }, &yes},
+		{"a question asked without waiting", func(ix *proto.Interaction) { ix.ToolName, ix.Resumable = "ask_user", true }, &yes},
+		{"an answer not confirmed yet", func(ix *proto.Interaction) {
+			ix.AnswerState = proto.QueueAnswer(time.Now()).AfterAttempt(proto.AnswerUnconfirmed)
+		}, &yes},
+		{"a question the supervisor has", func(ix *proto.Interaction) { ix.Delegating = true }, &no},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, sends, say := start(t, working, false)
+			ix := card("s1")
+			tc.with(&ix)
+			h.Cards([]proto.Interaction{ix})
+			say(first, http.StatusOK)
+			check(t, sends(), sent{first, tc.steer})
+		})
+	}
+	for _, tc := range []struct {
+		name    string
+		counted int // the cards its row counts
+		steer   *bool
+	}{
+		{"shown as away, the row counts the card", 1, &no},
+		{"shown as away, only the hub has the card", 0, &yes},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := working
+			row.PendingInteractions = tc.counted
+			h, sends, say := start(t, row, false)
+			h.Cards([]proto.Interaction{card("s1")})
+			h.Away()
+			say(first, http.StatusOK)
+			check(t, sends(), sent{first, tc.steer})
+		})
+	}
+	t.Run("queued by choice, the cards busy", func(t *testing.T) {
+		h, sends, _ := start(t, working, false)
+		h.CardLock.Lock()
+		done := make(chan int, 1)
+		go func() {
+			done <- h.post(steerSendPath, first, `{"text":"next","client_msg_id":"`+first+`","steer":false}`).Code
+		}()
+		select {
+		case code := <-done:
+			h.CardLock.Unlock()
+			if code != http.StatusOK {
+				t.Fatalf("send: %d", code)
+			}
+		case <-time.After(5 * time.Second):
+			h.CardLock.Unlock()
+			t.Fatal("it waits for the cards")
+		}
+		check(t, sends(), sent{first, &no})
+	})
+	// The card is answered and the Agent done, but the hub was not told of the end yet: the message goes to the node
+	// at once all the same, which starts a turn with it.
+	t.Run("a card that is over but still shown", func(t *testing.T) {
+		h, sends, say := start(t, proto.Session{SessionID: "s1", Status: proto.StatusIdle, State: proto.StateIdle}, false)
+		h.Cards([]proto.Interaction{card("s1")})
+		say(first, http.StatusOK)
+		say(first, http.StatusOK)
+		check(t, sends(), sent{first, &no})
+	})
 }
 
 // CheckSendRefusals verifies that the manager never redelivers a rejected message.

@@ -3,8 +3,10 @@ package clientop
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -30,6 +32,24 @@ func SendWait(p map[string]any, s proto.Session) time.Duration {
 		return proto.LauncherRefreshSendWait
 	}
 	return 90 * time.Second
+}
+
+// besideTurn are the tools of the cards the manager raises about a session: its last turn's question, a loop notice, the
+// result of a review. No turn waits for their answer.
+var besideTurn = []string{assistantwire.WorkCardTool, "persona_tool_loop", "persona_session_review"}
+
+// HeldByCard reports whether message p waits its turn for one of the cards the hub shows: session's turn on machine is
+// stopped at it until the user answers. Who has the card now (Delegating) makes no difference. A display copy holds
+// nothing, nor does a card asked without waiting, or one whose answer is on its way. The cards are not read for a
+// message that interrupts nothing.
+func HeldByCard(p map[string]any, cards func() []proto.Interaction, machine, session string) bool {
+	if p["steer"] == false && p["interject_background"] != true {
+		return false
+	}
+	return slices.ContainsFunc(cards(), func(ix proto.Interaction) bool {
+		return ix.MachineID == machine && ix.SessionID == session && ix.MirrorOf == "" && ix.NeedsAnswer() &&
+			!ix.UnwaitedAcrossRestart() && !slices.Contains(besideTurn, ix.ToolName)
+	})
 }
 
 // ConvergeSendResult classifies a buffered send response into its message send state,

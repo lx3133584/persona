@@ -5526,7 +5526,11 @@ interrupt before sending, or retry an uncertain steer as a new turn.
 
 - **Queue** is the default. Omitting `steer` keeps the existing delivery policy, including the Assistant manager's
   `interject_background` decision. Explicit `false` requests ordinary queued delivery. An idle session starts normally.
-  The hub also sends `false` when it sees a pending decision, even if the node has yet to receive the card.
+  The hub also sends `false` when the session's row counts a pending decision, even if the node has yet to receive the
+  card. While it shows the computer online, it does so too for a card that the row does not count yet and the turn is
+  stopped at. Such a card alone changes nothing when it holds no turn: a review's result, a question asked without
+  waiting, an answer on its way. A message held for a computer that is away keeps what the hub sent
+  ([assistant.md](../assistant/assistant.md) "Messages to an Agent whose computer is away").
   Older peers can ignore the additive field. The existing messages route remains available across upgrades.
 - **Steer** requests immediate delivery. On a working Codex app-server thread the node sends `turn/steer` with the
   observed turn ID, selected skills and attachments. A finished turn takes `turn/start`. Only a definite rejection

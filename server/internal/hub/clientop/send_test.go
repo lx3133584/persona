@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -27,6 +28,66 @@ func TestSendWait(t *testing.T) {
 	} {
 		if got := SendWait(tc.p, tc.s); got != tc.want {
 			t.Errorf("SendWait(%v, %s) = %v, want %v", tc.p, tc.s.Status, got, tc.want)
+		}
+	}
+}
+
+func TestHeldByCard(t *testing.T) {
+	question := proto.Interaction{ID: "c", Kind: proto.IxQuestion, MachineID: "box", SessionID: "s1", CreatedAt: time.Now()}
+	for _, tc := range []struct {
+		name string
+		with func(*proto.Interaction)
+		want bool
+	}{
+		{"a question", func(*proto.Interaction) {}, true},
+		{"a permission", func(ix *proto.Interaction) { ix.Kind = proto.IxPermission }, true},
+		{"the assistant waits for its question", func(ix *proto.Interaction) { ix.ToolName = "ask_user" }, true},
+		{"the supervisor has it, the turn still waits", func(ix *proto.Interaction) { ix.Delegating = true }, true},
+		{"the supervisor has a review's result", func(ix *proto.Interaction) {
+			ix.Delegating, ix.ToolName = true, "persona_session_review"
+		}, false},
+		{"a review's result", func(ix *proto.Interaction) { ix.ToolName = "persona_session_review" }, false},
+		{"a loop notice", func(ix *proto.Interaction) { ix.ToolName = "persona_tool_loop" }, false},
+		{"the last turn's question", func(ix *proto.Interaction) { ix.ToolName = assistantwire.WorkCardTool }, false},
+		{"asked without waiting", func(ix *proto.Interaction) { ix.ToolName, ix.Resumable = "ask_user", true }, false},
+		{"a kept proposal", func(ix *proto.Interaction) {
+			ix.Kind, ix.OwnerProposal, ix.ApprovalBatchID, ix.Resumable, ix.NoExpiry = proto.IxPermission, true, "b", true, true
+		}, false},
+		{"answered, not delivered", func(ix *proto.Interaction) { ix.AnswerState = proto.QueueAnswer(time.Now()) }, false},
+		{"answered, not confirmed", func(ix *proto.Interaction) {
+			ix.AnswerState = proto.QueueAnswer(time.Now()).AfterAttempt(proto.AnswerUnconfirmed)
+		}, false},
+		{"its source is gone", func(ix *proto.Interaction) { ix.QuestionSourceUnavailable = true }, false},
+		{"a display copy", func(ix *proto.Interaction) { ix.MirrorOf = "origin" }, false},
+		{"another session's", func(ix *proto.Interaction) { ix.SessionID = "s2" }, false},
+		{"the same session id on another machine", func(ix *proto.Interaction) { ix.MachineID = "mac" }, false},
+	} {
+		ix := question
+		tc.with(&ix)
+		held := func(cards ...proto.Interaction) bool {
+			return HeldByCard(map[string]any{"steer": true}, func() []proto.Interaction { return cards }, "box", "s1")
+		}
+		if got := held(ix); got != tc.want {
+			t.Errorf("%s: %v, want %v", tc.name, got, tc.want)
+		}
+		if !held(ix, question) {
+			t.Errorf("%s: hides the question beside it", tc.name)
+		}
+	}
+	for _, tc := range []struct {
+		p    map[string]any
+		want bool // it may interrupt: the cards are read
+	}{
+		{map[string]any{"steer": true}, true},
+		{map[string]any{}, true},
+		{map[string]any{"steer": false, "interject_background": true}, true},
+		{map[string]any{"steer": false, "interject_background": false}, false},
+		{map[string]any{"steer": false}, false},
+	} {
+		read := false
+		got := HeldByCard(tc.p, func() []proto.Interaction { read = true; return []proto.Interaction{question} }, "box", "s1")
+		if got != tc.want || read != tc.want {
+			t.Errorf("message %v: held %v, cards read %v, want %v", tc.p, got, read, tc.want)
 		}
 	}
 }

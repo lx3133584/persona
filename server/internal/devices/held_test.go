@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -2938,4 +2939,35 @@ func TestHeldRevocationDuringCheckPreservesSignedOut(t *testing.T) {
 			t.Fatalf("in-memory held row = %+v, want failed DeleteOnly", rows)
 		}
 	})
+}
+
+// Held messages go as they were chosen, the one that interrupts and the queued one alike, each once, while the manager
+// is too busy to answer anything about the machine.
+func TestHeldMessagesGoAsChosenWhileTheManagerIsBusy(t *testing.T) {
+	st := newHeldMem()
+	d, _ := heldDevices(t, st, time.Hour)
+	busy := make(chan struct{})
+	t.Cleanup(sync.OnceFunc(func() { close(busy) }))
+	d.opts.HeldChanged = func(string) { <-busy }
+	n := &heldNode{}
+	up := make(chan struct{})
+	laterMachine(t, d, "mac", "Studio Mac", n, up)
+	for sid, steer := range map[string]bool{"s1": true, "s2": false} {
+		p := heldSend("mac", sid, "for-"+sid, "change course")
+		p.Params, _ = json.Marshal(map[string]any{"session_id": sid, "client_msg_id": "for-" + sid, "text": "change course", "steer": steer})
+		out, err := d.Call(context.Background(), p)
+		heldAnswerOf(t, out, err)
+	}
+	close(up)
+	eventually(t, 5*time.Second, "both held messages sent", func() bool { return len(st.all()) == 0 })
+	heldIdle(t, d)
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	got := map[any]any{}
+	for _, s := range n.sends {
+		got[s["client_msg_id"]] = s["steer"]
+	}
+	if want := (map[any]any{"for-s1": true, "for-s2": false}); len(n.sends) != 2 || !maps.Equal(got, want) {
+		t.Fatalf("sent %v, want each once with steer %v", n.sends, want)
+	}
 }

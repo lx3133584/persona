@@ -408,20 +408,17 @@ func sendWithRefusal(t *testing.T, body string, reject func() error) (*httptest.
 }
 
 func TestSessionSendSteer(t *testing.T) {
-	clientoptest.CheckSessionSendSteer(t, func(t *testing.T, row proto.Session, sends chan<- json.RawMessage) (http.Handler, string) {
+	clientoptest.CheckSessionSendSteer(t, func(t *testing.T, row proto.Session, send func(json.RawMessage) error) clientoptest.SteerHub {
 		h := newTestHub(t)
-		h.store = newSentStore()
+		h.store = newReceiptSentStore()
 		pipeNodeRPC(t, h, "box", func(_ context.Context, method string, params json.RawMessage) (any, error) {
 			if method == "session.send" {
-				sends <- params
+				return map[string]bool{"ok": true}, send(params)
 			}
 			return map[string]bool{"ok": true}, nil
 		})
-		// Model a pending card that only the hub has seen so far.
 		m := h.machineByID("box")
-		m.mu.Lock()
-		m.sessions = []proto.Session{row}
-		m.mu.Unlock()
-		return h.routes(), h.cfg.Token
+		editSessions(m, func([]proto.Session) []proto.Session { return []proto.Session{row} })
+		return clientoptest.SteerHub{Handler: h.routes(), Token: h.cfg.Token, Cards: h.takeFleetInteractions, CardLock: &h.reported.mu, Away: func() { m.mu.Lock(); m.online = false; m.mu.Unlock() }}
 	})
 }

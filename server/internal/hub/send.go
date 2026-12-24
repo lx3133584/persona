@@ -507,9 +507,9 @@ func (h *Hub) sendMessageOnce(w http.ResponseWriter, r *http.Request, m *Machine
 	if !terminal {
 		row, _ = m.session(sid)
 	}
-	// The manager may already show a card that has not reached the node.
-	// Explicit Queue also overrides Codex Assistant's legacy mid-turn steer.
-	if row.BlocksSteer() {
+	// The hub may show a card that neither the node nor this row has yet; that one counts only while the hub shows the
+	// computer online. Explicit Queue also overrides Codex Assistant's legacy mid-turn steer.
+	if row.BlocksSteer() || m.isOnline() && clientop.HeldByCard(p, h.pendingInteractions, m.cfg.ID, sid) {
 		p["steer"] = false
 		delete(p, "interject_background")
 	}

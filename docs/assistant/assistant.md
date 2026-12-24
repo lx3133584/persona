@@ -2860,7 +2860,10 @@ manager that connects the computer holds it and sends it once the computer is ba
   two minutes without it gets the message anyway, and its answer decides). Each Agent's messages go oldest first, under
   their own `client_msg_id`, one at a time; Agents are independent. A message is marked as being sent in Postgres
   before the call, and not sent when that fails; a call that proves nothing was written (the node dropped again before
-  it) leaves it waiting.
+  it) leaves it waiting. One sent to interrupt (`steer`) is held as a queued message when the Agent's row counts a card
+  as it is sent, and as chosen otherwise. It goes as it is held, even if that card is over by then. On the way out only
+  the node can still make it wait its turn, and it may not know of a card yet: the list of sessions with one comes in a
+  call of its own after the node connects, and a held message does not wait for it.
 - **Never sent twice by itself.** A try whose outcome is unknown (the connection dropped during it, no answer in time,
   the node said it may have typed it, the manager stopped during it) is not tried again: it fails with "Might not have
   arrived. Retry checks the chat first", and the Agent's later held messages wait behind it until the owner picks Retry

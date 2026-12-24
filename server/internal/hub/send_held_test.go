@@ -161,11 +161,12 @@ func sendFrom(h *Hub, m *Machine, who principal, client, features, sid, lang, bo
 // The owner's message to an Agent whose computer is away goes to the manager holdable, in the request's language, and
 // the manager's held answer is the app's: 202 delivered "later" with the message as its row shows it, the chat told it
 // is kept, the send record settled later. A retry of the id, in this hub or after a restart, is answered as kept and
-// never sent again.
+// never sent again. A card only the hub shows leaves the choice as it is; one the row counts makes it a queued message.
 func TestAgentMessageHeldWhileTheComputerIsAway(t *testing.T) {
 	h, m, k := holdHub(t, agentRow)
+	h.takeFleetInteractions([]proto.Interaction{{ID: "card", Kind: proto.IxQuestion, MachineID: "box", SessionID: "s1"}})
 	c := sendSubscriber(h, "box", "s1")
-	w := sendTo(h, m, "s1", "ja", `{"text":"run the tests","client_msg_id":"held-1"}`)
+	w := sendTo(h, m, "s1", "ja", `{"text":"run the tests","client_msg_id":"held-1","steer":true}`)
 	var out struct {
 		Delivered   string                    `json:"delivered"`
 		Undelivered *proto.UndeliveredMessage `json:"undelivered"`
@@ -181,7 +182,7 @@ func TestAgentMessageHeldWhileTheComputerIsAway(t *testing.T) {
 	}
 	var params map[string]any
 	if err := json.Unmarshal(sends[0].Params, &params); err != nil || params["text"] != "run the tests" ||
-		params["client_msg_id"] != "held-1" || params["session_id"] != "s1" {
+		params["client_msg_id"] != "held-1" || params["session_id"] != "s1" || params["steer"] != true {
 		t.Fatalf("held params %s", sends[0].Params)
 	}
 	if event := nextSendState(t, c); event.State != proto.MessageSendProcessing {
@@ -193,19 +194,21 @@ func TestAgentMessageHeldWhileTheComputerIsAway(t *testing.T) {
 	if st, _ := h.store.ClaimSend(context.Background(), "held-1", "box", "s1"); st != sendLater {
 		t.Fatalf("send record %q, want %q", st, sendLater)
 	}
-	if again := sendTo(h, m, "s1", "ja", `{"text":"run the tests","client_msg_id":"held-1"}`); again.Code != http.StatusAccepted ||
+	if again := sendTo(h, m, "s1", "ja", `{"text":"run the tests","client_msg_id":"held-1","steer":true}`); again.Code != http.StatusAccepted ||
 		!strings.Contains(again.Body.String(), `"delivered":"later"`) {
 		t.Fatalf("retry: %d %s", again.Code, again.Body)
 	}
 	h.sends.mu.Lock()
 	clear(h.sends.flights) // a hub that restarted remembers only its Postgres record
 	h.sends.mu.Unlock()
-	if again := sendTo(h, m, "s1", "ja", `{"text":"run the tests","client_msg_id":"held-1"}`); again.Code != http.StatusAccepted ||
+	if again := sendTo(h, m, "s1", "ja", `{"text":"run the tests","client_msg_id":"held-1","steer":true}`); again.Code != http.StatusAccepted ||
 		!strings.Contains(again.Body.String(), `"delivered":"later"`) {
 		t.Fatalf("retry after a restart: %d %s", again.Code, again.Body)
 	}
-	if n := len(k.sends()); n != 1 {
-		t.Fatalf("sent %d times, want once", n)
+	editSessions(m, func(l []proto.Session) []proto.Session { l[0].PendingInteractions = 1; return l })
+	sendTo(h, m, "s1", "ja", `{"text":"and lint","client_msg_id":"held-2","steer":true}`)
+	if sends = k.sends(); len(sends) != 2 || !strings.Contains(string(sends[1].Params), `"steer":false`) {
+		t.Fatalf("sends %+v, want the first once and the second held as a queued message", sends)
 	}
 }
 

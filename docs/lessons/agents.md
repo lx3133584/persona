@@ -41,6 +41,11 @@ before the manager hears about it. Check both views before steering or interrupt
 acknowledge the request, so wait for a settled reply or a resting status before sending the message. A lost
 native steer reply leaves delivery uncertain. Starting a second turn in that case can repeat the message.
 
+The hub hears of a card before its session's row counts it, so check the cards as well as the row, and only those the
+turn is stopped at: a review's result can stay for days. Keep the check of the row for a computer shown as offline too.
+The hub's view of the connection can lag, so the message may go at once, and a node that has just connected may get a
+held message before its list of the sessions with a card.
+
 ## Check for a first message before adding machine rules (#30491)
 
 A launcher without a dedicated instruction channel can send standing rules as a user message and start a model turn.

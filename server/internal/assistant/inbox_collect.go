@@ -62,7 +62,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 		s.confirmInbox(ctx)
 		b.saving.Unlock()
 	}
-	cfg := s.inboxConfig(ctx)
+	cfg, cfgErr := s.readInboxConfig(ctx, true)
 	recon := s.entityReconContext(ctx)
 	b.knowExtensions(cfg.Extensions)
 	b.srcMu.Lock()
@@ -86,7 +86,7 @@ func (s *Service) InboxCollected(ctx context.Context, r assistantwire.InboxRound
 	captureExternal := s.externalInboxDB() != nil
 	b.mu.Lock()
 	b.externalCapture = captureExternal
-	b.larkAccount = cfg.LarkAccount
+	b.larkAccount, b.policyMayHold = cfg.LarkAccount, func(it *InboxItem) bool { return cfgErr != nil || replyPolicyItemApplies(cfg.ReplyPolicy, it) }
 	b.batch = newInboxBatch()
 	b.batch.recon = recon
 	if r.Replay {

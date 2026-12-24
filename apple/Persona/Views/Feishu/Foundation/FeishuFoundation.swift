@@ -65,34 +65,38 @@ private struct FeishuLinkHandling: ViewModifier {
         content
             .environment(\.openURL, OpenURLAction { url in
                 // A page of Persona's own (a link to a paired hub's page, an app link) opens in the app (#9926).
-                if let opened = model.openOwnLink(url) {
+                if let opened = model.openOwnLink(url, elsewhere: { _ = openOther(url) }) {
                     if case .sheet(let page) = opened { hubSheet = page }
                     return .handled
                 }
-                switch FeishuLinks.target(url, lark: model.larkFeatures, manager: manager) {
-                case .route(let route) where open != nil:
-                    open?(route)
-                    return .handled
-                case .route, .sheet:
-                    // The sheet's Edit with AI / Add as Context go to the assistant, whose config loads with its page: opened
-                    // straight into the inbox it is not there yet. With no assistant at all, the system opens the link.
-                    if assistant != nil {
-                        link = LinkTarget(url: url, manager: manager)
-                        return .handled
-                    }
-                    Task {
-                        await model.refreshAssistant()
-                        if assistant != nil { link = LinkTarget(url: url, manager: manager) } else { await UIApplication.shared.open(url) }
-                    }
-                    return .handled
-                case .system:
-                    return .systemAction
-                }
+                return openOther(url)
             })
             .sheet(item: $link) { t in
                 if let assistant { LinkSheet(target: t, key: assistant) }
             }
             .hubLinkSheet($hubSheet)
+    }
+
+    private func openOther(_ url: URL) -> OpenURLAction.Result {
+        switch FeishuLinks.target(url, lark: model.larkFeatures, manager: manager) {
+        case .route(let route) where open != nil:
+            open?(route)
+            return .handled
+        case .route, .sheet:
+            // The sheet's Edit with AI / Add as Context go to the assistant, whose config loads with its page: opened
+            // straight into the inbox it is not there yet. With no assistant at all, the system opens the link.
+            if assistant != nil {
+                link = LinkTarget(url: url, manager: manager)
+                return .handled
+            }
+            Task {
+                await model.refreshAssistant()
+                if assistant != nil { link = LinkTarget(url: url, manager: manager) } else { await UIApplication.shared.open(url) }
+            }
+            return .handled
+        case .system:
+            return .systemAction
+        }
     }
 
     private var assistant: SessionKey? { model.assistantMain ?? model.assistantCurrent }

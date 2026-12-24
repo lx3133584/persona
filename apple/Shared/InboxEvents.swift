@@ -95,13 +95,17 @@ extension InboxItem {
         var at: Date?
         /// The conversation the item was handed to that handed it in (Hand to AI); nil for one the Inbox's retired AI twin left.
         var conversation: Handoff?
+        /// The hub's word that a reply was written for an earlier message, or would go elsewhere now: it is not sent as it is.
+        var targetStale: Bool?
 
         enum CodingKeys: String, CodingKey {
             case version, kind, text, note, due, handback, changes, at, conversation
-            case machineID = "machine_id"
+            case machineID = "machine_id", targetStale = "target_stale"
         }
 
         var isHandback: Bool { handback == true }
+        /// Drawn and refused as out of date, on the hub's word alone (spec/fixtures/inbox/reply_draft.json).
+        var isOutdated: Bool { kind == "reply" && targetStale == true }
     }
 
     /// One key call of the chain. Decoded leniently: a field of an unexpected shape is left out rather than failing
@@ -286,6 +290,11 @@ nonisolated enum InboxEventText {
         }
     }
 
+    /// Why an outdated reply draft has no Send, in the web's words.
+    static var outdatedNotice: String {
+        String(localized: "New messages arrived in this conversation. Review them and update the draft before sending.")
+    }
+
     /// The first non-empty line.
     static func firstLine(_ text: String) -> String {
         text.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.first { !$0.isEmpty } ?? ""
@@ -376,6 +385,7 @@ nonisolated enum InboxEventText {
     }
 
     static func actions(_ s: InboxItem.Suggestion) -> [Action] {
+        if s.isOutdated { return [.reject] }
         if s.isHandback { return [.confirm(String(localized: "Confirm")), .edit, .reject] }
         switch s.kind {
         case "reply": return [.confirm(String(localized: "Send")), .edit, .reject]

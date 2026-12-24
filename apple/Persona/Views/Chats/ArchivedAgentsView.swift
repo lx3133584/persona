@@ -10,6 +10,13 @@ import PersonaWire
 nonisolated struct ArchivedAgentsRoute: Hashable {}
 
 extension Session {
+    /// What an archived chat says of itself where it is open; nil: it is not archived.
+    var archivedNotice: String? {
+        if isArchivedAgent { return String(localized: "Archived") + "\n" + archiveSourceLabel }
+        guard isArchivedConversation else { return nil }
+        return String(localized: "This chat is archived. Restore it to bring it back to your chats; a new message brings it back too.")
+    }
+
     var archiveSourceLabel: String { archiveSource?.localizedLabel ?? String(localized: "Not recorded [Archive Source]") }
 }
 

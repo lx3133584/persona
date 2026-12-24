@@ -6,8 +6,8 @@ import Foundation
 nonisolated enum HubPage: Equatable, Hashable, Sendable {
     /// An agent's conversation (`/s/…`, `/t/…/<session>`); `item`: the message to land on.
     case agent(machine: String, session: String, item: String?)
-    /// A Persona conversation (`/persona/<id>`).
-    case conversation(id: String, item: String?)
+    /// A Persona conversation (`/persona/<id>`), and the computer and assistant the link says it is with.
+    case conversation(id: String, item: String?, machine: String? = nil, manager: String? = nil)
     /// A task (`/todos/<id>`, `/todos?id=…`).
     case todo(id: String)
     /// Persona's own page (`/persona`, `/`).
@@ -142,7 +142,7 @@ nonisolated enum HubPageLink {
             switch p.count {
             case 1: return .persona
             case 2 where p[1] == "new": return .newConversation
-            case 2 where !p[1].isEmpty: return .conversation(id: p[1], item: at)
+            case 2 where !p[1].isEmpty: return .conversation(id: p[1], item: at, machine: value("machine", in: query), manager: value("manager", in: query))
             default: return nil
             }
         case "agents" where p.count == 1, "a" where p.count == 1:

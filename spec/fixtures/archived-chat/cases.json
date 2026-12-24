@@ -1,0 +1,487 @@
+{
+  "schema_version": 1,
+  "operation": "archived_chat",
+  "description": "What an open chat says when it is archived and the one request its Restore sends. A Persona conversation and an Agent session are archived in two separate ledgers, so each is restored by its own route; the other route answers 400.",
+  "texts": {
+    "conversation": {
+      "en": "This chat is archived. Restore it to bring it back to your chats; a new message brings it back too.",
+      "zh-Hans": "此对话已归档。恢复即可将其放回对话列表，发送新消息也会自动恢复。",
+      "ja": "このチャットはアーカイブ済みです。復元するとチャット一覧に戻ります。新しいメッセージを送っても戻ります。"
+    }
+  },
+  "cases": [
+    {
+      "name": "archived_conversation",
+      "description": "A Persona conversation says it is a chat and is restored among the conversations.",
+      "input": {
+        "session": {
+          "machine_id": "mac-1",
+          "title": "Bluetooth pairing",
+          "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+          "assistant": true,
+          "archived": true
+        }
+      },
+      "expected": {
+        "notice": "conversation",
+        "restore": "/api/v1/assistant/conversations/7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10/unarchive"
+      }
+    },
+    {
+      "name": "archived_agent",
+      "description": "An Agent session keeps its own notice and route.",
+      "input": {
+        "session": {
+          "machine_id": "mac-1",
+          "title": "Release notes",
+          "session_id": "a0bc1234-7168-4d06-9823-29ac54dce000",
+          "archived": true
+        }
+      },
+      "expected": {
+        "notice": "agent",
+        "restore": "/api/v1/sessions/mac-1/a0bc1234-7168-4d06-9823-29ac54dce000/unarchive"
+      }
+    },
+    {
+      "name": "archived_agent_says_it_is_not_the_assistants",
+      "description": "assistant: false is an Agent, as when the field is left out.",
+      "input": {
+        "session": {
+          "machine_id": "mac-1",
+          "title": "Release notes",
+          "session_id": "a0bc1234-7168-4d06-9823-29ac54dce000",
+          "assistant": false,
+          "archived": true
+        }
+      },
+      "expected": {
+        "notice": "agent",
+        "restore": "/api/v1/sessions/mac-1/a0bc1234-7168-4d06-9823-29ac54dce000/unarchive"
+      }
+    },
+    {
+      "name": "open_conversation",
+      "description": "Nothing to restore.",
+      "input": {
+        "session": {
+          "machine_id": "mac-1",
+          "title": "Bluetooth pairing",
+          "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+          "assistant": true
+        }
+      },
+      "expected": {
+        "notice": null,
+        "restore": null
+      }
+    },
+    {
+      "name": "restored_conversation",
+      "description": "The row after a restore: archived is false.",
+      "input": {
+        "session": {
+          "machine_id": "mac-1",
+          "title": "Bluetooth pairing",
+          "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+          "assistant": true,
+          "archived": false
+        }
+      },
+      "expected": {
+        "notice": null,
+        "restore": null
+      }
+    },
+    {
+      "name": "open_agent",
+      "description": "Nothing to restore.",
+      "input": {
+        "session": {
+          "machine_id": "mac-1",
+          "title": "Release notes",
+          "session_id": "a0bc1234-7168-4d06-9823-29ac54dce000"
+        }
+      },
+      "expected": {
+        "notice": null,
+        "restore": null
+      }
+    },
+    {
+      "name": "archived_scheduled_chat",
+      "description": "A scheduled task's chat the user archived is restored as any other.",
+      "input": {
+        "session": {
+          "machine_id": "mac-1",
+          "title": "Bluetooth pairing",
+          "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+          "assistant": true,
+          "archived": true,
+          "origin": "task",
+          "list_bucket": "scheduled"
+        }
+      },
+      "expected": {
+        "notice": "conversation",
+        "restore": "/api/v1/assistant/conversations/7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10/unarchive"
+      }
+    },
+    {
+      "name": "inbox_handling_chat",
+      "description": "The hub marks the chat that handles an Inbox item archived only to keep it out of Recent: nobody archived it, and a restore would change nothing. It says nothing.",
+      "input": {
+        "session": {
+          "machine_id": "mac-1",
+          "title": "Bluetooth pairing",
+          "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+          "assistant": true,
+          "archived": true,
+          "origin": "inbox",
+          "list_bucket": "inbox"
+        }
+      },
+      "expected": {
+        "notice": null,
+        "restore": null
+      }
+    },
+    {
+      "name": "pinned_inbox_handling_chat",
+      "description": "Pinned, it is listed as a standard chat, and the hub marks it the same.",
+      "input": {
+        "session": {
+          "machine_id": "mac-1",
+          "title": "Bluetooth pairing",
+          "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+          "assistant": true,
+          "archived": true,
+          "origin": "inbox",
+          "list_bucket": "standard"
+        }
+      },
+      "expected": {
+        "notice": null,
+        "restore": null
+      }
+    },
+    {
+      "name": "inbox_handling_chat_of_an_older_hub",
+      "description": "A hub without list_bucket says only where the chat comes from.",
+      "input": {
+        "session": {
+          "machine_id": "mac-1",
+          "title": "Bluetooth pairing",
+          "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+          "assistant": true,
+          "archived": true,
+          "origin": "inbox"
+        }
+      },
+      "expected": {
+        "notice": null,
+        "restore": null
+      }
+    }
+  ],
+  "links": [
+    {
+      "name": "cold_link_to_an_archived_conversation",
+      "description": "The lists are not loaded. The link names only the id; the hub's list with archived chats says which computer has it.",
+      "input": {
+        "url": "persona://open/persona/7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10?at=m1",
+        "listed": [
+          {
+            "machine_id": "mac-1",
+            "title": "Trip plan",
+            "session_id": "5d0c7a11-0000-4000-8000-000000000001",
+            "assistant": true
+          },
+          {
+            "machine_id": "mac-1",
+            "title": "Bluetooth pairing",
+            "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+            "assistant": true,
+            "archived": true
+          }
+        ]
+      },
+      "expected": {
+        "machine_id": "mac-1",
+        "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+        "item": "m1",
+        "notice": "conversation"
+      }
+    },
+    {
+      "name": "cold_link_to_an_open_conversation",
+      "description": "The same read finds a chat that is not archived.",
+      "input": {
+        "url": "persona://open/persona/5d0c7a11-0000-4000-8000-000000000001",
+        "listed": [
+          {
+            "machine_id": "mac-1",
+            "title": "Trip plan",
+            "session_id": "5d0c7a11-0000-4000-8000-000000000001",
+            "assistant": true
+          },
+          {
+            "machine_id": "mac-1",
+            "title": "Bluetooth pairing",
+            "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+            "assistant": true,
+            "archived": true
+          }
+        ]
+      },
+      "expected": {
+        "machine_id": "mac-1",
+        "session_id": "5d0c7a11-0000-4000-8000-000000000001",
+        "item": null,
+        "notice": null
+      }
+    },
+    {
+      "name": "cold_link_to_a_conversation_only_in_the_history",
+      "description": "The list does not have every conversation: an old one is still read by its id, on the assistant's computer. Nothing says whether it is archived, so the chat shows no notice.",
+      "input": {
+        "url": "persona://open/persona/9b27c1de-0000-4000-8000-000000000009?at=m1",
+        "listed": [
+          {
+            "machine_id": "mac-1",
+            "title": "Trip plan",
+            "session_id": "5d0c7a11-0000-4000-8000-000000000001",
+            "assistant": true
+          },
+          {
+            "machine_id": "mac-1",
+            "title": "Bluetooth pairing",
+            "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+            "assistant": true,
+            "archived": true
+          }
+        ],
+        "read_by_id": {
+          "mac-1": "items"
+        }
+      },
+      "expected": {
+        "machine_id": "mac-1",
+        "session_id": "9b27c1de-0000-4000-8000-000000000009",
+        "item": "m1",
+        "notice": null
+      }
+    },
+    {
+      "name": "cold_link_names_another_computer",
+      "description": "The link says which computer the conversation is on: only that one is read.",
+      "input": {
+        "url": "persona://open/persona/9b27c1de-0000-4000-8000-000000000009?machine=mac-2&at=m1",
+        "listed": [
+          {
+            "machine_id": "mac-1",
+            "title": "Trip plan",
+            "session_id": "5d0c7a11-0000-4000-8000-000000000001",
+            "assistant": true
+          }
+        ],
+        "read_by_id": {
+          "mac-2": "items"
+        }
+      },
+      "expected": {
+        "machine_id": "mac-2",
+        "session_id": "9b27c1de-0000-4000-8000-000000000009",
+        "item": "m1",
+        "notice": null
+      }
+    },
+    {
+      "name": "cold_link_names_another_computer_and_the_assistants_own_has_an_old_copy",
+      "description": "The same id on the assistant's computer is not the one the link names.",
+      "input": {
+        "url": "persona://open/persona/9b27c1de-0000-4000-8000-000000000009?machine=mac-2&manager=m-2&at=m1",
+        "listed": [
+          {
+            "machine_id": "mac-1",
+            "title": "Trip plan",
+            "session_id": "5d0c7a11-0000-4000-8000-000000000001",
+            "assistant": true
+          }
+        ],
+        "read_by_id": {
+          "mac-1": "items",
+          "mac-2": "items"
+        }
+      },
+      "expected": {
+        "machine_id": "mac-2",
+        "session_id": "9b27c1de-0000-4000-8000-000000000009",
+        "item": "m1",
+        "notice": null
+      }
+    },
+    {
+      "name": "cold_link_names_a_computer_that_does_not_have_it",
+      "description": "The named computer does not have it and another one has a copy: that one is not opened.",
+      "input": {
+        "url": "persona://open/persona/9b27c1de-0000-4000-8000-000000000009?machine=mac-2",
+        "listed": [
+          {
+            "machine_id": "mac-1",
+            "title": "Trip plan",
+            "session_id": "5d0c7a11-0000-4000-8000-000000000001",
+            "assistant": true
+          }
+        ],
+        "read_by_id": {
+          "mac-1": "items"
+        }
+      },
+      "expected": {
+        "told": "not_opened"
+      }
+    },
+    {
+      "name": "cold_link_names_only_the_assistant_that_answers",
+      "description": "The web names the default assistant too, without the computer (a routine's conversation).",
+      "input": {
+        "url": "persona://open/persona/9b27c1de-0000-4000-8000-000000000009?manager=m-1&at=m1",
+        "listed": [
+          {
+            "machine_id": "mac-1",
+            "title": "Trip plan",
+            "session_id": "5d0c7a11-0000-4000-8000-000000000001",
+            "assistant": true
+          }
+        ],
+        "read_by_id": {
+          "mac-1": "items"
+        }
+      },
+      "expected": {
+        "machine_id": "mac-1",
+        "session_id": "9b27c1de-0000-4000-8000-000000000009",
+        "item": "m1",
+        "notice": null
+      }
+    },
+    {
+      "name": "cold_link_names_only_another_assistant",
+      "description": "Its conversations run on a computer the link does not name.",
+      "input": {
+        "url": "persona://open/persona/9b27c1de-0000-4000-8000-000000000009?manager=m-2",
+        "listed": [
+          {
+            "machine_id": "mac-1",
+            "title": "Trip plan",
+            "session_id": "5d0c7a11-0000-4000-8000-000000000001",
+            "assistant": true
+          }
+        ],
+        "read_by_id": {
+          "mac-1": "items"
+        }
+      },
+      "expected": {
+        "told": "not_opened"
+      }
+    },
+    {
+      "name": "cold_link_names_the_computer_it_was_on",
+      "description": "The hub's list says where the conversation is now, whatever an old link names.",
+      "input": {
+        "url": "persona://open/persona/7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10?machine=mac-old",
+        "listed": [
+          {
+            "machine_id": "mac-1",
+            "title": "Trip plan",
+            "session_id": "5d0c7a11-0000-4000-8000-000000000001",
+            "assistant": true
+          },
+          {
+            "machine_id": "mac-1",
+            "title": "Bluetooth pairing",
+            "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+            "assistant": true,
+            "archived": true
+          }
+        ],
+        "read_by_id": {
+          "mac-old": "items"
+        }
+      },
+      "expected": {
+        "machine_id": "mac-1",
+        "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+        "item": null,
+        "notice": "conversation"
+      }
+    },
+    {
+      "name": "cold_link_to_a_deleted_conversation_still_listed",
+      "description": "The hub's row says it was deleted: only then is the chat no longer available.",
+      "input": {
+        "url": "persona://open/persona/9b27c1de-0000-4000-8000-000000000009",
+        "listed": [
+          {
+            "machine_id": "mac-1",
+            "title": "Trip plan",
+            "session_id": "5d0c7a11-0000-4000-8000-000000000001",
+            "assistant": true
+          },
+          {
+            "machine_id": "mac-1",
+            "title": "Old plan",
+            "session_id": "9b27c1de-0000-4000-8000-000000000009",
+            "assistant": true,
+            "deleted": true
+          }
+        ]
+      },
+      "expected": {
+        "told": "deleted"
+      }
+    },
+    {
+      "name": "cold_link_to_a_deleted_conversation_in_no_list",
+      "description": "The read by its id answers 410 conversation_deleted.",
+      "input": {
+        "url": "persona://open/persona/9b27c1de-0000-4000-8000-000000000009",
+        "listed": [
+          {
+            "machine_id": "mac-1",
+            "title": "Trip plan",
+            "session_id": "5d0c7a11-0000-4000-8000-000000000001",
+            "assistant": true
+          }
+        ],
+        "read_by_id": {
+          "mac-1": "deleted"
+        }
+      },
+      "expected": {
+        "told": "deleted"
+      }
+    },
+    {
+      "name": "cold_link_to_a_chat_the_hub_does_not_have",
+      "description": "Not listed and not readable by its id: no chat is opened, least of all another one of the list. That does not say it was deleted.",
+      "input": {
+        "url": "persona://open/persona/00000000-0000-4000-8000-00000000dead",
+        "listed": [
+          {
+            "machine_id": "mac-1",
+            "title": "Bluetooth pairing",
+            "session_id": "7c1f0a52-3b6e-4c1d-9a55-0d2f6f3b8e10",
+            "assistant": true,
+            "archived": true
+          }
+        ]
+      },
+      "expected": {
+        "told": "not_opened"
+      }
+    }
+  ]
+}

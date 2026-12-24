@@ -58,6 +58,15 @@ nonisolated enum ConversationListBucket: String, Hashable, Sendable {
 
 typealias ConversationBucketContext = ConversationListBucket.Context
 
+nonisolated extension Session {
+    /// A Persona conversation someone archived: out of the sidebar's lists, still written to; a new message brings it back.
+    /// The hub also marks the chat that handles an Inbox item, by where it comes from, to keep it out of Recent: it is in
+    /// no archive, and a restore would change nothing.
+    var isArchivedConversation: Bool {
+        assistant && archived == true && origin != AutoConversationSource.inbox.id && ConversationListBucket.resolve(self) != .inbox
+    }
+}
+
 /// What opened an assistant conversation the user did not start (#3264, docs/protocol/protocol.md「Origin of assistant chats」): the hub's
 /// `origin`, with its name and symbol for the sidebar's Auto Chats and the list of conversations. Origins this app does
 /// not know share Other.

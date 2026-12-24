@@ -103,7 +103,7 @@ func (s *Service) readInboxConfig(ctx context.Context, cached bool) (assistantwi
 	epoch, at, last := b.cfgEpoch, b.cfgAt, b.cfg
 	b.cfgMu.Unlock()
 	if cached && (ctx.Err() != nil || time.Since(at) < inboxConfigFor) {
-		return last, nil
+		return last, ctx.Err()
 	}
 	cfg, err := s.fetchInboxConfig(ctx, cached)
 	if err != nil && (!cached || !errors.Is(ctx.Err(), context.Canceled)) {

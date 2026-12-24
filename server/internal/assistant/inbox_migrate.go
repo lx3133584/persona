@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -256,7 +257,12 @@ func (b *inboxBook) applyMigrated(id string, things []connector.InboxThing, now 
 				// renamed chat, not a new move.
 				b.roundWrite(open)
 				wrote = true
+				old, was, g := sourceBlocks(open), suggestionReplyTarget(open), open.Suggestion
 				setBlocks(open, t.Extra)
+				if g != nil && g.SourceOf == was && t.Last != "" && t.Last == open.Last && old.NamesMessage(sourceBlocks(open)) &&
+					suggestionAttempt(open, g.Version) == nil && g.ReplyPolicy == nil && g.ReplyClassifiedOf == "" && b.policyMayHold != nil && !b.policyMayHold(open) {
+					g.SourceOf = suggestionReplyTarget(open) // the message it answers has its id now; a review holds for one target only
+				}
 				if where := whereOf(t.Tags); where != "" {
 					open.Where = where
 				}
@@ -342,20 +348,13 @@ func fillMigrated(it *InboxItem, t connector.InboxThing) {
 // whereOf is the chat tag's display name, or else the repository tag's name or value, trimmed.
 func whereOf(tags []connector.Tag) string {
 	for _, tag := range tags {
-		if tag.Key == connector.TagChat {
-			if name := strings.TrimSpace(tag.Name); name != "" {
-				return name
-			}
+		if name := strings.TrimSpace(tag.Name); tag.Key == connector.TagChat && name != "" {
+			return name
 		}
 	}
 	for _, tag := range tags {
-		if tag.Key == connector.TagRepo {
-			if name := strings.TrimSpace(tag.Name); name != "" {
-				return name
-			}
-			if value := strings.TrimSpace(tag.Value); value != "" {
-				return value
-			}
+		if where := cmp.Or(strings.TrimSpace(tag.Name), strings.TrimSpace(tag.Value)); tag.Key == connector.TagRepo && where != "" {
+			return where
 		}
 	}
 	return ""

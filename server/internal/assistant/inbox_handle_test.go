@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -221,6 +222,92 @@ func TestInboxChatSuggestionTargetChanged(t *testing.T) {
 	code, out = suggestionCall(t, h, it.ID, `{"version":2,"action":"confirm"}`)
 	if code != 200 || len(lark.got) != 1 || lark.got[0].Text != second {
 		t.Fatalf("send the redraft: HTTP %d %v, sends %+v", code, out, lark.got)
+	}
+}
+
+// The shared cases (spec/fixtures/inbox/reply_draft.json): a draft is out of date once a message came or the reply would
+// go elsewhere, and not when the message it answers was only read again.
+func TestInboxReplyDraftSharedCases(t *testing.T) {
+	for _, c := range readNowFixture(t, "../../../spec/fixtures/inbox/reply_draft.json") {
+		t.Run(c.Name, func(t *testing.T) {
+			h, _, other := handledHub(t)
+			it, b := nowItemOf(t, c.Input.Item), &h.Service.inbox
+			b.mu.Lock()
+			delete(b.items, other.ID)
+			b.items[it.ID] = it
+			it.Suggestion.SourceOf = suggestionReplyTarget(it)
+			b.mu.Unlock()
+			for round := range 2 { // the second collection brings nothing new
+				if err := h.Service.InboxCollected(t.Context(), assistantwire.InboxRound{Sources: []assistantwire.InboxSource{{ID: "lark", Name: "Lark", Migrated: true,
+					Things: []connector.InboxThing{c.Input.Collected}}}}); err != nil {
+					t.Fatal(err)
+				}
+				g := it.listed().Suggestion
+				if g.TargetStale != c.Expected.TargetStale || !slices.Equal(g.Actions, c.Expected.Actions) {
+					t.Fatalf("collection %d: target_stale %v, actions %v, want %+v", round+1, g.TargetStale, g.Actions, c.Expected)
+				}
+			}
+		})
+	}
+}
+
+// What a second read of the same message fills in moves the draft along only where it proves the draft's own message, and
+// no reply policy has a say in it: the card offers Send exactly when the confirmation then sends.
+func TestInboxReplyDraftSendsAfterAReread(t *testing.T) {
+	chat := &connector.ThingExtra{Lark: json.RawMessage(`{"account_id":1,"feed_id":"f1","reply_to":"om_100"}`)}
+	policy := &assistantwire.InboxReplyPolicyConfig{Enabled: true, Revision: "r1"}
+	for _, c := range []struct {
+		name          string
+		before, after func(*inboxHub, *InboxItem) // before and after the draft is written
+		extra         *connector.ThingExtra
+		sends         bool
+	}{
+		{name: "the chat message gets its id", extra: chat, sends: true},
+		{name: "tried before", extra: chat, after: func(_ *inboxHub, it *InboxItem) {
+			it.SuggestionAttempts = []*InboxSuggestionAttempt{{Version: 1, Status: suggestionFailed, Retryable: true, Target: suggestionReplyTarget(it), Text: "Thursday works for me."}}
+		}},
+		{name: "a document names its newest comment", before: func(_ *inboxHub, it *InboxItem) {
+			it.Lark, it.Doc = nil, &InboxDoc{URL: "https://docs.example.com/docx/d1", Link: "https://docs.example.com/docx/d1", Type: "docx", NoticeID: "f1"}
+		}, extra: &connector.ThingExtra{Doc: json.RawMessage(`{"url":"https://docs.example.com/docx/d1","link":"https://docs.example.com/docx/d1","type":"docx","notice_id":"f1","reply":{"kind":"thread","thread":"comment-B"}}`)}},
+		{name: "reviewed for the old target", before: func(h *inboxHub, _ *InboxItem) {
+			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = policy })
+			h.in.models[purposeTriage], _ = replyPolicyClassifierModel(t, func(int, string, string, *http.Request) (int, string) {
+				return http.StatusOK, `{"category":"routine_reply","reason":"ordinary coordination"}`
+			})
+		}, extra: chat},
+		{name: "a policy turned on after the draft", after: func(h *inboxHub, _ *InboxItem) {
+			h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = policy })
+		}, extra: chat},
+		{name: "a policy that could not be read", after: func(h *inboxHub, _ *InboxItem) {
+			h.Service.inbox.cfg = assistantwire.InboxConfig{} // as after a restart: nothing read before to go by
+			h.setConfig(func(c *assistantwire.InboxConfig) {
+				c.ReplyPolicy, h.in.configErr = policy, errors.New("settings unavailable")
+			})
+		}, extra: chat},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, lark, it := handledHub(t)
+			if c.before != nil {
+				c.before(h, it)
+			}
+			if _, err := suggestTool(t, h, `{"kind":"reply","text":"Thursday works for me."}`); err != nil {
+				t.Fatal(err)
+			}
+			if c.after != nil {
+				c.after(h, it)
+			}
+			was := suggestionReplyTarget(it)
+			if err := h.Service.InboxCollected(t.Context(), assistantwire.InboxRound{Sources: []assistantwire.InboxSource{{ID: "lark", Name: "Lark", Migrated: true,
+				Things: []connector.InboxThing{{Thread: migratedThread(it), Last: "100", Kind: it.Kind, Title: it.Title, Sender: it.Sender, At: it.UpdatedAt, Extra: c.extra}}}}}); err != nil {
+				t.Fatal(err)
+			}
+			h.setConfig(func(*assistantwire.InboxConfig) { h.in.configErr = nil })
+			g := it.listed().Suggestion
+			code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"confirm"}`)
+			if suggestionReplyTarget(it) == was || g.TargetStale == c.sends || slices.Contains(g.Actions, assistantwire.InboxSuggestionActionConfirm) != c.sends || (code == 200) != c.sends || (len(lark.got) == 1) != c.sends {
+				t.Fatalf("stale %v, actions %v, confirm HTTP %d %v, sends %+v, want sent %v", g.TargetStale, g.Actions, code, out["code"], lark.got, c.sends)
+			}
+		})
 	}
 }
 

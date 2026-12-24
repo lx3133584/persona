@@ -50,6 +50,15 @@ func (old SourceBlocks) Differs(x *connector.ThingExtra) bool {
 	return !bytes.Equal(enc(old), enc(next))
 }
 
+// NamesMessage says whether next only adds the message id the stored chat row had none of: the same chat, read by the
+// same account. At an unchanged position that is the message a draft was written for, since a chat's position is one
+// message. A document's notice proves no such thing (the document read again can pick another comment), nor does a post's.
+func (old SourceBlocks) NamesMessage(next SourceBlocks) bool {
+	a, b := old.lark, next.lark
+	return a != nil && b != nil && old.doc == nil && next.doc == nil && old.moment == nil && next.moment == nil &&
+		a.AccountID == b.AccountID && a.FeedID == b.FeedID && a.ReplyTo == "" && b.ReplyTo != ""
+}
+
 // AppendThread appends the migrated connector's thread key for the stored blocks.
 func (s SourceBlocks) AppendThread(b []byte, itemID string) []byte {
 	var larkAcc, docAcc int

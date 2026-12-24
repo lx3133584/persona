@@ -8,44 +8,16 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/connector"
 )
-
-const inboxNowContractPath = "../../../spec/fixtures/inbox/now.json"
-
-type inboxNowContractCase struct {
-	Name  string `json:"name"`
-	Input struct {
-		Item InboxItem `json:"item"`
-	} `json:"input"`
-	Expected struct {
-		Now     string `json:"now"`
-		Section string `json:"section"`
-	} `json:"expected"`
-}
-
-func readInboxNowContract(t *testing.T) []inboxNowContractCase {
-	t.Helper()
-	raw, err := os.ReadFile(inboxNowContractPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fixture struct {
-		Cases []inboxNowContractCase `json:"cases"`
-	}
-	if err := json.Unmarshal(raw, &fixture); err != nil {
-		t.Fatal(err)
-	}
-	if len(fixture.Cases) == 0 {
-		t.Fatalf("%s has no cases", inboxNowContractPath)
-	}
-	return fixture.Cases
-}
 
 // The manager and the apps share this table: the manager computes the key and section, the apps put the key in words.
 func TestInboxNowContract(t *testing.T) {
-	for _, tc := range readInboxNowContract(t) {
+	for _, tc := range readNowFixture(t, nowFixturePath) {
 		t.Run(tc.Name, func(t *testing.T) {
-			it := tc.Input.Item
+			it := nowItemOf(t, tc.Input.Item)
 			// The fixture's now is what an app receives, never an input to the manager's computation.
 			it.Now, it.Status = "", ""
 			if got := it.nowKey(); got != tc.Expected.Now {
@@ -212,25 +184,28 @@ const nowFixturePath = "../../../spec/fixtures/inbox/now.json"
 type nowFixtureCase struct {
 	Name  string `json:"name"`
 	Input struct {
-		Item json.RawMessage `json:"item"`
+		Item      json.RawMessage      `json:"item"`
+		Collected connector.InboxThing `json:"collected"` // reply_draft.json's
 	} `json:"input"`
 	Expected struct {
-		Now     string `json:"now"`
-		Section string `json:"section"`
+		Now         string                                `json:"now"`
+		Section     string                                `json:"section"`
+		TargetStale bool                                  `json:"target_stale"`
+		Actions     []assistantwire.InboxSuggestionAction `json:"actions"`
 	} `json:"expected"`
 }
 
-func readNowFixture(t *testing.T) []nowFixtureCase {
+func readNowFixture(t *testing.T, path string) []nowFixtureCase {
 	t.Helper()
-	raw, err := os.ReadFile(nowFixturePath)
+	raw, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var f struct {
 		Cases []nowFixtureCase `json:"cases"`
 	}
-	if err := json.Unmarshal(raw, &f); err != nil {
-		t.Fatal(err)
+	if err := json.Unmarshal(raw, &f); err != nil || len(f.Cases) == 0 {
+		t.Fatalf("%s has %d cases: %v", path, len(f.Cases), err)
 	}
 	return f.Cases
 }
@@ -246,7 +221,7 @@ func nowItemOf(t *testing.T, raw json.RawMessage) *InboxItem {
 
 // Every case in the shared table: the key, the section, and the list's copy of the item.
 func TestNowKeySharedCases(t *testing.T) {
-	cases := readNowFixture(t)
+	cases := readNowFixture(t, nowFixturePath)
 	if len(cases) != 24 {
 		t.Fatalf("the shared table has %d cases, want 24", len(cases))
 	}
@@ -284,135 +259,99 @@ func TestNowKeyCombinations(t *testing.T) {
 
 	tests := []struct {
 		name string
-		item func() *InboxItem
+		item func(*InboxItem)
 		want string
 	}{
-		{"suggestion over a failed handling", func() *InboxItem {
-			it := nowItem()
+		{"suggestion over a failed handling", func(it *InboxItem) {
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingFailed, Error: "boom"}
 			it.Suggestion = replied
-			return it
 		}, NowConfirmReply},
-		{"agent suggestion handed back", func() *InboxItem {
-			it := nowItem()
+		{"agent suggestion handed back", func(it *InboxItem) {
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone}
 			it.Suggestion = handback
-			return it
 		}, NowDecide},
-		{"folded keeps folded over a suggestion", func() *InboxItem {
-			it := nowItem()
+		{"folded keeps folded over a suggestion", func(it *InboxItem) {
 			it.Tier = TierNoise
 			it.Suggestion = replied
-			return it
 		}, NowFolded},
-		{"folded keeps folded over an agent looking", func() *InboxItem {
-			it := nowItem()
+		{"folded keeps folded over an agent looking", func(it *InboxItem) {
 			it.Tier = TierNoise
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingLooking}
-			return it
 		}, NowFolded},
-		{"done keeps done over everything", func() *InboxItem {
-			it := nowItem()
+		{"done keeps done over everything", func(it *InboxItem) {
 			it.DoneAt, it.DoneBy = &doneAt, "user"
 			it.Tier = TierNoise
 			it.Suggestion = replied
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingLooking}
-			return it
 		}, NowDoneUser},
-		{"a conclusion suggestion is not one of the suggestion keys", func() *InboxItem {
-			it := nowItem()
+		{"a conclusion suggestion is not one of the suggestion keys", func(it *InboxItem) {
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone}
 			it.Suggestion = conclusion
-			return it
 		}, NowNeedsYou},
-		{"a conclusion suggestion on an fyi item", func() *InboxItem {
-			it := nowItem()
+		{"a conclusion suggestion on an fyi item", func(it *InboxItem) {
 			it.Tier = TierFYI
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone}
 			it.Suggestion = conclusion
-			return it
 		}, NowFYI},
-		{"an agent suggestion on an fyi item waits for the user", func() *InboxItem {
-			it := nowItem()
+		{"an agent suggestion on an fyi item waits for the user", func(it *InboxItem) {
 			it.Tier = TierFYI
 			it.Suggestion = agentAsk
-			return it
 		}, NowConfirmAgent},
-		{"queued without a session", func() *InboxItem {
-			it := nowItem()
+		{"queued without a session", func(it *InboxItem) {
 			it.Agent = &InboxAgent{State: AgentQueued}
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingLooking}
-			return it
 		}, NowQueued},
-		{"queued with a session is the processing state", func() *InboxItem {
-			it := nowItem()
+		{"queued with a session is the processing state", func(it *InboxItem) {
 			it.Agent = &InboxAgent{State: AgentQueued, SessionID: "s1"}
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingLooking}
-			return it
 		}, NowLooking},
-		{"a running agent record is the processing state", func() *InboxItem {
-			it := nowItem()
+		{"a running agent record is the processing state", func(it *InboxItem) {
 			it.Agent = &InboxAgent{State: AgentRunning, SessionID: "s1"}
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingLooking}
-			return it
 		}, NowLooking},
-		{"three checks while it waits is still waiting", func() *InboxItem {
-			it := nowItem()
+		{"three checks while it waits is still waiting", func(it *InboxItem) {
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
 			it.Follow = &InboxFollow{Who: "Alex", Checks: 3, Due: true}
-			return it
 		}, NowWaiting},
-		{"three checks, nothing prepared", func() *InboxItem {
-			it := nowItem()
+		{"three checks, nothing prepared", func(it *InboxItem) {
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone}
 			it.Follow = &InboxFollow{Checks: 3, Due: true}
-			return it
 		}, NowFollowUpAsk},
-		{"two checks and due", func() *InboxItem {
-			it := nowItem()
+		{"two checks and due", func(it *InboxItem) {
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone}
 			it.Follow = &InboxFollow{Checks: 2, Due: true}
-			return it
 		}, NowCheckDue},
-		{"nothing prepared, no tier", func() *InboxItem {
-			it := nowItem()
+		{"nothing prepared, no tier", func(it *InboxItem) {
 			it.Tier = ""
-			return it
 		}, NowNeedsYou},
-		{"urgent while waiting stays waiting", func() *InboxItem {
-			it := nowItem()
+		{"urgent while waiting stays waiting", func(it *InboxItem) {
 			it.Urgent = true
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
 			it.Follow = &InboxFollow{Who: "Alex"}
-			return it
 		}, NowWaiting},
-		{"an old draft is a reply suggestion", func() *InboxItem {
-			it := nowItem()
+		{"an old draft is a reply suggestion", func(it *InboxItem) {
 			it.Agent = &InboxAgent{State: AgentDrafted, Draft: "Friday works.", MachineID: "m1", SessionID: "s1"}
-			return it
 		}, NowConfirmReply},
-		{"muted: the newest done entry says muted", func() *InboxItem {
-			it := nowItem()
+		{"muted: the newest done entry says muted", func(it *InboxItem) {
 			it.DoneAt, it.DoneBy = &doneAt, "read"
 			it.Chain = []InboxChainEntry{
 				{ID: "c1", At: past, Kind: ChainDone, By: DoneByMuted},
 				{ID: "c2", At: doneAt, Kind: ChainReceived, Text: "later news"},
 			}
-			return it
 		}, NowDoneMuted},
-		{"an older muted done entry under a newer one is read", func() *InboxItem {
-			it := nowItem()
+		{"an older muted done entry under a newer one is read", func(it *InboxItem) {
 			it.DoneAt, it.DoneBy = &doneAt, "read"
 			it.Chain = []InboxChainEntry{
 				{ID: "c1", At: past, Kind: ChainDone, By: DoneByMuted},
 				{ID: "c2", At: doneAt, Kind: ChainDone, By: "read"},
 			}
-			return it
 		}, NowDoneRead},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tc.item().nowKey(); got != tc.want {
+			it := nowItem()
+			tc.item(it)
+			if got := it.nowKey(); got != tc.want {
 				t.Fatalf("nowKey = %q, want %q", got, tc.want)
 			}
 		})

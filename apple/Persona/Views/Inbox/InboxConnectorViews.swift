@@ -138,11 +138,12 @@ struct InboxConnectorTextView: View {
 
     /// The item's page: one of Persona's own (the assistant's conversation, a to-do…) in the app, any other in the web card.
     private func open(_ url: URL) {
-        if let opened = model.openOwnLink(url) {
+        let web: @MainActor () -> Void = { link = LinkTarget(url: url, manager: model.linkManager(item.manager)) }
+        if let opened = model.openOwnLink(url, elsewhere: web) {
             if case .sheet(let page) = opened { hubSheet = page }
             return
         }
-        link = LinkTarget(url: url, manager: model.linkManager(item.manager))
+        web()
     }
 
     /// Retry in place of leaving and coming back: the conversation page first (read, it replaces this page), then the text.

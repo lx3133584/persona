@@ -326308,6 +326308,98 @@
           }
         }
       }
+    },
+    "This chat is archived. Restore it to bring it back to your chats; a new message brings it back too.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This chat is archived. Restore it to bring it back to your chats; a new message brings it back too."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此对话已归档。恢复即可将其放回对话列表，发送新消息也会自动恢复。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このチャットはアーカイブ済みです。復元するとチャット一覧に戻ります。新しいメッセージを送っても戻ります。"
+          }
+        }
+      }
+    },
+    "New messages arrived in this conversation. Review them and update the draft before sending.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New messages arrived in this conversation. Review them and update the draft before sending."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话有新消息，原回复建议已过期，请先查看或重新起草。"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会話に新しいメッセージが届きました。送信する前に内容を確認し、下書きを作り直してください。"
+          }
+        }
+      }
+    },
+    "Ignore draft": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignore draft"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "忽略草稿"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下書きを破棄"
+          }
+        }
+      }
+    },
+    "Reply draft out of date [Inbox Now]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reply draft out of date"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回复草稿已过期"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "返信の下書きが古くなりました"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

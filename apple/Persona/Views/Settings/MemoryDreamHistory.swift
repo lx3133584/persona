@@ -205,7 +205,8 @@ private struct MemoryDreamRunDetail: View {
                                 missingSource = true
                                 return
                             }
-                            missingSource = app.openOwnLink(url) == nil
+                            let opened = app.hubPage(url).flatMap { app.openHubPage($0.page, group: $0.group) { missingSource = true } }
+                            missingSource = opened == nil
                         }
                         .lineLimit(1)
                     }

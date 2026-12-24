@@ -570,10 +570,14 @@ struct LinkSheet: View {
 
     /// Handles external links opened via `target="_blank"` or `window.open` using the existing in-app link rules.
     private func openExternalLink(_ url: URL) {
-        if let opened = model.openOwnLink(url) {
+        if let opened = model.openOwnLink(url, elsewhere: { openWebLink(url) }) {
             if case .sheet(let page) = opened { model.linkSheet = page }
             return
         }
+        openWebLink(url)
+    }
+
+    private func openWebLink(_ url: URL) {
         guard let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" else { return }
         childLink = LinkTarget(url: url, manager: target.manager)
     }

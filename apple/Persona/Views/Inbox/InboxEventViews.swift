@@ -353,7 +353,7 @@ struct InboxSuggestionCard: View {
     @State private var senderState = OutboundSenderSelectionState()
 
     private var eligibleSenders: Bool {
-        suggestion.kind == "reply" && !suggestion.isHandback && (suggestion.changes ?? []).isEmpty
+        suggestion.kind == "reply" && !suggestion.isOutdated && !suggestion.isHandback && (suggestion.changes ?? []).isEmpty
             && OutboundSenderRules.isEligibleInboxItem(item)
     }
 
@@ -387,6 +387,11 @@ struct InboxSuggestionCard: View {
             if let notice = model.notice {
                 Label(notice, systemImage: Theme.Icon.info).font(Theme.Font.captionMedium).foregroundStyle(Theme.caution).lineLimit(1)
                     .accessibilityIdentifier("inbox.suggestion.stale")
+            }
+            if s.isOutdated {
+                Label(InboxEventText.outdatedNotice, systemImage: Theme.Icon.info).font(Theme.Font.captionMedium).foregroundStyle(Theme.caution)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("inbox.suggestion.outdated")
             }
             if s.kind == "todo" && !s.isHandback {
                 InboxTodoFields(title: $todoTitle, day: $todoDay, allDay: $todoAllDay, time: $todoTime)
@@ -460,7 +465,8 @@ struct InboxSuggestionCard: View {
     @ViewBuilder private func button(_ a: InboxEventText.Action, _ s: InboxItem.Suggestion, fill: Bool) -> some View {
         switch a {
         case .reject:
-            InboxSuggestionButton(title: String(localized: "Reject"), prominent: false, spinning: model.busy == "reject", fill: fill) {
+            InboxSuggestionButton(title: s.isOutdated ? String(localized: "Ignore draft") : String(localized: "Reject"), prominent: false,
+                                  spinning: model.busy == "reject", fill: fill) {
                 Task { await model.reject(s) }
             }
             .accessibilityIdentifier("inbox.suggestion.reject")

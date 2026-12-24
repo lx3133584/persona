@@ -899,6 +899,8 @@ final class AppModel {
             return currentStore
         }
         set {
+            archivedLinkLookup?.cancel() // the user chose what to look at: a link still being looked up does not take its place
+            archivedLinkLookup = nil
             let old = currentStore
             currentStore = newValue
             let stored = newValue?.path ?? ""
@@ -925,6 +927,14 @@ final class AppModel {
             }
         }
     }
+    /// Moves the page as the hub's answers say (its main conversation is known or is another one now, a chat is gone).
+    /// Nobody chose that, so a link still being looked up goes on, as on a cold start.
+    private func followAssistant(_ key: SessionKey?) {
+        let lookup = archivedLinkLookup
+        archivedLinkLookup = nil
+        assistantCurrent = key
+        archivedLinkLookup = lookup
+    }
     /// Only the main assistant's new-conversation starter may take this exact request. A space leaves it for that page;
     /// an existing conversation cancels it, and taking it before starting dictation makes failure one-shot too.
     func takeDictationRequest(_ request: DictationRequest, uploadDest: String?) -> Bool {
@@ -947,7 +957,7 @@ final class AppModel {
     /// An async hub/manager refresh's fallback, only if no newer New Chat happened while it was away.
     func selectAssistantMain(after generation: Int) {
         guard generation == assistantNewChat, assistantCurrent == nil else { return }
-        assistantCurrent = assistantMain
+        followAssistant(assistantMain)
     }
     /// Bumped whenever another page hands the user to a Persona conversation (`askPersona`): the Persona tab goes back
     /// to its conversation even when it is the one already shown (a pushed Knowledge page would otherwise stay on top).
@@ -2255,11 +2265,11 @@ final class AppModel {
             // sees what the hub has. Another manager's refresh does not drop this one's flag.
             if mainClear.note(group: api.group, manager: assistantManagerID ?? "", mainSessionID: st.main),
                assistantCurrent == nil {
-                assistantCurrent = assistantMain
+                followAssistant(assistantMain)
             }
             if let current = assistantCurrent {
-                assistantCurrent = Self.followingMainRoute(current: current, previous: previousMain, updated: assistantMain,
-                                                           mainID: st.main)
+                followAssistant(Self.followingMainRoute(current: current, previous: previousMain, updated: assistantMain,
+                                                        mainID: st.main))
             }
             // Assistant snapshots are the settings-level refresh signal. Session.rev is deliberately not used here:
             // it ticks during transcript streaming and is not published through SessionCell to the composer.
@@ -2288,9 +2298,9 @@ final class AppModel {
             let neverChosen = UserDefaults.standard.object(forKey: "assistant.current") == nil
             if assistantCurrent == nil, neverChosen {
                 if let main = assistantMain {
-                    assistantCurrent = main
+                    followAssistant(main)
                 } else if let newest = st.conversations.max(by: { ($0.updatedAt ?? .distantPast) < ($1.updatedAt ?? .distantPast) }) {
-                    assistantCurrent = SessionKey(group: api.group, machineID: st.machineID, sessionID: newest.sessionID)
+                    followAssistant(SessionKey(group: api.group, machineID: st.machineID, sessionID: newest.sessionID))
                 }
             }
             // Routines and the assistant's sense of "now" follow this device's time zone (the Mac app writes its
@@ -4925,7 +4935,7 @@ final class AppModel {
         }
         if assistantCurrent == key {
             let main = fallback ?? assistantMain
-            assistantCurrent = main.flatMap { $0.group == key.group && !isDeletedConversation($0) ? $0 : nil }
+            followAssistant(main.flatMap { $0.group == key.group && !isDeletedConversation($0) ? $0 : nil })
             if assistantCurrent == nil, key.group == hub?.group {
                 // Another device can replace the main chat and then delete the former main before we read the new route.
                 let page = assistantPageGeneration, navigation = assistantNewChat
@@ -7633,7 +7643,7 @@ final class AppModel {
         LarkMeetingJoinModel.shared.forget(groups: gone, in: stateFolder)
         #endif
         if let k = openChat, gone.contains(k.group) { openChat = nil }
-        if let k = assistantCurrent, gone.contains(k.group) { assistantCurrent = nil }
+        if let k = assistantCurrent, gone.contains(k.group) { followAssistant(nil) }
         for g in gone {
             PinsStore.forget(suffix: g)
             AgentsDisplayStore.forget(group: g, in: stateFolder)
@@ -7672,7 +7682,7 @@ final class AppModel {
         DirectionFilings.shared.forget() // moves out to the other hub
         // The picked group's settings are read again: until that read finishes, the page shows its loading state.
         assistantConfigLoadFailed = false
-        if let a = assistantCurrent, a.group != hub?.group { assistantCurrent = assistantMain }
+        if let a = assistantCurrent, a.group != hub?.group { followAssistant(assistantMain) }
         InboxStore.shared.forget()
         TasksStore.shared.forget()
         InboxStore.shared.reload()
@@ -7749,7 +7759,7 @@ final class AppModel {
         refreshAssistantNotifications(reset: switched)
         #endif
         if switched {
-            if let a = assistantCurrent, let s = session(a), s.assistant, !s.inSpace, !assistantShows(s.manager) { assistantCurrent = assistantMain }
+            if let a = assistantCurrent, let s = session(a), s.assistant, !s.inSpace, !assistantShows(s.manager) { followAssistant(assistantMain) }
             assistantSwitches += 1
             // Another assistant's computers on the Agents list: it starts again, as for another computer or hub (#12514). The
             // rows it noted unseen stay noted: those still shown keep their place once read, even when the rows did not change.

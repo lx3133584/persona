@@ -55,6 +55,7 @@ nonisolated enum InboxNow {
     /// and rows do not depend on an implicit clock. An absent or unknown key returns nil for the app's existing state words.
     static func text(_ item: InboxItem, lang: String, time: String? = nil) -> String? {
         guard let key = item.effectiveNow else { return nil }
+        if key == "confirm_reply", item.suggestion?.isOutdated == true { return word("draft_outdated", lang: lang) }
         switch key {
         case "waiting":
             if let target = InboxProjectionLogic.resolveFollowTarget(
@@ -164,7 +165,7 @@ nonisolated enum InboxNow {
     }
 
     private static let knownWords: Set<String> = [
-        "confirm_reply", "confirm_agent", "confirm_handoff", "confirm_todo", "decide",
+        "confirm_reply", "draft_outdated", "confirm_agent", "confirm_handoff", "confirm_todo", "decide",
         "queued", "looking", "agent_working", "waiting", "waiting_anyone",
         "waiting_task", "waiting_external", "waiting_fallback_check",
         "look_again", "next", "tomorrow", "follow_up_ask", "check_due", "failed", "failed_plain", "needs_you", "fyi", "folded",
@@ -180,6 +181,7 @@ nonisolated enum InboxNow {
     private static func resolveWord(_ key: String, lang: String) -> String {
         switch key {
         case "confirm_reply": resolve("Waiting for you to confirm a reply [Inbox Now]", lang: lang)
+        case "draft_outdated": resolve("Reply draft out of date [Inbox Now]", lang: lang)
         case "confirm_agent": resolve("Waiting for you to start an Agent [Inbox Now]", lang: lang)
         case "confirm_handoff": resolve("Waiting for you to confirm a handoff [Inbox Now]", lang: lang)
         case "confirm_todo": resolve("Waiting for you to confirm a to-do [Inbox Now]", lang: lang)

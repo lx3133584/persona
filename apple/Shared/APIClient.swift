@@ -2595,8 +2595,9 @@ nonisolated struct APIClient: Sendable {
     }
     /// Decoded off the main actor: it holds every conversation, and the app reads it again each time it comes back to
     /// the front (#8324).
-    func assistant(includingDeleted: Bool = false) async throws -> AssistantState {
-        var state = owned(try await getDecodedOffMain("/api/v1/assistant", as: AssistantState.self))
+    /// `archived`: with the archived ones among them.
+    func assistant(includingDeleted: Bool = false, archived: Bool = false) async throws -> AssistantState {
+        var state = owned(try await getDecodedOffMain("/api/v1/assistant", query: archived ? ["archived": "1"] : [:], as: AssistantState.self))
         if !includingDeleted { state.conversations.removeAll { $0.deleted == true } }
         return state
     }

@@ -21,8 +21,9 @@ import (
 
 // inboxBook is the inbox's state.
 type inboxBook struct {
-	lang                  func() i18n.Lang // the user's language, for the reasons it writes on items (nil: the default)
-	larkAccount           int              // lark.account (InboxConfig.LarkAccount); zero is primary account 1
+	lang                  func() i18n.Lang      // the user's language, for the reasons it writes on items (nil: the default)
+	larkAccount           int                   // lark.account (InboxConfig.LarkAccount); zero is primary account 1
+	policyMayHold         func(*InboxItem) bool // under mu: whether the reply policy the last round read holds an item; one it could not read may
 	mu                    sync.Mutex
 	items                 map[string]*InboxItem
 	once                  sync.Once

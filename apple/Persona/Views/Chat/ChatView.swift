@@ -1613,50 +1613,17 @@ struct ChatView: View {
     /// conversation, a task, maybe one of its messages) opens that page here, not the web page. False: not one, or
     /// one the app cannot place (a conversation of a group whose assistant it does not know, another hub's task);
     /// the link opens as before.
-    private func openHubPage(_ url: URL) -> Bool {
-        guard let (group, page) = model.hubPage(url, preferring: key.group) else { return false }
-        let target: SessionKey
-        let item: String?
-        switch page {
-        case .todo(let id):
-            guard TodosLogic.isOnTodosHub(sessionGroup: group, hubGroup: model.hub?.group) else { return false }
-            #if os(iOS)
-            if model.returnToStartIfHidden(.todos) { return true }
-            Haptics.tap()
-            // To-dos split (#24893): on its own side of the To-dos place
-            if TodosSplit.openTodo(id, model: model) { return true }
-            #else
-            Haptics.tap()
-            #endif
-            openLinkedDetail(.todo(id))
-            return true
-        case .agent(let machine, let session, let at):
-            target = model.linkedSession(group, machine: machine, session: session)
-            item = at
-        case .conversation(let id, let at):
-            guard let k = model.linkedConversation(group, id: id) else { return false }
-            target = k
-            item = at
-        default:
-            // Any other page of the route table (#9926): where the app has it, a detail over this chat.
-            guard let opened = model.openHubPage(page, group: group) else { return false }
-            Haptics.tap()
-            if case .sheet(let page) = opened { openLinkedDetail(page) }
-            return true
-        }
+    private func openHubPage(_ url: URL, elsewhere: (@MainActor () -> Void)? = nil) -> Bool {
+        guard let opened = model.openChatLink(url, shown: [key, shownKey], elsewhere: elsewhere) else { return false }
         Haptics.tap()
-        if target == key || target == shownKey { // this chat: only to the message
-            if let item {
-                entry = .message(item)
-                scratch.entryPages = 0
-                landEntry(currentLines())
-            }
-            return true
-        }
-        if case .agent = page {
-            model.openLinkedAgent(target, item: item)
-        } else {
-            model.openLinked(target, item: item)
+        switch opened {
+        case .opened: break
+        case .sheet(let page): openLinkedDetail(page)
+        case .here(let item):
+            guard let item else { break }
+            entry = .message(item)
+            scratch.entryPages = 0
+            landEntry(currentLines())
         }
         return true
     }
@@ -1709,8 +1676,10 @@ struct ChatView: View {
         // A link to this machine's localhost is one of its ports, opened through the hub (docs/operations/ports.md).
         // The hub's own pages first: a hub on the agent's machine (or the phone's localhost, a mock) would read as a port.
         h.openLink = { [model, key] url in
-            if openHubPage(url) { return }
-            if let l = PortLinks.link(url, hostnames: model.hostnames(of: key.machineRef)) { openPort(l) } else { link = LinkTarget(url: url, manager: linkManager) }
+            let elsewhere: @MainActor () -> Void = {
+                if let l = PortLinks.link(url, hostnames: model.hostnames(of: key.machineRef)) { openPort(l) } else { link = LinkTarget(url: url, manager: linkManager) }
+            }
+            if !openHubPage(url, elsewhere: elsewhere) { elsewhere() }
         }
         h.openPort = { openPort($0) }
         h.openAppLink = { openHubPage($0) }
@@ -3863,7 +3832,7 @@ struct ChatView: View {
                 editBranches.returnToCurrent()
             }
         } else if let session, session.isArchivedAgent {
-            ArchivedAgentNotice(session: session)
+            ArchivedNotice(session: session)
                 .padding(.horizontal, Theme.Space.m)
                 .padding(.bottom, Theme.Space.s)
         } else {
@@ -4193,6 +4162,8 @@ struct ChatView: View {
                 #endif
                 let modes = viewing == nil && !usesShellComposer && session?.canSend == true && (session.map({ $0.canChangeModes || $0.setsEffortOnly || canSwitchBar }) ?? true)
                 if modes { footerModeBar() }
+                // Over the box, not in its place as an Agent's: a message is still taken, and brings the chat back.
+                if viewing == nil, let s = session, s.isArchivedConversation { footerArchivedConversation(s) }
                 if let s = session, s.isStopped {
                     footerStoppedBar(s)
                 } else if session?.isTerminalOnly == true {
@@ -4269,6 +4240,10 @@ struct ChatView: View {
         SessionModeBar(key: key, session: session, pick: requestMode)
             .padding(.leading, Theme.Space.xs)
             .stackSegment()
+    }
+
+    @inline(never) private func footerArchivedConversation(_ s: Session) -> AnyView {
+        ArchivedNotice(session: s).stackSegment()
     }
 
     @inline(never) private func footerStoppedBar(_ s: Session) -> AnyView {
@@ -9665,35 +9640,6 @@ struct CameraPicker: UIViewControllerRepresentable {
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) { parent.dismiss() }
-    }
-}
-
-/// The footer of an archived Agent's transcript.
-private struct ArchivedAgentNotice: View {
-    @Environment(AppModel.self) private var model
-    @State private var restoring = false
-    let session: Session
-
-    var body: some View {
-        NoticeBanner(text: String(localized: "Archived") + "\n" + session.archiveSourceLabel,
-                     tone: .neutral, symbol: Theme.Icon.archive, lineLimit: nil) {
-            Button {
-                restoring = true
-                Task {
-                    await model.restoreArchivedAgent(session.key)
-                    restoring = false
-                }
-            } label: {
-                HStack(spacing: Theme.Space.xs) {
-                    if restoring { ProgressView() }
-                    Text("Restore").lineLimit(1)
-                }
-                .scaledFrame(minHeight: Theme.Size.tapTarget)
-            }
-            .disabled(restoring)
-            .accessibilityIdentifier("archived-agent-restore")
-        }
-        .accessibilityIdentifier("archived-agent-notice")
     }
 }
 

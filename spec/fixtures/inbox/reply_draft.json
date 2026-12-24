@@ -1,0 +1,523 @@
+{
+  "schema_version": 1,
+  "operation": "inbox_reply_draft",
+  "description": "Whether a reply draft still answers its conversation. The manager decides it once: item is the stored item as the draft was written for it, collected is what the next collection brings, and the listed suggestion then says expected.target_stale and offers expected.actions. Every app takes that word as it is: expected.text is the item's state, and a draft that is out of date offers no Send. No app compares positions itself.",
+  "cases": [
+    {
+      "name": "same_message_read_further",
+      "description": "Only the chat's read position moved: the draft still answers the newest message.",
+      "input": {
+        "item": {
+          "id": "draft-1",
+          "source": "lark",
+          "kind": "mention",
+          "account": "feishu",
+          "account_name": "Team chat",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "count": 1,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "last": "100",
+          "tier": "action",
+          "lark": {
+            "account_id": 1,
+            "feed_id": "chat-1",
+            "is_group": true,
+            "start_position": "99",
+            "read_position": "98",
+            "reply_to": "om_100"
+          },
+          "handling": {
+            "owner": "manager",
+            "state": "done",
+            "since": "2026-01-01T09:01:00Z"
+          },
+          "suggestion": {
+            "version": 1,
+            "kind": "reply",
+            "text": "I can send the quote on Thursday.",
+            "at": "2026-01-01T09:02:00Z"
+          },
+          "now": "confirm_reply"
+        },
+        "collected": {
+          "thread": "chat:chat-1",
+          "kind": "mention",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "at": "2026-01-01T09:00:00Z",
+          "last": "100",
+          "extra": {
+            "lark": {
+              "account_id": 1,
+              "feed_id": "chat-1",
+              "is_group": true,
+              "start_position": "99",
+              "read_position": "100",
+              "reply_to": "om_100"
+            }
+          }
+        }
+      },
+      "expected": {
+        "target_stale": false,
+        "actions": [
+          "confirm",
+          "edit",
+          "reject",
+          "instruct",
+          "later"
+        ],
+        "text": {
+          "en": "Waiting for you to confirm a reply",
+          "zh-Hans": "等你确认回复",
+          "ja": "返信の確認待ち"
+        }
+      }
+    },
+    {
+      "name": "chat_row_learns_which_message",
+      "description": "The row was kept before its message id was. The same message (same chat, account and position) is read again and now has one.",
+      "input": {
+        "item": {
+          "id": "draft-1",
+          "source": "lark",
+          "kind": "mention",
+          "account": "feishu",
+          "account_name": "Team chat",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "count": 1,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "last": "100",
+          "tier": "action",
+          "lark": {
+            "account_id": 1,
+            "feed_id": "chat-1",
+            "is_group": true,
+            "start_position": "99",
+            "read_position": "98"
+          },
+          "handling": {
+            "owner": "manager",
+            "state": "done",
+            "since": "2026-01-01T09:01:00Z"
+          },
+          "suggestion": {
+            "version": 1,
+            "kind": "reply",
+            "text": "I can send the quote on Thursday.",
+            "at": "2026-01-01T09:02:00Z"
+          },
+          "now": "confirm_reply"
+        },
+        "collected": {
+          "thread": "chat:chat-1",
+          "kind": "mention",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "at": "2026-01-01T09:00:00Z",
+          "last": "100",
+          "extra": {
+            "lark": {
+              "account_id": 1,
+              "feed_id": "chat-1",
+              "is_group": true,
+              "start_position": "99",
+              "read_position": "98",
+              "reply_to": "om_100",
+              "thread_kind": "thread"
+            }
+          }
+        }
+      },
+      "expected": {
+        "target_stale": false,
+        "actions": [
+          "confirm",
+          "edit",
+          "reject",
+          "instruct",
+          "later"
+        ],
+        "text": {
+          "en": "Waiting for you to confirm a reply",
+          "zh-Hans": "等你确认回复",
+          "ja": "返信の確認待ち"
+        }
+      }
+    },
+    {
+      "name": "document_reread_names_a_comment",
+      "description": "The document could not be read when its notice came. Read again, the same notice gives a comment to answer, but that is the newest comment naming the user, not provably the one the draft was written for.",
+      "input": {
+        "item": {
+          "id": "draft-1",
+          "source": "lark",
+          "kind": "mention",
+          "account": "feishu",
+          "account_name": "Team chat",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "count": 1,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "last": "100",
+          "tier": "action",
+          "doc": {
+            "url": "https://docs.example.com/wiki/w1",
+            "type": "wiki",
+            "notice": "mention",
+            "notice_id": "n-1",
+            "link": "https://docs.example.com/wiki/w1",
+            "error": "The document could not be read"
+          },
+          "handling": {
+            "owner": "manager",
+            "state": "done",
+            "since": "2026-01-01T09:01:00Z"
+          },
+          "suggestion": {
+            "version": 1,
+            "kind": "reply",
+            "text": "I can send the quote on Thursday.",
+            "at": "2026-01-01T09:02:00Z"
+          },
+          "now": "confirm_reply"
+        },
+        "collected": {
+          "thread": "doc:n-1",
+          "kind": "mention",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "at": "2026-01-01T09:00:00Z",
+          "last": "100",
+          "extra": {
+            "doc": {
+              "url": "https://docs.example.com/wiki/w1",
+              "type": "docx",
+              "notice": "mention",
+              "notice_id": "n-1",
+              "link": "https://docs.example.com/docx/d1",
+              "reply": {
+                "kind": "thread",
+                "label": "Reply to the comment",
+                "thread": "c-1"
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "target_stale": true,
+        "actions": [
+          "reject"
+        ],
+        "text": {
+          "en": "Reply draft out of date",
+          "zh-Hans": "回复草稿已过期",
+          "ja": "返信の下書きが古くなりました"
+        }
+      }
+    },
+    {
+      "name": "new_message",
+      "description": "A new message arrived after the draft.",
+      "input": {
+        "item": {
+          "id": "draft-1",
+          "source": "lark",
+          "kind": "mention",
+          "account": "feishu",
+          "account_name": "Team chat",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "count": 1,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "last": "100",
+          "tier": "action",
+          "lark": {
+            "account_id": 1,
+            "feed_id": "chat-1",
+            "is_group": true,
+            "start_position": "99",
+            "read_position": "98",
+            "reply_to": "om_100"
+          },
+          "handling": {
+            "owner": "manager",
+            "state": "done",
+            "since": "2026-01-01T09:01:00Z"
+          },
+          "suggestion": {
+            "version": 1,
+            "kind": "reply",
+            "text": "I can send the quote on Thursday.",
+            "at": "2026-01-01T09:02:00Z"
+          },
+          "now": "confirm_reply"
+        },
+        "collected": {
+          "thread": "chat:chat-1",
+          "kind": "mention",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "at": "2026-01-01T09:00:00Z",
+          "last": "101",
+          "extra": {
+            "lark": {
+              "account_id": 1,
+              "feed_id": "chat-1",
+              "is_group": true,
+              "start_position": "99",
+              "read_position": "98",
+              "reply_to": "om_101"
+            }
+          }
+        }
+      },
+      "expected": {
+        "target_stale": true,
+        "actions": [
+          "reject"
+        ],
+        "text": {
+          "en": "Reply draft out of date",
+          "zh-Hans": "回复草稿已过期",
+          "ja": "返信の下書きが古くなりました"
+        }
+      }
+    },
+    {
+      "name": "new_message_with_the_first_message_id",
+      "description": "A new message, on a row that had no message id: what the id adds does not hide it.",
+      "input": {
+        "item": {
+          "id": "draft-1",
+          "source": "lark",
+          "kind": "mention",
+          "account": "feishu",
+          "account_name": "Team chat",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "count": 1,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "last": "100",
+          "tier": "action",
+          "lark": {
+            "account_id": 1,
+            "feed_id": "chat-1",
+            "is_group": true,
+            "start_position": "99",
+            "read_position": "98"
+          },
+          "handling": {
+            "owner": "manager",
+            "state": "done",
+            "since": "2026-01-01T09:01:00Z"
+          },
+          "suggestion": {
+            "version": 1,
+            "kind": "reply",
+            "text": "I can send the quote on Thursday.",
+            "at": "2026-01-01T09:02:00Z"
+          },
+          "now": "confirm_reply"
+        },
+        "collected": {
+          "thread": "chat:chat-1",
+          "kind": "mention",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "at": "2026-01-01T09:00:00Z",
+          "last": "101",
+          "extra": {
+            "lark": {
+              "account_id": 1,
+              "feed_id": "chat-1",
+              "is_group": true,
+              "start_position": "99",
+              "read_position": "98",
+              "reply_to": "om_101"
+            }
+          }
+        }
+      },
+      "expected": {
+        "target_stale": true,
+        "actions": [
+          "reject"
+        ],
+        "text": {
+          "en": "Reply draft out of date",
+          "zh-Hans": "回复草稿已过期",
+          "ja": "返信の下書きが古くなりました"
+        }
+      }
+    },
+    {
+      "name": "reply_would_go_to_another_message",
+      "description": "No new message, but the reply would quote another one.",
+      "input": {
+        "item": {
+          "id": "draft-1",
+          "source": "lark",
+          "kind": "mention",
+          "account": "feishu",
+          "account_name": "Team chat",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "count": 1,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "last": "100",
+          "tier": "action",
+          "lark": {
+            "account_id": 1,
+            "feed_id": "chat-1",
+            "is_group": true,
+            "start_position": "99",
+            "read_position": "98",
+            "reply_to": "om_100"
+          },
+          "handling": {
+            "owner": "manager",
+            "state": "done",
+            "since": "2026-01-01T09:01:00Z"
+          },
+          "suggestion": {
+            "version": 1,
+            "kind": "reply",
+            "text": "I can send the quote on Thursday.",
+            "at": "2026-01-01T09:02:00Z"
+          },
+          "now": "confirm_reply"
+        },
+        "collected": {
+          "thread": "chat:chat-1",
+          "kind": "mention",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "at": "2026-01-01T09:00:00Z",
+          "last": "100",
+          "extra": {
+            "lark": {
+              "account_id": 1,
+              "feed_id": "chat-1",
+              "is_group": true,
+              "start_position": "99",
+              "read_position": "98",
+              "reply_to": "om_99"
+            }
+          }
+        }
+      },
+      "expected": {
+        "target_stale": true,
+        "actions": [
+          "reject"
+        ],
+        "text": {
+          "en": "Reply draft out of date",
+          "zh-Hans": "回复草稿已过期",
+          "ja": "返信の下書きが古くなりました"
+        }
+      }
+    },
+    {
+      "name": "reply_would_go_to_another_comment",
+      "description": "The same notice, read again, answers another comment.",
+      "input": {
+        "item": {
+          "id": "draft-1",
+          "source": "lark",
+          "kind": "mention",
+          "account": "feishu",
+          "account_name": "Team chat",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "count": 1,
+          "started_at": "2026-01-01T08:00:00Z",
+          "updated_at": "2026-01-01T09:00:00Z",
+          "last": "100",
+          "tier": "action",
+          "doc": {
+            "url": "https://docs.example.com/wiki/w1",
+            "type": "docx",
+            "notice": "mention",
+            "notice_id": "n-1",
+            "link": "https://docs.example.com/docx/d1",
+            "reply": {
+              "kind": "thread",
+              "label": "Reply to the comment",
+              "thread": "c-1"
+            }
+          },
+          "handling": {
+            "owner": "manager",
+            "state": "done",
+            "since": "2026-01-01T09:01:00Z"
+          },
+          "suggestion": {
+            "version": 1,
+            "kind": "reply",
+            "text": "I can send the quote on Thursday.",
+            "at": "2026-01-01T09:02:00Z"
+          },
+          "now": "confirm_reply"
+        },
+        "collected": {
+          "thread": "doc:n-1",
+          "kind": "mention",
+          "title": "Quote for the launch",
+          "sender": "Alex",
+          "preview": "Can you send the quote by Friday?",
+          "at": "2026-01-01T09:00:00Z",
+          "last": "100",
+          "extra": {
+            "doc": {
+              "url": "https://docs.example.com/wiki/w1",
+              "type": "docx",
+              "notice": "mention",
+              "notice_id": "n-1",
+              "link": "https://docs.example.com/docx/d1",
+              "reply": {
+                "kind": "thread",
+                "label": "Reply to the comment",
+                "thread": "c-2"
+              }
+            }
+          }
+        }
+      },
+      "expected": {
+        "target_stale": true,
+        "actions": [
+          "reject"
+        ],
+        "text": {
+          "en": "Reply draft out of date",
+          "zh-Hans": "回复草稿已过期",
+          "ja": "返信の下書きが古くなりました"
+        }
+      }
+    }
+  ]
+}

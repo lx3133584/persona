@@ -45,6 +45,10 @@ final class InboxSuggestionModel {
     /// blank of the suggestion left to fill in, is not sent (`ReplyDraftText`; the hub refuses the blank too).
     @discardableResult
     func confirm(_ s: InboxItem.Suggestion, text: String? = nil, due: String? = nil, selectedSender: String? = nil) async -> InboxSuggestionOutcome? {
+        if s.isOutdated {
+            error = InboxEventText.outdatedNotice // an editor opened before the new message
+            return nil
+        }
         let t = text?.trimmingCharacters(in: .whitespacesAndNewlines)
         let reply = ReplyDraftText.of(draft: s.text, edited: t)
         if s.kind == "reply", !s.isHandback, t?.isEmpty == true || reply.notice != nil {

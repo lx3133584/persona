@@ -160,9 +160,7 @@ struct HubPageLinkTests {
     }
 
     private static func kept(_ page: [String: String]) -> [String: String] {
-        var p = page.filter { !["view", "range", "mode", "date"].contains($0.key) }
-        if p["page"] == "conversation" { p["machine"] = nil; p["manager"] = nil }
-        return p
+        page.filter { !["view", "range", "mode", "date"].contains($0.key) }
     }
 
     private static func fields(_ page: HubPage) -> [String: String] {
@@ -171,7 +169,8 @@ struct HubPageLinkTests {
         }
         switch page {
         case .agent(let m, let s, let at): return with("session", ["machine": m, "session": s, "at": at])
-        case .conversation(let id, let at): return with("conversation", ["id": id, "at": at])
+        case .conversation(let id, let at, let machine, let manager):
+            return with("conversation", ["id": id, "at": at, "machine": machine, "manager": manager])
         case .todo(let id): return with("todo", ["id": id])
         case .persona: return with("persona", [:])
         case .newConversation: return with("persona-new", [:])
